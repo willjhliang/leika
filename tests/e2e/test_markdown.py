@@ -31,7 +31,7 @@ The text the section names.
 GITHUB_DOC = """\
 # Notes
 
-Paths look like `runs/shift{3,6}`, and sets like {3.0, 6.0}.
+Paths look like `runs/seed{3,6}`, and sets like {3.0, 6.0}.
 
 | what | detail |
 |---|---|
@@ -214,7 +214,7 @@ def test_a_document_written_for_github_renders_here(
     leika_server.gui.add_text(None, GITHUB_DOC, editable=False, markdown=True, multiline=True)
     expect(leika_page.get_by_role("heading", name="Notes")).to_be_visible(timeout=15_000)
 
-    expect(leika_page.get_by_text("runs/shift{3,6}")).to_be_visible()
+    expect(leika_page.get_by_text("runs/seed{3,6}")).to_be_visible()
     expect(leika_page.get_by_text("and sets like {3.0, 6.0}")).to_be_visible()
     # The table survived, and the cell that carries a `<br>` really broke.
     expect(leika_page.get_by_role("table")).to_be_visible()

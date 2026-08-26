@@ -251,7 +251,7 @@ describe("useViewportState hidden root lifecycle", () => {
     actions.updatePane("image", {
       title: "updated",
       fit: "fill",
-      loading: "Indexing ABC · 129k episodes",
+      loading: "Indexing · 2,048 frames",
     });
     const pane = getState().panes.image;
     expect(pane?.kind === "image" ? pane.props.title : undefined).toBe(
@@ -259,7 +259,7 @@ describe("useViewportState hidden root lifecycle", () => {
     );
     expect(pane?.kind === "image" ? pane.props.fit : undefined).toBe("fill");
     expect(pane?.kind === "image" ? pane.props.loading : undefined).toBe(
-      "Indexing ABC · 129k episodes",
+      "Indexing · 2,048 frames",
     );
     expect(getState().layout).toBe(layout);
   });

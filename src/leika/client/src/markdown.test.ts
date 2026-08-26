@@ -47,8 +47,8 @@ describe("what a document may contain", () => {
   test("braces are characters, not expressions", () => {
     // MDX read these as JavaScript and failed the whole document over them.
     // They are ordinary text in every path a shell or a set can be written:
-    expect(html("runs/shift{3,6} and {3.0, 6.0}")).toContain(
-      "runs/shift{3,6} and {3.0, 6.0}",
+    expect(html("runs/seed{3,6} and {3.0, 6.0}")).toContain(
+      "runs/seed{3,6} and {3.0, 6.0}",
     );
   });
 

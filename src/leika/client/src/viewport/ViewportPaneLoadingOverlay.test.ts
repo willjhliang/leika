@@ -21,11 +21,11 @@ describe("ViewportPaneLoadingOverlay", () => {
   it("shows a caller-provided loading message as plain text", () => {
     const html = renderToStaticMarkup(
       React.createElement(ViewportPaneLoadingOverlay, {
-        loading: "Indexing ABC · 129k episodes",
+        loading: "Indexing · 2,048 frames",
       }),
     );
 
-    expect(html).toContain('aria-label="Indexing ABC · 129k episodes"');
-    expect(html).toContain("<span>Indexing ABC · 129k episodes</span>");
+    expect(html).toContain('aria-label="Indexing · 2,048 frames"');
+    expect(html).toContain("<span>Indexing · 2,048 frames</span>");
   });
 });

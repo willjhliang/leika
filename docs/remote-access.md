@@ -112,8 +112,7 @@ server = leika.Server(
 
 Install Tailscale on both machines and log in to the same account, then open
 that allowed URL from anywhere on the tailnet. On a machine
-where you have no root (a cluster node, say), the static binaries run
-entirely from `$HOME`:
+where you have no root, the static binaries run entirely from `$HOME`:
 
 ```bash
 mkdir -p ~/tailscale ~/.tailscale && cd ~/tailscale

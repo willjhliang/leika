@@ -58,8 +58,8 @@ def test_pane_loading_overlays_content_without_changing_layout_or_remounting(
     )
     renderer.locator("[data-high-z-renderer-content]").evaluate("element => element.remove()")
 
-    handle.loading = "Indexing ABC · 129k episodes"
-    expect(overlay).to_have_text("Indexing ABC · 129k episodes")
+    handle.loading = "Indexing · 2,048 frames"
+    expect(overlay).to_have_text("Indexing · 2,048 frames")
 
     handle.update(np.full((24, 32, 3), 127, dtype=np.uint8), loading=False)
     expect(overlay).to_have_count(0)
