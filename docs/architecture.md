@@ -25,12 +25,13 @@ transition has a clear home.
 | Responsibility | Python modules |
 | --- | --- |
 | Workspace composition, client lifecycle, shared budgets, and broadcast operations | `_server.py` |
-| One browser's GUI, outgoing transfers, and transfer cancellation | `_client_handle.py` |
+| One browser's GUI, rendering preferences, outgoing transfers, and transfer cancellation | `_client_handle.py` |
 | Download limits, validation, and descriptor-backed chunk sources | `_downloads.py` |
 | Bounded background jobs and captured-payload admission | `_executor.py` |
 | GUI creation, callbacks, and synchronized handles | `_gui_api.py`, `_gui_handles.py`, `_notification_handle.py` |
 | Page catalog, pane handles, and pane update transactions | `_pages.py`, `_panes.py` |
 | Renderer preparation shared by GUI controls and panes | `_array_snapshot.py`, `_plotly.py`, `_markdown.py`, `_image_encoding.py` |
+| Per-browser raster variants after transport coalescing | `_rendering.py` |
 | Retained GUI/pane resource measurement | `_gui_resources.py` |
 | Typed wire schema and generated client contract | `_messages.py`, `infra/_messages.py`, `infra/_typescript_interface_gen.py` |
 | WebSocket lifecycle, dispatch, replay, and flow control | `infra/_infra.py`, `infra/_async_message_buffer.py` |
@@ -109,6 +110,16 @@ The result may then be split into several browser-safe transport windows, so
 the context is not a browser transaction, an all-or-nothing operation, or a
 delivery/render acknowledgement. `flush()` only requests an immediate outbound
 window by bypassing the batching delay; it is not a delivery or render barrier.
+
+For live streams, ``Server(delivery_backpressure=True)`` makes each outbound
+producer wait for a WebSocket pong after sending its batch. Because the pong
+follows that batch on the wire, only one batch per producer can be in flight;
+updates waiting in the message buffer still coalesce to their newest values.
+The two producers (connection-local and broadcast) and each connected client
+advance independently. This limits stale frame buildup on slow links at the
+cost of a round trip per batch. It acknowledges byte delivery, not rendering;
+existing connection keepalive and shutdown retain ownership of timeouts.
+The setting defaults to false, preserving existing transport behavior.
 
 Tab groups use an explicit flat lifecycle. The group declaration is retained
 separately from stable tab create, update, and remove records, so every replay
