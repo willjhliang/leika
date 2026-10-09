@@ -62,6 +62,7 @@ so the same controls stay available while viewers switch pages.
 | {meth}`~leika.Panes.add_image`      | A NumPy array, encoded as PNG or JPEG                           | You have pixels: a camera frame, a render, a rasterized plot     |
 | {meth}`~leika.Panes.add_matplotlib` | A matplotlib figure, relayed as SVG                             | You already draw with matplotlib and want the figure as-is       |
 | {meth}`~leika.Panes.add_plotly`     | A Plotly figure, kept interactive                               | The viewer should hover, zoom, or pan the chart                  |
+| {meth}`~leika.Panes.add_video` | A saved video file or HTTP URL | You want independent browser playback |
 | {meth}`~leika.Panes.add_viser`      | A live [viser](https://github.com/viser-project/viser) 3D scene | You need a 3D scene; viser serves it and Leika embeds its client |
 
 Only `add_plotly` requires its library to be installed. `add_matplotlib` and
@@ -210,7 +211,7 @@ pane.update(frame, loading=False)
 ```
 
 The same `loading=` creation and update arguments are available on image,
-matplotlib, Plotly, and Viser panes. Passing `None` to `update(..., loading=)`
+video, matplotlib, Plotly, and Viser panes. Passing `None` to `update(..., loading=)`
 leaves the current loading state unchanged.
 
 For controls that replace the meaning of a pane, bind those inputs once:
@@ -280,6 +281,11 @@ other pages, nor decoded or stored by them. Page selection does not pause
 caller-side queries or rendering work; an application that wants demand-driven
 computation must still decide when to produce an update.
 
+Setting `visible=False` removes a pane from the active page's layout while
+retaining its renderer. Showing it again preserves the Viser iframe and native
+video playback position and manual pause state. `remove()` disposes the renderer.
+Inactive pages still follow the bounded page-cache lifecycle described above.
+
 Handles also carry `visible` and `remove()`. Matplotlib and Plotly handles
 expose `figure` under the ownership rules above, and assigning to it is the
 same as calling `update()`.
@@ -312,3 +318,49 @@ Page layouts use the version-3 browser store, keyed by server URL,
 Leika imports the prior version-2 single-page layout and writes it under the
 default page's new key. Additional pages start with their declared placement
 hints and never inherit that legacy layout.
+
+## Native videos
+
+Use `add_video` for one independent browser-native player. Python publishes its
+source URL; the browser fetches and caches the media over HTTP. No video frames
+are decoded or sent through the GUI connection by Python.
+
+```python
+from pathlib import Path
+import leika
+
+server = leika.Server()
+pane = server.panes.add_video(Path("reach.mp4"), title="Reach")
+pane.update(Path("grasp.mp4"), loading=False)
+```
+
+Compose a collection with the existing pane layout helpers:
+
+```python
+grid = server.panes.add_grid(columns=2)
+for title, source in {"Reach": Path("reach.mp4"), "Grasp": Path("grasp.mp4")}.items():
+    grid.add_video(source, title=title, autoplay=True, loop=True)
+```
+
+Each video is independently resizable and movable. A pane grid divides the
+available workspace; it does not create a scrolling container. Titles use the
+normal pane label, and the player fits its pane while preserving aspect ratio.
+
+Sources may be local `Path` objects or absolute HTTP(S)/root-relative URL strings.
+Local files use `register_http_asset`: immutable snapshots limited to 64 MiB per
+file and 128 MiB across the server, with LRU retention. Serve larger collections
+through an external media server. Browser codec support applies.
+
+The compact playback bar uses Leika's theme and controls: play/pause, seeking,
+elapsed/total time, playback speed and fullscreen. It appears only while the
+pointer is over the video pane; clicking or focusing a control does
+not keep the bar visible after the pointer leaves. On touch devices it stays
+visible. Fullscreen includes the video and its controls, including the speed
+menu. Narrow panes show only elapsed time to keep the seek slider usable.
+Set `controls=False` to hide the bar. Controls operate locally in the browser,
+independently for every pane, without Python callbacks.
+Autoplay is muted to satisfy browser autoplay rules.
+Offscreen players pause; manual pauses remain paused when returning to view.
+An update with the same URL preserves playback; a different URL starts a new
+player. Local assets support single byte-range requests for seeking; unsupported
+multi-range requests receive the complete asset.

@@ -1,4 +1,4 @@
-"""Native image, matplotlib, Plotly, and viser panes for a Leika workspace."""
+"""Native image, video, matplotlib, Plotly, and viser panes for a Leika workspace."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import uuid
 import warnings
 import weakref
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, NewType, TypeVar, cast
 
 import numpy as np
@@ -348,6 +349,14 @@ class _PlotlyPaneHandleState:
 
 
 @dataclasses.dataclass
+class _VideoPaneHandleState:
+    pane_id: str
+    props: _messages.ViewportVideoProps
+    api: Panes
+    removed: bool = False
+
+
+@dataclasses.dataclass
 class _ViserPaneHandleState:
     pane_id: str
     props: _messages.ViewportViserProps
@@ -364,6 +373,7 @@ _PaneStateT = TypeVar(
     _MatplotlibPaneHandleState,
     _PlotlyPaneHandleState,
     _ViserPaneHandleState,
+    _VideoPaneHandleState,
 )
 
 
@@ -383,6 +393,8 @@ def _scrub_pane_handle_locked(handle: "PaneHandle[Any]") -> None:
     elif isinstance(handle, PlotlyPaneHandle):
         handle._impl.props._plotly_json_str = ""
         handle._impl.props._theme_templates = ""
+    elif isinstance(handle, VideoPaneHandle):
+        handle._impl.props._url = ""
     elif isinstance(handle, ViserPaneHandle):
         handle._impl.api._websock_interface._viser_proxy.unregister(handle._impl.proxy_path)
         handle._impl.proxy_path = None
@@ -879,6 +891,53 @@ class ViserPaneHandle(PaneHandle[_ViserPaneHandleState]):
             _minimize_viser_gui(target)
 
 
+def _prepare_video(api: Panes, source: Path | str) -> str:
+    if isinstance(source, Path):
+        return api._owner.register_http_asset(source)
+    if not isinstance(source, str):
+        raise TypeError("video source must be a Path or HTTP URL")
+    parsed = urllib.parse.urlsplit(source)
+    if (
+        not (
+            (parsed.scheme in ("http", "https") and parsed.netloc)
+            or (source.startswith("/") and not source.startswith("//"))
+        )
+        or "\\" in source
+        or any(ord(c) < 32 for c in source)
+    ):
+        raise ValueError("video URLs must be absolute HTTP(S) or root-relative URLs")
+    if utf16_code_unit_length(source) > 16_384:
+        raise ValueError("video URL exceeds 16384 UTF-16 code units")
+    return source
+
+
+class VideoPaneHandle(PaneHandle[_VideoPaneHandleState]):
+    """One browser-native video player.
+
+    Updating with the same media URL preserves playback position and pause state.
+    Local files use the server's bounded immutable HTTP asset registry; no frames
+    are decoded in Python or streamed through the GUI websocket.
+    """
+
+    def __init__(self, impl: _VideoPaneHandleState) -> None:
+        self._impl = impl
+
+    def update(self, source: Path | str, *, loading: PaneLoading | None = None) -> None:
+        """Replace the video source, optionally changing loading in the same update.
+
+        Paths are snapshotted using :meth:`Server.register_http_asset`; strings
+        are HTTP(S) or root-relative URLs. A different source starts a new player.
+        None leaves the loading state unchanged; False reveals the new video.
+        """
+        self._check_not_removed()
+        updates: dict[str, Any] = {}
+        if loading is not None:
+            updates["loading"] = _validate_loading(loading)
+        updates["_url"] = _prepare_video(self._impl.api, source)
+        with self._impl.api._lock:
+            self._publish_update_locked(updates)
+
+
 class PaneGroup:
     """Adds panes to an equally divided row or column.
 
@@ -1030,6 +1089,39 @@ class PaneGroup:
             handle = self._api._add_plotly(
                 figure,
                 config=config,
+                pane_id=pane_id,
+                title=title,
+                visible=visible,
+                loading=loading,
+                placement=placement,
+                relative_to=relative_to,
+                equalize_group=equalize_group,
+            )
+            self._members.append(weakref.ref(handle))
+        return handle
+
+    def add_video(
+        self,
+        source: Path | str,
+        *,
+        autoplay: bool = True,
+        loop: bool = True,
+        muted: bool = True,
+        controls: bool = True,
+        pane_id: str | None = None,
+        title: str = "Video",
+        visible: bool = True,
+        loading: PaneLoading = False,
+    ) -> VideoPaneHandle:
+        """Add a video with the group's placement; see :meth:`Panes.add_video`."""
+        with self._declaration_lock:
+            placement, relative_to, equalize_group = self._next_declaration()
+            handle = self._api._add_video(
+                source,
+                autoplay=autoplay,
+                loop=loop,
+                muted=muted,
+                controls=controls,
                 pane_id=pane_id,
                 title=title,
                 visible=visible,
@@ -1193,6 +1285,36 @@ class PaneGrid:
             handle = group.add_plotly(
                 figure,
                 config=config,
+                pane_id=pane_id,
+                title=title,
+                visible=visible,
+                loading=loading,
+            )
+            self._track(group, handle)
+        return handle
+
+    def add_video(
+        self,
+        source: Path | str,
+        *,
+        autoplay: bool = True,
+        loop: bool = True,
+        muted: bool = True,
+        controls: bool = True,
+        pane_id: str | None = None,
+        title: str = "Video",
+        visible: bool = True,
+        loading: PaneLoading = False,
+    ) -> VideoPaneHandle:
+        """Add a video to the next cell; see :meth:`Panes.add_video`."""
+        with self._declaration_lock:
+            group = self._next_group()
+            handle = group.add_video(
+                source,
+                autoplay=autoplay,
+                loop=loop,
+                muted=muted,
+                controls=controls,
                 pane_id=pane_id,
                 title=title,
                 visible=visible,
@@ -1748,6 +1870,94 @@ class Panes:
             ),
             relative_to,
             before_publish=lambda: self._owner._ensure_page_plotly_js_sent(self._page_id),
+        )
+        return handle
+
+    def add_video(
+        self,
+        source: Path | str,
+        *,
+        autoplay: bool = True,
+        loop: bool = True,
+        muted: bool = True,
+        controls: bool = True,
+        pane_id: str | None = None,
+        title: str = "Video",
+        visible: bool = True,
+        loading: PaneLoading = False,
+        placement: Placement = "right",
+        relative_to: str | None = None,
+    ) -> VideoPaneHandle:
+        """Add one native video player to the workspace.
+
+        ``source`` is a local ``Path`` or an HTTP(S)/root-relative URL. Paths
+        use :meth:`Server.register_http_asset` and its retention limits
+        (64 MiB per file, 128 MiB total). Use external URLs for larger media.
+        Browser codec support applies. Autoplay normally requires muted audio.
+        Offscreen players pause automatically and preserve manual pause state.
+
+        Compose multiple videos with :meth:`add_grid`, :meth:`add_row`, or
+        :meth:`add_column`. Each video is an independently arranged pane.
+        """
+        return self._add_video(
+            source,
+            autoplay=autoplay,
+            loop=loop,
+            muted=muted,
+            controls=controls,
+            pane_id=pane_id,
+            title=title,
+            visible=visible,
+            loading=loading,
+            placement=placement,
+            relative_to=relative_to,
+            equalize_group=(),
+        )
+
+    def _add_video(
+        self,
+        source: Path | str,
+        *,
+        autoplay: bool,
+        loop: bool,
+        muted: bool,
+        controls: bool,
+        pane_id: str | None,
+        title: str,
+        visible: bool,
+        loading: PaneLoading,
+        placement: Placement,
+        relative_to: str | None,
+        equalize_group: tuple[str, ...],
+    ) -> VideoPaneHandle:
+        title, visible, loading = _validate_title_visible_loading(title, visible, loading)
+        if any(type(value) is not bool for value in (autoplay, loop, muted, controls)):
+            raise TypeError("autoplay, loop, muted and controls must be bools")
+        pane_id = self._validate_pane_declaration(pane_id, placement)
+        relative_to = self._resolve_relative_to(relative_to)
+        props = _messages.ViewportVideoProps(
+            _url=_prepare_video(self, source),
+            autoplay=autoplay,
+            loop=loop,
+            muted=muted,
+            controls=controls,
+            title=title,
+            visible=visible,
+            loading=loading,
+        )
+        handle = VideoPaneHandle(_VideoPaneHandleState(pane_id, copy.deepcopy(props), self))
+        self._register_pane(
+            pane_id,
+            handle,
+            _messages.ViewportVideoMessage(
+                page_id=self._page_id,
+                pane_id=pane_id,
+                props=props,
+                placement=placement,
+                relative_to=relative_to,
+                equalize_group=equalize_group,
+            ),
+            relative_to,
         )
         return handle
 

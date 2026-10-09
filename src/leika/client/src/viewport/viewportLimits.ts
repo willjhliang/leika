@@ -49,6 +49,15 @@ export function viewportPaneWithinEntityLimits(
     !commonRendererStringWithinLimit(pane.props.loading)
   )
     return false;
+  if (pane.kind === "video") {
+    const url = pane.props._url;
+    return (
+      url.length <= MAX_VIEWPORT_URL_CODE_UNITS &&
+      /^(https?:\/\/[^/]+|\/(?!\/))/.test(url) &&
+      !url.includes("\\") &&
+      ![...url].some((c) => c.charCodeAt(0) < 32)
+    );
+  }
   if (pane.kind === "matplotlib") {
     return matplotlibSvgSourceError(pane.props._svg) === null;
   }

@@ -1209,6 +1209,27 @@ class ViewportPlotlyMessage(_ViewportPaneCreateMessage):
 
 
 @dataclasses.dataclass
+class ViewportVideoProps:
+    """Native media URL and presentation; video bytes travel over HTTP."""
+
+    _url: str
+    autoplay: bool
+    loop: bool
+    muted: bool
+    controls: bool
+    title: str
+    visible: bool
+    loading: bool | str
+
+
+@dataclasses.dataclass
+class ViewportVideoMessage(_ViewportPaneCreateMessage):
+    """Create a native video pane."""
+
+    props: ViewportVideoProps
+
+
+@dataclasses.dataclass
 class ViewportViserProps:
     """Properties for an embedded viser pane."""
 
