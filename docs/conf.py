@@ -84,12 +84,6 @@ nitpick_ignore = [
     ("py:attr", "Server.gui"),
     ("py:class", "asyncio.events.AbstractEventLoop"),
 ]
-# This README link points at the CHANGELOG added by the same change, so it is a
-# transient 404 until that change reaches the repository's main branch. Sphinx
-# separately parses the local file as the changelog page.
-linkcheck_ignore = [
-    r"https://github\.com/willjhliang/leika/blob/main/CHANGELOG\.md",
-]
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
