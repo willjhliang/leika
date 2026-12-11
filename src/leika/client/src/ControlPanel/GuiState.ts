@@ -111,7 +111,7 @@ export interface GuiActions {
 const cleanGuiState: GuiState = {
   theme: {
     type: "ThemeConfigurationMessage",
-    control_layout: "floating",
+    control_layout: "left",
     // Matches the server's default, so the scheme does not change under the
     // viewer when the first theme message arrives.
     theme: "auto",

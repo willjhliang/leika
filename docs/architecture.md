@@ -236,14 +236,27 @@ Python application event or callback.
 
 Pages scope only the visualization viewport. `server.gui`, each `client.gui`,
 and the control panel's own placement, width, and collapsed state are
-workspace-global. Switching pages therefore changes the page name in the panel
-header and the panes on the canvas without replacing the controls or moving the
-panel.
+workspace-global. Switching pages therefore changes the selected page tab and
+the panes on the canvas without replacing the controls or moving the panel.
 
-On desktop, a collapsed control panel fades to its connection badge one second
-after the pointer leaves. Hovering the badge restores the header. Keyboard
-focus and open settings or connection popouts keep it visible; the faded header
-lets pointer input reach the canvas underneath.
+On desktop, the control panel is a sidebar docked to the left or right edge, or
+a window floating over the canvas. Docked, it takes its width from the canvas,
+and collapsing it gives that width back, leaving its header in the corner it was
+docked to, in the page tabs' row when there is one. A collapsed control panel
+fades to its connection badge one second after the pointer leaves. Hovering the
+badge restores the header. Keyboard focus and open settings or connection
+popouts keep it visible; the faded header lets pointer input reach the canvas
+underneath. On a phone the controls are a bottom sheet instead.
+
+The panel header holds the connection status, which opens this browser's
+measurements of the link, a command-palette button while the app has
+registered commands, and the settings gear. Settings are display preferences
+kept by the browser for every Leika server it opens: Theme (Auto, Light, or
+Dark, whose selection `configure_theme(theme=...)` also sets), Pane titles,
+Pane style, Accent color, and Image fit for image panes that did not choose a
+fit. Pane style is Comfortable, separate rounded pane cards with a strip of
+window chrome between them, or Compact, one shared surface divided by
+hairlines, with shorter pane headers and page tabs.
 
 Pane layouts are stored under a browser key containing the server
 URL, `workspace_id`, and `page_id`. The selected `page_id` is stored separately

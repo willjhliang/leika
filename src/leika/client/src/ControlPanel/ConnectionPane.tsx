@@ -193,9 +193,6 @@ export function ConnectionBadge() {
   const accessibleBadgeText = refreshing ? "Loading page" : text;
   const [open, setOpen] = React.useState(false);
   const badge = React.useRef<HTMLButtonElement>(null);
-  const statusForegroundClassName = open
-    ? "text-primary-foreground"
-    : "text-muted-foreground";
 
   React.useEffect(() => (open ? connectionStats.watch() : undefined), [open]);
 
@@ -211,19 +208,13 @@ export function ConnectionBadge() {
         render={
           <Status
             status={status}
-            // Open, it fills with the accent the way the gear does --
-            // `default` IS that pair of tokens -- so the two controls in the
-            // header say "mine is the popout that is up" the same way.
-            variant={open ? "default" : "secondary"}
-            className={cn(
-              "pl-1 pr-2",
-              // The hovers `Button` gives these same two variants. The Badge
-              // base has its own, but they are scoped to anchors: a badge is
-              // not usually something to press, and this one is.
-              open
-                ? "hover:bg-primary/80"
-                : "hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)]",
-            )}
+            variant="secondary"
+            // A grey status pill, as Rex labels what a session is doing. It
+            // darkens on hover and while its popout is up, the way the icon
+            // buttons beside it fill. The Badge base scopes its own hovers to
+            // anchors: a badge is not usually something to press, and this
+            // one is.
+            className="gap-1.5 pr-2 pl-1 font-normal text-muted-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] hover:text-foreground aria-expanded:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] aria-expanded:text-foreground"
             render={
               <button
                 ref={badge}
@@ -249,16 +240,9 @@ export function ConnectionBadge() {
           className="flex shrink-0"
           data-leika-connection-indicator
         >
-          {refreshing ? (
-            <Spinner className={cn("size-3", statusForegroundClassName)} />
-          ) : (
-            <StatusIndicator />
-          )}
+          {refreshing ? <Spinner className="size-3" /> : <StatusIndicator />}
         </span>
-        <StatusLabel
-          className={statusForegroundClassName}
-          data-leika-connection-label
-        >
+        <StatusLabel className="text-current" data-leika-connection-label>
           {badgeText}
         </StatusLabel>
       </PopoverTrigger>

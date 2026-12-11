@@ -1,8 +1,7 @@
 import { SettingsIcon } from "lucide-react";
 import * as React from "react";
 
-import { commandPalette } from "../CommandPaletteController";
-import { ImageFit } from "../ClientSettings";
+import type { ImageFit, PaneStyle } from "../ClientSettings";
 import { LEIKA_VERSION } from "../VersionInfo";
 import { useViewer } from "../ViewerContext";
 import { ColorRow } from "../components/ColorPicker";
@@ -169,6 +168,30 @@ function ThemeRow() {
   );
 }
 
+/** Rex's two pane styles: separate rounded cards on the window chrome, or one
+ * shared surface divided by hairlines, with shorter headers and page tabs. */
+const PANE_STYLE_ITEMS: { value: PaneStyle; label: string }[] = [
+  { value: "comfortable", label: "Comfortable" },
+  { value: "compact", label: "Compact" },
+];
+
+function PaneStyleRow() {
+  const viewer = useViewer();
+  const paneStyle = viewer.useSettings((state) => state.paneStyle);
+  const { setPaneStyle } = viewer.settingsActions;
+
+  return (
+    <SettingsSelectRow
+      id="leika-settings-pane-style"
+      label="Pane style"
+      items={PANE_STYLE_ITEMS}
+      value={paneStyle}
+      onValueChange={setPaneStyle}
+      attrs={{ "data-leika-settings-pane-style": "true" }}
+    />
+  );
+}
+
 /** How an image pane sizes itself, for panes whose app left it open. The same
  * three names Python's `fit` takes, capitalized. */
 const IMAGE_FIT_LABELS: Record<ImageFit, string> = {
@@ -282,11 +305,6 @@ function SettingsRows() {
   const viewer = useViewer();
   const showPaneTitles = viewer.useSettings((state) => state.showPaneTitles);
   const { setShowPaneTitles } = viewer.settingsActions;
-  // The palette renders nothing without commands, and closes itself when the
-  // last one goes away, so opening it from here would look like a dead button.
-  const commandCount = viewer.useGui(
-    (state) => Object.keys(state.commands).length,
-  );
 
   return (
     <div className="flex flex-col gap-2" data-leika-settings-pane>
@@ -299,19 +317,9 @@ function SettingsRows() {
           onCheckedChange={setShowPaneTitles}
         />
       </SettingsRow>
+      <PaneStyleRow />
       <AccentColorRow />
       <ImageFitRow />
-      {/* A step clear of the fields: it does not set a preference, it opens
-          something else. */}
-      <Button
-        variant="outline"
-        className="mt-2 h-7 w-full"
-        disabled={commandCount === 0}
-        onClick={() => commandPalette.open()}
-        data-leika-settings-commands
-      >
-        Open command palette
-      </Button>
       <AboutRow />
     </div>
   );
@@ -343,21 +351,10 @@ export function SettingsButton() {
         <PopoverTrigger
           render={
             <Button
-              // Circular, and the same 20px height as the status badge beside
-              // it, so the two read as one cluster in the header. Idle, the
-              // gear is typed like the pill's own label rather than a step
-              // darker, so the pair reads as one weight.
-              //
-              // Open, it fills with the accent the same way a checked checkbox
-              // or a filled slider does -- `default` IS that pair of tokens, so
-              // an accent set inside reaches the gear that opened it without
-              // being told.
-              variant={opened ? "default" : "secondary"}
+              // One of the header's quiet icon buttons: muted until hovered,
+              // and filled like a hover while its popout is up.
+              variant="ghost"
               size="icon-xs"
-              className={cn(
-                "size-5 rounded-full",
-                !opened && "text-muted-foreground",
-              )}
               aria-label="Settings"
               // Nothing in here is worth reading off a page that has stopped
               // tracking its server, so it goes with the connection.
@@ -366,17 +363,15 @@ export function SettingsButton() {
             />
           }
         >
-          <SettingsIcon />
+          <SettingsIcon className="size-3.5" />
         </PopoverTrigger>
         <PopoverContent
           id={SETTINGS_SECTION_ID}
           align="end"
           // Aligned to the HEADER, not to the gear: every other popout in the
           // panel hangs off a row and lines up with that row's end, which is
-          // the panel's own edge. The gear is a 20px circle somewhere in the
-          // middle of its row, so aligning to it would put the popout wherever
-          // the title's length happened to leave it -- a different place in
-          // every app. The header row ends where the rows below it do.
+          // the panel's own edge. The header row ends where the rows below it
+          // do.
           anchor={() =>
             gear.current?.closest("[data-leika-panel-header]") ?? gear.current
           }
@@ -385,7 +380,7 @@ export function SettingsButton() {
         >
           {/* Named out loud. A popout that arrives beside the panel rather
               than in it has nothing around it to say what it is, and the gear
-              that opened it is a 20px circle the pointer has already left. */}
+              that opened it is a small icon the pointer has already left. */}
           <PopoverHeader>
             <PopoverTitle data-leika-settings-title>Settings</PopoverTitle>
             <PopoverDescription className="sr-only">

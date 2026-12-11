@@ -9,6 +9,7 @@ import { ControlPanelFrame } from "./ControlPanel/ControlPanelFrame";
 import {
   ControlPanelContext,
   useCanvasInset,
+  useCollapsedHeaderInset,
   useControlPanelSession,
 } from "./ControlPanel/controlPanelLayout";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
@@ -22,6 +23,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { useAccentColor } from "./hooks/useAccentColor";
 import { useColorScheme, type ColorScheme } from "./hooks/useColorScheme";
 import { useMobileView } from "./hooks/useMediaQuery";
+import { PageTabs } from "./PageTabs";
 import { ViewportWorkspace } from "./viewport/ViewportWorkspace";
 
 export function Root() {
@@ -45,13 +47,13 @@ function useDocumentColorScheme(scheme: ColorScheme): void {
     root.classList.toggle("dark", scheme === "dark");
     root.style.colorScheme = scheme;
     // `theme-color` tints the browser's own chrome (the Android address bar,
-    // the area around the page on iOS) to match the panel surface.
+    // the area around the page on iOS) to continue the app's window chrome.
     const meta = document.querySelector<HTMLMetaElement>(
       'meta[name="theme-color"]',
     );
     const styles = getComputedStyle(root);
     if (meta !== null)
-      meta.content = styles.getPropertyValue("--leika-panel-surface").trim();
+      meta.content = styles.getPropertyValue("--background").trim();
     setTimeout(() => pause.remove(), 1);
   }, [scheme]);
 }
@@ -96,7 +98,8 @@ function AppLayout() {
   );
 }
 
-/** The canvas, giving up whatever width a docked, expanded panel holds. */
+/** The canvas, giving up whatever width a docked, expanded panel holds: the
+ * page tabs across its top, and the workspace below them. */
 function CanvasInset({
   mobileView,
   children,
@@ -107,8 +110,12 @@ function CanvasInset({
   const left = useCanvasInset("left", mobileView);
   const right = useCanvasInset("right", mobileView);
   return (
-    <div className="absolute inset-y-0" style={{ left, right }}>
-      {children}
+    <div className="absolute inset-y-0 flex flex-col" style={{ left, right }}>
+      <PageTabs
+        startInset={useCollapsedHeaderInset("left", mobileView)}
+        endInset={useCollapsedHeaderInset("right", mobileView)}
+      />
+      <div className="relative min-h-0 flex-1">{children}</div>
     </div>
   );
 }

@@ -28,10 +28,12 @@ with leika.Server(workspace_id="run", label="Live signals") as server:
     analysis.panes.add_plotly(figure, pane_id="loss")
 ```
 
-A page's `name` is what viewers see in the control panel's page selector. Its
-`page_id` is the stable identity used for browser persistence, so renaming a
-page does not discard its layout. Page names and IDs are each unique within a
-server:
+A page's `name` labels its tab. A server with more than one page shows a bar of
+page tabs across the top of the canvas, and viewers switch pages there with the
+pointer or the arrow keys and Enter; with a single page there is no bar, and the
+control panel's header shows the page's name. A page's `page_id` is the stable
+identity used for browser persistence, so renaming a page does not discard its
+layout. Page names and IDs are each unique within a server:
 
 ```python
 analysis.name = "Results"

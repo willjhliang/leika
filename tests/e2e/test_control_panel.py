@@ -1,9 +1,9 @@
 """Pointer-driven coverage of the desktop control panel.
 
-The panel floats, docks to the left or right edge, resizes its width, and
-collapses to its header. Its arrangement is remembered per server and
-workspace, and `configure_theme(control_layout=...)` only sets where it starts.
-These read real DOM geometry, so they run against the real app.
+The panel docks to the left edge by default, floats, docks to either edge,
+resizes its width, and collapses to its header. Its arrangement is remembered
+per server and workspace, and `configure_theme(control_layout=...)` only sets
+where it starts. These read real DOM geometry, so they run against the real app.
 """
 
 from __future__ import annotations
@@ -26,9 +26,13 @@ LEFT_EDGE: Point = (16.0, 300.0)
 RIGHT_EDGE: Point = (VIEWPORT_W - 16.0, 300.0)
 
 
-def open_app(page: Page, server: leika.Server, layout: str = "floating") -> Page:
-    """A workspace with a slider and a two-tab group, its panel starting at `layout`."""
-    server.gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
+def open_app(page: Page, server: leika.Server, layout: str | None = "floating") -> Page:
+    """A workspace with a slider and a two-tab group, its panel starting at
+    `layout`, or wherever the default puts it for None."""
+    if layout is None:
+        server.gui.configure_theme(theme="dark")
+    else:
+        server.gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
     server.gui.add_slider("Value", min=0.0, max=1.0, step=0.01, initial_value=0.5)
     tabs = server.gui.add_tab_group()
     with tabs.add_tab("Alpha"):
@@ -38,7 +42,7 @@ def open_app(page: Page, server: leika.Server, layout: str = "floating") -> Page
     page.goto(server.url)
     page.wait_for_selector('[data-viewport-workspace][aria-busy="false"]', timeout=15_000)
     expect(page.get_by_text("Alpha body", exact=True)).to_be_visible(timeout=5_000)
-    expect(panel(page)).to_have_attribute("data-leika-placement", layout)
+    expect(panel(page)).to_have_attribute("data-leika-placement", layout or "left")
     return page
 
 
@@ -60,12 +64,50 @@ def workspace(page: Page) -> dict[str, float]:
     return bounds(page.locator("[data-viewport-workspace]"))
 
 
+def surface(page: Page) -> dict[str, str]:
+    """The panel's paint, beside the window chrome it is docked on."""
+    return panel(page).evaluate(
+        """panel => {
+            const style = getComputedStyle(panel);
+            return {
+                background: style.backgroundColor,
+                shadow: style.boxShadow,
+                radius: style.borderTopLeftRadius,
+                panelSurface: style.getPropertyValue("--leika-panel-surface").trim(),
+                chrome: getComputedStyle(document.body).backgroundColor,
+                card: getComputedStyle(document.documentElement)
+                    .getPropertyValue("--card").trim(),
+            };
+        }"""
+    )
+
+
 def click_handle(page: Page) -> None:
     """One click on the header, clear of the previous click's double-click window."""
     if panel(page).get_attribute("data-leika-collapsed") == "true":
         panel(page).locator("[data-leika-connection-trigger]").hover()
     page.wait_for_timeout(450)
     handle(page).click(position={"x": 120, "y": 20})
+
+
+def test_the_panel_docks_left_by_default(
+    leika_server: leika.Server, page: Page, page_errors: list[str]
+) -> None:
+    """A Rex sidebar: full height on the left, painted on the window chrome
+    with no edge or shadow of its own, and the canvas beside it."""
+    open_app(page, leika_server, None)
+    docked = bounds(panel(page))
+    assert (docked["x"], docked["y"]) == (0.0, 0.0)
+    assert docked["width"] == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
+    assert docked["height"] == pytest.approx(VIEWPORT_H, abs=0.5)
+    assert workspace(page)["x"] == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
+    paint = surface(page)
+    assert paint["background"] == paint["chrome"], paint
+    assert paint["shadow"] == "none", paint
+    assert paint["radius"] == "0px", paint
+    # What the panel's contents hide things behind is the chrome it is on.
+    assert paint["panelSurface"] != paint["card"], paint
+    assert page_errors == []
 
 
 def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(
@@ -76,14 +118,33 @@ def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(
     assert floating["x"] + floating["width"] == pytest.approx(VIEWPORT_W - 15.0, abs=0.5)
     assert floating["y"] == pytest.approx(15.0, abs=0.5)
     assert workspace(page)["width"] == pytest.approx(VIEWPORT_W, abs=0.5)
+    # Floating, it is a window raised off the canvas, on the card surface.
+    paint = surface(page)
+    assert paint["background"] != paint["chrome"], paint
+    assert paint["shadow"] != "none", paint
+    assert paint["radius"] != "0px", paint
+    assert paint["panelSurface"] == paint["card"], paint
 
-    drag(page, center(handle(page)), CANVAS, LEFT_EDGE)
+    # Carried toward an edge, a rounded slot shows where it will dock.
+    start = center(handle(page))
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*CANVAS, steps=6)
+    page.mouse.move(*LEFT_EDGE, steps=6)
+    preview = page.locator('[data-leika-dock-preview="left"]')
+    expect(preview).to_be_visible()
+    expect(preview).not_to_have_css("border-radius", "0px")
+    page.mouse.up()
+    expect(preview).to_have_count(0)
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
     docked = bounds(panel(page))
     assert (docked["x"], docked["y"]) == (0.0, 0.0)
     assert docked["height"] == pytest.approx(VIEWPORT_H, abs=0.5)
     assert workspace(page)["x"] == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
-    expect(panel(page)).to_have_css("border-radius", "0px")
+    paint = surface(page)
+    assert paint["background"] == paint["chrome"], paint
+    assert paint["shadow"] == "none", paint
+    assert paint["radius"] == "0px", paint
 
     # Out onto the canvas it floats again, under the cursor that carried it.
     drag(page, center(handle(page)), (500.0, 250.0), (620.0, 260.0))
@@ -258,22 +319,34 @@ def test_header_popups_keep_a_collapsed_panel_visible(
     assert page_errors == []
 
 
-def test_page_menu_keeps_the_ordinary_autohide_delay(
+def test_a_collapsed_docked_panel_keeps_its_corner_of_the_page_tabs(
     leika_server: leika.Server, page: Page, page_errors: list[str]
 ) -> None:
+    """Folded, a docked panel leaves its header in the row the page tabs take,
+    on the chrome beside them, and the tabs make room for it."""
     leika_server.pages.add("Analysis", page_id="analysis")
-    open_app(page, leika_server)
+    open_app(page, leika_server, "left")
+    tabs = page.locator("[data-leika-page-tabs]")
+    expect(tabs).to_be_visible()
+    first_tab = tabs.get_by_role("tab").first
+    assert bounds(first_tab)["x"] == pytest.approx(CONTROL_WIDTH_PX + 8.0, abs=0.5)
+
     click_handle(page)
-    selector = panel(page).locator("[data-leika-page-selector]")
-    selector.click()
-    menu = page.get_by_role("listbox")
-    expect(menu).to_be_visible()
-    # A portal is outside the physical header even though React treats it as a child.
-    menu.hover()
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    assert workspace(page)["x"] == pytest.approx(0.0, abs=0.5)
+    bar = bounds(panel(page))
+    assert bar["height"] == pytest.approx(bounds(tabs)["height"], abs=0.5)
+    paint = surface(page)
+    assert paint["background"] == paint["chrome"], paint
+    assert paint["shadow"] == "none", paint
+    assert bounds(first_tab)["x"] >= bar["x"] + bar["width"]
+
+    page.mouse.move(*CANVAS)
     expect(panel(page)).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-    menu.get_by_role("option", name="Analysis", exact=True).click()
-    expect(selector).to_have_attribute("aria-label", "Page: Analysis")
-    expect(menu).to_have_count(0)
+    tabs.get_by_role("tab", name="Analysis", exact=True).click()
+    expect(tabs.get_by_role("tab", name="Analysis", exact=True)).to_have_attribute(
+        "aria-selected", "true"
+    )
     assert page_errors == []
 
 

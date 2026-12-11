@@ -1037,20 +1037,21 @@ class GuiApi:
     def configure_theme(
         self,
         *,
-        control_layout: Literal["floating", "left", "right"] = "floating",
+        control_layout: Literal["floating", "left", "right"] = "left",
         theme: Literal["auto", "light", "dark"] | None = None,
     ) -> None:
         """Configures the visual appearance of the Leika front-end.
 
         Args:
-            control_layout: Where the control panel starts. ``"floating"`` puts
-                            it in a card over the canvas; ``"left"`` and
-                            ``"right"`` start it docked to that edge. This is a
-                            starting position, not a constraint: in every mode
-                            the viewer can drag the panel out or to an edge, and
-                            collapse it by clicking its header. On a phone the
-                            controls are a bottom sheet and the value is
-                            ignored.
+            control_layout: Where the control panel starts. The default,
+                            ``"left"``, docks it to the left edge as a
+                            full-height sidebar, and ``"right"`` docks it to the
+                            right; ``"floating"`` puts it in a window over the
+                            canvas. This is a starting position, not a
+                            constraint: in every mode the viewer can drag the
+                            panel out or to an edge, and collapse it by clicking
+                            its header. On a phone the controls are a bottom
+                            sheet and the value is ignored.
             theme: Selects ``"auto"``, ``"light"``, or ``"dark"`` in the
                    viewer's Theme setting. The default, ``None``, is equivalent
                    to ``"auto"`` and follows each browser's OS preference,

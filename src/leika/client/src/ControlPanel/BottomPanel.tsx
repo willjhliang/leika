@@ -1,14 +1,11 @@
 import React from "react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
-import { Card, CardContent, CardHeader } from "../components/ui/card";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible";
-import { ScrollArea } from "../components/ui/scroll-area";
-import { Separator } from "../components/ui/separator";
 import { cn } from "../lib/utils";
 import { useControlPanel } from "./controlPanelLayout";
 import { CONTROL_MAX_WIDTH_CLASS } from "./controlWidth";
@@ -17,8 +14,9 @@ const BottomPanelContext = React.createContext<null | {
   expanded: boolean;
 }>(null);
 
-/** A bottom panel is used to display the controls on mobile devices. It folds
- * with the same collapsed state as the desktop panel. */
+/** A bottom panel is used to display the controls on mobile devices: a sheet
+ * raised over the canvas, the way the desktop panel is when it floats. It
+ * folds with the same collapsed state as the desktop panel. */
 export default function BottomPanel({
   children,
 }: {
@@ -28,12 +26,13 @@ export default function BottomPanel({
   const expanded = !panel.store((layout) => layout.collapsed);
   return (
     <BottomPanelContext.Provider value={{ expanded }}>
-      <Card
+      <div
         className={cn(
-          "fixed right-0 bottom-0 z-10 w-full gap-0 shadow-md",
+          "fixed right-0 bottom-0 z-10 flex w-full flex-col rounded-t-xl bg-card text-sm text-card-foreground shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]",
           CONTROL_MAX_WIDTH_CLASS,
           expanded && "h-[60vh]",
         )}
+        data-leika-bottom-panel
       >
         <Collapsible
           open={expanded}
@@ -42,45 +41,43 @@ export default function BottomPanel({
         >
           {children}
         </Collapsible>
-      </Card>
+      </div>
     </BottomPanelContext.Provider>
   );
 }
+
+/** The sheet's title row: the panel header, then the button that folds the
+ * sheet. The header holds buttons of its own, so it sits beside the fold
+ * button rather than inside it. */
 BottomPanel.Handle = function BottomPanelHandle({
   children,
-  actions,
 }: {
   children: string | React.ReactNode;
-  /** Controls of their own, placed beside the page title and collapse button. */
-  actions?: React.ReactNode;
 }) {
   const panelContext = React.useContext(BottomPanelContext)!;
+  const label = panelContext.expanded ? "Collapse controls" : "Expand controls";
   return (
-    <CardHeader className="flex h-12 shrink-0 flex-row items-center gap-2 py-0">
-      {/* The page selector is a button of its own. Keep it beside, never
-          inside, the sheet's collapse button so both controls have valid,
-          independent keyboard and pointer behavior. */}
-      <div className="flex min-w-0 flex-1 items-center">{children}</div>
+    <div className="flex h-10 shrink-0 items-center gap-1 px-3">
+      {children}
       <CollapsibleTrigger
         render={
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={
-              panelContext.expanded ? "Collapse controls" : "Expand controls"
-            }
-            title={
-              panelContext.expanded ? "Collapse controls" : "Expand controls"
-            }
+            aria-label={label}
+            title={label}
             data-leika-bottom-panel-handle
           />
         }
       >
-        {panelContext.expanded ? <ChevronDownIcon /> : <ChevronUpIcon />}
+        {panelContext.expanded ? (
+          <ChevronDownIcon className="size-3.5" />
+        ) : (
+          <ChevronUpIcon className="size-3.5" />
+        )}
       </CollapsibleTrigger>
-      {actions}
-    </CardHeader>
+    </div>
   );
 };
 
@@ -91,13 +88,13 @@ BottomPanel.Contents = function BottomPanelContents({
   children: string | React.ReactNode;
 }) {
   return (
-    <CollapsibleContent className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <Separator />
-      {/* The same top-bleed the desktop panel carries (see ControlPanelFrame):
-          room for first-row ink above its box, at no change in layout. */}
-      <ScrollArea className="-mt-1 h-0 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:pt-1">
-        <CardContent>{children}</CardContent>
-      </ScrollArea>
+    <CollapsibleContent className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3"
+        data-leika-panel-body
+      >
+        {children}
+      </div>
     </CollapsibleContent>
   );
 };

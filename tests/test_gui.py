@@ -1099,6 +1099,20 @@ def test_theme_defaults_to_following_the_browser_color_scheme(
     assert [message.control_layout for message in sent][-2:] == ["left", "right"]
 
 
+def test_control_panel_defaults_to_the_left_sidebar(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A theme that names no layout docks the panel left; an explicit one wins."""
+    sent: list[Any] = []
+    monkeypatch.setattr(server.gui._websock_interface, "queue_message", _open_recorder(sent))
+
+    server.gui.configure_theme()
+    server.gui.configure_theme(theme="dark")
+    server.gui.configure_theme(control_layout="floating")
+
+    assert [message.control_layout for message in sent] == ["left", "left", "floating"]
+
+
 def test_theme_rejects_unknown_wire_values(server: leika.Server) -> None:
     for layout in ("wide", "fixed", "collapsible"):
         with pytest.raises(ValueError, match="'floating', 'left', or 'right'"):

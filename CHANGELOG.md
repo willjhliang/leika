@@ -5,6 +5,13 @@ versioning.
 
 ## Unreleased
 
+- Video: frame steps and frame-sized seeks show every frame. A paused group or
+  player with `fps` seeks each video to the middle of the frame at its time,
+  since Chromium showed the previous frame for some seeks to a frame's exact
+  start (stepping showed frames 1, 1, 3, 4, 4, ...). Frame steps count from the
+  frame on screen.
+- Video: quick successive seeks in a group, such as keyboard steps on the seek
+  slider, no longer sometimes send the group back to an earlier seek's time.
 - Startup: `import leika` no longer imports httpcore; adding a Viser pane
   does, which saves about a second on servers without one.
 - Layout: `add_row()` and `add_column()` take `placement=`, the edge of
@@ -19,6 +26,14 @@ versioning.
   the one that changed its timeline most recently. Hidden pages do not report.
   Browsers report only while a callback is registered;
   `remove_timeline_callback()` removes callbacks.
+- Viewer: the control panel docks to the left edge as a full-height sidebar by
+  default: `configure_theme(control_layout=...)` now defaults to `"left"`, and
+  `"floating"` restores the floating window. An arrangement a viewer already
+  saved in the browser still wins.
+- Viewer: a server with more than one page shows a bar of page tabs across the
+  top of the canvas in place of the panel header's page menu, and the command
+  palette opens from a button in the panel header rather than from Settings.
+- Viewer: Settings gain a Pane style choice, Comfortable or Compact.
 - GUI (breaking): overlapping controls are merged into one each.
   `add_list(..., mark="check" | "radio")` replaces `add_checklist()` and
   `add_radio_list()`, with `handle.marked` in place of `checked` and

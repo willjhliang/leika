@@ -278,7 +278,7 @@ def test_hover_panel_is_clamped_on_desktop_tablet_and_mobile(
     assert bounds is not None
     assert abs(bounds["y"] - 15.0) <= 0.5
     assert bounds["height"] <= 870.5
-    scroll_viewport = panel.locator('[data-slot="scroll-area-viewport"]').first
+    scroll_viewport = panel.locator("[data-leika-panel-body]")
     assert scroll_viewport.evaluate("element => element.scrollHeight > element.clientHeight")
     last_control.scroll_into_view_if_needed()
     expect(last_control).to_be_visible()
@@ -288,9 +288,7 @@ def test_hover_panel_is_clamped_on_desktop_tablet_and_mobile(
     expect(leika_page.get_by_test_id("control-panel")).to_have_count(0)
     first_folder = leika_page.get_by_text("First folder", exact=True)
     expect(first_folder).to_be_visible()
-    bottom_panel = leika_page.locator('[data-slot="card"]').filter(
-        has=leika_page.locator("[data-leika-bottom-panel-handle]")
-    )
+    bottom_panel = leika_page.locator("[data-leika-bottom-panel]")
     expect(bottom_panel).to_have_count(1)
     bounds = bottom_panel.bounding_box()
     viewport = leika_page.viewport_size
@@ -301,10 +299,8 @@ def test_hover_panel_is_clamped_on_desktop_tablet_and_mobile(
 
     handle = bottom_panel.locator("[data-leika-bottom-panel-handle]")
     expect(handle.locator("button")).to_have_count(0)
-    scroll_root = bottom_panel.locator(
-        ':scope > [data-slot="collapsible"] [data-slot="scroll-area"]'
-    )
-    scroll_viewport = scroll_root.locator(':scope > [data-slot="scroll-area-viewport"]')
+    scroll_root = bottom_panel.locator(':scope > [data-slot="collapsible"] [data-leika-panel-body]')
+    scroll_viewport = scroll_root
     expect(handle).to_be_visible()
     expect(handle).to_have_attribute("data-slot", "collapsible-trigger")
     title = bottom_panel.locator("[data-leika-page-title]")
@@ -317,7 +313,7 @@ def test_hover_panel_is_clamped_on_desktop_tablet_and_mobile(
     assert controls_id is not None
     expect(collapsible_content).to_have_attribute("id", controls_id)
     title_bounds = title.bounding_box()
-    content_inset_x = bottom_panel.locator('[data-slot="card-content"]').evaluate(
+    content_inset_x = bottom_panel.locator("[data-leika-panel-body]").evaluate(
         "element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft)"
     )
     assert title_bounds is not None
@@ -384,9 +380,7 @@ def test_tall_docked_panel_scrolls_internally_and_stays_inside_viewport(
 
     last_control = page.get_by_text("Docked control 60", exact=True)
     expect(last_control).to_be_attached(timeout=5_000)
-    scroll_viewport = last_control.locator(
-        "xpath=ancestor::*[@data-slot='scroll-area-viewport'][1]"
-    )
+    scroll_viewport = last_control.locator("xpath=ancestor::*[@data-leika-panel-body][1]")
     expect(scroll_viewport).to_be_visible()
 
     viewport = page.viewport_size

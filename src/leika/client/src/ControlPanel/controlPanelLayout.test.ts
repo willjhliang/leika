@@ -22,6 +22,13 @@ class MemoryStorage implements ControlPanelStorage {
 const KEY = "leika.control-panel:ws://one:lab";
 
 describe("control panel session", () => {
+  it("starts docked left until the theme says otherwise", () => {
+    const session = createControlPanelSession(new MemoryStorage());
+    expect(session.store.get().placement).toBe("left");
+    session.sync("ws://one", "lab", "floating");
+    expect(session.store.get().placement).toBe("floating");
+  });
+
   it("follows the theme until the viewer arranges the panel", () => {
     const session = createControlPanelSession(new MemoryStorage());
     session.sync("ws://one", "lab", "right");

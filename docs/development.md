@@ -74,7 +74,8 @@ python -m playwright install chromium
 multi-slider cancellation, the color picker, lists, markdown, download and
 preview buttons, modal dismissal, notifications, settings, the connection pane,
 light/dark theming, multi-client updates, the lifecycle of every pane type,
-resizing and persistence, and responsive floating/mobile control panels.
+resizing and persistence, page tabs, and responsive docked, floating, and mobile
+control panels.
 
 `test_control_panel.py` covers the desktop control panel's pointer gestures --
 floating, docking to either edge, resizing, collapsing, drag cancellation -- and
@@ -122,9 +123,13 @@ and the Viser pane browser tests.
 ## Client UI
 
 Interactive controls and app chrome use the stock shadcn/ui Base/Nova preset on
-Base UI. The checked-in `src/leika/client/components.json` pins that preset,
-the neutral base color, and Lucide; Geist and the radius scale are theme tokens
-in `src/leika/client/src/index.css`. Generated component source lives in
+Base UI, styled after the Rex terminal app: grey window chrome with panes,
+tabs, menus and the floating panel as rounded cards above it. The checked-in
+`src/leika/client/components.json` pins that preset, the neutral base color,
+and Lucide. The look lives in the theme tokens in
+`src/leika/client/src/index.css` (surfaces, the platform-first font stack with
+Geist as the bundled fallback, the radius scale, pane geometry and the two
+shadow elevations), so the generated components stay stock. Generated component source lives in
 `src/leika/client/src/components/ui`. From the client directory, add or refresh
 a component with the project-pinned CLI. Install the lockfile first with
 `npm ci`; `npm exec --` then resolves only that local dependency instead of

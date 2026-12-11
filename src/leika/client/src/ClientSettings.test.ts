@@ -59,6 +59,7 @@ describe("readClientSettings", () => {
       showPaneTitles: false,
       accentColor: null,
       imageFit: "fit",
+      paneStyle: "comfortable",
     });
     expect(readClientSettings(null)).toEqual(defaultClientSettings());
   });
@@ -70,12 +71,14 @@ describe("readClientSettings", () => {
       showPaneTitles: true,
       accentColor: "rgb(10, 20, 30)",
       imageFit: "fill",
+      paneStyle: "compact",
     });
     expect(readClientSettings(storage)).toEqual({
       darkMode: true,
       showPaneTitles: true,
       accentColor: "rgb(10, 20, 30)",
       imageFit: "fill",
+      paneStyle: "compact",
     });
   });
 
@@ -87,6 +90,7 @@ describe("readClientSettings", () => {
       showPaneTitles: true,
       accentColor: null,
       imageFit: "fit",
+      paneStyle: "comfortable",
     });
   });
 
@@ -94,7 +98,12 @@ describe("readClientSettings", () => {
     const storage = new MemoryStorage();
     storage.values.set(
       CLIENT_SETTINGS_STORAGE_KEY,
-      JSON.stringify({ darkMode: "yes", showPaneTitles: 1, accentColor: 7 }),
+      JSON.stringify({
+        darkMode: "yes",
+        showPaneTitles: 1,
+        accentColor: 7,
+        paneStyle: "cozy",
+      }),
     );
     expect(readClientSettings(storage)).toEqual(defaultClientSettings());
   });
@@ -107,6 +116,7 @@ describe("readClientSettings", () => {
       showPaneTitles: false,
       accentColor: null,
       imageFit: "fit",
+      paneStyle: "comfortable",
     });
   });
 
@@ -160,12 +170,14 @@ describe("useClientSettings", () => {
     actions.setShowPaneTitles(true);
     actions.setAccentColor("rgb(255, 0, 0)");
     actions.setImageFit("fill");
+    actions.setPaneStyle("compact");
 
     expect(getState()).toEqual({
       darkMode: true,
       showPaneTitles: true,
       accentColor: "rgb(255, 0, 0)",
       imageFit: "fill",
+      paneStyle: "compact",
     });
     expect(storage.values.size).toBe(1);
     expect(

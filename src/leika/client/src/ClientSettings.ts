@@ -21,6 +21,13 @@ export const IMAGE_FIT_OBJECT_FIT: Record<
 
 const IMAGE_FITS = Object.keys(IMAGE_FIT_OBJECT_FIT) as ImageFit[];
 
+/** Rex's pane styles. Comfortable panes are separate rounded cards with a
+ * strip of window chrome between them; compact panes share one surface,
+ * divided by hairlines, with shorter headers, so the data gets the room. */
+export type PaneStyle = "comfortable" | "compact";
+
+const PANE_STYLES: readonly PaneStyle[] = ["comfortable", "compact"];
+
 /** Display preferences stored in the browser. Python's theme setter and
  * the Settings GUI update the same selection; the latest change takes effect. */
 export interface ClientSettings {
@@ -32,6 +39,7 @@ export interface ClientSettings {
   accentColor: string | null;
   /** How image panes size themselves when Python did not say. */
   imageFit: ImageFit;
+  paneStyle: PaneStyle;
 }
 
 export interface ClientSettingsActions {
@@ -41,6 +49,7 @@ export interface ClientSettingsActions {
   setShowPaneTitles: (showPaneTitles: boolean) => void;
   setAccentColor: (accentColor: string | null) => void;
   setImageFit: (imageFit: ImageFit) => void;
+  setPaneStyle: (paneStyle: PaneStyle) => void;
 }
 
 export interface ClientSettingsStorage {
@@ -68,6 +77,7 @@ export function defaultClientSettings(): ClientSettings {
     showPaneTitles: false,
     accentColor: null,
     imageFit: "fit",
+    paneStyle: "comfortable",
   };
 }
 
@@ -122,6 +132,9 @@ export function readClientSettings(
     imageFit: IMAGE_FITS.includes(stored.imageFit as ImageFit)
       ? (stored.imageFit as ImageFit)
       : defaults.imageFit,
+    paneStyle: PANE_STYLES.includes(stored.paneStyle as PaneStyle)
+      ? (stored.paneStyle as PaneStyle)
+      : defaults.paneStyle,
   };
 }
 
@@ -156,6 +169,7 @@ export function useClientSettings(
       setShowPaneTitles: (showPaneTitles) => update({ showPaneTitles }),
       setAccentColor: (accentColor) => update({ accentColor }),
       setImageFit: (imageFit) => update({ imageFit }),
+      setPaneStyle: (paneStyle) => update({ paneStyle }),
     };
   }, [storage, store]);
 

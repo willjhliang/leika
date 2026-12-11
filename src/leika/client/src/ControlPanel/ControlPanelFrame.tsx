@@ -1,13 +1,13 @@
-// The desktop control panel: one card over the canvas. Its header drags it to
-// float anywhere, or to the left or right edge, where it docks and the canvas
-// gives up its width. A click on the header collapses it to the header and
-// back; a double-click sends it home. Away from the pointer, a collapsed
-// header fades to its status badge. Its side edges resize its width.
+// The desktop control panel, a Rex sidebar. Docked to the left or right edge
+// it is painted on the window chrome, full height, and the canvas gives up its
+// width; dragged out by its header it floats over the canvas as a window. A
+// click on the header collapses it to the header and back; a double-click
+// sends it home. Away from the pointer, a collapsed header fades to its status
+// badge. Its side edges resize its width. Its header row is as tall as the
+// page tabs beside it, which the Compact pane style shortens.
 
 import React from "react";
 
-import { Card, CardContent, CardHeader } from "../components/ui/card";
-import { ScrollArea } from "../components/ui/scroll-area";
 import { motionExceedsThreshold } from "../dragUtils";
 import { cn } from "../lib/utils";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
@@ -20,7 +20,6 @@ import {
 } from "./controlPanelLayout";
 import { MAX_CONTROL_WIDTH_PX, MIN_CONTROL_WIDTH_PX } from "./controlWidth";
 import { ROOT_GUI_CONTAINER_ID } from "./guiConstants";
-import { SettingsButton } from "./SettingsPane";
 
 type Edge = "left" | "right";
 
@@ -41,9 +40,10 @@ const clamp = (value: number, low: number, high: number) =>
 export function ControlPanelFrame() {
   const panel = useControlPanel();
   const layout = panel.store();
+  const viewer = useViewer();
   // Without any GUI -- connecting, inactive, or a server that added none --
   // the panel is its header alone.
-  const hasGenerated = useViewer().useGui(
+  const hasGenerated = viewer.useGui(
     (state) =>
       Object.keys(
         state.guiUuidSetFromContainerUuid[ROOT_GUI_CONTAINER_ID] ?? {},
@@ -86,7 +86,12 @@ export function ControlPanelFrame() {
   const gesture = React.useRef<(() => void) | null>(null);
   React.useEffect(() => () => gesture.current?.(), []);
 
+  const compact = viewer.useSettings((state) => state.paneStyle === "compact");
+  const hasPageTabs = viewer.useViewport((state) => state.pageOrder.length > 1);
   const docked = layout.placement !== "floating";
+  // Collapsed in its docked corner, the header stays on the chrome when it
+  // has the page tabs' row to sit in; with no tabs it is over the panes.
+  const raised = !docked || (layout.collapsed && !hasPageTabs);
   const showBody = hasGenerated && !layout.collapsed;
 
   /** Follow one pointer until it lifts. Escape, or losing the pointer, puts
@@ -222,31 +227,36 @@ export function ControlPanelFrame() {
   return (
     <>
       {dropEdge !== null && (
-        // Where the panel will dock if released here.
+        // Where the panel will dock if released here: a slot the size of the
+        // docked panel, set in from the window's edges like the pane cards.
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 z-5 bg-accent opacity-80"
-          style={{ [dropEdge]: 0, width: layout.width }}
+          data-leika-dock-preview={dropEdge}
+          className="pointer-events-none absolute inset-y-(--leika-pane-gap) z-5 rounded-(--leika-pane-radius) bg-foreground/5 ring-1 ring-(--leika-hairline) ring-inset motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150"
+          style={{
+            [dropEdge]: "var(--leika-pane-gap)",
+            width: `calc(${layout.width}px - 2 * var(--leika-pane-gap))`,
+          }}
         />
       )}
-      <Card
+      <div
         ref={cardRef}
         data-testid="control-panel"
         data-leika-placement={layout.placement}
         data-leika-collapsed={layout.collapsed || undefined}
         data-leika-idle={(layout.collapsed && idle) || undefined}
         className={cn(
-          // A grid rather than the card's flex column: the body row then
-          // scrolls inside whatever height the card is given or capped at.
-          // The column must also shrink below its contents' natural width so
-          // long labels truncate within the panel.
-          "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-visible py-0",
-          showBody && "pb-(--card-spacing)",
-          // Docked, the card is flush with the edge and tiles against the
-          // canvas; floating, or folded to its header over the canvas, it is
-          // lifted off it.
-          docked && "rounded-none",
-          (!docked || layout.collapsed) && "shadow-md",
+          // A grid: the body row then scrolls inside whatever height the
+          // panel is given or capped at. The column must also shrink below
+          // its contents' natural width so long labels truncate within it.
+          "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] text-sm text-foreground",
+          // Docked, the panel is part of the window chrome, and the pane
+          // cards' own edges are what set it apart. Floating, or folded to
+          // its header over the panes, it is a window raised off them, and
+          // whatever inside it has to hide what is behind it paints the card.
+          raised
+            ? "rounded-xl bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]"
+            : "bg-background",
         )}
         style={
           docked
@@ -265,28 +275,27 @@ export function ControlPanelFrame() {
               }
         }
       >
-        <CardHeader
+        <div
           data-testid="control-panel-handle"
           className={cn(
-            "flex cursor-grab touch-none flex-row items-center pt-(--card-spacing) select-none active:cursor-grabbing",
-            showBody ? "pb-2" : "pb-(--card-spacing)",
+            "flex cursor-grab touch-none items-center px-3 select-none active:cursor-grabbing",
+            compact ? "h-8" : "h-10",
           )}
           onPointerDown={onHeaderPointerDown}
         >
-          <PanelHeader actions={<SettingsButton />} />
-        </CardHeader>
+          <PanelHeader />
+        </div>
         {/* Hidden rather than unmounted, so half-typed values survive a
-            collapse. The scroll area rides up under the header's slack and
-            pads its top by as much, giving first-row ink that rises above its
-            box room inside the clip. */}
-        <ScrollArea
+            collapse. The top padding gives first-row ink that rises above
+            its box room inside the scroll clip, and the clip keeps to a
+            floating window's rounded corners. */}
+        <div
           hidden={!showBody}
-          className="-mt-1 min-h-0 [&>[data-slot=scroll-area-viewport]]:pt-1"
+          className="min-h-0 overflow-y-auto rounded-[inherit] px-3 pt-1 pb-3"
+          data-leika-panel-body
         >
-          <CardContent>
-            <ControlPanelContents />
-          </CardContent>
-        </ScrollArea>
+          <ControlPanelContents />
+        </div>
         {(["left", "right"] as const)
           .filter((side) => side !== layout.placement)
           .map((side) => (
@@ -300,7 +309,7 @@ export function ControlPanelFrame() {
               onPointerDown={onResizePointerDown(side)}
             />
           ))}
-      </Card>
+      </div>
     </>
   );
 }

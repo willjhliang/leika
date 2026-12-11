@@ -2,38 +2,47 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 import leika
 
 
-def test_single_page_header_is_a_static_title(
+def _open(page: Page, server: leika.Server) -> None:
+    page.goto(server.url)
+    page.wait_for_selector('[data-viewport-workspace][aria-busy="false"]', timeout=15_000)
+
+
+def _tab(page: Page, name: str) -> Locator:
+    return page.get_by_role("tablist", name="Pages").get_by_role("tab", name=name, exact=True)
+
+
+def _top(locator: Locator) -> float:
+    bounds = locator.bounding_box()
+    assert bounds is not None
+    return bounds["y"]
+
+
+def test_a_single_page_has_no_tab_bar(
     leika_server: leika.Server,
     page: Page,
     page_errors: list[str],
 ) -> None:
-    """A workspace with nowhere to switch has no page-menu affordance."""
+    """A workspace with nowhere to switch has no bar and leaves no room for one:
+    the panel header names its one page instead."""
 
-    page.goto(leika_server.url)
-    page.wait_for_selector("[data-viewport-workspace]", timeout=15_000)
-    page.wait_for_function(
-        "() => !document.body.innerText.includes('Connecting...')", timeout=15_000
-    )
+    _open(page, leika_server)
 
-    title = page.locator("[data-leika-page-title]")
+    expect(page.locator("[data-leika-page-tabs]")).to_have_count(0)
+    expect(page.get_by_role("tablist", name="Pages")).to_have_count(0)
+    assert _top(page.locator("[data-viewport-workspace]")) == 0.0
+
+    title = page.get_by_test_id("control-panel").locator("[data-leika-page-title]")
     expect(title).to_be_visible(timeout=5_000)
     expect(title).to_have_text("Main")
-    expect(title.locator("svg")).to_have_count(0)
-    expect(page.locator("[data-leika-page-selector]")).to_have_count(0)
-    expect(page.get_by_role("combobox", name="Page: Main", exact=True)).to_have_count(0)
-
-    title.click()
-    expect(page.get_by_role("listbox")).to_have_count(0)
-    expect(page.get_by_role("option")).to_have_count(0)
     assert page_errors == []
 
 
-def test_page_selector_switches_scoped_panes_and_restores_the_active_page(
+def test_page_tabs_switch_scoped_panes_and_restore_the_active_page(
     leika_server: leika.Server,
     page: Page,
     page_errors: list[str],
@@ -41,6 +50,7 @@ def test_page_selector_switches_scoped_panes_and_restores_the_active_page(
     """Pages may reuse pane IDs without sharing content or browser choice."""
 
     analysis = leika_server.pages.add("Analysis", page_id="analysis")
+    leika_server.pages.add("Rollouts", page_id="rollouts")
     leika_server.panes.add_image(
         np.zeros((8, 8, 3), dtype=np.uint8),
         pane_id="shared",
@@ -52,58 +62,104 @@ def test_page_selector_switches_scoped_panes_and_restores_the_active_page(
         title="Analysis pane",
     )
 
-    page.goto(leika_server.url)
-    page.wait_for_selector("[data-viewport-workspace]", timeout=15_000)
-    page.wait_for_function(
-        "() => !document.body.innerText.includes('Connecting...')", timeout=15_000
-    )
+    _open(page, leika_server)
 
-    trigger = page.locator("[data-leika-page-selector]")
-    expect(trigger).to_be_visible(timeout=5_000)
-    expect(trigger).to_have_attribute("aria-label", "Page: Main")
-    expect(trigger).to_have_attribute("aria-haspopup", "listbox")
-    expect(trigger).to_have_attribute("aria-expanded", "false")
-    expect(page.get_by_role("combobox", name="Page: Main", exact=True)).to_have_count(1)
-    expect(page.locator('[data-viewport-pane="shared"]')).to_have_count(1)
+    # One tab per page in the server's order, across the top of the canvas.
+    bar = page.get_by_role("tablist", name="Pages")
+    expect(bar).to_be_visible(timeout=5_000)
+    expect(bar.get_by_role("tab")).to_have_text(["Main", "Analysis", "Rollouts"])
+    expect(_tab(page, "Main")).to_have_attribute("aria-selected", "true")
+    expect(_tab(page, "Analysis")).to_have_attribute("aria-selected", "false")
+    workspace = page.locator("[data-viewport-workspace]")
+    bar_bounds = bar.bounding_box()
+    assert bar_bounds is not None
+    assert bar_bounds["y"] == 0.0
+    assert _top(workspace) == pytest.approx(bar_bounds["height"], abs=0.5)
+    # The bar spans the canvas beside the docked panel, not the window.
+    panel = page.get_by_test_id("control-panel").bounding_box()
+    assert panel is not None
+    assert bar_bounds["x"] == pytest.approx(panel["x"] + panel["width"], abs=0.5)
+    # The tabs name every page, so the header does not name one too.
+    expect(page.locator("[data-leika-page-title]")).to_have_count(0)
     expect(page.locator('[data-viewport-pane-title="shared"]')).to_have_text("Main pane")
 
-    trigger.click()
-    expect(trigger).to_have_attribute("aria-expanded", "true")
-    menu = page.locator('[data-slot="select-content"]')
-    expect(menu).to_have_attribute("data-align-trigger", "false")
-    expect(menu).to_have_attribute("data-side", "bottom")
-    main_option = page.get_by_role("option", name="Main", exact=True)
-    analysis_option = page.get_by_role("option", name="Analysis", exact=True)
-    expect(main_option).to_be_visible()
-    expect(analysis_option).to_be_visible()
-    analysis_option.click()
-
-    expect(trigger).to_have_attribute("aria-label", "Page: Analysis")
-    expect(trigger).to_have_attribute("aria-expanded", "false")
+    _tab(page, "Analysis").click()
+    expect(_tab(page, "Analysis")).to_have_attribute("aria-selected", "true")
+    expect(_tab(page, "Main")).to_have_attribute("aria-selected", "false")
     expect(page.locator('[data-viewport-pane="shared"]')).to_have_count(1)
     expect(page.locator('[data-viewport-pane-title="shared"]')).to_have_text("Analysis pane")
-
-    # The selected row must not change the selector from a dropdown into an
-    # item-aligned overlay when it happens to be the first option.
-    trigger.click()
-    expect(menu).to_have_attribute("data-align-trigger", "false")
-    expect(menu).to_have_attribute("data-side", "bottom")
-    page.keyboard.press("Escape")
 
     # Page choice is browser-owned alongside layouts and returns after the
     # connection replay, even though the default page is declared first.
     page.reload()
     page.wait_for_selector("[data-viewport-workspace]", timeout=15_000)
-    page.wait_for_function(
-        "() => !document.body.innerText.includes('Connecting...')", timeout=15_000
-    )
-    expect(trigger).to_have_attribute("aria-label", "Page: Analysis", timeout=10_000)
+    expect(_tab(page, "Analysis")).to_have_attribute("aria-selected", "true", timeout=10_000)
     expect(page.locator('[data-viewport-pane-title="shared"]')).to_have_text("Analysis pane")
 
-    # The identically named pane on the other page is still its own owner.
-    trigger.click()
-    page.get_by_role("option", name="Main", exact=True).click()
+    # Arrow keys move between tabs without replaying a page for each one they
+    # pass; Enter opens the one they land on.
+    _tab(page, "Analysis").focus()
+    page.keyboard.press("ArrowLeft")
+    expect(_tab(page, "Main")).to_be_focused()
+    expect(_tab(page, "Analysis")).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("Enter")
+    expect(_tab(page, "Main")).to_have_attribute("aria-selected", "true")
     expect(page.locator('[data-viewport-pane-title="shared"]')).to_have_text("Main pane")
+
+    # A renamed page renames its tab.
+    analysis.name = "Results"
+    expect(_tab(page, "Results")).to_be_visible(timeout=5_000)
+    assert page_errors == []
+
+
+def test_many_page_tabs_scroll_sideways_and_ellipsize(
+    leika_server: leika.Server,
+    page: Page,
+    page_errors: list[str],
+) -> None:
+    """Tabs keep to one row: past the width of the canvas the bar scrolls,
+    showing no scrollbar, and a long name ends in an ellipsis."""
+
+    long_name = "A rather long page name that will not fit " * 3
+    leika_server.pages.add(long_name, page_id="long")
+    for index in range(12):
+        leika_server.pages.add(f"Page {index + 1}", page_id=f"page-{index + 1}")
+
+    _open(page, leika_server)
+
+    bar = page.locator("[data-leika-page-tabs]")
+    expect(bar).to_be_visible(timeout=5_000)
+    metrics = bar.evaluate(
+        """bar => ({
+            height: bar.getBoundingClientRect().height,
+            clientWidth: bar.clientWidth,
+            clientHeight: bar.clientHeight,
+            scrollWidth: bar.scrollWidth,
+            offsetHeight: bar.offsetHeight,
+            rows: new Set(
+                [...bar.querySelectorAll('[role="tab"]')].map(
+                    tab => Math.round(tab.getBoundingClientRect().top),
+                ),
+            ).size,
+        })"""
+    )
+    assert metrics["rows"] == 1, metrics
+    assert metrics["scrollWidth"] > metrics["clientWidth"], metrics
+    # No horizontal scrollbar takes room from the row.
+    assert metrics["clientHeight"] == metrics["offsetHeight"], metrics
+
+    long_tab = bar.locator('[data-leika-page-tab="long"] [data-leika-hover-scroll-content]')
+    expect(long_tab).to_have_css("text-overflow", "ellipsis")
+    assert long_tab.evaluate("element => element.scrollWidth > element.clientWidth")
+
+    # The last page is reachable from the keyboard and scrolls into view.
+    _tab(page, "Main").focus()
+    page.keyboard.press("End")
+    last = _tab(page, "Page 12")
+    expect(last).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(last).to_have_attribute("aria-selected", "true")
+    expect(last).to_be_in_viewport()
     assert page_errors == []
 
 
@@ -245,16 +301,14 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(
     assert _center_pixel(page, "main-image") == old_main_pixel
     settled_badge_width = _connection_badge_width(page)
 
-    trigger = page.locator("[data-leika-page-selector]")
     _start_pane_host_observer(page)
 
     # Analysis has never been loaded. Pause its entire server replay and prove
     # the outgoing page remains painted until the new target is ready.
     with leika_server.atomic():
-        trigger.click()
-        page.get_by_role("option", name="Analysis", exact=True).click()
+        _tab(page, "Analysis").click()
         page.wait_for_timeout(50)
-        expect(trigger).to_have_attribute("aria-label", "Page: Analysis")
+        expect(_tab(page, "Analysis")).to_have_attribute("aria-selected", "true")
         expect(page.locator('[data-viewport-pane-title="main-image"]')).to_have_text("Main image")
         assert _center_pixel(page, "main-image") == old_main_pixel
         _assert_no_empty_workspace(page)
@@ -276,10 +330,9 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(
     main.title = "Updated main image"
     _reset_pane_host_observations(page)
     with leika_server.atomic():
-        trigger.click()
-        page.get_by_role("option", name="Main", exact=True).click()
+        _tab(page, "Main").click()
         page.wait_for_timeout(50)
-        expect(trigger).to_have_attribute("aria-label", "Page: Main")
+        expect(_tab(page, "Main")).to_have_attribute("aria-selected", "true")
         expect(page.locator('[data-viewport-pane-title="main-image"]')).to_have_text("Main image")
         assert _center_pixel(page, "main-image") == old_main_pixel
         _assert_no_empty_workspace(page)

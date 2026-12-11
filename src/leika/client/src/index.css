@@ -14,13 +14,10 @@
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: "Geist Variable", sans-serif;
-  /* Both weights run a step lighter than the Tailwind defaults: Geist is a
-     variable face over 100-900, so these are real axis positions rather than
-     synthesized ones. Redefined here rather than swapping the utilities at
-     each call site so vendored components follow along too. */
-  --font-weight-normal: 300;
-  --font-weight-medium: 400;
+  /* The platform's interface face first, as Rex draws its chrome in it: SF
+     on Apple devices. Everywhere else the bundled Geist stands in, so other
+     platforms get one consistent face rather than whatever `system-ui` is. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Geist Variable", sans-serif;
   /* The two sizes the UI actually uses, each a pixel down from stock. Their
      line heights are unitless ratios, so they follow without being restated. */
   --text-xs: 0.6875rem; /* 11px */
@@ -53,21 +50,22 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* shadcn's neutral palette, unmodified. Only the restatements are collapsed:
-   a token that carries the same value as another in BOTH themes points at it
-   instead of repeating it, which is what leaves `.dark` restating anchors
-   alone. Any token that genuinely differs between the two --
-   `secondary-foreground` among them -- keeps its own value in each. */
+/* shadcn's neutral palette, shifted to Rex's surfaces: the window chrome
+   (`background`) is a light grey that the canvas and the docked sidebar sit
+   on, and panes, raised tabs, menus and the floating panel are cards above
+   it. A token that carries the same value as another in BOTH themes points at
+   it instead of repeating it, which is what leaves `.dark` restating anchors
+   alone. */
 :root {
-  --background: oklch(1 0 0);
+  --background: #f8f8f8;
   --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
+  --card: #ffffff;
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.97 0 0);
+  --muted: #efefef;
   --muted-foreground: oklch(0.556 0 0);
   --secondary: var(--muted);
   --secondary-foreground: oklch(0.205 0 0);
@@ -77,15 +75,27 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --radius: 0.25rem;
+  --radius: 0.5rem;
   /* Whatever the control panel is painted on, for the things inside it that
      have to hide what is behind them -- a list entry lifted off its list,
-     say. Every chrome the panel takes is a card, so this is the card -- but
-     as a variable, so what is inside the panel names the surface rather than
-     restating that fact. */
-  --leika-panel-surface: var(--card);
-  /* Image and video letterboxing follows the panel surface in both themes. */
-  --leika-media-background: var(--leika-panel-surface);
+     say. The panel sets it for itself, since docked it is the chrome and
+     floating it is a card; this is the docked default. */
+  --leika-panel-surface: var(--background);
+  /* Image and video letterboxing matches the pane card they sit in. */
+  --leika-media-background: var(--card);
+  /* Rex's pane cards: rounded, separated by a strip of chrome, and outlined
+     by a hairline that reads on either surface because it is translucent. */
+  --leika-pane-radius: 10px;
+  --leika-pane-gap: 8px;
+  --leika-hairline: oklch(0 0 0 / 7%);
+  /* Two elevations. Raised: an active tab, a selected entry, a control that
+     sits proud of the chrome. Floating: whatever hovers over the canvas --
+     the floating panel, menus, popovers, the command palette, a dragged pane. */
+  --leika-shadow-raised:
+    0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 6%);
+  --leika-shadow-floating:
+    0 0 0 1px var(--leika-hairline), 0 12px 32px -8px oklch(0 0 0 / 18%),
+    0 2px 6px oklch(0 0 0 / 6%);
   /* How far an open dropdown menu may widen to fit its longest option. The
      menu's own minimum (its trigger's width) wins over this, so it caps only
      the growth; an option longer still keeps its ellipsis and hover scroll. */
@@ -93,18 +103,24 @@
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
+  --background: #1c1c1d;
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
+  --card: #252527;
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.269 0 0);
+  --muted: #333335;
   --muted-foreground: oklch(0.708 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
+  --leika-hairline: oklch(1 0 0 / 8%);
+  --leika-shadow-raised:
+    0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 40%);
+  --leika-shadow-floating:
+    0 0 0 1px var(--leika-hairline), 0 16px 40px -8px oklch(0 0 0 / 60%),
+    0 2px 6px oklch(0 0 0 / 30%);
 }
 
 @layer base {
@@ -122,7 +138,17 @@
   }
 
   body {
-    @apply overflow-hidden overscroll-y-none bg-background font-normal text-foreground;
+    @apply overflow-hidden overscroll-y-none bg-background font-normal text-foreground antialiased;
+    /* Readouts that change in place keep their width: a slider value or a
+       frame counter does not shuffle its neighbours as its digits change. */
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Thin, quiet scrollbars, in the manner of an overlay bar. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent)
+      transparent;
   }
 
   #root {
@@ -352,31 +378,6 @@
     content-visibility: visible;
     contain-intrinsic-block-size: none;
   }
-}
-
-/* typeset's two weights, stepped down one to the scale this UI is set on.
-   It writes 600 for a heading and 500 for a link as literal numbers, which
-   are the right *distances* from the 400 body a stock shadcn app has: a
-   heading 200 above it, a link 100. Leika runs its body text a step lighter
-   than stock -- `--font-weight-normal` is 300 -- so those same numbers land
-   300 and 200 above it instead, and a document written the way this one's
-   are, opening most paragraphs with a bold lead, reads as slabs of black on
-   unusually light text. 500 and 400 restore the distances typeset was drawn
-   with while keeping the lighter voice of everything around it.
-
-   Ordered rather than merged: h5 and h6 are in both lists, and typeset means
-   them to be the lighter of the two. A link inside a heading takes the
-   heading's weight, which is typeset's rule and would otherwise be lost. */
-.typeset :is(h1, h2, h3, h4, h5, h6, strong, b) {
-  font-weight: 500;
-}
-
-.typeset :is(a, h5, h6, summary, kbd, dt, th) {
-  font-weight: 400;
-}
-
-.typeset :is(h1, h2, h3, h4, h5, h6) a {
-  font-weight: inherit;
 }
 
 /* Where a heading comes to rest when a link in the document is followed to it.

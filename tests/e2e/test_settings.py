@@ -121,17 +121,16 @@ def test_settings_open_in_a_popout_off_the_gear(
     # has nothing around it to explain itself and the gear is behind it.
     expect(leika_page.locator(POPOVER).get_by_text("Settings", exact=True)).to_be_visible()
 
-    # Hung off the panel the way every other popout is: its end lines up with
-    # the end of the rows, not with the 20px gear somewhere along the header.
+    # Hung off the panel the way every other popout is: it lines up with the
+    # rows on both sides, inside the docked panel rather than over its edge.
     popout_box = leika_page.locator(POPOVER).bounding_box()
     row_box = leika_page.locator("[data-leika-gui-row]").first.bounding_box()
-    gear_box = leika_page.locator(TRIGGER).bounding_box()
-    assert popout_box is not None and row_box is not None and gear_box is not None
+    assert popout_box is not None and row_box is not None
     assert abs((popout_box["x"] + popout_box["width"]) - (row_box["x"] + row_box["width"])) < 1.0, (
         popout_box,
         row_box,
     )
-    assert popout_box["x"] + popout_box["width"] > gear_box["x"] + gear_box["width"]
+    assert abs(popout_box["x"] - row_box["x"]) < 1.0, (popout_box, row_box)
 
     # It is its own surface, over the panel rather than in it: portalled out
     # of the panel entirely, and painted on the popover's own colour.
@@ -180,9 +179,9 @@ def test_the_gear_reaches_the_docked_and_mobile_chromes(
     page: Page,
     page_errors: list[str],
 ) -> None:
-    """The floating chrome is covered above; these are the other two places the
-    panel can be. Docked, the header is the same cluster; on the phone the
-    handle is itself one big button and cannot hold the gear."""
+    """The left-docked chrome is covered above; these are the other two places
+    the panel can be. Docked right, the header is the same cluster; on the
+    phone the gear sits beside the sheet's fold button, never inside it."""
     leika_server.gui.configure_theme(control_layout="right")
     leika_server.gui.add_checkbox("Enabled", initial_value=True)
     page.goto(leika_server.url)
@@ -194,7 +193,7 @@ def test_the_gear_reaches_the_docked_and_mobile_chromes(
         "data-leika-placement", "right", timeout=5_000
     )
 
-    # Docked: same cluster as the floating header, gear before the pill.
+    # Docked: same cluster as the default header, the pill before the gear.
     expect(page.locator(TRIGGER)).to_be_visible(timeout=5_000)
     # Both edges in ONE read: the header re-renders as the connection settles,
     # and two separate measurements can land either side of that, leaving the
@@ -205,14 +204,14 @@ def test_the_gear_reaches_the_docked_and_mobile_chromes(
             const pill = document.querySelector("[data-leika-connection-trigger]");
             if (gear === null || pill === null) return null;
             return {
-                gearRight: gear.getBoundingClientRect().right,
-                pillLeft: pill.getBoundingClientRect().left,
+                gearLeft: gear.getBoundingClientRect().left,
+                pillRight: pill.getBoundingClientRect().right,
             };
         }""",
         TRIGGER,
     )
     assert cluster is not None
-    assert cluster["gearRight"] <= cluster["pillLeft"] + 0.5, cluster
+    assert cluster["pillRight"] <= cluster["gearLeft"] + 0.5, cluster
     open_settings(page)
     close_settings(page)
 
@@ -438,26 +437,78 @@ def test_image_fit_applies_to_panes_that_did_not_ask_for_one(
     assert page_errors == []
 
 
-def test_the_command_palette_button_opens_the_palette(
+def test_the_header_button_opens_the_command_palette(
     leika_server: leika.Server,
     leika_page: Page,
     page_errors: list[str],
 ) -> None:
-    """It is disabled until there is something for the palette to show, since
-    the palette renders nothing without commands."""
-    button = open_settings(leika_page).locator("[data-leika-settings-commands]")
-    expect(button).to_be_disabled()
-    close_settings(leika_page)
+    """The header offers the palette only once there is something for it to
+    show, since the palette renders nothing without commands, and pressing it
+    neither folds nor moves the panel."""
+    button = leika_page.get_by_test_id("control-panel").locator(
+        "[data-leika-command-palette-trigger]"
+    )
+    expect(button).to_have_count(0)
 
     leika_server.gui.add_command("Reset view", description="Recenter the workspace")
 
-    button = open_settings(leika_page).locator("[data-leika-settings-commands]")
-    expect(button).to_be_enabled(timeout=5_000)
+    expect(button).to_be_visible(timeout=5_000)
+    expect(button).to_have_attribute("aria-label", "Command palette")
     button.click()
 
     palette = leika_page.locator("[data-leika-command-palette]")
     expect(palette).to_be_visible(timeout=5_000)
     expect(palette).to_contain_text("Reset view")
+    expect(leika_page.locator("[data-leika-collapsed]")).to_have_count(0)
+    assert page_errors == []
+
+
+def test_pane_style_switches_persists_and_shortens_the_page_tabs(
+    leika_server: leika.Server,
+    page: Page,
+    page_errors: list[str],
+) -> None:
+    """Compact is a browser preference: it survives a reload, and the page tabs
+    and the panel header beside them follow it down to a shorter row."""
+    leika_server.pages.add("Analysis", page_id="analysis")
+    page.goto(leika_server.url)
+    page.wait_for_selector('[data-viewport-workspace][aria-busy="false"]', timeout=15_000)
+    tabs = page.locator("[data-leika-page-tabs]")
+    expect(tabs).to_be_visible(timeout=5_000)
+    comfortable = box(page, "[data-leika-page-tabs]")["height"]
+    comfortable_tab = page.get_by_role("tab", name="Main", exact=True).bounding_box()
+    assert comfortable_tab is not None
+
+    pane = open_settings(page)
+    style = pane.locator("[data-leika-settings-pane-style]")
+    expect(style).to_contain_text("Comfortable")
+    style.click()
+    page.get_by_role("option", name="Compact", exact=True).click()
+    expect(style).to_contain_text("Compact")
+    close_settings(page)
+
+    def compact_rows() -> None:
+        page.wait_for_function(
+            "height => document.querySelector('[data-leika-page-tabs]')"
+            ".getBoundingClientRect().height < height",
+            arg=comfortable,
+            timeout=5_000,
+        )
+        compact = box(page, "[data-leika-page-tabs]")["height"]
+        tab = page.get_by_role("tab", name="Main", exact=True).bounding_box()
+        assert tab is not None
+        assert tab["height"] < comfortable_tab["height"]
+        # The docked panel's header keeps to the same row as the tabs.
+        assert box(page, '[data-testid="control-panel-handle"]')["height"] == compact
+
+    compact_rows()
+    page.reload()
+    page.wait_for_selector('[data-viewport-workspace][aria-busy="false"]', timeout=15_000)
+    expect(tabs).to_be_visible(timeout=5_000)
+    compact_rows()
+    expect(open_settings(page).locator("[data-leika-settings-pane-style]")).to_contain_text(
+        "Compact"
+    )
     assert page_errors == []
 
 
@@ -512,7 +563,7 @@ def test_the_handle_folds_the_panel_without_taking_the_gear_with_it(
     drag_space = leika_page.locator("[data-leika-panel-drag-space]")
 
     def click_handle() -> None:
-        """Click the title-bar surface beside the page selector."""
+        """Click the title-bar surface beside the page title."""
         leika_page.wait_for_timeout(450)
         box = drag_space.bounding_box()
         assert box is not None
@@ -551,14 +602,14 @@ def _theme_color(page: Page) -> str:
     return page.evaluate("() => document.querySelector('meta[name=\"theme-color\"]').content")
 
 
-def _panel_surface(page: Page) -> str:
+def _window_chrome(page: Page) -> str:
     return page.evaluate(
         """() => getComputedStyle(document.documentElement)
-             .getPropertyValue("--leika-panel-surface").trim()"""
+             .getPropertyValue("--background").trim()"""
     )
 
 
-def test_the_browser_chrome_is_tinted_like_the_panel(
+def test_the_browser_chrome_is_tinted_like_the_window_chrome(
     leika_server: leika.Server,
     page: Page,
     page_errors: list[str],
@@ -584,8 +635,8 @@ def test_the_browser_chrome_is_tinted_like_the_panel(
             "dark => document.documentElement.classList.contains('dark') === dark",
             arg=dark,
         )
-        surface = _panel_surface(page)
-        # The panel's own surface, not a second copy of it that could drift.
+        surface = _window_chrome(page)
+        # The chrome's own token, not a second copy of it that could drift.
         page.wait_for_function(
             """surface => document.querySelector('meta[name="theme-color"]')
                  .content === surface""",

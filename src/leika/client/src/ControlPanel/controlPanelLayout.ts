@@ -126,9 +126,9 @@ export interface ControlPanelSession {
 export function createControlPanelSession(
   storage: ControlPanelStorage | null = browserStorage(),
 ): ControlPanelSession {
-  const store = createStore(configuredLayout("floating"));
+  const store = createStore(configuredLayout("left"));
   let key: string | null = null;
-  let configured: ControlPlacement = "floating";
+  let configured: ControlPlacement = "left";
   let arranged = false;
 
   return {
@@ -210,5 +210,17 @@ export function useCanvasInset(
     !mobile && layout.placement === edge && !layout.collapsed
       ? layout.width
       : 0,
+  );
+}
+
+/** The width a collapsed desktop panel docked at `edge` covers along the top
+ * of the canvas: folded, it leaves its header in that corner, in the row the
+ * page tabs take. */
+export function useCollapsedHeaderInset(
+  edge: "left" | "right",
+  mobile: boolean,
+): number {
+  return useControlPanel().store((layout) =>
+    !mobile && layout.placement === edge && layout.collapsed ? layout.width : 0,
   );
 }
