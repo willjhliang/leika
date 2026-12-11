@@ -9,12 +9,13 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import http
+import importlib
 import re
 import threading
 import uuid
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-import httpcore
 import msgspec
 from websockets import Headers
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
@@ -23,6 +24,9 @@ from websockets.legacy.client import connect
 from websockets.legacy.server import WebSocketServerProtocol
 
 from ._http_security import _canonical_hostname, _is_loopback_host
+
+if TYPE_CHECKING:
+    import httpcore
 
 VISER_PROXY_PREFIX = "/_leika/viser/"
 # The root slash of a quoted bundle URL or of any root-absolute CSS url().
@@ -75,6 +79,9 @@ class ViserProxy:
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Embedded Viser must report a concrete valid port.")
         host = "::1" if canonical == "::" else "127.0.0.1" if canonical == "0.0.0.0" else canonical
+        # httpcore takes about a second to import and only a Viser pane needs
+        # it: load it here, in the caller's thread, never on the event loop.
+        importlib.import_module("httpcore")
         path = VISER_PROXY_PREFIX + uuid.uuid4().hex + "/"
         with self._lock:
             self._endpoints[path] = ViserEndpoint(path, host, port)
@@ -113,6 +120,8 @@ class ViserProxy:
         return endpoint, "/" + suffix + (separator + query if separator else "")
 
     def _client(self) -> httpcore.AsyncConnectionPool:
+        import httpcore
+
         if self._session is None:
             self._loop = asyncio.get_running_loop()
             # A raw HTTP transport has no cookies, redirect handling,
@@ -126,6 +135,8 @@ class ViserProxy:
         return f"http://{host}:{endpoint.port}{path}"
 
     async def http_response(self, request: Request) -> Response:
+        import httpcore
+
         matched = self.match(request.path)
         if matched is None:
             return Response(http.HTTPStatus.NOT_FOUND, "NOT FOUND", Headers())

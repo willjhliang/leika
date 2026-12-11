@@ -5,6 +5,8 @@ versioning.
 
 ## Unreleased
 
+- Startup: `import leika` no longer imports httpcore; adding a Viser pane
+  does, which saves about a second on servers without one.
 - Layout: `add_row()` and `add_column()` take `placement=`, the edge of
   `relative_to` their first pane splits off (`"right"` and `"bottom"` by
   default, as before), so a row of equal panes can sit beneath another pane.

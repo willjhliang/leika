@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 import gzip
 import http.client
+import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -276,3 +278,9 @@ def test_shutdown_closes_proxy_sockets_and_http_pool(protected):
                 ws.recv(timeout=5)
         assert proxy._session is None
         assert all(not endpoint.connections for endpoint in proxy._endpoints.values())
+
+
+def test_importing_leika_defers_the_proxy_http_client() -> None:
+    """httpcore costs about a second to import; only a Viser pane needs it."""
+    code = "import sys, leika; assert 'httpcore' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
