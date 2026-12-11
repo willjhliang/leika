@@ -59,11 +59,9 @@ export function PlaybackControls({
   label: controlLabel,
   grouped = false,
   disabled = false,
-  statusText,
 }: {
   playback: PlaybackController;
   disabled?: boolean;
-  statusText?: string;
   playerRef?: RefObject<HTMLDivElement | null>;
   label: string | null;
   grouped?: boolean;
@@ -84,13 +82,11 @@ export function PlaybackControls({
   const inPanel = playerRef === undefined;
   const compact = inPanel && controlLabel !== null;
   const label = controlLabel ?? "Playback";
-  const status =
-    statusText ??
-    (error
-      ? "Could not load content."
-      : buffering
-        ? "Preparing content…"
-        : undefined);
+  const status = error
+    ? "Could not load content."
+    : buffering
+      ? "Preparing content…"
+      : undefined;
   const fullControls = inPanel || !grouped || fullscreen;
   const canSeek = duration > 0 && !error && !disabled;
   const timeline = (

@@ -93,6 +93,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+function configure(...panes: ViewportVideoPane[]) {
+  controller.configure(new Map(panes.map((pane) => [pane.paneId, pane])));
+}
 function attach(id: string) {
   const video = new Media();
   videos.push(video);
@@ -102,12 +105,7 @@ function attach(id: string) {
 }
 
 it("waits for every declared visible member and freezes the clock during buffering", async () => {
-  controller.configure(
-    new Map([
-      ["a", pane("a")],
-      ["b", pane("b")],
-    ]),
-  );
+  configure(pane("a"), pane("b"));
   const { video: a } = attach("a");
   await frame();
   expect(a.paused).toBe(true);
@@ -132,12 +130,7 @@ it("waits for every declared visible member and freezes the clock during bufferi
 });
 
 it("seeks every member while paused, waits for seek completion, and steps at declared fps", async () => {
-  controller.configure(
-    new Map([
-      ["a", pane("a")],
-      ["b", pane("b")],
-    ]),
-  );
+  configure(pane("a"), pane("b"));
   const { video: a } = attach("a");
   const { video: b } = attach("b");
   await frame();
@@ -160,12 +153,7 @@ it("seeks every member while paused, waits for seek completion, and steps at dec
 });
 
 it("resynchronizes a hidden member and corrects drift without changing the chosen speed", async () => {
-  controller.configure(
-    new Map([
-      ["a", pane("a")],
-      ["b", pane("b")],
-    ]),
-  );
+  configure(pane("a"), pane("b"));
   const { video: a } = attach("a");
   const { video: b, binding } = attach("b");
   await frame();
@@ -191,12 +179,7 @@ it("resynchronizes a hidden member and corrects drift without changing the chose
 });
 
 it("holds shorter media until the common end then loops through one seek barrier", async () => {
-  controller.configure(
-    new Map([
-      ["a", pane("a")],
-      ["b", pane("b")],
-    ]),
-  );
+  configure(pane("a"), pane("b"));
   const { video: a } = attach("a");
   const { video: b } = attach("b");
   a.duration = 1;
@@ -217,14 +200,14 @@ it("holds shorter media until the common end then loops through one seek barrier
 });
 
 it("replaces sources at zero, retains pause and speed, and releases media on disposal", async () => {
-  controller.configure(new Map([["a", pane("a")]]));
+  configure(pane("a"));
   const { video } = attach("a");
   await frame();
   await frame();
   await frame(0.4);
   controller.pause();
   controller.setRate(0.5);
-  controller.configure(new Map([["a", pane("a", "/new.mp4")]]));
+  configure(pane("a", "/new.mp4"));
   expect(controller.state.get()).toMatchObject({
     time: 0,
     paused: true,
@@ -236,7 +219,7 @@ it("replaces sources at zero, retains pause and speed, and releases media on dis
 });
 
 it("lets the common clock finish when a decoder ends slightly early", async () => {
-  controller.configure(new Map([["a", pane("a")]]));
+  configure(pane("a"));
   const { video } = attach("a");
   video.duration = 2;
   controller.toggleLoop();
@@ -253,14 +236,9 @@ it("lets the common clock finish when a decoder ends slightly early", async () =
 });
 
 it("freezes immediately on tab hiding and disables stepping for mixed frame rates", async () => {
-  const a = pane("a"),
-    b = pane("b");
+  const [a, b] = [pane("a"), pane("b")];
   b.props.fps = 30;
-  const panes = new Map([
-    ["a", a],
-    ["b", b],
-  ]);
-  controller.configure(panes);
+  configure(a, b);
   attach("a");
   attach("b");
   await frame();
@@ -268,7 +246,7 @@ it("freezes immediately on tab hiding and disables stepping for mixed frame rate
   await frame(0.2);
   expect(controller.state.get().fps).toBeNull();
   vi.stubGlobal("document", { hidden: true });
-  controller.configure(panes);
+  configure(a, b);
   expect(videos.every((v) => v.paused)).toBe(true);
   const time = controller.state.get().time;
   await frame(10);
@@ -276,7 +254,7 @@ it("freezes immediately on tab hiding and disables stepping for mixed frame rate
 });
 
 it("keeps the latest seek when an earlier seek's events arrive late", async () => {
-  controller.configure(new Map([["a", pane("a")]]));
+  configure(pane("a"));
   const { video: a } = attach("a");
   await frame();
   await frame();

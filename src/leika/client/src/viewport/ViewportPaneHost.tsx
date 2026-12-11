@@ -17,16 +17,9 @@ import { Spinner } from "../components/ui/spinner";
 import type { PaneStyle } from "../ClientSettings";
 import { cn } from "../lib/utils";
 import { useViewer } from "../ViewerContext";
-import type { GridRect, GridSpec } from "./gridLayout";
-import { panePositionStyle } from "./workspaceGeometry";
-import { displayedViewportPage, type ViewportPane } from "./ViewportState";
-import {
-  ViewportImageRenderer,
-  ViewportMatplotlibRenderer,
-} from "./ViewportImageRenderer";
-import { ViewportPlotlyRenderer } from "./ViewportPlotlyRenderer";
-import { ViewportVideoRenderer } from "./ViewportVideoRenderer";
-import { ViewportViserRenderer } from "./ViewportViserRenderer";
+import { type GridRect, type GridSpec, panePositionStyle } from "./gridLayout";
+import { displayedViewportPane, type ViewportPane } from "./ViewportState";
+import { PaneContent } from "./ViewportPaneContent";
 
 const PANE_HEADER_PX: Record<PaneStyle, number> = {
   comfortable: 32,
@@ -73,24 +66,6 @@ export function PaneKindIcon({
   );
 }
 
-function PaneContent({ pane }: { pane: ViewportPane }) {
-  if (pane.refreshPending !== undefined) return null;
-  switch (pane.kind) {
-    case "empty":
-      return null;
-    case "image":
-      return <ViewportImageRenderer pane={pane} />;
-    case "matplotlib":
-      return <ViewportMatplotlibRenderer pane={pane} />;
-    case "plotly":
-      return <ViewportPlotlyRenderer pane={pane} />;
-    case "video":
-      return <ViewportVideoRenderer pane={pane} />;
-    case "viser":
-      return <ViewportViserRenderer pane={pane} />;
-  }
-}
-
 /** One pane's card: its header, content and loading overlay, placed at
  * `rect`, or kept mounted out of sight while `rect` is null. */
 export function ViewportPaneHost({
@@ -125,11 +100,8 @@ export function ViewportPaneHost({
   onToggleZoom: (paneId: string) => void;
 }) {
   const viewer = useViewer();
-  // A host left from the previous page renders nothing.
   const pane = viewer.useViewport((state) =>
-    state.displayPageId === pageId
-      ? displayedViewportPage(state)?.panes[paneId]
-      : undefined,
+    displayedViewportPane(state, pageId, paneId),
   );
   const showPaneTitles = viewer.useSettings((state) => state.showPaneTitles);
   const paneStyle = viewer.useSettings((state) => state.paneStyle);

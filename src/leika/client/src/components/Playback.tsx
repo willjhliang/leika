@@ -43,7 +43,6 @@ export default function Playback({ uuid, props }: GuiPlaybackMessage) {
         playback={playback}
         label={props.label}
         disabled={props.disabled}
-        statusText={props.buffering ? "Preparing content…" : undefined}
       />
     </GuiInputRow>
   );

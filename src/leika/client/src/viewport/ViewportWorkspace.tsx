@@ -7,6 +7,7 @@ import { isFormElement } from "../utils/isFormElement";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { prefersReducedMotion } from "../utils/motion";
 import {
+  EMPTY_VIEWPORT_LAYOUT,
   type ViewportDropRegion,
   type ViewportLayout,
   dropViewportPane,
@@ -18,25 +19,23 @@ import {
   type GridSpec,
   type LayoutGeometry,
   type WorkspaceSize,
+  WORKSPACE_PADDING,
   computeLayoutGeometry,
   directionalPaneTarget,
   dropRegionForPoint,
   gridSpecForLayout,
+  panePositionStyle,
   pointInsidePane,
   resizeLayoutAtGridLine,
 } from "./gridLayout";
 import {
   displayedViewportPage,
-  initialViewportLayout,
   isViewportPageReady,
   zoomedViewportPaneId,
   type ViewportPane,
 } from "./ViewportState";
-import { WORKSPACE_PADDING, panePositionStyle } from "./workspaceGeometry";
 import { PaneKindIcon, ViewportPaneHost } from "./ViewportPaneHost";
 import { ViewportDivider } from "./ViewportDivider";
-
-const EMPTY_VIEWPORT_LAYOUT = initialViewportLayout();
 
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 
@@ -179,13 +178,13 @@ function geometryTransition(durationMs: number): string {
     .join(", ");
 }
 
-// The indicator is at most 16rem wide (`max-w-64`) and 2rem tall (`h-8`).
-function dragIndicatorLeft(clientX: number): string {
-  return `clamp(8px, ${clientX + 12}px, calc(100vw - 16rem - 8px))`;
-}
-
-function dragIndicatorTop(clientY: number): string {
-  return `clamp(8px, ${clientY + 12}px, calc(100vh - 2rem - 8px))`;
+/** The drag indicator beside the pointer, kept on screen: it is at most
+ * 16rem wide (`max-w-64`) and 2rem tall (`h-8`). */
+function dragIndicatorPosition(pointer: { clientX: number; clientY: number }) {
+  return {
+    left: `clamp(8px, ${pointer.clientX + 12}px, calc(100vw - 16rem - 8px))`,
+    top: `clamp(8px, ${pointer.clientY + 12}px, calc(100vh - 2rem - 8px))`,
+  };
 }
 
 /** The pane a zoom hotkey means: after keyboard input, the one whose header
@@ -214,7 +213,9 @@ function zoomHotkeyTarget(
 export function ViewportWorkspace() {
   const viewer = useViewer();
   const actions = viewer.viewportActions;
-  const displayPageId = viewer.useViewport((state) => state.displayPageId);
+  const displayPageId = viewer.useViewport(
+    (state) => displayedViewportPage(state)?.pageId ?? null,
+  );
   const layout = viewer.useViewport(
     (state) => displayedViewportPage(state)?.layout ?? EMPTY_VIEWPORT_LAYOUT,
   );
@@ -240,12 +241,10 @@ export function ViewportWorkspace() {
   const [shownDropHint, setShownDropHint] = React.useState<DropHint | null>(
     null,
   );
-  const [gestureView, setGestureView] = React.useState<{
-    kind: WorkspaceGesture["kind"];
-    grid: GridSpec;
-    startLayout: ViewportLayout;
-    dividerKey?: string;
-  } | null>(null);
+  // The gesture in progress, for rendering: only its fixed fields are read.
+  const [gestureView, setGestureView] = React.useState<WorkspaceGesture | null>(
+    null,
+  );
   const [dragIndicator, setDragIndicator] = React.useState<{
     paneId: string;
     title: string;
@@ -304,9 +303,11 @@ export function ViewportWorkspace() {
   const positionDragIndicator = (clientX: number, clientY: number) => {
     dragIndicatorPositionRef.current = { clientX, clientY };
     const indicator = dragIndicatorRef.current;
-    if (indicator === null) return;
-    indicator.style.left = dragIndicatorLeft(clientX);
-    indicator.style.top = dragIndicatorTop(clientY);
+    if (indicator !== null)
+      Object.assign(
+        indicator.style,
+        dragIndicatorPosition({ clientX, clientY }),
+      );
   };
 
   const applyPaneDragPoint = (
@@ -314,7 +315,6 @@ export function ViewportWorkspace() {
     clientX: number,
     clientY: number,
   ) => {
-    if (!interactive) return;
     if (!gesture.dragStarted) {
       if (!motionExceedsThreshold(gesture.start, [clientX, clientY])) return;
       gesture.dragStarted = true;
@@ -352,7 +352,6 @@ export function ViewportWorkspace() {
     clientX: number,
     clientY: number,
   ) => {
-    if (!interactive) return;
     const point = gridPoint(canvasRef.current, gesture.grid, clientX, clientY);
     if (point === null) return;
     const along = gesture.divider.direction === "row" ? point.x : point.y;
@@ -487,7 +486,7 @@ export function ViewportWorkspace() {
       dragStarted: false,
       hint: null,
     };
-    setGestureView({ kind: "pane", grid, startLayout: layout });
+    setGestureView(gestureRef.current);
   };
 
   const beginDividerResize = (
@@ -513,12 +512,7 @@ export function ViewportWorkspace() {
       layout,
       gridLine: divider.coordinate,
     };
-    setGestureView({
-      kind: "divider",
-      grid,
-      startLayout: layout,
-      dividerKey: divider.key,
-    });
+    setGestureView(gestureRef.current);
   };
 
   const resizeDividerWithKeyboard = (
@@ -706,7 +700,10 @@ export function ViewportWorkspace() {
               divider={divider}
               grid={grid}
               compact={compact}
-              active={gestureView?.dividerKey === divider.key}
+              active={
+                gestureView?.kind === "divider" &&
+                gestureView.divider.key === divider.key
+              }
               geometryTransition={paneGeometryTransition}
               beforeTitle={paneTitle(divider.beforePaneId)}
               afterTitle={paneTitle(divider.afterPaneId)}
@@ -748,8 +745,7 @@ export function ViewportWorkspace() {
           aria-hidden="true"
           className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center gap-1.5 rounded-lg bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
           style={{
-            left: dragIndicatorLeft(dragIndicatorPositionRef.current.clientX),
-            top: dragIndicatorTop(dragIndicatorPositionRef.current.clientY),
+            ...dragIndicatorPosition(dragIndicatorPositionRef.current),
             cursor: "grabbing",
           }}
         >

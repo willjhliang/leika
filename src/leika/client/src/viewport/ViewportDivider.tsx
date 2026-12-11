@@ -1,7 +1,10 @@
 import React from "react";
 import { cn } from "../lib/utils";
-import type { DividerGeometry, GridSpec } from "./gridLayout";
-import { dividerStripStyle } from "./workspaceGeometry";
+import {
+  type DividerGeometry,
+  type GridSpec,
+  dividerStripStyle,
+} from "./gridLayout";
 
 /** The resize handle between two panes.
  *

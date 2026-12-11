@@ -33,11 +33,11 @@ export interface ViewportLayout {
   root: ViewportLayoutNode | null;
 }
 
+export const EMPTY_VIEWPORT_LAYOUT: ViewportLayout = { version: 1, root: null };
+
 export type ViewportDropRegion = "center" | "top" | "bottom" | "left" | "right";
 
 type EdgeRegion = Exclude<ViewportDropRegion, "center">;
-
-export type ViewportLayoutPath = readonly number[];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -249,7 +249,7 @@ export function reconcileViewportLayout(
     if (isBoundedLayoutId(paneId)) allowedPaneIds.add(paneId);
   }
   const [firstPaneId, ...rest] = allowedPaneIds;
-  if (firstPaneId === undefined) return { version: 1, root: null };
+  if (firstPaneId === undefined) return EMPTY_VIEWPORT_LAYOUT;
   const seenPaneIds = new Set<string>();
   let root = parseRoot(value, allowedPaneIds, seenPaneIds);
   if (root === null) root = pane(firstPaneId);
@@ -500,29 +500,6 @@ export function dropViewportPane(
   )
     return layout;
   return withRoot(layout, swapPaneIds(root, paneId, targetPaneId));
-}
-
-/** Replace the weights of the split at `path`, a child-index path from the
- * root. */
-export function setViewportSplitWeights(
-  layout: ViewportLayout,
-  path: ViewportLayoutPath,
-  weights: readonly number[],
-): ViewportLayout {
-  const update = (
-    node: ViewportLayoutNode,
-    depth: number,
-  ): ViewportLayoutNode => {
-    if (node.type === "pane") return node;
-    if (depth === path.length)
-      return { ...node, weights: normalizeViewportWeights(weights) };
-    const children = [...node.children];
-    children[path[depth]] = update(children[path[depth]], depth + 1);
-    return { ...node, children };
-  };
-  return layout.root === null
-    ? layout
-    : { ...layout, root: update(layout.root, 0) };
 }
 
 function equalizePanesInNode(

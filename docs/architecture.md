@@ -123,7 +123,7 @@ actions, and `ViewerProvider` owns the transfer brokers beside the sessions.
 
 To add a pane renderer, prepare and validate the source in a shared Python
 helper, publish a typed pane message, and add the browser renderer to
-`PaneContent` in `ViewportPaneHost.tsx`, keeping its lifecycle out of workspace
+`PaneContent` in `ViewportPaneContent.tsx`, keeping its lifecycle out of workspace
 gestures. To add a wire message, update the schema, run `make generate`, and
 test both replay and live dispatch. HTTP host and origin decisions belong in
 `HttpRequestPolicy`, retained runtime content in `HttpAssetRegistry`, and
