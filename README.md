@@ -8,7 +8,11 @@
   leika
 </h1>
 
-Leika is a lightweight canvas for interactive Python visualizations.
+Leika is a lightweight canvas for interactive Python visualizations. A Python
+program lays out pages of panes (NumPy images, Matplotlib and Plotly figures,
+videos and Viser 3D scenes) beside a panel of controls, and every browser that
+opens it shows them live. Leika carries the visualizations you make; it does
+not replace libraries such as Matplotlib or Plotly.
 
 ![A Leika workspace open in the browser](https://github.com/user-attachments/assets/7ca2ffec-db3e-4341-834d-393a1e4572e7)
 
@@ -47,41 +51,29 @@ with leika.Server(workspace_id="quickstart", label="Leika quickstart") as server
         pass
 ```
 
-Run the script and open the URL printed in the terminal (by default
-`http://localhost:8080`). `label` names the default page. `server.panes` is
-the same pane API as `server.pages.default.panes`.
+Run the script and open the URL it prints, `http://localhost:8080` unless that
+port is taken. For a server on another machine, forward the port
+(`ssh -L 8080:localhost:8080 <host>`) and open the same URL.
 
-Add named pages when one canvas is not enough:
+Two more [examples](https://github.com/willjhliang/leika/tree/main/examples)
+run the same way: `showcase.py` shows every pane type and control across three
+pages and needs `leika[examples]`, and `custom_playback.py` drives content that
+Python renders from a playback bar.
 
-```python
-with leika.Server(workspace_id="experiment", label="Live signals") as server:
-    server.panes.add_image(frame, pane_id="camera")
+## Documentation
 
-    analysis = server.pages.add("Analysis", page_id="analysis")
-    analysis.panes.add_plotly(figure, pane_id="loss")
-```
-
-Each viewer's selected page and each page's arrangement are saved locally in
-the browser. Use an explicit `workspace_id` and stable `page_id` and `pane_id`
-values when those choices and layouts should survive a Python restart.
-
-## Learn More
-
-- [Documentation](https://willjhliang.github.io/leika/): guides and the full
-  API reference.
-- [Changelog](https://github.com/willjhliang/leika/blob/main/CHANGELOG.md):
-  release highlights, compatibility notes, and migration guidance.
-- [Panes](https://willjhliang.github.io/leika/panes.html): pages, the pane
-  types, and how they are laid out.
-- [Architecture](https://willjhliang.github.io/leika/architecture.html):
-  transport, layout ownership, and update flow.
-- [Examples](https://willjhliang.github.io/leika/examples.html): runnable demos
-  from the repository.
-- [Development](https://willjhliang.github.io/leika/development.html): local
-  checks, browser builds, and packaging.
-
-Leika relays visualizations you create; it does not replace libraries such as
-`matplotlib` or `plotly`.
+- [Pages and panes](https://willjhliang.github.io/leika/panes.html): what a
+  workspace holds, and how viewers arrange it.
+- [Controls](https://willjhliang.github.io/leika/gallery.html): the control
+  panel and every control in it.
+- [Remote access](https://willjhliang.github.io/leika/remote-access.html):
+  allowed hosts, passwords, share links and the security model.
+- [API reference](https://willjhliang.github.io/leika/api/index.html).
+- [Architecture](https://willjhliang.github.io/leika/architecture.html) and
+  [Development](https://willjhliang.github.io/leika/development.html), for
+  contributors.
+- [Changelog](https://github.com/willjhliang/leika/blob/main/CHANGELOG.md),
+  with migration notes.
 
 ## Acknowledgments
 

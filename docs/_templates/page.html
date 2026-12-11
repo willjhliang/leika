@@ -1,6 +1,6 @@
 {% extends "!page.html" %}
 
-{# This follows Furo's footer markup; recheck it when updating Furo. #}
+{# Furo's footer, with the theme toggle in it; recheck when updating Furo. #}
 {% block footer %}
 <div class="related-pages">
   {% if next -%}
@@ -32,41 +32,11 @@
 </div>
 <div class="bottom-of-page">
   <div class="left-details">
-    {%- if show_copyright %}
-    <div class="copyright">
-      {%- if hasdoc('copyright') %}
-        {% trans path=pathto('copyright'), copyright=copyright|e -%}
-          <a href="{{ path }}">Copyright</a> &#169; {{ copyright }}
-        {%- endtrans %}
-      {%- else %}
-        {% trans copyright=copyright|e -%}
-          Copyright &#169; {{ copyright }}
-        {%- endtrans %}
-      {%- endif %}
-    </div>
-    {%- endif %}
+    <div class="copyright">Copyright &#169; {{ copyright|e }}</div>
     Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and built on
     <a href="https://github.com/pradyunsg/furo">Furo</a>
-    {#- The i18n wrappers furo puts here are dropped; these docs are
-        English-only. #}
-    {%- if last_updated -%}
-    <div class="last-updated">
-      {% trans last_updated=last_updated|e -%}
-        Last updated on {{ last_updated }}
-      {%- endtrans -%}
-    </div>
-    {%- endif %}
   </div>
   <div class="right-details">
-    {% if theme_footer_icons -%}
-    <div class="icons">
-      {% for icon_dict in theme_footer_icons -%}
-      <a class="muted-link {{ icon_dict.class }}" href="{{ icon_dict.url }}" aria-label="{{ icon_dict.name }}">
-        {{- icon_dict.html -}}
-      </a>
-      {% endfor %}
-    </div>
-    {%- endif %}
     <div class="theme-toggle-container theme-toggle-footer">
       <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
         <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>

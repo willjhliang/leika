@@ -7,7 +7,7 @@ surface.
 
 Start with the :doc:`server` lifecycle, then use :doc:`pages` to partition the
 workspace and :doc:`panes` to populate each page. The GUI reference covers the
-controls shared by the whole workspace.
+controls in each page's control panel.
 
 .. The section's pages are listed by the root toctree in index.md, which
    names this page "Overview"; a second toctree here would double-reference

@@ -2,23 +2,21 @@
 :parser: myst
 ```
 
-% Keep an explicit Home entry in addition to the linked logo.
+% The root owns both toctrees, so no page is referenced twice.
 ```{toctree}
 :maxdepth: 2
 :caption: Guides
 :hidden:
 
 Home <self>
-changelog
-examples
 panes
 gallery
-architecture
 remote-access
+architecture
 development
+changelog
 ```
 
-% The root owns the API toctree so pages are not referenced twice.
 ```{toctree}
 :maxdepth: 1
 :caption: Reference
