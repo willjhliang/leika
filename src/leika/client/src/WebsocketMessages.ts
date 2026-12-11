@@ -80,6 +80,7 @@ export interface GuiVideoControlsMessage {
     label: string | null;
     sync_group: string;
     visible: boolean;
+    _timeline: boolean;
   };
 }
 /** GuiDividerMessage(uuid: 'str', container_uuid: 'str', props: 'GuiDividerProps')
@@ -505,6 +506,20 @@ export interface GuiPlaybackCommandMessage {
   uuid: string;
   action: "play" | "pause" | "seek" | "step" | "speed" | "loop";
   value: number;
+}
+/** Sent client -> server: one browser's timeline for a video group.
+ *
+ * (automatically generated)
+ */
+export interface GuiVideoTimelineMessage {
+  type: "GuiVideoTimelineMessage";
+  uuid: string;
+  time: number;
+  duration: number;
+  playing: boolean;
+  rate: number;
+  loop: boolean;
+  changed: boolean;
 }
 /** Declare one stable tab container of a group, before any of its children.
  *
@@ -1148,6 +1163,7 @@ export type Message =
   | GuiFormResetMessage
   | GuiFormSubmitMessage
   | GuiPlaybackCommandMessage
+  | GuiVideoTimelineMessage
   | GuiTabMessage
   | GuiTabUpdateMessage
   | GuiModalMessage
@@ -1251,4 +1267,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "722f37b64346";
+export const LEIKA_PROTOCOL = "7bc019f1a96e";

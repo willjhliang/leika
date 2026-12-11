@@ -132,3 +132,52 @@ def test_playback_retains_one_valid_state_when_duration_changes(server: leika.Se
     assert len(updates) == 1
     assert updates[0]["time"] == 0 and updates[0]["duration"] == 0.85
     assert updates[0]["label"] == "Simulation" and not updates[0]["buffering"]
+
+
+def test_video_timeline_reports_only_while_a_callback_is_registered(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server.gui, "_resolve_client", lambda _: SimpleNamespace())
+    controls = server.gui.add_video_controls(sync_group="episode")
+    events: list[leika.VideoTimelineEvent] = []
+
+    def timeline(time: float, duration: float = 2.0, rate: float = 1.0) -> None:
+        message = _messages.GuiVideoTimelineMessage(
+            controls.id, time, duration, True, rate, False, time == 0.5
+        )
+        asyncio.run(server.gui._handle_video_timeline(ClientId(3), message))
+
+    def reporting() -> bool:
+        return any(
+            isinstance(message, _messages.GuiUpdateMessage)
+            and message.uuid == controls.id
+            and message.updates.get("_timeline")
+            for message in queued_messages(server._websock_server.get_message_buffer()).values()
+        )
+
+    assert not controls._timeline
+    timeline(0.5)
+    assert controls.on_timeline(events.append) == events.append
+    assert controls._timeline and reporting()
+    timeline(0.5)
+    for invalid in ((-1, 2, 1), (0.5, float("inf"), 1), (0.5, 2, 0), (float("nan"), 2, 1)):
+        timeline(*invalid)
+    assert [(e.client_id, e.target, e.time, e.duration) for e in events] == [
+        (3, controls, 0.5, 2.0)
+    ]
+    assert events[0].playing and events[0].rate == 1 and not events[0].loop
+    assert events[0].changed
+    with pytest.raises(FrozenInstanceError):
+        events[0].time = 0  # type: ignore[misc]
+    controls.remove_timeline_callback(events.append)
+    assert not controls._timeline
+    timeline(1.0)
+    assert len(events) == 1
+    with pytest.raises(TypeError):
+        controls.update(_timeline=True)
+    controls.on_timeline(events.append)
+    controls.remove()
+    timeline(1.0)
+    assert len(events) == 1
+    with pytest.raises(RuntimeError):
+        controls.on_timeline(events.append)

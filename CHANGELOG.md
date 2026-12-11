@@ -5,6 +5,15 @@ versioning.
 
 ## Unreleased
 
+- Video: `GuiVideoControlsHandle.on_timeline(callback)` reports each browser's
+  timeline for a video group to Python as `leika.VideoTimelineEvent`: the
+  media time of the frame the group's leading video presented, duration,
+  playing, rate and loop, on every presented frame (at most `fps` a second)
+  and every play, pause, seek, rate, loop or duration change. `changed` marks
+  the reports of a change, so a scene shared by several browsers can follow
+  the one that changed its timeline most recently. Hidden pages do not report.
+  Browsers report only while a callback is registered;
+  `remove_timeline_callback()` removes callbacks.
 - GUI (breaking): overlapping controls are merged into one each.
   `add_list(..., mark="check" | "radio")` replaces `add_checklist()` and
   `add_radio_list()`, with `handle.marked` in place of `checked` and

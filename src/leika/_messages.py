@@ -708,12 +708,31 @@ class GuiVideoControlsProps:
     """Playback group controlled in each browser independently."""
     visible: bool
     """Whether these controls are visible. Hiding them does not stop playback."""
+    _timeline: bool
+    """(Private) Whether browsers report their timeline to Python, which they
+    do while the handle has a timeline callback."""
 
 
 @dataclasses.dataclass
 class GuiVideoControlsMessage(_CreateGuiComponentMessage):
     container_uuid: str
     props: GuiVideoControlsProps
+
+
+@dataclasses.dataclass
+class GuiVideoTimelineMessage(Message):
+    """Sent client -> server: one browser's timeline for a video group."""
+
+    uuid: str
+    time: float
+    """Media time in seconds of the frame the group's leading video presented."""
+    duration: float
+    playing: bool
+    rate: float
+    loop: bool
+    changed: bool
+    """Whether the browser's timeline changed, rather than playback presenting
+    its next frame."""
 
 
 @dataclasses.dataclass

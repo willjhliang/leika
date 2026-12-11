@@ -1,5 +1,6 @@
 import React from "react";
 import { VideoPlaybackRegistry } from "./viewport/videoPlayback";
+import { reportVideoTimelines } from "./viewport/videoTimeline";
 
 import { useClientSettings } from "./ClientSettings";
 import { useGuiState } from "./ControlPanel/GuiState";
@@ -47,6 +48,13 @@ export function ViewerProvider({
       videoPlayback.dispose();
     };
   }, [viewportState, videoPlayback]);
+  React.useEffect(
+    () =>
+      reportVideoTimelines(guiState.store, videoPlayback, (message) =>
+        mutable.current.sendMessage(message),
+      ),
+    [guiState, videoPlayback],
+  );
   const { store: settingsStore, actions: settingsActions } =
     useClientSettings();
   // Memoized: a rebuilt context value would re-render every consumer in the

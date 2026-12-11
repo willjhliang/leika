@@ -398,6 +398,64 @@ button at the bottom right; fullscreen also exposes the shared playback controls
 With `sync_group=None`, the same controller drives the pane's independent hover
 controls.
 
+### Following a group's timeline in Python
+
+Python can follow the frame each browser shows, for example to pose a 3D scene
+beside the cameras. Register a timeline callback on the dock control:
+
+```python
+controls = server.gui.add_video_controls(sync_group="episode")
+
+@controls.on_timeline
+def follow(event: leika.VideoTimelineEvent) -> None:
+    frame = round(event.time * 30)  # The presented frame of a 30 fps clip.
+    print(event.client_id, frame, event.playing)
+```
+
+`event.time` is the media time of the frame the group's leading video (its
+first visible video on the displayed page) actually presented, read with
+`requestVideoFrameCallback`; `duration` (0 until metadata loads), `playing`
+(the play/pause intent, still true while buffering), `rate` and `loop` describe
+the group. While a callback is registered, each browser showing the group
+reports, whether or not the dock control is visible:
+
+- every frame the leading video presents, paused or playing, at most `fps` times
+  a second when every member declares the same `fps`; the frame shown after a
+  seek is always reported;
+- every play, pause, rate, loop or duration change, with the time of the last
+  presented frame;
+- once when it starts reporting (on connect, or when the callback is registered)
+  and whenever its page becomes visible again.
+
+`event.changed` is true when the browser's timeline changed: its first report
+after connecting or becoming visible, a play, pause, rate, loop or duration
+change, and the frame presented after a seek (from the controls, a frame step or
+a new source). It is false for frames presented by playback itself, and for a
+frame the group re-seeks on its own to stay in step or to settle a paused frame.
+
+A hidden page, or one showing none of the group's videos, reports nothing. Each
+browser keeps its own timeline, so events from two playing browsers interleave;
+`event.client_id` tells them apart. A scene shared by every browser should follow
+the browser that changed its timeline most recently, rather than whichever
+event arrived last:
+
+```python
+following: int | None = None
+
+@controls.on_timeline
+def follow(event: leika.VideoTimelineEvent) -> None:
+    global following
+    if event.changed:
+        following = event.client_id
+    if event.client_id == following:
+        print(round(event.time * 30))  # Pose the shared scene for this frame.
+```
+
+Callbacks for one browser run in order, each before that browser's next message
+is handled, so keep them short. An event is about 120 bytes; a 30 fps group
+sends about 30 a second while playing and none while paused.
+`remove_timeline_callback()` stops the reports once no callback remains.
+
 
 ### Custom playback
 
@@ -440,8 +498,8 @@ transport until content is available. `buffering=True` announces preparation
 while leaving pause and seek usable; `disabled=True` prevents all interaction.
 Hiding the bar does not stop application work. Python-controlled state follows
 normal GUI scope: `server.gui` is shared across browsers; `client.gui` is private.
-Reconnect restores the published state. Video groups continue to keep independent
-browser-local clocks; no frame-by-frame Python traffic is added to videos.
+Reconnect restores the published state. Video groups keep independent
+browser-local clocks; only a timeline callback sends their progress to Python.
 
 Video duration, autoplay, looping and frame rate are configured on video
 panes, not on their `add_video_controls(...)` dock control.

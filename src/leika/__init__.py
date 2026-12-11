@@ -36,6 +36,7 @@ from ._gui_handles import GuiVideoControlsHandle as GuiVideoControlsHandle
 from ._gui_handles import PlaybackEvent as PlaybackEvent
 from ._gui_handles import PlaybackState as PlaybackState
 from ._gui_handles import UploadedFile as UploadedFile
+from ._gui_handles import VideoTimelineEvent as VideoTimelineEvent
 from ._icons_enum import Icon as Icon
 from ._icons_enum import IconName as IconName
 from ._notification_handle import NotificationHandle as NotificationHandle

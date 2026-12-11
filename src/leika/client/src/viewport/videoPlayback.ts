@@ -28,6 +28,13 @@ export class VideoPlayback {
     buffering: false,
     error: false,
   });
+  /** The group's leading video: its first visible member on this page. */
+  readonly leader = createStore<{ video: HTMLVideoElement | null }>({
+    video: null,
+  });
+  /** Counts seeks of the timeline itself: controls, frame steps, native seeks
+   * and new sources, but not drift corrections or loop wraps. */
+  readonly seeks = createStore({ count: 0 });
   private expected = new Map<string, ViewportVideoPane>();
   private members = new Map<string, Member>();
   private initialized = false;
@@ -152,6 +159,10 @@ export class VideoPlayback {
     this.wake();
   };
   seek = (time: number, origin?: HTMLVideoElement): void => {
+    this.moveTo(time, origin);
+    this.seeks.set(({ count }) => ({ count: count + 1 }));
+  };
+  private moveTo(time: number, origin?: HTMLVideoElement): void {
     this.freeze();
     const duration = this.state.get().duration;
     this.state.set({ time: Math.max(0, Math.min(time, duration || time)) });
@@ -161,7 +172,7 @@ export class VideoPlayback {
       this.align(m, this.state.get().time);
     });
     this.wake();
-  };
+  }
   step = (direction: number): void => {
     const { fps, time } = this.state.get();
     if (fps === null) return;
@@ -246,10 +257,11 @@ export class VideoPlayback {
       error ||= member.video.error !== null;
       active.push(member);
     }
+    this.leader.set({ video: active[0]?.video ?? null });
     this.state.set({ duration, error });
     let time = this.now();
     if (duration > 0 && time >= duration) {
-      if (this.state.get().loop && !this.state.get().paused) this.seek(0);
+      if (this.state.get().loop && !this.state.get().paused) this.moveTo(0);
       else {
         this.pause();
         this.state.set({ time: duration });
@@ -282,7 +294,7 @@ export class VideoPlayback {
           0.08,
       )
     ) {
-      this.seek(time);
+      this.moveTo(time);
       this.state.set({ buffering: true });
       return;
     }
@@ -327,6 +339,7 @@ export class VideoPlayback {
     this.frame = null;
     this.members.forEach((m) => m.cleanup());
     this.members.clear();
+    this.leader.set({ video: null });
   }
 }
 

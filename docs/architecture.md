@@ -78,7 +78,7 @@ and validated against the schema before any handler sees it.
 | Workspace placement and pointer gestures | `viewport/ViewportWorkspace.tsx`, `viewport/layoutModel.ts`, `viewport/gridLayout.ts` |
 | Pane chrome, loading state, and renderer selection | `viewport/ViewportPaneHost.tsx`, `viewport/ViewportPaneLoadingOverlay.tsx`, `viewport/ViewportPaneRenderer.tsx` |
 | Image, Matplotlib, Plotly, and Viser rendering | The corresponding `viewport/Viewport*Renderer.tsx` modules |
-| Browser-local video clocks, groups and media lifecycle | `viewport/videoPlayback.ts`; control-panel and fullscreen controls subscribe to the same controller |
+| Browser-local video clocks, groups and media lifecycle | `viewport/videoPlayback.ts`; control-panel and fullscreen controls subscribe to the same controller, and `viewport/videoTimeline.ts` reports a group's presented frames to Python |
 | Control-panel placement and presentation | `ControlPanel/` |
 
 `createGuiState()` and `createViewportState()` construct complete sessions

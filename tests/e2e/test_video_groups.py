@@ -206,3 +206,52 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     expect(full.get_by_role("slider")).to_have_attribute("aria-valuenow", "0.6")
     assert full.bounding_box()["height"] == 32
     assert not page_errors
+
+
+def test_timeline_reports_each_browsers_presented_frames(
+    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
+) -> None:
+    controls = leika_server.gui.add_video_controls(sync_group="episode")
+    grid = leika_server.panes.add_grid(columns=2)
+    for i in range(2):
+        grid.add_video(CLIP, title=f"Camera {i}", sync_group="episode", fps=30)
+    events: list[leika.VideoTimelineEvent] = []
+    controls.on_timeline(events.append)
+    page = leika_page
+    page.wait_for_function(f"{VIDEOS}.length === 2 && {VIDEOS}.every(v => v.currentTime > .5)")
+    playing = [e for e in events if e.playing and e.time > 0]
+    assert len({e.client_id for e in events}) == 1
+    assert len(playing) > 5 and all(e.duration == 2 and e.rate == 1 for e in playing)
+    assert all(b.time > a.time or b.time < 0.2 for a, b in zip(playing, playing[1:]))
+    # Presented frames sit on the 30 fps grid; playback's own frames are not changes.
+    assert all(abs(e.time * 30 - round(e.time * 30)) < 0.01 for e in playing)
+    assert events[0].changed and not any(e.changed for e in playing[1:])
+    count = len(events)
+    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
+    page.wait_for_timeout(200)
+    # The pause is a change; settling the paused frame afterwards is not.
+    paused = [e for e in events[count:] if not e.playing]
+    assert paused[0].changed and not any(e.changed for e in paused[1:])
+    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    seek.focus()
+    seek.press("Home")
+    page.wait_for_timeout(200)
+    assert events[-1].time == 0 and not events[-1].playing and events[-1].changed
+    count = len(events)
+    page.wait_for_timeout(300)
+    assert len(events) == count  # A paused group sends nothing new.
+    # A second browser reports its own timeline; removing the callback stops both.
+    other = page.context.new_page()
+    try:
+        other.goto(leika_server.url)
+        other.wait_for_function(f"{VIDEOS}.length === 2 && {VIDEOS}.every(v => v.currentTime > .3)")
+        assert any(e.client_id != events[0].client_id and e.playing for e in events)
+        controls.remove_timeline_callback()
+        other.wait_for_timeout(200)
+        count = len(events)
+        other.wait_for_timeout(300)
+        assert len(events) == count
+    finally:
+        other.close()
+    assert not page_errors

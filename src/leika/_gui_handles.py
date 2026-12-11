@@ -1941,8 +1941,34 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
             self.loop = not state.loop
 
 
+@dataclasses.dataclass(frozen=True)
+class VideoTimelineEvent:
+    """One browser's timeline for a video group, as that browser presents it."""
+
+    client: ClientHandle
+    client_id: ClientId
+    target: GuiVideoControlsHandle
+    time: float
+    """Media time in seconds of the frame the group's leading video presented."""
+    duration: float
+    """Group duration in seconds; 0 until the videos' metadata loads."""
+    playing: bool
+    """Whether playback is meant to run; still true while it buffers."""
+    rate: float
+    loop: bool
+    changed: bool
+    """Whether this browser's timeline changed, as in the first report after
+    it connects or its page becomes visible, a play, pause, rate, loop or
+    duration change, or the frame presented after a seek or new source. False
+    for a frame presented by playback itself."""
+
+
 class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
-    """Dock controls for a browser-local video group, without Python playback events."""
+    """Dock controls for a browser-local video group.
+
+    Playback belongs to each browser. :meth:`on_timeline` reports each
+    browser's timeline to Python.
+    """
 
     _message_type = _messages.GuiVideoControlsMessage
 
@@ -1950,6 +1976,44 @@ class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
         validate_layout_id(props.sync_group, "sync_group")
         return props, value
+
+    def on_timeline(
+        self, func: Callable[[VideoTimelineEvent], NoneOrCoroutine]
+    ) -> Callable[[VideoTimelineEvent], NoneOrCoroutine]:
+        """Call ``func`` with each browser's timeline for this group.
+
+        While a callback is registered, every browser showing the group
+        reports, whether or not these controls are visible:
+
+        - each frame its leading video (the group's first visible video)
+          presents, paused or playing, at most ``fps`` times a second when
+          every video declares the same ``fps``; the frame shown after a
+          seek is always reported;
+        - each play, pause, rate, loop or duration change, with the time of
+          the last presented frame;
+        - once when it starts reporting and when its page becomes visible.
+
+        A hidden page, or one showing none of the group's videos, reports
+        nothing. ``event.changed`` separates a change of a browser's timeline
+        from playback presenting its next frame, so a scene shared by several
+        browsers can follow the browser that changed its timeline most
+        recently. ``event.time`` is the presented frame's media time:
+        ``round(event.time * fps)`` is its frame index. Callbacks for one
+        browser run in order, each before that browser's next event is
+        handled, so keep them short. Sync and async callbacks run as
+        described by :meth:`GuiInputHandle.on_update`.
+        """
+        self._add_callback(func)
+        self._update({"_timeline": True})
+        return func
+
+    def remove_timeline_callback(self, callback: Literal["all"] | Callable = "all") -> None:
+        """Remove one timeline callback, or all of them; browsers stop reporting
+        once none remain."""
+        with self._impl.gui_api._lock:
+            self._remove_callback(callback)
+            if not self._impl.callbacks and not self._impl.removed:
+                self._update({"_timeline": False})
 
 
 class GuiDividerHandle(_Removable[None], GuiDividerProps):

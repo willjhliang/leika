@@ -34,6 +34,9 @@ Sanitize all untrusted content before passing it to this method.
 .. autoclass:: GuiVideoControlsHandle
    :members:
 
+.. autoclass:: VideoTimelineEvent
+   :members:
+
 .. autoclass:: GuiPlaybackHandle
    :members:
    :inherited-members: update, remove

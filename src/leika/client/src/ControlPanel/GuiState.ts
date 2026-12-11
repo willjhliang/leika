@@ -49,6 +49,8 @@ export interface GuiState {
   };
   /** Registered command palette actions, keyed by UUID. */
   commands: { [uuid: string]: RegisterCommandMessage };
+  /** Video controls whose timeline Python asked for: UUID to sync group. */
+  videoTimelines: { [uuid: string]: string };
 }
 
 /** One tab of a tab group: the container it shows, and its label and icon. */
@@ -124,6 +126,7 @@ const cleanGuiState: GuiState = {
   lastFormSubmit: null,
   uploadsInProgress: {},
   commands: {},
+  videoTimelines: {},
 };
 
 /** Apply property and value updates to a GUI component, returning the same
@@ -319,6 +322,16 @@ export function createGuiState() {
       }
     }
 
+    for (const [uuid, next] of Object.entries(configUpdates)) {
+      const group =
+        next?.type === "GuiVideoControlsMessage" && next.props._timeline
+          ? next.props.sync_group
+          : undefined;
+      if ((draft.videoTimelines ?? state.videoTimelines)[uuid] === group)
+        continue;
+      if (group === undefined) delete edit("videoTimelines")[uuid];
+      else edit("videoTimelines")[uuid] = group;
+    }
     for (const containerUuid of copiedContainers) {
       const containers = draft.guiUuidSetFromContainerUuid!;
       if (
@@ -355,6 +368,7 @@ export function createGuiState() {
         lastFormSubmit: cleanGuiState.lastFormSubmit,
         uploadsInProgress: cleanGuiState.uploadsInProgress,
         commands: cleanGuiState.commands,
+        videoTimelines: cleanGuiState.videoTimelines,
       });
       tabOwnerFromUuid.clear();
       configStore.clear();
@@ -411,7 +425,8 @@ type EditableField =
   | "tabsFromGroupUuid"
   | "guiOrderFromUuid"
   | "uploadsInProgress"
-  | "commands";
+  | "commands"
+  | "videoTimelines";
 
 /** Own one GUI session for the lifetime of the mounted viewer. */
 export function useGuiState(): GuiSession {

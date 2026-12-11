@@ -4,6 +4,7 @@ import builtins
 import contextlib
 import contextvars
 import dataclasses
+import math
 import os
 import threading
 import time
@@ -63,6 +64,7 @@ from ._gui_handles import (
     GuiVideoControlsHandle,
     PlaybackEvent,
     UploadedFile,
+    VideoTimelineEvent,
     _file_content,
     _GuiFileButtonHandle,
     _GuiHandle,
@@ -243,6 +245,7 @@ class GuiApi:
         register = self._websock_interface.register_handler
         register(_messages.GuiUpdateMessage, self._handle_gui_updates)
         register(_messages.GuiPlaybackCommandMessage, self._handle_playback_command)
+        register(_messages.GuiVideoTimelineMessage, self._handle_video_timeline)
         register(_messages.GuiRefreshMessage, self._handle_gui_refresh)
         register(_messages.GuiDropdownOpenMessage, self._handle_gui_dropdown_open)
         register(_messages.GuiButtonHoldMessage, self._handle_gui_button_hold)
@@ -540,6 +543,37 @@ class GuiApi:
                 message.action,
                 message.value if message.action in ("seek", "step", "speed") else None,
                 handle.state,
+            )
+            callbacks = tuple(handle._impl.callbacks)
+        await self._run_callbacks(callbacks, event)
+
+    async def _handle_video_timeline(
+        self, client_id: ClientId, message: _messages.GuiVideoTimelineMessage
+    ) -> None:
+        client = self._resolve_client(client_id)
+        numbers = (message.time, message.duration, message.rate)
+        if (
+            client is None
+            or not all(math.isfinite(number) for number in numbers)
+            or message.time < 0
+            or message.duration < 0
+            or message.rate <= 0
+        ):
+            return
+        with self._lock:
+            handle = self._handles.get(message.uuid)
+            if not isinstance(handle, GuiVideoControlsHandle) or not handle._impl.callbacks:
+                return
+            event = VideoTimelineEvent(
+                client,
+                client_id,
+                handle,
+                message.time,
+                message.duration,
+                message.playing,
+                message.rate,
+                message.loop,
+                message.changed,
             )
             callbacks = tuple(handle._impl.callbacks)
         await self._run_callbacks(callbacks, event)
@@ -1371,7 +1405,9 @@ class GuiApi:
 
         Videos join by passing the same ``sync_group`` to ``add_video``.
         Playback belongs to each browser, independently of Python and other
-        viewers. Hiding or removing this component does not stop its videos.
+        viewers; :meth:`GuiVideoControlsHandle.on_timeline` reports each
+        browser's timeline to Python. Hiding or removing this component does
+        not stop its videos.
         Frame stepping requires an equal, known ``fps`` on all group members.
         Group names follow the same nonempty 1,024 UTF-16-unit limit as pane IDs.
         """
@@ -1382,6 +1418,7 @@ class GuiApi:
                 label=label,
                 sync_group=sync_group,
                 visible=visible,
+                _timeline=False,
             ),
             parent=self._get_container_uuid(),
         )
