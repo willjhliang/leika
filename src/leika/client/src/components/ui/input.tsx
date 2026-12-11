@@ -9,134 +9,134 @@ import {
 } from "@/components/hoverScroll";
 import { cn } from "@/lib/utils";
 
-function inputHoverMaximum(input: HTMLInputElement): number {
+const ACTIVE = "data-leika-hover-scroll-active";
+
+/** While the pointer rests on a blurred input whose text overflows, the shared
+ * text cycle scrolls its native viewport. Focus hands the viewport back. */
+class InputHoverScroll {
+  input: HTMLInputElement | null = null;
+  pointerInside = false;
+  private cycle: HoverScrollCycle | null = null;
+  private blurFrame: number | null = null;
+  private focusReset: InputFocusViewportReset | null = null;
+
+  /** Only an active cycle may restore the prefix: native focus, selection and
+   * manual scrolling otherwise own scrollLeft. Returns whether it was active. */
+  stop(resetOwnedViewport: boolean): boolean {
+    const owned = this.input?.hasAttribute(ACTIVE) ?? false;
+    this.cycle?.stop();
+    this.cycle = null;
+    if (resetOwnedViewport && owned) this.input!.scrollLeft = 0;
+    return owned;
+  }
+
+  begin(input: HTMLInputElement) {
+    this.stop(false);
+    this.cycle = startHoverScrollCycle({
+      maximum: maximumScroll(input),
+      setPosition: (position) => {
+        input.scrollLeft = position;
+      },
+      onStart: () => input.setAttribute(ACTIVE, ""),
+      onStop: () => input.removeAttribute(ACTIVE),
+      shouldStop: () => document.activeElement === input,
+    });
+  }
+
+  reconcile() {
+    if (this.input === null || !this.pointerInside) return;
+    this.cycle?.reconcileMaximum(maximumScroll(this.input));
+  }
+
+  cancelFocusReset() {
+    this.focusReset?.cancel();
+    this.focusReset = null;
+  }
+
+  /** Pointer focus released hover on pointer-down, so only keyboard or
+   * programmatic focus inheriting the animated viewport schedules a reset. */
+  focus(input: HTMLInputElement) {
+    this.cancelFocusReset();
+    if (!this.stop(true)) return;
+    this.focusReset = scheduleInputFocusViewportReset({
+      reset: () => {
+        input.scrollLeft = 0;
+      },
+      shouldReset: () =>
+        this.input === input && document.activeElement === input,
+    });
+  }
+
+  blur(input: HTMLInputElement) {
+    if (this.blurFrame !== null) cancelAnimationFrame(this.blurFrame);
+    this.blurFrame = requestAnimationFrame(() => {
+      this.blurFrame = null;
+      if (
+        this.input === input &&
+        this.pointerInside &&
+        document.activeElement !== input
+      ) {
+        this.begin(input);
+      }
+    });
+  }
+
+  dispose() {
+    this.pointerInside = false;
+    if (this.blurFrame !== null) cancelAnimationFrame(this.blurFrame);
+    this.blurFrame = null;
+    this.cancelFocusReset();
+    this.stop(false);
+  }
+}
+
+function maximumScroll(input: HTMLInputElement): number {
   return Math.max(0, input.scrollWidth - input.clientWidth);
 }
 
-/** Move a blurred input's native text viewport with the shared text cycle. */
-function startInputHoverScroll(
-  input: HTMLInputElement,
-  maximum: number,
-): HoverScrollCycle {
-  return startHoverScrollCycle({
-    maximum,
-    setPosition: (position) => {
-      input.scrollLeft = position;
-    },
-    onStart: () => input.setAttribute("data-leika-hover-scroll-active", ""),
-    onStop: () => input.removeAttribute("data-leika-hover-scroll-active"),
-    shouldStop: () => document.activeElement === input,
-  });
-}
-
-const Input = React.forwardRef<
-  HTMLInputElement,
-  React.ComponentPropsWithoutRef<"input">
->(function Input(
-  {
-    className,
-    type,
-    onPointerEnter,
-    onPointerLeave,
-    onPointerDown,
-    onFocus,
-    onBlur,
-    ...props
-  },
-  forwardedRef,
-) {
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const cycleRef = React.useRef<HoverScrollCycle | null>(null);
-  const pointerInsideRef = React.useRef(false);
-  const blurFrameRef = React.useRef<number | null>(null);
-  const focusResetRef = React.useRef<InputFocusViewportReset | null>(null);
+export function Input({
+  ref,
+  className,
+  type,
+  onPointerEnter,
+  onPointerLeave,
+  onPointerDown,
+  onFocus,
+  onBlur,
+  ...props
+}: React.ComponentProps<"input">) {
+  const [hover] = React.useState(() => new InputHoverScroll());
 
   const setInputRef = React.useCallback(
     (input: HTMLInputElement | null) => {
-      inputRef.current = input;
-      if (typeof forwardedRef === "function") {
-        forwardedRef(input);
-      } else if (forwardedRef !== null) {
-        forwardedRef.current = input;
-      }
+      hover.input = input;
+      if (typeof ref === "function") ref(input);
+      else if (ref) ref.current = input;
     },
-    [forwardedRef],
-  );
-
-  const cancelFocusReset = React.useCallback(() => {
-    focusResetRef.current?.cancel();
-    focusResetRef.current = null;
-  }, []);
-
-  /**
-   * Release hover ownership. Only an active cycle may restore the prefix:
-   * native focus, selection, and manual scrolling otherwise own scrollLeft.
-   */
-  const stopHoverScroll = React.useCallback((resetOwnedViewport: boolean) => {
-    const input = inputRef.current;
-    const ownedViewport =
-      input?.hasAttribute("data-leika-hover-scroll-active") ?? false;
-    cycleRef.current?.stop();
-    cycleRef.current = null;
-    if (resetOwnedViewport && ownedViewport && input !== null) {
-      input.scrollLeft = 0;
-    }
-    return ownedViewport;
-  }, []);
-
-  const reconcileGeometry = React.useCallback(() => {
-    const input = inputRef.current;
-    if (input === null || !pointerInsideRef.current) return;
-    cycleRef.current?.reconcileMaximum(inputHoverMaximum(input));
-  }, []);
-
-  const beginHoverScroll = React.useCallback(
-    (input: HTMLInputElement) => {
-      stopHoverScroll(false);
-      cycleRef.current = startInputHoverScroll(input, inputHoverMaximum(input));
-    },
-    [stopHoverScroll],
+    [hover, ref],
   );
 
   React.useLayoutEffect(() => {
-    const input = inputRef.current;
-    if (input === null) return;
-
+    if (hover.input === null) return;
     let mounted = true;
-    const reconcileMountedGeometry = () => {
-      if (mounted) reconcileGeometry();
+    const reconcile = () => {
+      if (mounted) hover.reconcile();
     };
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(reconcileMountedGeometry);
-    observer?.observe(input);
-    void document.fonts?.ready.then(reconcileMountedGeometry);
-
+    const observer = new ResizeObserver(reconcile);
+    observer.observe(hover.input);
+    void document.fonts.ready.then(reconcile);
     return () => {
       mounted = false;
-      observer?.disconnect();
+      observer.disconnect();
+      hover.dispose();
     };
-  }, [reconcileGeometry]);
+  }, [hover]);
 
-  // Input contents do not change their border box, so controlled value and
-  // presentation changes explicitly refresh the cached text extent.
+  // Contents do not change the border box, so value and presentation changes
+  // refresh the cached text extent.
   React.useLayoutEffect(() => {
-    reconcileGeometry();
-  }, [className, props.placeholder, props.value, reconcileGeometry, type]);
-
-  React.useEffect(
-    () => () => {
-      pointerInsideRef.current = false;
-      if (blurFrameRef.current !== null) {
-        cancelAnimationFrame(blurFrameRef.current);
-        blurFrameRef.current = null;
-      }
-      cancelFocusReset();
-      stopHoverScroll(false);
-    },
-    [cancelFocusReset, stopHoverScroll],
-  );
+    hover.reconcile();
+  }, [hover, className, props.placeholder, props.value, type]);
 
   return (
     <InputPrimitive
@@ -145,80 +145,41 @@ const Input = React.forwardRef<
       data-slot="input"
       data-leika-hover-scroll-input=""
       className={cn(
-        // One size at every window width: the stock `text-base md:text-sm`
-        // exists to stop iOS Safari zooming when a sub-16px field is focused,
-        // but it keys off viewport width, so a narrow desktop window made the
-        // text jump. This GUI is desktop-first.
-        //
-        // Leika: a Rex field. A card fill edged with the hairline, so it reads
-        // as a white well on the grey chrome and as an outlined one on a card,
-        // in either theme; focus adds a soft ring outside that edge.
+        // A Rex field, one text size at every window width: a card fill edged
+        // with the hairline; focus adds a soft ring outside that edge.
         "h-8 w-full min-w-0 rounded-md border border-(--leika-hairline) bg-card px-2.5 py-1 text-sm transition-[color,box-shadow,border-color] outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive dark:aria-invalid:border-destructive/50",
         className,
       )}
       onPointerEnter={(event) => {
         onPointerEnter?.(event);
-        pointerInsideRef.current = true;
-        stopHoverScroll(true);
+        hover.pointerInside = true;
+        hover.stop(true);
         if (document.activeElement !== event.currentTarget) {
-          beginHoverScroll(event.currentTarget);
+          hover.begin(event.currentTarget);
         }
       }}
       onPointerLeave={(event) => {
-        pointerInsideRef.current = false;
-        stopHoverScroll(true);
+        hover.pointerInside = false;
+        hover.stop(true);
         onPointerLeave?.(event);
       }}
       onPointerDown={(event) => {
-        // A blurred hover cycle is only paint for reading. Restore its prefix
-        // before native caret hit-testing, but never disturb a focused field's
-        // own selection or manually scrolled viewport.
-        cancelFocusReset();
-        if (stopHoverScroll(false)) {
-          event.currentTarget.scrollLeft = 0;
-        }
+        // A blurred cycle is only paint: restore the prefix before the native
+        // caret hit test, leaving a focused field's own viewport alone.
+        hover.cancelFocusReset();
+        hover.stop(true);
         onPointerDown?.(event);
       }}
       onFocus={(event) => {
-        // Focus gives the native field complete ownership of its viewport.
-        cancelFocusReset();
-        if (stopHoverScroll(false)) {
-          const input = event.currentTarget;
-          input.scrollLeft = 0;
-          // Pointer focus released hover on pointer-down, so only a keyboard
-          // or programmatic focus which inherited the animated viewport enters
-          // this native-focus handoff.
-          focusResetRef.current = scheduleInputFocusViewportReset({
-            reset: () => {
-              input.scrollLeft = 0;
-            },
-            shouldReset: () =>
-              inputRef.current === input && document.activeElement === input,
-          });
-        }
+        hover.focus(event.currentTarget);
         onFocus?.(event);
       }}
       onBlur={(event) => {
-        const input = event.currentTarget;
-        cancelFocusReset();
+        hover.cancelFocusReset();
         onBlur?.(event);
-        if (blurFrameRef.current !== null) {
-          cancelAnimationFrame(blurFrameRef.current);
-        }
-        blurFrameRef.current = requestAnimationFrame(() => {
-          blurFrameRef.current = null;
-          if (
-            inputRef.current === input &&
-            pointerInsideRef.current &&
-            document.activeElement !== input
-          ) {
-            beginHoverScroll(input);
-          }
-        });
+        hover.blur(event.currentTarget);
       }}
       {...props}
     />
   );
-});
-
-export { Input };
+}

@@ -2,45 +2,12 @@ import { XIcon } from "lucide-react";
 import * as React from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 
-import { cn } from "@/lib/utils";
+import { cn, slotted } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
-}
+export const Dialog = DialogPrimitive.Root;
 
-function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
-}
-
-type DialogPresentation = "dialog" | "viewer";
-
-function DialogOverlay({
-  className,
-  presentation = "dialog",
-  dialogInstance,
-  ...props
-}: DialogPrimitive.Backdrop.Props & {
-  presentation?: DialogPresentation;
-  dialogInstance?: string;
-}) {
-  return (
-    <DialogPrimitive.Backdrop
-      data-slot="dialog-overlay"
-      data-dialog-instance={dialogInstance}
-      data-dialog-presentation={presentation}
-      className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10",
-        presentation === "dialog" &&
-          "duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-function DialogContent({
+export function DialogContent({
   className,
   children,
   showCloseButton = true,
@@ -48,23 +15,26 @@ function DialogContent({
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
-  /**
-   * `viewer` is the one stable presentation used by every Leika preview: its
-   * popup is opaque from frame one. Ordinary action dialogs retain their
-   * standard motion. Full-viewport backdrops never filter live plot layers.
-   */
-  presentation?: DialogPresentation;
+  /** `viewer`, every preview's presentation, is opaque from its first frame;
+   * `dialog` keeps the standard motion. */
+  presentation?: "dialog" | "viewer";
 }) {
   const dialogInstance = React.useId();
+  const animated = presentation === "dialog";
   return (
-    <DialogPortal>
-      <DialogOverlay
-        // Base UI suppresses a nested backdrop by default. Leika's nested
-        // viewers own the same dim layer and outside-click target as any other
-        // preview, so the popup and backdrop remain one visual surface.
+    <DialogPrimitive.Portal data-slot="dialog-portal">
+      {/* Base UI skips a nested dialog's backdrop by default; a nested viewer
+          keeps its own dim layer and outside-click target. */}
+      <DialogPrimitive.Backdrop
         forceRender
-        dialogInstance={dialogInstance}
-        presentation={presentation}
+        data-slot="dialog-overlay"
+        data-dialog-instance={dialogInstance}
+        data-dialog-presentation={presentation}
+        className={cn(
+          "fixed inset-0 isolate z-50 bg-black/10",
+          animated &&
+            "duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        )}
       />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
@@ -72,7 +42,7 @@ function DialogContent({
         data-dialog-presentation={presentation}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground shadow-(--leika-shadow-floating) outline-none sm:max-w-sm",
-          presentation === "dialog" &&
+          animated &&
             "duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
@@ -95,47 +65,24 @@ function DialogContent({
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
-    </DialogPortal>
+    </DialogPrimitive.Portal>
   );
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
-      {...props}
-    />
-  );
-}
+export const DialogHeader = slotted(
+  "div",
+  "dialog-header",
+  "flex flex-col gap-2",
+);
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
-  return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn(
-        "cn-font-heading text-base leading-none font-medium",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export const DialogTitle = slotted(
+  DialogPrimitive.Title,
+  "dialog-title",
+  "cn-font-heading text-base leading-none font-medium",
+);
 
-function DialogDescription({
-  className,
-  ...props
-}: DialogPrimitive.Description.Props) {
-  return (
-    <DialogPrimitive.Description
-      data-slot="dialog-description"
-      className={cn(
-        "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-export { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle };
+export const DialogDescription = slotted(
+  DialogPrimitive.Description,
+  "dialog-description",
+  "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+);

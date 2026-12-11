@@ -1,68 +1,57 @@
-// Vendored from https://www.shadcn.io/components/status -- a separate project
-// from the shadcn/ui registry the rest of this directory comes from, with no
-// `shadcn add` path to regenerate it. See
-// `src/leika/_licenses/shadcn-io-PROVENANCE.md`.
+// Vendored from https://www.shadcn.io/components/status, with shadcn's
+// secondary Badge inlined. See `src/leika/_licenses/shadcn-io-PROVENANCE.md`.
 
-import type { ComponentProps, HTMLAttributes } from "react";
+import { useRender } from "@base-ui/react/use-render";
 
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-export type StatusProps = ComponentProps<typeof Badge> & {
-  status: "online" | "offline" | "maintenance" | "degraded";
-};
+const DOT_COLORS =
+  "group-[.online]:bg-emerald-500 group-[.offline]:bg-red-500 group-[.degraded]:bg-amber-500";
 
-export const Status = ({ className, status, ...props }: StatusProps) => (
-  <Badge
-    className={cn("flex items-center gap-2", "group", status, className)}
-    variant="secondary"
-    {...props}
-  />
-);
+export function Status({
+  className,
+  status,
+  variant = "secondary",
+  render,
+  ...props
+}: useRender.ComponentProps<"span"> & {
+  status: "online" | "offline" | "degraded";
+  variant?: "secondary";
+}) {
+  return useRender({
+    defaultTagName: "span",
+    render,
+    props: {
+      className: cn(
+        "group/badge h-5 w-fit shrink-0 justify-center overflow-hidden rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:border-ring has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive [&>svg]:pointer-events-none [&>svg]:size-3! bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80 flex items-center gap-2 group",
+        status,
+        className,
+      ),
+      ...props,
+    },
+    state: { slot: "badge", variant },
+  });
+}
 
-export type StatusIndicatorProps = HTMLAttributes<HTMLSpanElement>;
-
-export const StatusIndicator = ({
+export function StatusIndicator({
   className,
   ...props
-}: StatusIndicatorProps) => (
-  <span className={cn("relative flex h-2 w-2", className)} {...props}>
-    <span
-      className={cn(
-        "absolute inline-flex h-full w-full animate-ping rounded-full opacity-75",
-        "group-[.online]:bg-emerald-500",
-        "group-[.offline]:bg-red-500",
-        "group-[.maintenance]:bg-blue-500",
-        "group-[.degraded]:bg-amber-500",
-      )}
-    />
-    <span
-      className={cn(
-        "relative inline-flex h-2 w-2 rounded-full",
-        "group-[.online]:bg-emerald-500",
-        "group-[.offline]:bg-red-500",
-        "group-[.maintenance]:bg-blue-500",
-        "group-[.degraded]:bg-amber-500",
-      )}
-    />
-  </span>
-);
+}: React.ComponentProps<"span">) {
+  return (
+    <span className={cn("relative flex h-2 w-2", className)} {...props}>
+      <span
+        className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${DOT_COLORS}`}
+      />
+      <span
+        className={`relative inline-flex h-2 w-2 rounded-full ${DOT_COLORS}`}
+      />
+    </span>
+  );
+}
 
-export type StatusLabelProps = HTMLAttributes<HTMLSpanElement>;
-
-export const StatusLabel = ({
+export function StatusLabel({
   className,
-  children,
   ...props
-}: StatusLabelProps) => (
-  <span className={cn("text-muted-foreground", className)} {...props}>
-    {children ?? (
-      <>
-        <span className="hidden group-[.online]:block">Online</span>
-        <span className="hidden group-[.offline]:block">Offline</span>
-        <span className="hidden group-[.maintenance]:block">Maintenance</span>
-        <span className="hidden group-[.degraded]:block">Degraded</span>
-      </>
-    )}
-  </span>
-);
+}: React.ComponentProps<"span">) {
+  return <span className={cn("text-muted-foreground", className)} {...props} />;
+}

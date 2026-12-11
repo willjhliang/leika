@@ -1,28 +1,30 @@
 import * as React from "react";
 
 import ButtonComponent from "../components/Button";
-import ButtonGroupComponent from "../components/ButtonGroup";
-import CheckboxComponent from "../components/Checkbox";
+import ButtonGroupComponent, {
+  ToggleGroupComponent,
+} from "../components/ButtonGroup";
 import ColorComponent from "../components/Color";
-import DividerComponent from "../components/Divider";
 import DropdownComponent from "../components/Dropdown";
-import FolderComponent from "../components/Folder";
-import FormComponent from "../components/Form";
-import HtmlComponent from "../components/Html";
-import ImageComponent from "../components/Image";
+import FolderComponent, { FormComponent } from "../components/Folder";
 import ListComponent from "../components/List";
-import MultiSliderComponent from "../components/MultiSlider";
-import NumberInputComponent from "../components/NumberInput";
-import PlaybackComponent from "../components/Playback";
-import PlotlyComponent from "../components/PlotlyComponent";
-import ProgressBarComponent from "../components/ProgressBar";
+import { ImageComponent, PlotlyComponent } from "../components/Media";
+import {
+  PlaybackComponent,
+  VideoControlsComponent,
+} from "../components/Playback";
+import {
+  CheckboxComponent,
+  DividerComponent,
+  HtmlComponent,
+  NumberInputComponent,
+  ProgressBarComponent,
+  VectorComponent,
+} from "../components/SimpleControls";
 import SliderComponent from "../components/Slider";
 import TabGroupComponent from "../components/TabGroup";
 import TextInputComponent from "../components/TextInput";
-import ToggleGroupComponent from "../components/ToggleGroup";
 import UploadButtonComponent from "../components/UploadButton";
-import VectorComponent from "../components/Vector";
-import VideoControlsComponent from "../components/VideoControls";
 import { useViewer } from "../ViewerContext";
 import type { GuiComponentMessage } from "../WebsocketMessages";
 import { useThrottledMessageSender } from "../WebsocketUtils";
@@ -45,7 +47,7 @@ const COMPONENTS: {
   GuiHtmlMessage: HtmlComponent,
   GuiImageMessage: ImageComponent,
   GuiListMessage: ListComponent,
-  GuiMultiSliderMessage: MultiSliderComponent,
+  GuiMultiSliderMessage: SliderComponent,
   GuiNumberMessage: NumberInputComponent,
   GuiPlaybackMessage: PlaybackComponent,
   GuiPlotlyMessage: PlotlyComponent,

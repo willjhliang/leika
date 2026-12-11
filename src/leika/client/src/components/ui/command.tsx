@@ -2,7 +2,7 @@ import { SearchIcon, CheckIcon } from "lucide-react";
 import * as React from "react";
 import { Command as CommandPrimitive } from "cmdk";
 
-import { cn } from "@/lib/utils";
+import { cn, slotted } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -10,36 +10,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
+import { InputGroup } from "@/components/ui/input-group";
 
-function Command({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive>) {
-  return (
-    <CommandPrimitive
-      data-slot="command"
-      className={cn(
-        "flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export const Command = slotted(
+  CommandPrimitive,
+  "command",
+  "flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground",
+);
 
-function CommandDialog({
-  title = "Command Palette",
-  description = "Search for a command to run...",
+export function CommandDialog({
+  title,
+  description,
   children,
-  className,
-  showCloseButton = false,
   ...props
 }: Omit<React.ComponentProps<typeof Dialog>, "children"> & {
-  title?: string;
-  description?: string;
-  className?: string;
-  showCloseButton?: boolean;
+  title: string;
+  description: string;
   children: React.ReactNode;
 }) {
   return (
@@ -49,11 +35,8 @@ function CommandDialog({
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogContent
-        className={cn(
-          "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
-          className,
-        )}
-        showCloseButton={showCloseButton}
+        className="top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0"
+        showCloseButton={false}
       >
         {children}
       </DialogContent>
@@ -61,7 +44,7 @@ function CommandDialog({
   );
 }
 
-function CommandInput({
+export function CommandInput({
   className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
@@ -76,60 +59,41 @@ function CommandInput({
           )}
           {...props}
         />
-        <InputGroupAddon>
+        <div
+          role="group"
+          data-slot="input-group-addon"
+          data-align="inline-start"
+          className="order-first flex h-auto cursor-text items-center justify-center gap-2 py-1.5 pl-2 text-sm font-medium text-muted-foreground select-none group-data-[disabled=true]/input-group:opacity-50 [&>svg:not([class*='size-'])]:size-3.5"
+          onClick={(event) =>
+            event.currentTarget.parentElement?.querySelector("input")?.focus()
+          }
+        >
           <SearchIcon className="size-3.5 shrink-0 opacity-50" />
-        </InputGroupAddon>
+        </div>
       </InputGroup>
     </div>
   );
 }
 
-function CommandList({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.List>) {
-  return (
-    <CommandPrimitive.List
-      data-slot="command-list"
-      className={cn(
-        "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export const CommandList = slotted(
+  CommandPrimitive.List,
+  "command-list",
+  "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
+);
 
-function CommandEmpty({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Empty>) {
-  return (
-    <CommandPrimitive.Empty
-      data-slot="command-empty"
-      className={cn("py-6 text-center text-sm", className)}
-      {...props}
-    />
-  );
-}
+export const CommandEmpty = slotted(
+  CommandPrimitive.Empty,
+  "command-empty",
+  "py-6 text-center text-sm",
+);
 
-function CommandGroup({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Group>) {
-  return (
-    <CommandPrimitive.Group
-      data-slot="command-group"
-      className={cn(
-        "overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export const CommandGroup = slotted(
+  CommandPrimitive.Group,
+  "command-group",
+  "overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground",
+);
 
-function CommandItem({
+export function CommandItem({
   className,
   children,
   ...props
@@ -149,29 +113,8 @@ function CommandItem({
   );
 }
 
-function CommandShortcut({
-  className,
-  ...props
-}: React.ComponentProps<"span">) {
-  return (
-    <span
-      data-slot="command-shortcut"
-      className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-export {
-  Command,
-  CommandDialog,
-  CommandInput,
-  CommandList,
-  CommandEmpty,
-  CommandGroup,
-  CommandItem,
-  CommandShortcut,
-};
+export const CommandShortcut = slotted(
+  "span",
+  "command-shortcut",
+  "ml-auto text-xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground",
+);

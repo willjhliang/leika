@@ -1,232 +1,149 @@
 import { prefersReducedMotion } from "@/utils/motion";
 
-/** Shared timing for hover-revealed text, whether it is drawn or editable. */
-export const HOVER_SCROLL_PIXELS_PER_SECOND = 40;
-export const HOVER_SCROLL_START_DELAY_MS = 500;
-export const HOVER_SCROLL_PAUSE_MS = 500;
+const PIXELS_PER_SECOND = 40;
+const START_DELAY_MS = 500;
+const PAUSE_MS = 500;
 
-type HoverScrollCycleOptions = {
-  /** The distance between the beginning and end at the moment hover starts. */
-  maximum: number;
-  /** Draw either a transform or a native text viewport at this distance. */
-  setPosition: (position: number) => void;
-  /** Mark the surface as actively revealing clipped text. */
-  onStart?: () => void;
-  /** Remove that mark when the surface no longer has clipped text. */
-  onStop?: () => void;
-  /** Inputs stop giving hover ownership to the cycle when they gain focus. */
-  shouldStop?: () => boolean;
-};
+export type HoverScrollCycle = ReturnType<typeof startHoverScrollCycle>;
+export type InputFocusViewportReset = { cancel(): void };
 
-/** A live hover owner. Geometry is measured by its surface, never per frame. */
-export interface HoverScrollCycle {
-  /** Reconcile a newly measured distance without abandoning pointer ownership. */
-  reconcileMaximum(maximum: number): void;
-  /** Permanently release pointer ownership and any scheduled animation. */
-  stop(): void;
-}
-
-type InputFocusViewportResetOptions = {
-  /** Restore the prefix that the outgoing hover cycle had displaced. */
-  reset: () => void;
-  /** Keep the handoff scoped to the input which received focus. */
-  shouldReset: () => boolean;
-};
-
-/** A pending handoff from a hover-owned viewport to native input focus. */
-export interface InputFocusViewportReset {
-  /** Abandon the reset when another interaction takes ownership. */
-  cancel(): void;
-}
-
-/**
- * Restore an input viewport after native focus has finished revealing its caret.
- *
- * Focus is dispatched before Firefox and WebKit finish that native work, and
- * WebKit may perform a second adjustment during the following rendering
- * update. Resetting at both frame boundaries keeps the prefix stable without
- * touching later pointer-driven focus, selection, or manual scrolling.
- */
+/** Restore an input's viewport on the next two frames while `shouldReset`
+ * holds. Focus fires before Firefox and WebKit finish revealing the caret, and
+ * WebKit may adjust once more in the following rendering update. */
 export function scheduleInputFocusViewportReset({
   reset,
   shouldReset,
-}: InputFocusViewportResetOptions): InputFocusViewportReset {
-  let frame: number | null = null;
-  let framesRemaining = 2;
-
-  const cancel = () => {
-    if (frame === null) return;
-    cancelAnimationFrame(frame);
-    frame = null;
-  };
-
-  const finishFrame = () => {
-    frame = null;
+}: {
+  reset: () => void;
+  shouldReset: () => boolean;
+}): InputFocusViewportReset {
+  let remaining = 2;
+  let frame = 0;
+  const step = () => {
     if (!shouldReset()) return;
     reset();
-    framesRemaining -= 1;
-    if (framesRemaining > 0) {
-      frame = requestAnimationFrame(finishFrame);
-    }
+    remaining -= 1;
+    if (remaining > 0) frame = requestAnimationFrame(step);
   };
-
-  frame = requestAnimationFrame(finishFrame);
-  return { cancel };
+  frame = requestAnimationFrame(step);
+  return { cancel: () => cancelAnimationFrame(frame) };
 }
 
-function boundedMaximum(maximum: number): number {
-  return Number.isFinite(maximum) ? Math.max(0, maximum) : 0;
-}
-
-/**
- * Run the one hover-scroll sequence used by both drawn text and native inputs:
+/** Rest at the start, travel to the end, rest, jump back, and repeat. Rests
+ * are fixed times and travel a fixed speed, so a barely clipped option and a
+ * long entry get the same reading time at either end.
  *
- * initial rest -> forward travel -> end rest -> reset -> start rest -> repeat.
- *
- * The surface explicitly reconciles resize and content measurements. Keeping
- * that cached endpoint here avoids forcing layout from every animation frame.
- * Fixed millisecond rests also give a barely clipped option and a long list
- * entry the same amount of reading time at either end.
- */
+ * The surface measures its overflow and reports changes through
+ * `reconcileMaximum`, which keeps the hover, so no frame forces layout.
+ * `stop` releases the hover for good and is safe to call twice. */
 export function startHoverScrollCycle({
   maximum: initialMaximum,
   setPosition,
   onStart,
   onStop,
   shouldStop,
-}: HoverScrollCycleOptions): HoverScrollCycle {
-  type Phase = "initial-rest" | "moving" | "end-rest" | "start-rest";
-
+}: {
+  /** The overflow distance when the hover starts. */
+  maximum: number;
+  setPosition: (position: number) => void;
+  onStart?: () => void;
+  onStop?: () => void;
+  /** Checked every frame; true ends the hover, as an input's focus does. */
+  shouldStop?: () => boolean;
+}) {
   let owned = true;
   let revealing = false;
   let reducedMotion = false;
-  let frame: number | null = null;
-  let maximum = boundedMaximum(initialMaximum);
-  let phase: Phase = "initial-rest";
+  let frame = 0;
+  let maximum = 0;
+  let phase: "rest" | "moving" | "end" = "rest";
   let position = 0;
   let previous = 0;
-  let heldUntil = 0;
+  let restUntil = 0;
 
-  const cancelFrame = () => {
-    if (frame === null) return;
-    cancelAnimationFrame(frame);
-    frame = null;
+  const draw = (next: number) => {
+    position = next;
+    setPosition(next);
   };
-
-  const stopRevealing = () => {
-    if (!revealing) return;
-    cancelFrame();
-    revealing = false;
-    onStop?.();
+  const rest = (next: "rest" | "end", now: number, ms: number) => {
+    phase = next;
+    restUntil = now + ms;
   };
-
   const schedule = () => {
-    if (!owned || !revealing || reducedMotion || frame !== null) return;
-    frame = requestAnimationFrame(tick);
+    if (revealing && !reducedMotion && frame === 0) {
+      frame = requestAnimationFrame(tick);
+    }
   };
 
-  const startRevealing = () => {
-    if (!owned || revealing || maximum <= 1) return;
+  const reveal = () => {
     revealing = true;
     reducedMotion = prefersReducedMotion();
-    position = 0;
-    setPosition(position);
+    draw(0);
     onStart?.();
-    if (reducedMotion) {
-      position = maximum;
-      setPosition(position);
-      return;
-    }
-    phase = "initial-rest";
+    if (reducedMotion) draw(maximum);
     previous = performance.now();
-    heldUntil = previous + HOVER_SCROLL_START_DELAY_MS;
+    rest("rest", previous, START_DELAY_MS);
     schedule();
   };
 
-  const reconcileMaximum = (nextMaximum: number) => {
-    if (!owned) return;
-    const previousMaximum = maximum;
-    maximum = boundedMaximum(nextMaximum);
-
-    if (maximum <= 1) {
-      if (revealing) setPosition(0);
-      stopRevealing();
-      return;
-    }
-    if (!revealing) {
-      startRevealing();
-      return;
-    }
-    if (reducedMotion) {
-      position = maximum;
-      setPosition(position);
-      return;
-    }
-
-    const now = performance.now();
-    if (phase === "end-rest" && maximum > position) {
-      // New text or a narrower box adds unread distance. Continue from the old
-      // endpoint at the normal speed instead of snapping to the new one.
-      phase = "moving";
-      previous = now;
-      schedule();
-      return;
-    }
-
-    if (position > maximum) {
-      position = maximum;
-      setPosition(position);
-    }
-    if (
-      phase === "moving" &&
-      maximum < previousMaximum &&
-      position >= maximum
-    ) {
-      phase = "end-rest";
-      heldUntil = now + HOVER_SCROLL_PAUSE_MS;
-    }
+  const conceal = () => {
+    if (!revealing) return;
+    revealing = false;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    onStop?.();
   };
 
   const stop = () => {
-    if (!owned) return;
     owned = false;
-    stopRevealing();
+    conceal();
   };
 
   function tick(now: number) {
-    frame = null;
-    if (!owned || !revealing || reducedMotion) return;
+    frame = 0;
     if (shouldStop?.()) {
       stop();
       return;
     }
-
     const elapsed = Math.min(Math.max(0, now - previous), 64);
     previous = now;
-    if (phase === "initial-rest" || phase === "start-rest") {
-      if (now >= heldUntil) {
-        phase = "moving";
-        previous = now;
-      }
-    } else if (phase === "end-rest") {
-      if (now >= heldUntil) {
-        position = 0;
-        setPosition(position);
-        phase = "start-rest";
-        heldUntil = now + HOVER_SCROLL_PAUSE_MS;
-      }
-    } else {
-      position += HOVER_SCROLL_PIXELS_PER_SECOND * (elapsed / 1000);
-      if (position >= maximum) {
-        position = maximum;
-        phase = "end-rest";
-        heldUntil = now + HOVER_SCROLL_PAUSE_MS;
-      }
-      setPosition(position);
+    if (phase === "moving") {
+      const step = PIXELS_PER_SECOND * (elapsed / 1000);
+      draw(Math.min(maximum, position + step));
+      if (position >= maximum) rest("end", now, PAUSE_MS);
+    } else if (now >= restUntil && phase === "rest") {
+      phase = "moving";
+    } else if (now >= restUntil) {
+      draw(0);
+      rest("rest", now, PAUSE_MS);
     }
     schedule();
   }
 
-  startRevealing();
+  const reconcileMaximum = (next: number) => {
+    if (!owned) return;
+    maximum = Number.isFinite(next) ? Math.max(0, next) : 0;
+    if (maximum <= 1) {
+      if (revealing) draw(0);
+      conceal();
+    } else if (!revealing) {
+      reveal();
+    } else if (reducedMotion) {
+      draw(maximum);
+    } else if (phase === "end" && maximum > position) {
+      // New text or a narrower box adds distance: travel on from the old end.
+      phase = "moving";
+      previous = performance.now();
+      schedule();
+    } else {
+      if (position > maximum) draw(maximum);
+      // The end moved back to or behind the travelling text: rest there.
+      if (phase === "moving" && position >= maximum) {
+        rest("end", performance.now(), PAUSE_MS);
+      }
+    }
+  };
+
+  reconcileMaximum(initialMaximum);
   return { reconcileMaximum, stop };
 }

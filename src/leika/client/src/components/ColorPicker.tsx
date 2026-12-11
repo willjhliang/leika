@@ -1,23 +1,9 @@
 import { PipetteIcon, RotateCcwIcon } from "lucide-react";
 import * as React from "react";
 
-import {
-  colorEqual,
-  cssColor,
-  hexColor,
-  hslToRgb,
-  hsvToRgb,
-  parseColor,
-  rgbToHsl,
-  rgbToHsv,
-  type Hsv,
-  type Rgb,
-  type Rgba,
-} from "./colorUtils";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Input } from "@/components/ui/input";
-import { Slider } from "@/components/ui/slider";
 import {
   Popover,
   PopoverContent,
@@ -33,115 +19,86 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
-import { persisted } from "../utils/persisted";
-import { HoverScrollText } from "./HoverScrollText";
 import { POPOUT_WIDTH_CLASS } from "../ControlPanel/controlWidth";
+import { persisted } from "../utils/persisted";
+import * as color from "./colorUtils";
+import { HoverScrollText } from "./HoverScrollText";
 
 const FORMATS = ["hex", "rgb", "css", "hsl"] as const;
-type ColorFormat = (typeof FORMATS)[number];
+type Format = (typeof FORMATS)[number];
 /** The output format every picker shows, remembered per browser. */
-const formatPreference = persisted(
-  "leika.color-format.v1",
-  (stored): ColorFormat =>
-    FORMATS.includes(stored as ColorFormat) ? (stored as ColorFormat) : "hex",
+const formatPreference = persisted("leika.color-format.v1", (stored) =>
+  FORMATS.includes(stored as Format) ? (stored as Format) : "hex",
 );
 
+const HUES = "linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)";
 const CHECKERBOARD =
   'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYGAQYcAP3uCTZhw1gGGYhAGBZIA/nYDCgBDAm9BGDWAAJyRCgLaBCAAgXwixzAS0pgAAAABJRU5ErkJggg==") left center';
 // A white ring lifted like a slider knob, so it reads over any color in either
 // theme. On the slider thumbs it replaces the knob's own fill and shadow.
-const COLOR_POINTER_CLASS =
+const POINTER =
   "size-4 rounded-full border-2 border-white shadow-[0_0_0_1px_oklch(0_0_0/18%),0_1px_3px_oklch(0_0_0/25%)]";
 // The footer fits the eyedropper, format select and fields on one line.
-const FOOTER_CONTROL_CLASS = "h-6 text-xs font-normal leading-none";
-const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+const FOOTER = "h-6 text-xs font-normal leading-none";
+const percent = (value: number) => Math.max(0, Math.min(100, value));
 
-type EyeDropperConstructor = new () => {
-  open: () => Promise<{ sRGBHex: string }>;
-};
+type EyeDropper = new () => { open: () => Promise<{ sRGBHex: string }> };
 
+/** A hue or opacity track, its thumb filled with `thumb`. */
 function PickerSlider({
-  value,
-  max,
-  label,
-  disabled,
-  trackClassName,
-  trackStyle,
-  thumbColor,
-  onValueChange,
-  testId,
-}: {
-  value: number;
-  max: number;
-  label: string;
-  disabled: boolean;
-  trackClassName?: string;
-  trackStyle?: React.CSSProperties;
-  thumbColor: string;
-  onValueChange: (value: number) => void;
-  testId: string;
+  thumb,
+  onSlide,
+  ...props
+}: React.ComponentProps<typeof Slider> & {
+  thumb: string;
+  onSlide: (value: number) => void;
 }) {
   return (
     <Slider
-      value={[value]}
-      min={0}
-      max={max}
-      step={1}
-      disabled={disabled}
+      {...props}
       className="relative h-4 w-full"
-      getThumbAriaLabel={() => label}
       showIndicator={false}
-      trackClassName={cn("data-horizontal:h-3", trackClassName)}
-      trackStyle={trackStyle}
-      thumbClassName={COLOR_POINTER_CLASS}
-      thumbStyle={{ backgroundColor: thumbColor }}
-      onValueChange={(next) => {
-        const scalar = Array.isArray(next) ? next[0] : next;
-        if (scalar !== undefined) onValueChange(scalar);
-      }}
-      data-leika-color-slider={testId}
+      trackClassName="data-horizontal:h-3"
+      thumbClassName={POINTER}
+      thumbStyle={{ backgroundColor: thumb }}
+      onValueChange={(next) => onSlide(Array.isArray(next) ? next[0] : next)}
     />
   );
 }
 
 /** A field that applies each valid keystroke, and shows the value again once
- * it loses focus. `onValueChange` returns whether the text was valid. */
+ * it loses focus. `parse` reads its text as a color, or null when invalid. */
 function OutputInput({
   value,
-  label,
+  parse,
+  onColor,
   className,
-  disabled,
-  onValueChange,
-}: {
+  ...props
+}: React.ComponentProps<typeof Input> & {
   value: string;
-  label: string;
-  className?: string;
-  disabled: boolean;
-  onValueChange: (value: string) => boolean;
+  parse: (text: string) => color.Rgba | null;
+  onColor: (value: color.Rgba) => void;
 }) {
   // What is typed while the field has focus; null shows the value.
   const [draft, setDraft] = React.useState<string | null>(null);
-  const [invalid, setInvalid] = React.useState(false);
-
+  const read = (text: string) =>
+    text.trim() === "" ? null : parse(text.trim());
   return (
     <Input
+      {...props}
       value={draft ?? value}
-      disabled={disabled}
-      aria-label={label}
-      aria-invalid={invalid || undefined}
+      aria-invalid={(draft !== null && read(draft) === null) || undefined}
       // The enclosing ButtonGroup rounds the outer corners.
-      className={cn(FOOTER_CONTROL_CLASS, "min-w-0 px-2 py-0", className)}
+      className={cn(FOOTER, "min-w-0 px-2 py-0", className)}
       onFocus={() => setDraft(value)}
       onChange={(event) => {
-        const next = event.currentTarget.value;
-        setDraft(next);
-        setInvalid(next.trim() === "" || !onValueChange(next.trim()));
+        setDraft(event.currentTarget.value);
+        const next = read(event.currentTarget.value);
+        if (next !== null) onColor(next);
       }}
-      onBlur={() => {
-        setDraft(null);
-        setInvalid(false);
-      }}
+      onBlur={() => setDraft(null)}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== "Escape") return;
         event.preventDefault();
@@ -161,97 +118,76 @@ function ColorPicker({
   selectionRef,
   onValueChange,
 }: {
-  value: Rgba;
+  value: color.Rgba;
   alpha: boolean;
   disabled: boolean;
   selectionRef: React.RefObject<HTMLDivElement | null>;
-  onValueChange: (value: Rgba) => void;
+  onValueChange: (value: color.Rgba) => void;
 }) {
-  const rgb = value.slice(0, 3) as Rgb;
+  const rgb = value.slice(0, 3) as color.Rgb;
+  const rgbText = rgb.join(", ");
   const opacity = (value[3] / 255) * 100;
-  // Hue cannot always be recovered from the color: a grey or black has none,
-  // and hue 360 is the same red as 0. So the picker keeps the HSV it last set,
-  // and derives one only for a color it did not produce.
-  const [draftHsv, setDraftHsv] = React.useState<Hsv>(() => rgbToHsv(rgb));
-  const hsv = colorEqual(hsvToRgb(draftHsv), rgb) ? draftHsv : rgbToHsv(rgb);
-  const outputFormat = React.useSyncExternalStore(
+  // A grey has no hue, and hue 360 is the red of 0, so the picker keeps the
+  // HSV it last set and derives one only for a color it did not produce.
+  const [draft, setDraft] = React.useState(() => color.rgbToHsv(rgb));
+  const hsv = color.colorEqual(color.hsvToRgb(draft), rgb)
+    ? draft
+    : color.rgbToHsv(rgb);
+  const hsl = color.rgbToHsl(rgb).map(Math.round);
+  const format = React.useSyncExternalStore(
     formatPreference.subscribe,
     formatPreference.get,
   );
-  const [dragging, setDragging] = React.useState(false);
+  const eyedropper = (window as typeof window & { EyeDropper?: EyeDropper })
+    .EyeDropper;
+  const eyedropperLabel = eyedropper && "Pick a color from the screen";
 
-  const setRgb = (next: readonly number[]) =>
-    onValueChange([next[0], next[1], next[2], value[3]]);
-  const setHsv = (next: Hsv) => {
-    setDraftHsv(next);
-    setRgb(hsvToRgb(next));
+  /** A color with these channels and this color's alpha. */
+  const withAlpha = (next: readonly number[]) =>
+    [...next.slice(0, 3), value[3]] as color.Rgba;
+  /** This color at an opacity in percent. */
+  const withOpacity = (next: number) =>
+    value.with(3, Math.round((next / 100) * 255)) as color.Rgba;
+  const setHsv = (next: color.Hsv) => {
+    setDraft(next);
+    onValueChange(withAlpha(color.hsvToRgb(next)));
   };
-  const setOpacity = (percent: number) =>
-    onValueChange([...rgb, Math.round((percent / 100) * 255)]);
-
-  const updateSelection = (clientX: number, clientY: number) => {
-    const element = selectionRef.current;
-    if (!element || disabled) return;
-    const bounds = element.getBoundingClientRect();
+  const pick = (text: string) => {
+    const picked = color.parseColor(text);
+    if (picked) onValueChange(withAlpha(picked));
+  };
+  const pointAt = (event: React.PointerEvent<HTMLDivElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
     setHsv({
       h: hsv.h,
-      s: 100 * clamp01((clientX - bounds.left) / bounds.width),
-      v: 100 * (1 - clamp01((clientY - bounds.top) / bounds.height)),
+      s: percent(100 * ((event.clientX - bounds.left) / bounds.width)),
+      v: percent(100 * (1 - (event.clientY - bounds.top) / bounds.height)),
     });
   };
 
-  const eyedropper = (
-    window as typeof window & { EyeDropper?: EyeDropperConstructor }
-  ).EyeDropper;
-  const pickFromScreen = async () => {
-    if (disabled || !eyedropper) return;
-    try {
-      const picked = parseColor((await new eyedropper().open()).sRGBHex);
-      if (picked) setRgb(picked);
-    } catch {
-      // Closing the native eyedropper is expected and requires no UI error.
-    }
-  };
-
-  const hsl = rgbToHsl(rgb).map(Math.round) as [number, number, number];
-  const output = {
-    hex: [hexColor(rgb).toUpperCase()],
+  const fields = {
+    hex: [color.hexColor(rgb).toUpperCase()],
     rgb: rgb.map(String),
-    css: [cssColor(value, alpha)],
+    css: [color.cssColor(value, alpha)],
     hsl: hsl.map(String),
-  }[outputFormat];
-
-  /** Apply one output field's text; false when it is not a valid entry. */
-  const updateOutput = (index: number, text: string): boolean => {
-    if (outputFormat === "hex" || outputFormat === "css") {
-      const pattern =
-        outputFormat === "hex" ? /^#(?:[\da-f]{3}|[\da-f]{6})$/i : /^rgba?\(/i;
-      const parsed = pattern.test(text) ? parseColor(text) : null;
-      if (parsed === null) return false;
+  }[format];
+  /** The color one output field's text names, or null when it is invalid. */
+  const parseField = (index: number, text: string): color.Rgba | null => {
+    if (format === "hex" || format === "css") {
+      const shape =
+        format === "hex" ? /^#(?:[\da-f]{3}|[\da-f]{6})$/i : /^rgba?\(/i;
+      const parsed = shape.test(text) ? color.parseColor(text) : null;
       // Only CSS text can carry an alpha.
-      if (alpha && outputFormat === "css") onValueChange(parsed);
-      else setRgb(parsed);
-      return true;
+      return parsed && (alpha && format === "css" ? parsed : withAlpha(parsed));
     }
     const channel = Number(text);
-    const max = outputFormat === "rgb" ? 255 : index === 0 ? 360 : 100;
-    if (!Number.isFinite(channel) || channel < 0 || channel > max) return false;
-    if (outputFormat === "rgb") {
-      setRgb(
-        rgb.map((current, i) => (i === index ? Math.round(channel) : current)),
-      );
-    } else {
-      setRgb(
-        hslToRgb(
-          hsl.map((current, i) => (i === index ? channel : current)) as [
-            number,
-            number,
-            number,
-          ],
-        ),
-      );
-    }
-    return true;
+    const max = format === "rgb" ? 255 : index === 0 ? 360 : 100;
+    if (!(channel >= 0 && channel <= max)) return null;
+    return withAlpha(
+      format === "rgb"
+        ? rgb.with(index, Math.round(channel))
+        : color.hslToRgb(hsl.with(index, channel)),
+    );
   };
 
   return (
@@ -267,11 +203,9 @@ function ColorPicker({
         aria-label="Color saturation and brightness"
         aria-disabled={disabled}
         className="relative h-40 w-full cursor-crosshair rounded-lg border border-input transition-colors outline-none focus-visible:border-ring"
-        // Longhands, not the `background` shorthand. A gradient is sized to its
-        // origin box but painted across the clip box (the border box), so the
-        // default padding origin leaves it a pixel short, and `repeat` fills
-        // that pixel with the start of the next tile: a seam of the opposite
-        // edge's color. The border box is also what the pointer measures.
+        // Longhands, not the shorthand: its padding-box origin sizes the
+        // gradients a pixel short of the border box they paint (and the
+        // pointer measures), and `repeat` fills that pixel from the far edge.
         style={{
           backgroundImage: `linear-gradient(0deg, rgba(0,0,0,1), rgba(0,0,0,0)),
             linear-gradient(90deg, rgba(255,255,255,1), rgba(255,255,255,0))`,
@@ -281,41 +215,34 @@ function ColorPicker({
         }}
         onKeyDown={(event) => {
           const step = event.shiftKey ? 10 : 1;
-          const moves: Record<string, Partial<Hsv>> = {
-            ArrowLeft: { s: Math.max(0, hsv.s - step) },
-            ArrowRight: { s: Math.min(100, hsv.s + step) },
-            ArrowDown: { v: Math.max(0, hsv.v - step) },
-            ArrowUp: { v: Math.min(100, hsv.v + step) },
+          const moves: Record<string, Partial<color.Hsv>> = {
+            ArrowLeft: { s: percent(hsv.s - step) },
+            ArrowRight: { s: percent(hsv.s + step) },
+            ArrowDown: { v: percent(hsv.v - step) },
+            ArrowUp: { v: percent(hsv.v + step) },
           };
-          const move = moves[event.key];
-          if (move === undefined) return;
+          if (moves[event.key] === undefined) return;
           event.preventDefault();
-          setHsv({ ...hsv, ...move });
+          setHsv({ ...hsv, ...moves[event.key] });
         }}
         onPointerDown={(event) => {
           if (disabled) return;
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
-          setDragging(true);
-          updateSelection(event.clientX, event.clientY);
+          pointAt(event);
         }}
         onPointerMove={(event) => {
-          if (dragging) updateSelection(event.clientX, event.clientY);
-        }}
-        onPointerUp={(event) => {
-          setDragging(false);
           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
+            pointAt(event);
           }
         }}
-        onPointerCancel={() => setDragging(false)}
         data-leika-color-selection
       >
         <span
           aria-hidden
           className={cn(
             "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2",
-            COLOR_POINTER_CLASS,
+            POINTER,
           )}
           style={{ left: `${hsv.s}%`, top: `${100 - hsv.v}%` }}
           data-leika-color-selection-thumb
@@ -323,36 +250,35 @@ function ColorPicker({
       </div>
 
       <PickerSlider
-        value={hsv.h}
+        value={[hsv.h]}
         max={360}
-        label="Hue"
         disabled={disabled}
-        trackClassName="bg-[linear-gradient(90deg,#FF0000,#FFFF00,#00FF00,#00FFFF,#0000FF,#FF00FF,#FF0000)]"
-        thumbColor={`hsl(${hsv.h}, 100%, 50%)`}
-        onValueChange={(hue) => setHsv({ ...hsv, h: hue })}
-        testId="hue"
+        getThumbAriaLabel={() => "Hue"}
+        trackStyle={{ backgroundImage: HUES }}
+        thumb={`hsl(${hsv.h}, 100%, 50%)`}
+        onSlide={(h) => setHsv({ ...hsv, h })}
+        data-leika-color-slider="hue"
       />
-
       {alpha && (
         <PickerSlider
-          value={opacity}
+          value={[opacity]}
           max={100}
-          label="Opacity"
           disabled={disabled}
+          getThumbAriaLabel={() => "Opacity"}
           trackStyle={{
-            background: `linear-gradient(to right, rgba(${rgb.join(", ")}, 0), rgb(${rgb.join(", ")})), ${CHECKERBOARD}`,
+            background: `linear-gradient(to right, rgba(${rgbText}, 0), rgb(${rgbText})), ${CHECKERBOARD}`,
           }}
-          thumbColor={`rgba(${rgb.join(", ")}, ${opacity / 100})`}
-          onValueChange={setOpacity}
-          testId="alpha"
+          thumb={`rgba(${rgbText}, ${opacity / 100})`}
+          onSlide={(next) => onValueChange(withOpacity(next))}
+          data-leika-color-slider="alpha"
         />
       )}
 
       <div className="flex min-w-0 items-center gap-2">
         {/* Without `EyeDropper` the pick goes through the platform's color
-            panel, which on macOS carries a screen sampler. Only a real click on
-            a real color input opens it in WebKit, so the input is laid over the
-            button, which is then decoration and gives up focus and naming. */}
+            panel, which on macOS can sample the screen. WebKit opens it only
+            for a real click on a real color input, so the input is laid over
+            the button, which then gives up focus and naming. */}
         <span className="relative inline-flex shrink-0">
           <Button
             type="button"
@@ -361,9 +287,18 @@ function ColorPicker({
             disabled={disabled}
             aria-hidden={!eyedropper}
             tabIndex={eyedropper ? undefined : -1}
-            aria-label={eyedropper ? "Pick a color from the screen" : undefined}
-            title={eyedropper ? "Pick a color from the screen" : undefined}
-            onClick={eyedropper ? pickFromScreen : undefined}
+            aria-label={eyedropperLabel}
+            title={eyedropperLabel}
+            onClick={
+              eyedropper &&
+              (async () => {
+                try {
+                  pick((await new eyedropper().open()).sRGBHex);
+                } catch {
+                  // Closing the native eyedropper is not an error.
+                }
+              })
+            }
             data-leika-color-eyedropper
           >
             <PipetteIcon />
@@ -377,34 +312,29 @@ function ColorPicker({
               // WebKit gives a color input an intrinsic minimum width that only
               // `min-w-0` and `appearance-none` give up.
               className="absolute inset-0 size-full min-h-0 min-w-0 cursor-pointer appearance-none border-0 p-0 opacity-0"
-              value={hexColor(rgb)}
-              onChange={(event) => {
-                const picked = parseColor(event.currentTarget.value);
-                if (picked) setRgb(picked);
-              }}
+              value={color.hexColor(rgb)}
+              onChange={(event) => pick(event.currentTarget.value)}
               data-leika-color-native
             />
           )}
         </span>
 
         <Select
-          value={outputFormat}
-          onValueChange={(next) => {
-            if (next) formatPreference.set(next);
-          }}
+          value={format}
+          onValueChange={(next) => next && formatPreference.set(next)}
           disabled={disabled}
         >
           <SelectTrigger
             size="sm"
+            // `data-[size=sm]` outranks a plain height utility.
             className={cn(
-              FOOTER_CONTROL_CLASS,
-              // `data-[size=sm]` outranks a plain height utility.
+              FOOTER,
               "w-[4.5rem] shrink-0 px-2 data-[size=sm]:h-6",
             )}
             aria-label="Color format"
             data-leika-color-format
           >
-            <SelectValue>{outputFormat.toUpperCase()}</SelectValue>
+            <SelectValue>{format.toUpperCase()}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             {FORMATS.map((item) => (
@@ -415,43 +345,41 @@ function ColorPicker({
           </SelectContent>
         </Select>
 
-        {/* ButtonGroup owns the shared borders, end rounding, and raising
-            whichever field has focus. */}
-        <ButtonGroup className="relative w-full min-w-0 flex-1">
-          {output.map((channel, index) => (
+        {/* ButtonGroup owns the shared borders, the end rounding, and raising
+            whichever field has focus. The `%` of the opacity field is drawn
+            against the group, so every field stays its direct child. */}
+        <ButtonGroup
+          className={cn(
+            "relative w-full min-w-0 flex-1",
+            alpha &&
+              format !== "css" &&
+              "after:pointer-events-none after:absolute after:top-1/2 after:right-2 after:-translate-y-1/2 after:text-xs after:text-muted-foreground after:content-['%']",
+          )}
+        >
+          {fields.map((field, index) => (
             <OutputInput
-              key={`${outputFormat}-${index}`}
-              value={channel}
-              label={`${outputFormat.toUpperCase()} color value ${index + 1}`}
+              key={`${format}-${index}`}
+              value={field}
+              aria-label={`${format.toUpperCase()} color value ${index + 1}`}
               disabled={disabled}
-              onValueChange={(next) => updateOutput(index, next)}
+              parse={(text) => parseField(index, text)}
+              onColor={onValueChange}
             />
           ))}
-          {alpha && outputFormat !== "css" && (
-            <>
-              <OutputInput
-                value={String(Math.round(opacity))}
-                label="Opacity percentage"
-                disabled={disabled}
-                onValueChange={(text) => {
-                  const percent = Number(text);
-                  if (!(percent >= 0 && percent <= 100)) return false;
-                  setOpacity(percent);
-                  return true;
-                }}
-                // Narrower than an even share, forced past the group's more
-                // specific `[&>input]:flex-1`.
-                className="min-w-12 flex-[0_1_3.25rem]! pr-5"
-              />
-              {/* Placed against the group, so every field stays its direct
-                  child. */}
-              <span
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-xs text-muted-foreground"
-              >
-                %
-              </span>
-            </>
+          {alpha && format !== "css" && (
+            <OutputInput
+              value={String(Math.round(opacity))}
+              aria-label="Opacity percentage"
+              disabled={disabled}
+              parse={(text) => {
+                const next = Number(text);
+                return next >= 0 && next <= 100 ? withOpacity(next) : null;
+              }}
+              onColor={onValueChange}
+              // Narrower than an even share, forced past the group's more
+              // specific `[&>input]:flex-1`.
+              className="min-w-12 flex-[0_1_3.25rem]! pr-5"
+            />
           )}
         </ButtonGroup>
       </div>
@@ -460,12 +388,9 @@ function ColorPicker({
 }
 
 /** A color as it sits in a row: a swatch that opens the picker, and a reset
- * beside it once there is something to undo. Used by the GUI's color inputs
- * and the settings pane's accent.
- *
- * The trigger takes basis zero rather than its own `w-full`, which would push
- * the reset off a narrow panel; and the popover aligns to the row, since the
- * trigger shortens when the reset appears. */
+ * beside it once there is something to undo. The trigger takes basis zero,
+ * since its own `w-full` would push the reset off a narrow panel, and the
+ * popover aligns to the row, since the trigger shortens when the reset shows. */
 export function ColorRow({
   id,
   value,
@@ -478,7 +403,7 @@ export function ColorRow({
   onValueChange,
 }: {
   id: string;
-  value: Rgba;
+  value: color.Rgba;
   /** Whether the alpha channel is edited and shown. */
   alpha: boolean;
   /** Names the popover and the reset for assistive technology. */
@@ -486,15 +411,14 @@ export function ColorRow({
   /** Trigger text, when the color itself is not what to say. */
   text?: string;
   disabled?: boolean;
-  /** Extra classes for the row itself, not the controls in it. */
   className?: string;
-  /** What to undo to, or null when there is nothing to undo. */
+  /** Restores the original color; null when there is nothing to undo. */
   onReset: (() => void) | null;
-  onValueChange: (value: Rgba) => void;
+  onValueChange: (value: color.Rgba) => void;
 }) {
   const rowRef = React.useRef<HTMLDivElement>(null);
   const selectionRef = React.useRef<HTMLDivElement>(null);
-  const css = cssColor(value, alpha);
+  const css = color.cssColor(value, alpha);
   return (
     <div
       ref={rowRef}
@@ -539,16 +463,11 @@ export function ColorRow({
             </PopoverDescription>
           </PopoverHeader>
           <ColorPicker
-            value={value}
-            alpha={alpha}
-            disabled={disabled}
-            selectionRef={selectionRef}
-            onValueChange={onValueChange}
+            {...{ value, alpha, disabled, selectionRef, onValueChange }}
           />
         </PopoverContent>
       </Popover>
       {onReset === null ? null : (
-        // The same outlined icon button as the eyedropper.
         <Button
           type="button"
           variant="outline"

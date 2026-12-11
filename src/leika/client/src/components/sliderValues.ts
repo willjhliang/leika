@@ -1,11 +1,7 @@
-import type { SliderMark } from "./SliderAnnotations";
+export type SliderMark = { value: number; label?: string | null };
 
-/** Value helpers shared by the slider family. Their own module rather than a
- * component file, which fast refresh needs to keep exporting only components. */
-
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, value));
-}
+const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, value));
 
 /** The range's own ends, for a slider whose caller named no marks. */
 export function defaultMarks(min: number, max: number): SliderMark[] {
@@ -17,69 +13,42 @@ export function defaultMarks(min: number, max: number): SliderMark[] {
 
 /** How wide each mark's label may be, as a percentage of the track.
  *
- * A label is anchored on its own mark and pulled back by its own width in
- * proportion to where that mark sits: at the left end it runs entirely to the
- * right of the tick, at the right end entirely to the left, and in between it
- * is split in that ratio. That share is what decides how far a label of a
- * given width REACHES into the gap beside it, which is the quantity two
- * neighbours actually contend over.
- *
- * Nothing is rationed in advance. Each pair of neighbours is asked only
- * whether what they naturally want to occupy adds up to more than the gap
- * between them; if it does not -- a long label beside a short one that still
- * clears it -- both keep every pixel they asked for. Only a pair that would
- * genuinely collide is cut back, and then the gap is split between them in
- * proportion to what each wanted, so neither is punished for its neighbour's
- * length alone.
- *
- * `naturalWidths` is each label's own content width, in the same percentage
- * units. Positions are expected already clamped to 0..100 and may arrive in
- * any order; the 100 cap that remains is the track itself, which the anchoring
- * makes exactly the width at which a label reaches an end and no further.
- */
+ * A label at position p is pulled back by p% of its width, so it reaches
+ * (100 - p)% of its width to the right and p% to the left. Neighbours keep
+ * their natural widths unless their reaches overlap; then the gap between
+ * them is split in proportion to what each wanted. `positions` are 0..100 in
+ * any order; `naturalWidths` are content widths in the same units. */
 export function markLabelMaxWidths(
   positions: number[],
   naturalWidths: number[],
 ): number[] {
-  const byPosition = positions
-    .map((position, index) => ({ position, index }))
-    .sort((a, b) => a.position - b.position);
-
-  const widths = new Array<number>(positions.length).fill(100);
-  for (let place = 0; place < byPosition.length - 1; place += 1) {
-    const left = byPosition[place];
-    const right = byPosition[place + 1];
-    const gap = right.position - left.position;
-    // What each of the two reaches into the gap at its natural width. A label
-    // on the left end of the track leans entirely right; one on the right end
-    // leans entirely left, and reaches nothing.
-    const leftReach =
-      ((naturalWidths[left.index] ?? 0) * (100 - left.position)) / 100;
-    const rightReach =
-      ((naturalWidths[right.index] ?? 0) * right.position) / 100;
+  const order = positions
+    .map((_, index) => index)
+    .sort((a, b) => positions[a] - positions[b]);
+  const widths = positions.map(() => 100);
+  for (let place = 1; place < order.length; place += 1) {
+    const [left, right] = [order[place - 1], order[place]];
+    const [start, end] = [positions[left], positions[right]];
+    const leftReach = ((naturalWidths[left] ?? 0) * (100 - start)) / 100;
+    const rightReach = ((naturalWidths[right] ?? 0) * end) / 100;
     const wanted = leftReach + rightReach;
-    if (wanted <= gap) continue;
-
-    const boundary =
-      left.position + (wanted === 0 ? gap / 2 : (gap * leftReach) / wanted);
-    if (left.position < 100) {
-      widths[left.index] = Math.min(
-        widths[left.index],
-        ((boundary - left.position) * 100) / (100 - left.position),
+    if (wanted <= end - start) continue;
+    const boundary = start + ((end - start) * leftReach) / wanted;
+    if (start < 100) {
+      widths[left] = Math.min(
+        widths[left],
+        ((boundary - start) * 100) / (100 - start),
       );
     }
-    if (right.position > 0) {
-      widths[right.index] = Math.min(
-        widths[right.index],
-        ((right.position - boundary) * 100) / right.position,
-      );
+    if (end > 0) {
+      widths[right] = Math.min(widths[right], ((end - boundary) * 100) / end);
     }
   }
-  return widths.map((width) => Math.max(0, Math.min(100, width)));
+  return widths.map((width) => clamp(width, 0, 100));
 }
 
-/** Snap from the range minimum, rather than from zero. */
-export function snapMultiSliderValue(
+/** Clamp to the range and snap to steps counted from its minimum. */
+export function snapSliderValue(
   value: number,
   min: number,
   max: number,
@@ -87,14 +56,12 @@ export function snapMultiSliderValue(
   precision: number,
 ) {
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return min;
-
   const clamped = clamp(value, min, max);
   if (clamped === min || clamped === max) return clamped;
-
-  const safePrecision = clamp(Math.trunc(precision), 0, 12);
   const snapped =
     Number.isFinite(step) && step > 0
       ? min + Math.round((clamped - min) / step) * step
       : clamped;
-  return clamp(Number(snapped.toFixed(safePrecision)), min, max);
+  const digits = clamp(Math.trunc(precision), 0, 12);
+  return clamp(Number(snapped.toFixed(digits)), min, max);
 }

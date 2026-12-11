@@ -1,19 +1,8 @@
-/** Type styling every GUI label shares, whether it sits in a row's label
- * column or stacked above what it names. Stock `Label` is a medium-weight
- * foreground heading; a panel full of those competes with the values, so
- * labels are muted and normal-weight instead. Layout is left to the caller.
- *
- * Also worn by things that are not GUI labels but do the same job -- the
- * settings rows, say -- naming a thing without drowning it out. Changing this
- * changes all of them.
- *
- * Its own module rather than `common.tsx` so that file keeps exporting only
- * components, which is what fast refresh needs to swap them in place. */
+/** Every GUI label's type, also worn by the settings rows: muted and normal
+ * weight, so a panel of labels does not compete with the values. */
 export const guiLabelClassName =
   "text-muted-foreground font-normal leading-tight";
 
-/** The row geometry that goes with it: a fixed label column beside the
- * controls, both vertically centered against the panel's 24px row. Shared so
- * the settings rows and the GUI rows cannot drift apart. */
+/** A row: a fixed label column beside the controls, centred on the 24px row. */
 export const guiRowGridClassName =
   "grid min-h-6 grid-cols-[6rem_minmax(0,1fr)] items-center";

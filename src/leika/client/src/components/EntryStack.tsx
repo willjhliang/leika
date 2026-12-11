@@ -5,33 +5,39 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { prefersReducedMotion } from "../utils/motion";
 import {
-  createEntryStackDragController,
-  entryStackDragPosition,
-  moveEntryStackItem,
-  settleEntryStackDrag,
-  type EntryStackDrag,
-  type EntryStackDragController,
+  dragLayout,
+  holdEntry,
+  moveEntry,
+  type EntryDrag,
 } from "./entryStackDrag";
-import { EntryRow } from "./entryStackStyles";
 
 /** How long a row takes to travel, stepping aside or landing. */
 const SLIDE_MS = 150;
 
-/** An entry's controls, out of the way until the row is being worked on: the
- * pointer is over it, or the keyboard is on a control and showing it.
- * `:focus-visible` rather than `:focus` -- the difference between the keys
- * working a row and a drag having left them on it. Faded rather than
- * unmounted, which would take the buttons out of the tab order and out of
- * reach of the `focus()` that hands a reorder on. */
+/** One row as the stack draws it, which a drag can put at odds with where its
+ * entry lives. */
+export type EntryRow = {
+  /** The entry's place in the list. */
+  place: number;
+  /** A number that stays with the entry as the stack moves it. Rows are keyed
+   * by place and rewritten where they stand (two entries may read the same),
+   * so stateful row contents key on this instead. */
+  id: number;
+  /** The place the row is drawn in while an entry is carried over it. */
+  slot: number;
+  /** Off the list: in hand, or still sliding to where it was dropped. */
+  aloft: boolean;
+  count: number;
+};
+
+/** The grip and remove stay mounted, for the tab order and the focus a
+ * reorder hands on, but show only while the row is hovered or the keys are on
+ * one of them (`:focus-visible`, so a finished drag does not keep them out). */
 const CONTROLS = cn(
   "pointer-events-none opacity-0",
   "group-hover/entry:pointer-events-auto group-hover/entry:opacity-100",
   "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
 );
-
-/** One control: an icon filling its half of the end of the box, so the pair
- * tile it and the pointer never falls through between them. Focus darkens the
- * glyph, as hover does -- nothing in this panel rings itself with an outline. */
 const CONTROL = cn(
   "flex h-full w-4 shrink-0 items-center justify-center rounded-sm",
   "text-muted-foreground hover:text-foreground",
@@ -39,63 +45,21 @@ const CONTROL = cn(
   "disabled:pointer-events-none disabled:opacity-50",
 );
 
-/** Where the rows sit, read off the document. */
+/** Where the rows sit: the first one's middle, and the row-to-row stride. */
 function geometryOf(rows: HTMLElement[]) {
-  const first = rows[0].getBoundingClientRect();
-  const next = rows[1]?.getBoundingClientRect();
+  const [first, next] = rows
+    .slice(0, 2)
+    .map((row) => row.getBoundingClientRect());
   return {
     origin: first.top + first.height / 2,
     stride: next === undefined ? first.height : next.top - first.top,
   };
 }
 
-/** An id per entry, kept with the entry as the stack shuffles them.
- *
- * The entries themselves cannot say which is which: they are the caller's, and
- * two of them may be equal -- a list holding "Write" twice is a list holding
- * two different entries that read the same. So the stack numbers them, and
- * every move it makes to the entries it makes to the numbers in the same
- * breath.
- *
- * What it cannot do is follow a change it did not make. Entries arriving from
- * the server -- assigned in Python, or edited by somebody else's browser --
- * come with no account of where each one came from, so a list that has changed
- * length is renumbered from scratch. Guessing would be worse than admitting
- * it: the point of an id is that it is only ever handed out when this stack
- * knows the answer.
- */
-function useEntryIds(count: number) {
-  const ids = React.useRef<number[]>([]);
-  const minted = React.useRef(0);
-  if (ids.current.length !== count) {
-    ids.current = Array.from(
-      { length: count },
-      (_, place) => ids.current[place] ?? minted.current++,
-    );
-  }
-  const follow = React.useCallback((move: (ids: number[]) => number[]) => {
-    ids.current = move(ids.current);
-  }, []);
-  const mint = React.useCallback(() => minted.current++, []);
-  return {
-    ids: ids.current,
-    /** Do to the ids what is about to be done to the entries. */
-    follow,
-    mint,
-  };
-}
-
-/** A stack of entries the viewer can add to, throw away from, and reorder.
- *
- * What an entry IS belongs to the caller: the stack holds an array of them,
- * draws each through `children`, and reports the array it now is. Everything
- * it does itself moves whole entries about, so whatever else a row carries --
- * a ticked box, say -- travels with the words it belongs to.
- *
- * A drag changes only where rows are DRAWN. The array is left as it is until
- * the entry lands, so the reorder is reported once, for the move the viewer
- * meant, rather than at every row the entry crossed on the way.
- */
+/** A stack of entries the viewer can add to, remove from and reorder. Entries
+ * are the caller's, drawn by `children`; the stack moves whole entries and
+ * reports the array it now is. A drag only moves where rows are drawn, and the
+ * reorder is reported once, when the entry lands. */
 export function EntryStack<T>({
   items,
   commit,
@@ -109,145 +73,104 @@ export function EntryStack<T>({
   /** A new entry, made when the viewer presses Add. */
   blank: () => T;
   disabled: boolean;
-  /** Whether the length and the order are fixed. Frozen, the grips, the
-   * removes, and the add are not drawn -- a control that cannot do anything is
-   * worse than no control. */
+  /** Fixes the length and order: no grips, removes or Add are drawn. */
   frozen: boolean;
   children: (item: T, row: EntryRow) => React.ReactNode;
 }) {
-  const { ids, follow, mint } = useEntryIds(items.length);
-  /** Reorder, remove, add: the entries and their ids, always together. */
-  const reorder = React.useCallback(
-    (from: number, to: number) => {
-      follow((order) => moveEntryStackItem(order, from, to));
-      commit(moveEntryStackItem(items, from, to));
-    },
-    [commit, follow, items],
-  );
-  const discard = (place: number) => {
-    follow((order) => order.filter((_, other) => other !== place));
-    commit(items.filter((_, other) => other !== place));
-  };
-  const append = () => {
-    follow((order) => [...order, mint()]);
-    commit([...items, blank()]);
-  };
-
-  const rowsRef = React.useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = React.useState<EntryStackDrag | null>(null);
-  const dragControllerRef = React.useRef<EntryStackDragController | null>(null);
-  if (dragControllerRef.current === null) {
-    dragControllerRef.current = createEntryStackDragController(
-      { items, disabled, frozen },
-      setDrag,
+  // Ids follow every change the stack makes. A length change it did not make
+  // (from the server) says nothing of where entries went, so it renumbers.
+  const ids = React.useRef<number[]>([]);
+  const minted = React.useRef(0);
+  if (ids.current.length !== items.length) {
+    ids.current = items.map(
+      (_, place) => ids.current[place] ?? minted.current++,
     );
   }
-  const dragController = dragControllerRef.current;
-  // A server update can replace the indexed entries while the pointer is in
-  // flight. Invalidate before paint rather than applying an old row number to
-  // a new collection, and detach synchronously when this stack unmounts.
-  React.useLayoutEffect(() => {
-    dragController.sync({ items, disabled, frozen });
-  }, [disabled, dragController, frozen, items]);
-  React.useLayoutEffect(() => () => dragController.dispose(), [dragController]);
-  // The row still on its way to where its entry now belongs. Cleared by the
-  // travel itself, and only if it is still the travel in the air -- a second
-  // move can start before the first has landed.
+  const update = (nextIds: number[], next: T[]) => {
+    ids.current = nextIds;
+    commit(next);
+  };
+  const reorder = (from: number, to: number) =>
+    update(moveEntry(ids.current, from, to), moveEntry(items, from, to));
+
+  const rowsRef = React.useRef<HTMLDivElement>(null);
+  const rows = () => [...(rowsRef.current?.children ?? [])] as HTMLElement[];
+  const [drag, setDrag] = React.useState<EntryDrag | null>(null);
+  const abortDrag = React.useRef<(() => void) | null>(null);
+  // A drag holds entries by place. An update from the server can replace them
+  // mid-flight, so it ends the drag before paint, without a drop; so does
+  // unmounting.
+  React.useLayoutEffect(
+    () => () => {
+      abortDrag.current?.();
+      abortDrag.current = null;
+    },
+    [items, disabled, frozen],
+  );
+  // The row still sliding to where its entry now belongs, cleared only by its
+  // own travel: a second move can start before the first lands.
   const [flying, setFlying] = React.useState<{
     place: number;
     travel: Animation;
   } | null>(null);
 
-  const rows = React.useCallback(
-    () => [...(rowsRef.current?.children ?? [])] as HTMLElement[],
-    [],
-  );
+  /** Slide a row in from `from` pixels away; the move itself is done. */
+  const slideIn = (place: number, from: number) =>
+    from === 0 || prefersReducedMotion()
+      ? undefined
+      : rows()[place]?.animate(
+          [{ transform: `translateY(${from}px)` }, { transform: "none" }],
+          { duration: SLIDE_MS, easing: "ease" },
+        );
 
-  /** Hand the keyboard to the grip of the row an entry has moved into (rows
-   * are keyed by place, so a reorder rewrites their contents rather than
-   * moving them). `ringed` decides, through `:focus-visible`, whether the row
-   * keeps its controls out: the keys hand the grip on ringed because they will
-   * go on working it; a drag hands it on bare because the pointer is done. */
-  const followEntry = React.useCallback(
-    (place: number, ringed: boolean) => {
-      const row = rows()[place];
-      row?.querySelector<HTMLElement>("[data-leika-list-grip]")?.focus({
-        focusVisible: ringed,
-      });
-    },
-    [rows],
-  );
+  /** Hand the keyboard to the grip of the row an entry moved into -- ringed
+   * for keys that go on working it, bare once a drag is done -- and keep the
+   * row aloft until it lands, or it slides under the rows it crosses. */
+  const land = (place: number, from: number, ringed: boolean) => {
+    const grip = rows()[place]?.querySelector<HTMLElement>(
+      "[data-leika-list-grip]",
+    );
+    grip?.focus({ focusVisible: ringed });
+    const travel = slideIn(place, from);
+    if (travel === undefined) return;
+    setFlying({ place, travel });
+    const landed = () =>
+      setFlying((current) => (current?.travel === travel ? null : current));
+    travel.finished.then(landed, landed);
+  };
 
-  /** Slide a row in from where its contents were drawn a moment ago -- the
-   * move itself is already done. */
-  const slideIn = React.useCallback(
-    (place: number, from: number) =>
-      from === 0 || prefersReducedMotion()
-        ? undefined
-        : rows()[place]?.animate(
-            [{ transform: `translateY(${from}px)` }, { transform: "none" }],
-            { duration: SLIDE_MS, easing: "ease" },
-          ),
-    [rows],
-  );
-
-  /** Send an entry to the row it now lives in: the keyboard follows it there,
-   * and the row stays aloft until it arrives -- otherwise it would finish its
-   * travel under the entries it is still crossing, wearing their lines. */
-  const land = React.useCallback(
-    (place: number, from: number, ringed: boolean) => {
-      followEntry(place, ringed);
-      const travel = slideIn(place, from);
-      if (travel === undefined) return;
-      setFlying({ place, travel });
-      const landed = () =>
-        setFlying((current) => (current?.travel === travel ? null : current));
-      travel.finished.then(landed, landed);
-    },
-    [followEntry, slideIn],
-  );
-
-  const finishDrag = React.useCallback(
-    (held: EntryStackDrag, dropped: boolean) => {
-      const { place, offset } = settleEntryStackDrag(
-        held,
-        items.length,
-        dropped,
-      );
-      if (place !== held.entry) reorder(held.entry, place);
-      land(place, offset, false);
-    },
-    [items.length, land, reorder],
-  );
-
-  /** Take hold of an entry. The list is not touched until the drop. */
   const takeHold = (
     event: React.PointerEvent<HTMLButtonElement>,
     entry: number,
   ) => {
-    if (event.button !== 0) return;
-    // The default is the text selection a drag would paint -- and with it the
-    // focus a press gives the grip, which the arrow keys need afterwards.
+    if (event.button !== 0 || abortDrag.current !== null) return;
+    // No text selection for the drag to paint, and no focus from the press,
+    // which the grip takes itself so the arrow keys work afterwards.
     event.preventDefault();
     event.currentTarget.focus({ focusVisible: false });
     const { origin, stride } = geometryOf(rows());
-    const held: EntryStackDrag = {
-      entry,
-      origin,
-      stride,
-      pointerY: event.clientY,
-      grab: event.clientY - (origin + entry * stride),
-    };
-    // Own the press before React is asked to draw it: pointer-up may be next.
-    dragController.start({
-      grip: event.currentTarget,
-      pointerId: event.pointerId,
-      drag: held,
-      finish: finishDrag,
-    });
+    abortDrag.current = holdEntry(
+      event.currentTarget,
+      event.pointerId,
+      {
+        entry,
+        origin,
+        stride,
+        pointerY: event.clientY,
+        grab: event.clientY - (origin + entry * stride),
+      },
+      setDrag,
+      (dropped, released) => {
+        abortDrag.current = null;
+        const { landing, lift } = dragLayout(dropped, items.length);
+        const place = released ? landing : entry;
+        if (place !== entry) reorder(entry, place);
+        land(place, lift - (place - entry) * stride, false);
+      },
+    );
   };
 
-  /** The same move from the keyboard, which cannot be asked to drag. */
+  /** The same move from the keyboard. */
   const nudge = (event: React.KeyboardEvent, place: number) => {
     const step =
       event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
@@ -256,13 +179,13 @@ export function EntryStack<T>({
     event.preventDefault();
     const { stride } = geometryOf(rows());
     reorder(place, to);
-    // The two entries change places, so each is seen to come from the other's.
+    // The two entries swap, so each slides in from the other's row.
     slideIn(place, step * stride);
     land(to, -step * stride, true);
   };
 
-  // The closed hand belongs to the whole document while an entry is in it: a
-  // cursor that turned into a text beam mid-drag would read as having let go.
+  // The closed hand belongs to the whole document while an entry is held: a
+  // cursor that turned into a text beam would read as having let go.
   const dragging = drag !== null;
   React.useEffect(() => {
     if (!dragging) return;
@@ -271,35 +194,12 @@ export function EntryStack<T>({
     return () => root.classList.remove("leika-carrying");
   }, [dragging]);
 
-  const carry =
-    drag === null ? null : entryStackDragPosition(drag, items.length);
-
-  /** The place a row is DRAWN in, which is not the place it holds while an
-   * entry is being carried over it. */
-  const slotOf = (place: number) => {
-    if (carry === null) return place;
-    const { entry, landing } = carry;
-    if (place === entry) return landing;
-    if (place > entry && place <= landing) return place - 1;
-    if (place < entry && place >= landing) return place + 1;
-    return place;
-  };
-
-  /** How far from home a row is drawn: the entry in hand follows the pointer,
-   * and the rows between it and its landing place step aside by one. */
-  const offsetOf = (place: number) =>
-    carry === null
-      ? 0
-      : place === carry.entry
-        ? carry.lift
-        : (slotOf(place) - place) * carry.stride;
+  const layout = drag === null ? null : dragLayout(drag, items.length);
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-1">
-      {/* No gap: the entries hug the way a merged row of buttons does, ends
-          rounded, insides square. Deaf to the pointer while an entry is in
-          hand -- the rows are moving out from under the cursor, so hover says
-          nothing about which row is being worked on. */}
+      {/* No gap: the entries hug like a merged row of buttons. Deaf to the
+          pointer during a drag, since the rows move out from under it. */}
       <div
         ref={rowsRef}
         className={cn(
@@ -308,30 +208,22 @@ export function EntryStack<T>({
         )}
       >
         {items.map((item, place) => {
-          const inHand = carry !== null && place === carry.entry;
-          // Off the list, whether the pointer has it or it is still on its
-          // way to where the pointer left it.
+          const inHand = drag?.entry === place;
           const aloft = inHand || flying?.place === place;
-          const slot = slotOf(place);
-          const offset = offsetOf(place);
+          const offset = layout?.offsetOf(place) ?? 0;
           return (
-            // Keyed by place, since two entries may read the same. A reorder
-            // rewrites the rows in place, which is what `followEntry` is for.
             <div
               key={place}
               className={cn(
                 "group/entry relative min-w-0",
-                // The shared edge, taken out of the row below it.
                 place > 0 && "-mt-px",
                 aloft && "z-30",
               )}
               style={{
+                // The entry in hand answers to the pointer without easing.
                 transform: offset === 0 ? undefined : `translateY(${offset}px)`,
-                // A row eases out of the way; the entry in hand answers to the
-                // pointer, which needs no easing. Dropped, the transition goes
-                // in the same breath as the offsets it would unwind on screen.
                 transition:
-                  inHand || carry === null || prefersReducedMotion()
+                  inHand || !dragging || prefersReducedMotion()
                     ? undefined
                     : `transform ${SLIDE_MS}ms ease`,
               }}
@@ -340,20 +232,17 @@ export function EntryStack<T>({
             >
               {children(item, {
                 place,
-                id: ids[place],
-                slot,
+                id: ids.current[place],
+                slot: layout?.slotOf(place) ?? place,
                 aloft,
                 count: items.length,
               })}
-              {/* Inside the box, at its end: they are what to do with this
-                  entry, not further controls in the column. `z-20` beats the
-                  focused box's own lift, which would otherwise sit on top of
-                  them and take their clicks. */}
+              {/* Inside the box at its end; `z-20` beats the focused box's own
+                  lift, which would take their clicks. */}
               {!frozen && (
                 <span
                   className={cn(
                     "absolute inset-y-0 right-1.5 z-20 flex items-center",
-                    // In hand, out for as long as the drag lasts.
                     inHand ? "opacity-100" : CONTROLS,
                   )}
                   data-leika-list-controls
@@ -361,8 +250,8 @@ export function EntryStack<T>({
                   <button
                     type="button"
                     className={cn(CONTROL, "cursor-grab")}
-                    // "Reorder", not "Move": "Remove entry 1" CONTAINS "Move
-                    // entry 1", and the two names would match by substring.
+                    // "Reorder", not "Move": "Remove entry 1" contains
+                    // "Move entry 1", so the names would match by substring.
                     aria-label={`Reorder entry ${place + 1}`}
                     title="Drag to reorder"
                     disabled={disabled}
@@ -378,7 +267,12 @@ export function EntryStack<T>({
                     aria-label={`Remove entry ${place + 1}`}
                     title="Remove"
                     disabled={disabled}
-                    onClick={() => discard(place)}
+                    onClick={() =>
+                      update(
+                        ids.current.filter((_, other) => other !== place),
+                        items.filter((_, other) => other !== place),
+                      )
+                    }
                     data-leika-list-remove
                   >
                     <XIcon className="size-3.5" />
@@ -390,14 +284,14 @@ export function EntryStack<T>({
         })}
       </div>
       {!frozen && (
-        // A new entry starts empty, which is where the viewer was going to
-        // type anyway.
         <Button
           type="button"
           variant="outline"
           className="w-full"
           disabled={disabled}
-          onClick={append}
+          onClick={() =>
+            update([...ids.current, minted.current++], [...items, blank()])
+          }
           data-leika-button
           data-leika-button-color="default"
           data-leika-list-add

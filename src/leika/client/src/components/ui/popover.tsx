@@ -1,48 +1,40 @@
-import * as React from "react";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
-import { cn } from "@/lib/utils";
+import { cn, slotted } from "@/lib/utils";
+import { POPUP_MOTION } from "@/components/ui/popup";
 
-function Popover({ ...props }: PopoverPrimitive.Root.Props) {
+export function Popover(props: PopoverPrimitive.Root.Props) {
   // A backdrop catches outside clicks over embedded iframes as well.
-  return <PopoverPrimitive.Root data-slot="popover" modal {...props} />;
+  return <PopoverPrimitive.Root modal {...props} />;
 }
 
-function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
-}
+export const PopoverTrigger = slotted(
+  PopoverPrimitive.Trigger,
+  "popover-trigger",
+);
 
-function PopoverContent({
+export function PopoverContent({
   className,
-  align = "center",
-  alignOffset = 0,
-  side = "bottom",
-  sideOffset = 4,
+  align,
   anchor,
   ...props
 }: PopoverPrimitive.Popup.Props &
-  Pick<
-    PopoverPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
-  >) {
+  Pick<PopoverPrimitive.Positioner.Props, "align" | "anchor">) {
   return (
     <PopoverPrimitive.Portal>
+      {/* Pass `anchor` where the trigger resizes with state, or the popup
+          slides with the edge it aligns to. */}
       <PopoverPrimitive.Positioner
         align={align}
-        alignOffset={alignOffset}
-        side={side}
-        sideOffset={sideOffset}
-        // Defaults to the trigger. Worth overriding wherever the trigger
-        // changes size with state, since the popup follows the edge it aligns
-        // to and would slide when the trigger resized under it.
+        sideOffset={4}
         anchor={anchor}
         className="isolate z-50"
       >
-        {/* Leika: a Rex popover, the floating card every menu is. */}
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-xl bg-popover p-2.5 text-sm text-popover-foreground shadow-(--leika-shadow-floating) outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-xl bg-popover p-2.5 text-sm text-popover-foreground shadow-(--leika-shadow-floating) outline-hidden duration-100",
+            POPUP_MOTION,
             className,
           )}
           {...props}
@@ -52,44 +44,18 @@ function PopoverContent({
   );
 }
 
-function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="popover-header"
-      className={cn("flex flex-col gap-0.5 text-sm", className)}
-      {...props}
-    />
-  );
-}
-
-function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
-  return (
-    <PopoverPrimitive.Title
-      data-slot="popover-title"
-      className={cn("font-medium", className)}
-      {...props}
-    />
-  );
-}
-
-function PopoverDescription({
-  className,
-  ...props
-}: PopoverPrimitive.Description.Props) {
-  return (
-    <PopoverPrimitive.Description
-      data-slot="popover-description"
-      className={cn("text-muted-foreground", className)}
-      {...props}
-    />
-  );
-}
-
-export {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-};
+export const PopoverHeader = slotted(
+  "div",
+  "popover-header",
+  "flex flex-col gap-0.5 text-sm",
+);
+export const PopoverTitle = slotted(
+  PopoverPrimitive.Title,
+  "popover-title",
+  "font-medium",
+);
+export const PopoverDescription = slotted(
+  PopoverPrimitive.Description,
+  "popover-description",
+  "text-muted-foreground",
+);

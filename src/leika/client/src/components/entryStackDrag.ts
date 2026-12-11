@@ -1,178 +1,84 @@
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 
-/** An entry held by the pointer. Rows are uniform and the list does not move
- * under a drag, so the geometry is read once, when the grip goes down. */
-export type EntryStackDrag = {
+/** An entry held by the pointer. Rows are uniform and do not move under a
+ * drag, so the geometry is read once, at the press. */
+export type EntryDrag = {
   /** The entry in hand, by its place in the list. */
   entry: number;
-  /** The middle of the first row, and the distance from one row to the next
-   * (not the row height: hugging rows overlap by the border they share). */
+  /** The first row's middle, and the distance from one row to the next (not
+   * the row height: hugging rows share a border). */
   origin: number;
   stride: number;
-  /** Where the pointer is, and where in the row it took hold -- so the entry
-   * travels with the cursor instead of jumping its middle up to meet it. */
+  /** Where the pointer is, and where in its row it took hold, so the entry
+   * travels with the cursor instead of jumping its middle to it. */
   pointerY: number;
   grab: number;
 };
 
-/** How the held row is drawn and where it would land. */
-export function entryStackDragPosition(drag: EntryStackDrag, count: number) {
-  if (count <= 0) {
-    return { entry: drag.entry, stride: drag.stride, landing: 0, lift: 0 };
-  }
-  const restingAt = (place: number) => drag.origin + place * drag.stride;
+/** Where the held entry would land and how far it is lifted from its own row,
+ * and meanwhile the slot each row is drawn in and its offset from home. */
+export function dragLayout(drag: EntryDrag, count: number) {
+  const { entry, origin, stride } = drag;
+  const restingAt = (place: number) => origin + place * stride;
   const middle = Math.min(
     Math.max(drag.pointerY - drag.grab, restingAt(0)),
     restingAt(count - 1),
   );
+  const landing = Math.round((middle - origin) / stride);
+  /** The held row sits at its landing; the rows it passed step back by one. */
+  const slotOf = (place: number) => {
+    if (place === entry) return landing;
+    if (place > entry && place <= landing) return place - 1;
+    if (place < entry && place >= landing) return place + 1;
+    return place;
+  };
+  const lift = middle - restingAt(entry);
   return {
-    entry: drag.entry,
-    stride: drag.stride,
-    landing: Math.round((middle - drag.origin) / drag.stride),
-    lift: middle - restingAt(drag.entry),
+    landing,
+    lift,
+    slotOf,
+    offsetOf: (place: number) =>
+      place === entry ? lift : (slotOf(place) - place) * stride,
   };
 }
 
 /** Move one entry to another place, as a new array. */
-export function moveEntryStackItem<T>(
-  entries: readonly T[],
-  from: number,
-  to: number,
-): T[] {
+export function moveEntry<T>(entries: readonly T[], from: number, to: number) {
   const next = [...entries];
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved);
   return next;
 }
 
-/** Where a released row belongs and how far it must travel to settle there. */
-export function settleEntryStackDrag(
-  drag: EntryStackDrag,
-  count: number,
-  dropped: boolean,
-) {
-  const { landing, lift } = entryStackDragPosition(drag, count);
-  // Cancellation returns the entry to its own row; a real release commits the
-  // landing that was drawn under the pointer.
-  const place = dropped ? landing : drag.entry;
-  return {
-    place,
-    offset: lift - (place - drag.entry) * drag.stride,
+/** Follow the pointer holding an entry: `draw` each move, then `drop` with the
+ * last position and whether it was released rather than cancelled (by the
+ * browser or Escape). The position is kept here, outside React, so a release
+ * in the same turn as a move lands where the pointer is. Returns an abort,
+ * which ends the drag without a drop. */
+export function holdEntry(
+  grip: Element,
+  pointerId: number,
+  held: EntryDrag,
+  draw: (drag: EntryDrag | null) => void,
+  drop: (drag: EntryDrag, released: boolean) => void,
+): () => void {
+  const end = () => {
+    detach();
+    tryRelease(grip, pointerId);
+    draw(null);
   };
-}
-
-/** Props whose change makes an index-based drag stale. */
-export type EntryStackDragGeneration = {
-  items: readonly unknown[];
-  disabled: boolean;
-  frozen: boolean;
-};
-
-type StartOptions = {
-  grip: Element;
-  pointerId: number;
-  drag: EntryStackDrag;
-  finish: (drag: EntryStackDrag, dropped: boolean) => void;
-};
-
-export interface EntryStackDragController {
-  /** Reconcile committed props, cancelling an incompatible drag. */
-  sync(generation: EntryStackDragGeneration): void;
-  /** Start at pointerdown. False means another pointer owns the stack. */
-  start(options: StartOptions): boolean;
-  /** Detach during unmount without scheduling React work. */
-  dispose(): void;
-}
-
-type Session = Omit<StartOptions, "drag"> & {
-  generation: EntryStackDragGeneration;
-  held: EntryStackDrag;
-  detach: () => void;
-};
-
-type CloseReason = "drop" | "cancel" | "invalidate" | "dispose";
-
-function sameGeneration(
-  left: EntryStackDragGeneration,
-  right: EntryStackDragGeneration,
-): boolean {
-  return (
-    left.items === right.items &&
-    left.disabled === right.disabled &&
-    left.frozen === right.frozen
+  tryCapture(grip, pointerId);
+  const detach = bindPointerGesture(
+    (event) => {
+      held = { ...held, pointerY: event.clientY };
+      draw(held);
+    },
+    (_event, cancelled) => {
+      end();
+      drop(held, !cancelled);
+    },
+    pointerId,
   );
-}
-
-/** One scoped pointer session for an EntryStack.
- *
- * It is installed synchronously in pointerdown, owns exactly one pointer, and
- * keeps its latest coordinate outside React so pointerup cannot outrun a
- * render. No listeners exist while the stack is idle.
- */
-export function createEntryStackDragController(
-  initialGeneration: EntryStackDragGeneration,
-  draw: (drag: EntryStackDrag | null) => void,
-): EntryStackDragController {
-  let generation = initialGeneration;
-  let active: Session | null = null;
-
-  const close = (session: Session, reason: CloseReason) => {
-    if (active !== session) return;
-    active = null;
-    session.detach();
-    tryRelease(session.grip, session.pointerId);
-    if (reason !== "dispose") draw(null);
-    if (
-      (reason === "drop" || reason === "cancel") &&
-      sameGeneration(generation, session.generation)
-    ) {
-      session.finish(session.held, reason === "drop");
-    }
-  };
-
-  return {
-    sync(next) {
-      const changed = !sameGeneration(generation, next);
-      generation = next;
-      if (changed && active !== null) close(active, "invalidate");
-    },
-    start(options) {
-      if (
-        active !== null ||
-        generation.disabled ||
-        generation.frozen ||
-        options.drag.entry < 0 ||
-        options.drag.entry >= generation.items.length
-      ) {
-        return false;
-      }
-      const session: Session = {
-        ...options,
-        generation,
-        held: options.drag,
-        detach: () => {},
-      };
-      active = session;
-      tryCapture(session.grip, session.pointerId);
-      try {
-        session.detach = bindPointerGesture(
-          (event) => {
-            if (active !== session) return;
-            session.held = { ...session.held, pointerY: event.clientY };
-            draw(session.held);
-          },
-          (_event, cancelled) => close(session, cancelled ? "cancel" : "drop"),
-          session.pointerId,
-        );
-        draw(session.held);
-      } catch (error) {
-        close(session, "dispose");
-        throw error;
-      }
-      return true;
-    },
-    dispose() {
-      if (active !== null) close(active, "dispose");
-    },
-  };
+  draw(held);
+  return end;
 }

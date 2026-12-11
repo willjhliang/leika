@@ -1,12 +1,9 @@
-// Toggles a preview remembers per previewed thing (full-window, contents
-// list), kept in browser storage so they survive the dialog closing and a
-// page reload. Only keys that are on are stored.
-
 import * as React from "react";
 
 import { persisted, type PersistedStorage } from "../utils/persisted";
 
-/** Open a persistent set of preview keys that have a flag on. */
+/** A persisted set of the preview keys (a source uuid, pane uuid or filename)
+ * that have a flag on, surviving the dialog closing and a reload. */
 export function previewFlag(
   storageKey: string,
   storage?: PersistedStorage | null,
@@ -24,8 +21,6 @@ export function previewFlag(
 const fullscreen = previewFlag("leika.preview-fullscreen.v1");
 const contents = previewFlag("leika.preview-contents.v1");
 
-/** Whether the preview `key` names has `flag` on, and its setter. `key` is a
- * source uuid, a pane uuid, or a filename for a one-off file. */
 function usePreviewFlag(
   flag: ReturnType<typeof previewFlag>,
   key: string,
@@ -43,12 +38,12 @@ function usePreviewFlag(
   return [value, set];
 }
 
-/** Whether this preview fills the window. */
+/** Whether this preview fills the window, and its setter. */
 export function usePreviewFullscreen(key: string) {
   return usePreviewFlag(fullscreen, key);
 }
 
-/** Whether this document shows its contents list. Off by default. */
+/** Whether this document shows its contents list (off by default). */
 export function usePreviewContents(key: string) {
   return usePreviewFlag(contents, key);
 }

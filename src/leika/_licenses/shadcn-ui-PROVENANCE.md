@@ -11,8 +11,9 @@ and subtle menu accent.
 - Initializer: <https://ui.shadcn.com/init?base=base&style=nova&baseColor=neutral&theme=neutral&iconLibrary=lucide&font=geist&rtl=false&menuAccent=subtle&menuColor=default&radius=default&track=1>
 - License: MIT; see `shadcn-ui-LICENSE.md` in this directory.
 
-The generated component source lives in
-`src/leika/client/src/components/ui/`. The stock support stylesheet is
-provided by the pinned npm package through `@import "shadcn/tailwind.css"`.
-When the preset or CLI version changes, regenerate the components and update
-this provenance in the same change.
+The components in `src/leika/client/src/components/ui/` began as this
+generated source and are trimmed to the variants and props the client uses.
+The stock support stylesheet is provided by the pinned npm package through
+`@import "shadcn/tailwind.css"`. When the preset or CLI version changes,
+regenerate the components, trim them again, and update this provenance in the
+same change.

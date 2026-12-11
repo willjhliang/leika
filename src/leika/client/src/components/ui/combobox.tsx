@@ -1,17 +1,17 @@
 import { ChevronDownIcon, CheckIcon } from "lucide-react";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react";
 
-import { cn } from "@/lib/utils";
+import { cn, slotted } from "@/lib/utils";
 import { HoverScrollText } from "@/components/HoverScrollText";
-import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
+import { Input } from "@/components/ui/input";
+import { InputGroup } from "@/components/ui/input-group";
+import { POPUP_MOTION } from "@/components/ui/popup";
 
-const Combobox = ComboboxPrimitive.Root;
+export const Combobox = ComboboxPrimitive.Root;
 
-function ComboboxValue({ ...props }: ComboboxPrimitive.Value.Props) {
-  return <ComboboxPrimitive.Value data-slot="combobox-value" {...props} />;
-}
+export const ComboboxValue = slotted(ComboboxPrimitive.Value, "combobox-value");
 
-function ComboboxTrigger({
+export function ComboboxTrigger({
   className,
   children,
   ...props
@@ -28,10 +28,8 @@ function ComboboxTrigger({
   );
 }
 
-/** Leika: the popup's search box only; stock shadcn's trigger and clear
- * buttons inside the input are not used. The input keeps the 14px right inset
- * their empty addon gave it. */
-function ComboboxInput({
+/** The popup's search box. The group, not the input inside it, shows focus. */
+export function ComboboxInput({
   className,
   disabled = false,
   ...props
@@ -39,47 +37,38 @@ function ComboboxInput({
   return (
     <InputGroup className={cn("w-auto", className)}>
       <ComboboxPrimitive.Input
-        render={<InputGroupInput disabled={disabled} className="pr-3.5" />}
+        render={
+          <Input
+            data-slot="input-group-control"
+            disabled={disabled}
+            className="flex-1 rounded-none border-0 bg-transparent pr-3.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+          />
+        }
         {...props}
       />
     </InputGroup>
   );
 }
 
-function ComboboxContent({
+export function ComboboxContent({
   className,
-  side = "bottom",
-  sideOffset = 6,
-  align = "start",
-  alignOffset = 0,
   ...props
-}: ComboboxPrimitive.Popup.Props &
-  Pick<
-    ComboboxPrimitive.Positioner.Props,
-    "side" | "align" | "sideOffset" | "alignOffset"
-  >) {
+}: ComboboxPrimitive.Popup.Props) {
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner
-        side={side}
-        sideOffset={sideOffset}
-        align={align}
-        alignOffset={alignOffset}
+        sideOffset={6}
+        align="start"
         className="isolate z-50"
       >
-        {/* Leika: as wide as the longest option (`w-max`, held steady while
-            filtering by ComboboxWidthSizer), never narrower than stock
-            shadcn's width, and widening only up to --leika-menu-max-width.
-            The search box is contained so its default input width does not
-            widen the menu by itself. The cap is viewport-based rather than
-            --available-width, which measures from the aligned edge and would
-            stop the menu from growing toward the side it can flip to.
-            Drawn as the same Rex menu as Select, with its search box a
-            muted pill. */}
+        {/* As wide as the longest option (held while filtering by
+            ComboboxWidthSizer), up to a viewport cap: --available-width
+            would stop it growing toward the side it can flip to. */}
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           className={cn(
-            "cn-menu-target cn-menu-translucent group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-(--leika-shadow-floating) duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-0 *:data-[slot=input-group]:bg-muted *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "cn-menu-target cn-menu-translucent group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-(--leika-shadow-floating) duration-100 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-0 *:data-[slot=input-group]:bg-muted *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size",
+            POPUP_MOTION,
             className,
           )}
           {...props}
@@ -89,20 +78,13 @@ function ComboboxContent({
   );
 }
 
-function ComboboxList({ className, ...props }: ComboboxPrimitive.List.Props) {
-  return (
-    <ComboboxPrimitive.List
-      data-slot="combobox-list"
-      className={cn(
-        "no-scrollbar max-h-[min(calc(--spacing(72)---spacing(9)),calc(var(--available-height)---spacing(9)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 data-empty:p-0",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export const ComboboxList = slotted(
+  ComboboxPrimitive.List,
+  "combobox-list",
+  "no-scrollbar max-h-[min(calc(--spacing(72)---spacing(9)),calc(var(--available-height)---spacing(9)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 data-empty:p-0",
+);
 
-function ComboboxItem({
+export function ComboboxItem({
   className,
   children,
   ...props
@@ -128,11 +110,9 @@ function ComboboxItem({
   );
 }
 
-/** Leika: every option's label in an invisible, zero-height block, so a popup
- * sized to its content keeps the longest option's width while the filter
- * hides rows, instead of narrowing and widening as the user types. Its inline
- * padding is ComboboxList's `p-1` plus ComboboxItem's `pl-1.5`/`pr-8`. */
-function ComboboxWidthSizer({ labels }: { labels: readonly string[] }) {
+/** Every label in an invisible zero-height block, so the popup keeps the
+ * widest option's width while filtering. Padding: list `p-1` + item's. */
+export function ComboboxWidthSizer({ labels }: { labels: readonly string[] }) {
   return (
     <div
       aria-hidden
@@ -143,27 +123,8 @@ function ComboboxWidthSizer({ labels }: { labels: readonly string[] }) {
   );
 }
 
-function ComboboxEmpty({ className, ...props }: ComboboxPrimitive.Empty.Props) {
-  return (
-    <ComboboxPrimitive.Empty
-      data-slot="combobox-empty"
-      className={cn(
-        "hidden w-full justify-center py-2 text-center text-sm text-muted-foreground group-data-empty/combobox-content:flex",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-export {
-  Combobox,
-  ComboboxInput,
-  ComboboxContent,
-  ComboboxList,
-  ComboboxItem,
-  ComboboxEmpty,
-  ComboboxTrigger,
-  ComboboxValue,
-  ComboboxWidthSizer,
-};
+export const ComboboxEmpty = slotted(
+  ComboboxPrimitive.Empty,
+  "combobox-empty",
+  "hidden w-full justify-center py-2 text-center text-sm text-muted-foreground group-data-empty/combobox-content:flex",
+);

@@ -1,29 +1,20 @@
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Accordion as AccordionPrimitive } from "@base-ui/react/accordion";
 
-import { cn } from "@/lib/utils";
+import { cn, slotted } from "@/lib/utils";
 
-function Accordion({ className, ...props }: AccordionPrimitive.Root.Props) {
-  return (
-    <AccordionPrimitive.Root
-      data-slot="accordion"
-      className={cn("flex w-full flex-col", className)}
-      {...props}
-    />
-  );
-}
+export const Accordion = slotted(
+  AccordionPrimitive.Root,
+  "accordion",
+  "flex w-full flex-col",
+);
+export const AccordionItem = slotted(
+  AccordionPrimitive.Item,
+  "accordion-item",
+  "not-last:border-b",
+);
 
-function AccordionItem({ className, ...props }: AccordionPrimitive.Item.Props) {
-  return (
-    <AccordionPrimitive.Item
-      data-slot="accordion-item"
-      className={cn("not-last:border-b", className)}
-      {...props}
-    />
-  );
-}
-
-function AccordionTrigger({
+export function AccordionTrigger({
   className,
   children,
   ...props
@@ -52,7 +43,7 @@ function AccordionTrigger({
   );
 }
 
-function AccordionContent({
+export function AccordionContent({
   className,
   children,
   ...props
@@ -74,5 +65,3 @@ function AccordionContent({
     </AccordionPrimitive.Panel>
   );
 }
-
-export { Accordion, AccordionItem, AccordionTrigger, AccordionContent };

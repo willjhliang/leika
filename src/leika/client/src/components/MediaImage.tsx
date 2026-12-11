@@ -2,8 +2,8 @@ import type * as React from "react";
 
 import type { MediaSize } from "./mediaPreviewSize";
 
-/** A plain `<img>` that can report its natural size once loaded, which a
- * media preview opens at. */
+/** An `<img>` that reports its natural size once loaded, for a preview to
+ * open at. */
 export function MediaImage({
   onSize,
   ...props

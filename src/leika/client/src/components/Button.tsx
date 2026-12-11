@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useRef } from "react";
+import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GUI_MESSAGE_THROTTLE_MS } from "../WebsocketUtils";
 import { GuiButtonMessage } from "../WebsocketMessages";
 import { observePreviewWarming, requestFilePreview } from "../filePreview";
-import { ButtonLabel, GuiButtonRow, IconHtml } from "./common";
+import { GuiButtonRow, IconHtml } from "./common";
+import { HoverScrollText } from "./HoverScrollText";
 
 export default function ButtonComponent({
   uuid,
@@ -22,117 +23,84 @@ export default function ButtonComponent({
   },
 }: GuiButtonMessage) {
   const { messageSender } = useGuiComponent();
-  // A file button producing its file is busy; it reads as disabled without
-  // changing the caller's own `disabled`.
+  // A file button producing its file reads as disabled.
   const disabled = disabledProp || busy;
 
-  // A button whose press shows a file asks for the file when it scrolls into
-  // view, so that the press finds it already in the browser
-  // (`GuiPreviewWarmMessage`; the server answers with a `warm` transfer that
-  // is held rather than shown). Asked once per time on screen: the observer
-  // disconnects after firing, and only a remount asks again.
-  const warmedSource = useRef<string | null>(null);
-  useEffect(() => {
-    if (warmedSource.current === uuid) return;
-    const node = document.getElementById(uuid);
+  // A preview button asks for its file once it is on screen, once per mount,
+  // so a press finds the file already in the browser.
+  const warmed = React.useRef(false);
+  React.useEffect(() => {
+    if (warmed.current) return;
     return observePreviewWarming(
       prefetch && !disabled,
-      node,
+      document.getElementById(uuid),
       uuid,
       (message) => {
-        warmedSource.current = uuid;
+        warmed.current = true;
         messageSender(message);
       },
     );
   }, [disabled, prefetch, uuid, messageSender]);
-  const holdIntervalsRef = useRef<ReturnType<typeof setInterval>[]>([]);
 
-  const stopHoldTimers = useCallback(() => {
-    holdIntervalsRef.current.forEach(clearInterval);
-    holdIntervalsRef.current = [];
+  const holdTimers = React.useRef<ReturnType<typeof setInterval>[]>([]);
+  const stopHolding = React.useCallback(() => {
+    holdTimers.current.forEach(clearInterval);
+    holdTimers.current = [];
   }, []);
+  // Holding ends on unmount, on new frequencies, and when disabled.
+  React.useEffect(() => stopHolding, [disabled, holdFrequencies, stopHolding]);
+  const startHolding = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || holdFrequencies.length === 0) return;
+    if (holdTimers.current.length > 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    for (const frequency of holdFrequencies) {
+      const hold = () =>
+        messageSender({ type: "GuiButtonHoldMessage", uuid, frequency });
+      hold();
+      holdTimers.current.push(
+        setInterval(hold, Math.max(GUI_MESSAGE_THROTTLE_MS, 1000 / frequency)),
+      );
+    }
+  };
 
-  useEffect(() => stopHoldTimers, [holdFrequencies, stopHoldTimers]);
-  useEffect(() => {
-    if (disabled) stopHoldTimers();
-  }, [disabled, stopHoldTimers]);
-
-  const handlePointerDown = useCallback(
-    (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (event.button !== 0 || holdFrequencies.length === 0) return;
-      if (holdIntervalsRef.current.length > 0) return;
-
-      event.currentTarget.setPointerCapture(event.pointerId);
-      for (const frequency of holdFrequencies) {
-        messageSender({
-          type: "GuiButtonHoldMessage",
-          uuid,
-          frequency,
-        });
-        holdIntervalsRef.current.push(
-          setInterval(
-            () =>
-              messageSender({
-                type: "GuiButtonHoldMessage",
-                uuid,
-                frequency,
-              }),
-            Math.max(GUI_MESSAGE_THROTTLE_MS, 1000 / frequency),
-          ),
-        );
-      }
-    },
-    [holdFrequencies, messageSender, uuid],
-  );
-
-  const button = (
-    <Button
-      id={uuid}
-      // Leika's roles and shadcn's variant names collide head-on: our
-      // "default" is the OUTLINED one, while shadcn's `default` variant is the
-      // filled one. Stock `secondary` is no use as the outlined role either --
-      // it is a second FILLED tone, and the point of the pairing is one button
-      // that carries the accent and one that does not.
-      variant={color === "inverse" ? "default" : "outline"}
-      className="w-full"
-      data-leika-button
-      data-leika-button-color={color}
-      onClick={() => {
-        if (prefetch) {
-          const { requestUuid, cachedKey } = requestFilePreview(uuid, text);
-          messageSender(
-            {
-              type: "GuiPreviewOpenMessage",
-              uuid,
-              request_uuid: requestUuid,
-              cached_key: cachedKey,
-            },
-            { coalesce: false },
-          );
-          return;
-        }
-        // A press, not a reading: two of them inside one throttle window are
-        // two presses, and a row of buttons reports every one.
-        messageSender(
-          {
-            type: "GuiUpdateMessage",
-            uuid,
-            updates: { value: true },
-          },
-          { coalesce: false },
-        );
-      }}
-      onPointerDown={handlePointerDown}
-      onPointerUp={stopHoldTimers}
-      onPointerCancel={stopHoldTimers}
-      onLostPointerCapture={stopHoldTimers}
-      disabled={disabled}
-    >
-      {iconHtml === null ? null : <IconHtml html={iconHtml} />}
-      <ButtonLabel>{text}</ButtonLabel>
-    </Button>
-  );
   return (
-    <GuiButtonRow {...{ uuid, label, hint, disabled }}>{button}</GuiButtonRow>
+    <GuiButtonRow {...{ uuid, label, hint, disabled }}>
+      <Button
+        id={uuid}
+        // Our "default" is the outlined button; shadcn's `default` is filled.
+        variant={color === "inverse" ? "default" : "outline"}
+        className="w-full"
+        data-leika-button
+        data-leika-button-color={color}
+        onClick={() => {
+          if (prefetch) {
+            const { requestUuid, cachedKey } = requestFilePreview(uuid, text);
+            messageSender(
+              {
+                type: "GuiPreviewOpenMessage",
+                uuid,
+                request_uuid: requestUuid,
+                cached_key: cachedKey,
+              },
+              { coalesce: false },
+            );
+          } else {
+            // Not coalesced: two presses inside one throttle window are two.
+            messageSender(
+              { type: "GuiUpdateMessage", uuid, updates: { value: true } },
+              { coalesce: false },
+            );
+          }
+        }}
+        onPointerDown={startHolding}
+        onPointerUp={stopHolding}
+        onPointerCancel={stopHolding}
+        onLostPointerCapture={stopHolding}
+        disabled={disabled}
+      >
+        {iconHtml === null ? null : <IconHtml html={iconHtml} />}
+        <HoverScrollText>{text}</HoverScrollText>
+      </Button>
+    </GuiButtonRow>
   );
 }

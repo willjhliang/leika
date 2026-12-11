@@ -36,11 +36,7 @@ export default defineConfig(
     },
   },
   {
-    files: [
-      "src/components/ui/button.tsx",
-      "src/components/ui/combobox.tsx",
-      "src/components/ui/toast.tsx",
-    ],
+    files: ["src/components/ui/button.tsx", "src/components/ui/toast.tsx"],
     rules: { "react-refresh/only-export-components": "off" },
   },
   {

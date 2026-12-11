@@ -1,93 +1,134 @@
+import * as React from "react";
+
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
-import { GuiButtonGroupMessage } from "../WebsocketMessages";
-import { ButtonLabel, GuiInputRow } from "./common";
-import { GroupRun } from "./GroupRun";
-import { runsOf } from "./groupRuns";
-import { BUTTON_SEGMENT_CLASSES, SEGMENT_CLASS } from "./segmentedStyles";
+import type {
+  GuiButtonGroupMessage,
+  GuiToggleGroupMessage,
+} from "../WebsocketMessages";
+import { GuiInputRow } from "./common";
+import { HoverScrollText } from "./HoverScrollText";
+import {
+  BUTTON_SEGMENT_CLASSES,
+  runsOf,
+  SEGMENT_CLASS,
+  SEGMENT_TRACK_CLASS,
+  TOGGLE_SEGMENT_CLASSES,
+} from "./segmentedStyles";
 
-/** A row of buttons.
- *
- * Buttons, not toggles: nothing here is "on". The group's value is the option
- * last pressed, which Python reads and acts on -- pressing the same one twice
- * is two presses, not a no-op -- so there is no selected state to draw. Each
- * option wears its own colorway, exactly as if it were an `add_button` of its
- * own; a row that names one role for all of them arrives as that role repeated.
- *
- * Each joined run of two or more is a segmented track inside the row, and the
- * row puts the gaps between the runs. A button parted from both neighbours is
- * drawn exactly as `add_button` draws it alone: a track around one button
- * would make it a different-looking thing for no reason.
- */
+/** One run of joined controls: a segmented track holding them. */
+function GroupRun({ children }: { children: React.ReactNode }) {
+  return (
+    <div className={SEGMENT_TRACK_CLASS} data-leika-group-run>
+      {children}
+    </div>
+  );
+}
+
+/** A row of buttons. Nothing is selected: the value is the option last
+ * pressed, and pressing it again is another press. A joined run is a
+ * segmented track; a button standing alone is drawn as `add_button` draws it.
+ * Unlabelled, the group goes unnamed: every button reads its own text. */
 export default function ButtonGroupComponent({
   uuid,
   props: { hint, label, disabled, options, color, merge },
 }: GuiButtonGroupMessage) {
   const { setValue } = useGuiComponent();
-  const runs = runsOf(options, merge);
-  return (
-    <GuiInputRow
-      {...{ uuid, hint, label, disabled }}
-      // No `htmlFor`: the row names a set of buttons, not one control, and a
-      // label tied to a button would fire it when clicked.
-      associateLabel={false}
+  const button = (index: number, segment: boolean) => (
+    <Button
+      key={options[index]}
+      // Our "default" is the outlined button; shadcn's `default` is filled.
+      variant={
+        color[index] === "inverse" ? "default" : segment ? "ghost" : "outline"
+      }
+      className={cn(
+        "min-w-0 max-w-full flex-auto",
+        segment && [SEGMENT_CLASS, BUTTON_SEGMENT_CLASSES[color[index]]],
+      )}
+      disabled={disabled}
+      data-leika-button
+      data-leika-button-color={color[index]}
+      onClick={() => setValue(uuid, options[index])}
     >
+      <HoverScrollText>{options[index]}</HoverScrollText>
+    </Button>
+  );
+  return (
+    <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
+      {/* Wraps rather than scrolls, so no option hides behind an edge. A
+          plain group: shadcn's ButtonGroup would square off a lone button. */}
       <div
         role="group"
         id={uuid}
-        // Unlabelled, the group goes unnamed rather than inventing a name:
-        // every option is a button that reads out its own text.
         aria-label={label ?? undefined}
-        // Options keep their own width and share what is left over; past the
-        // width of the row they wrap onto another line. Scrolling was the
-        // earlier answer, and it hid an option behind an edge with no
-        // scrollbar to say so -- a button whose words are cut in half is not a
-        // button anyone can read. The step between parted runs is the panel's
-        // own 4px, the same one the toggles use. A plain group rather than
-        // shadcn's ButtonGroup, which would square off and overlap the edges
-        // of a parted button standing in it.
         className="flex w-full min-w-0 flex-wrap gap-1"
         data-leika-button-group
       >
-        {/* A track per joined run, whose segments have no borders to
-            join. */}
-        {runs.map((run) => {
-          const button = (option: number, segment: boolean) => (
-            <Button
-              key={options[option]}
-              // See Button: our "default" is shadcn's `outline`.
-              variant={
-                color[option] === "inverse"
-                  ? "default"
-                  : segment
-                    ? "ghost"
-                    : "outline"
-              }
-              className={cn(
-                "min-w-0 max-w-full flex-auto",
-                segment && [
-                  SEGMENT_CLASS,
-                  BUTTON_SEGMENT_CLASSES[color[option]],
-                ],
-              )}
-              disabled={disabled}
-              data-leika-button
-              data-leika-button-color={color[option]}
-              onClick={() => setValue(uuid, options[option])}
-            >
-              <ButtonLabel>{options[option]}</ButtonLabel>
-            </Button>
-          );
-          return run.length === 1 ? (
+        {runsOf(options, merge).map((run) =>
+          run.length === 1 ? (
             button(run[0], false)
           ) : (
             <GroupRun key={options[run[0]]}>
-              {run.map((option) => button(option, true))}
+              {run.map((index) => button(index, true))}
             </GroupRun>
-          );
-        })}
+          ),
+        )}
       </div>
+    </GuiInputRow>
+  );
+}
+
+/** A row of toggles: one ToggleGroup, so a single choice spans every run,
+ * with each joined run drawn as a track. */
+export function ToggleGroupComponent({
+  uuid,
+  value,
+  props: { hint, label, disabled, options, color, multiple, required, merge },
+}: GuiToggleGroupMessage) {
+  const { setValue } = useGuiComponent();
+  return (
+    <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
+      <ToggleGroup
+        id={uuid}
+        value={value}
+        multiple={multiple}
+        disabled={disabled}
+        onValueChange={(next) => {
+          // Controlled: declining the change leaves a required row as it was.
+          if (required && next.length === 0) return;
+          // In declaration order, so equal sets read the same everywhere.
+          setValue(
+            uuid,
+            options.filter((option) => next.includes(option)),
+          );
+        }}
+        aria-label={label ?? undefined}
+        // Any spacing but zero keeps the items from squaring off to join.
+        spacing={1}
+        className="w-full min-w-0 flex-wrap justify-start gap-1"
+        data-leika-toggle-group
+      >
+        {runsOf(options, merge).map((run) => (
+          <GroupRun key={options[run[0]]}>
+            {run.map((index) => (
+              <ToggleGroupItem
+                key={options[index]}
+                value={options[index]}
+                className={cn(
+                  SEGMENT_CLASS,
+                  TOGGLE_SEGMENT_CLASSES[color[index]],
+                )}
+                data-leika-toggle
+                data-leika-button-color={color[index]}
+              >
+                <HoverScrollText>{options[index]}</HoverScrollText>
+              </ToggleGroupItem>
+            ))}
+          </GroupRun>
+        ))}
+      </ToggleGroup>
     </GuiInputRow>
   );
 }

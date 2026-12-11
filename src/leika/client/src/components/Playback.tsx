@@ -1,13 +1,18 @@
+import * as React from "react";
+
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
+import { useViewer } from "../ViewerContext";
 import type {
-  GuiPlaybackMessage,
   GuiPlaybackCommandMessage,
+  GuiPlaybackMessage,
+  GuiVideoControlsMessage,
 } from "../WebsocketMessages";
 import { PlaybackControls } from "../viewport/PlaybackControls";
+import { groupPlaybackKey } from "../viewport/videoPlayback";
 import { GuiInputRow } from "./common";
 
-/** A controlled view: Python publishes time; the browser sends only user intent. */
-export default function Playback({ uuid, props }: GuiPlaybackMessage) {
+/** Python publishes the time; the browser sends only what the viewer asks. */
+export function PlaybackComponent({ uuid, props }: GuiPlaybackMessage) {
   const { messageSender } = useGuiComponent();
   const send = (action: GuiPlaybackCommandMessage["action"], value = 0) =>
     messageSender(
@@ -43,6 +48,24 @@ export default function Playback({ uuid, props }: GuiPlaybackMessage) {
         playback={playback}
         label={props.label}
         disabled={props.disabled}
+      />
+    </GuiInputRow>
+  );
+}
+
+/** Controls for the videos of one sync group, kept alive while shown. */
+export function VideoControlsComponent({
+  uuid,
+  props,
+}: GuiVideoControlsMessage) {
+  const viewer = useViewer();
+  const key = groupPlaybackKey(props.sync_group);
+  React.useEffect(() => viewer.videoPlayback.retain(key), [viewer, key]);
+  return (
+    <GuiInputRow uuid={uuid} label={props.label} associateLabel={false}>
+      <PlaybackControls
+        playback={viewer.videoPlayback.get(key)}
+        label={props.label}
       />
     </GuiInputRow>
   );
