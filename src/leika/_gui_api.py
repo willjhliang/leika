@@ -5,6 +5,7 @@ import contextvars
 import dataclasses
 import threading
 import time
+import uuid
 from asyncio import AbstractEventLoop
 from collections import deque
 from collections.abc import Coroutine, Iterator, Mapping
@@ -64,12 +65,11 @@ from ._gui_handles import (
     _file_content,
     _GuiHandle,
     _GuiHandleState,
-    _make_uuid,
     svg_from_icon,
 )
 from ._icons_enum import IconName
 from ._image_encoding import _validate_image_encoding_options, prepare_image
-from ._messages import ButtonColor, FileTransferPartAck
+from ._messages import ButtonColor
 from ._plotly import plotly_config, plotly_json, plotly_theme_templates
 from ._validation import validate_finite_number as _validate_number
 from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
@@ -86,20 +86,14 @@ TString = TypeVar("TString", bound=str)
 TLiteralString = TypeVar("TLiteralString", bound=LiteralString)
 THandle = TypeVar("THandle", bound=_GuiHandle)
 
-_FILE_UPLOAD_MAX_BYTES = 64 * 1024 * 1024
-"""Largest file a browser may upload."""
-
-_FILE_UPLOAD_PART_BYTES = 512 * 1024
+_UPLOAD_MAX_BYTES = 64 * 1024 * 1024
+_UPLOAD_PART_BYTES = 512 * 1024
 """Exact upload part size, except for the final part."""
-
-_PROTOCOL_IDENTIFIER_MAX_CHARS = 128
 
 
 def _valid_protocol_identifier(value: object) -> bool:
     return (
-        isinstance(value, str)
-        and 0 < len(value) <= _PROTOCOL_IDENTIFIER_MAX_CHARS
-        and all(32 <= ord(character) < 127 for character in value)
+        isinstance(value, str) and 0 < len(value) <= 128 and value.isascii() and value.isprintable()
     )
 
 
@@ -180,8 +174,8 @@ _HANDLE_MESSAGES: dict[type[_messages.Message], type[_GuiHandle[Any]]] = {
     _messages.CommandTriggerMessage: CommandHandle,
     _messages.GuiCloseModalMessage: GuiModalHandle,
 }
-"""Browser messages that act on the handle they name, by the handle type they
-act on. The handle's ``_receive`` does the acting."""
+"""Browser messages that the named handle's ``_receive`` acts on, by the
+handle type they act on."""
 
 
 class GuiApi:
@@ -192,11 +186,13 @@ class GuiApi:
     :attr:`ClientHandle.gui` adds controls to that client's view of the default
     page only. Containers place the elements created inside their ``with``
     block into themselves.
-    """
 
-    _container_stack: contextvars.ContextVar[tuple[str, ...]]
-    """Containers the current context is inside, innermost last. A ContextVar
-    isolates threads and interleaved asyncio tasks."""
+    Unless a method says otherwise, ``label`` is the text beside a control,
+    ``initial_value`` its starting value, and ``min``, ``max`` and ``step`` a
+    number's bounds and increment. The keyword options that every control
+    takes are :class:`GuiOptions`, :class:`GuiInputOptions` for inputs and
+    :class:`GuiButtonOptions` for buttons.
+    """
 
     def __init__(
         self,
@@ -212,27 +208,23 @@ class GuiApi:
         from ._server import Server
 
         self._owner = owner
-        # The browser derives the same root, which also scopes commands, from
-        # its selected page.
-        self._root = f"page:{page_id}"
-        self._lock = threading.RLock()
-        """Linearizes registries, handle state, lifecycle, and wire order."""
-        self._container_stack = contextvars.ContextVar(
-            f"leika_gui_container_stack_{id(self)}",
-            default=(),
-        )
-        self._thread_executor = thread_executor
-        self._event_loop = event_loop
         self._server = owner if isinstance(owner, Server) else owner._server
-        self._orders = orders
-
         self._websock_interface = (
             owner._websock_server if isinstance(owner, Server) else owner._websock_connection
         )
-
+        self._thread_executor = thread_executor
+        self._event_loop = event_loop
+        self._orders = orders
+        # The browser derives the same root, which also scopes commands.
+        self._root = f"page:{page_id}"
+        self._lock = threading.RLock()
+        """Linearizes registries, handle state, lifecycle, and wire order."""
+        # A ContextVar isolates threads and interleaved asyncio tasks.
+        self._container_stack: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+            f"leika_gui_container_stack_{id(self)}", default=()
+        )
         self._terminal = False
         self._handles: dict[str, _GuiHandle[Any]] = {}
-        """Every live handle in this scope, by UUID."""
         self._root_children: dict[str, _GuiHandle[Any]] = {}
         self._uploads: dict[tuple[ClientId, str], _Upload] = {}
         self._callback_queue: deque[tuple[tuple[Callable[[Any], object], ...], object]] = deque()
@@ -246,7 +238,7 @@ class GuiApi:
         register(_messages.FileTransferPart, self._handle_file_transfer_part)
         register(_messages.FileTransferAbort, self._handle_file_transfer_abort)
 
-    def _check_active_locked(self) -> None:
+    def _check_active(self) -> None:
         if self._terminal:
             raise RuntimeError(
                 "This GUI is no longer active: its client disconnected or the server stopped."
@@ -263,29 +255,27 @@ class GuiApi:
         attributes: Mapping[str, Any] | None = None,
     ) -> THandle:
         """Validate, register and publish a new handle inside ``parent``.
-
-        ``attributes`` are the handle's private state, set before validation.
-        """
+        ``attributes`` are the handle's private state, set before validation."""
         if icon is not None:
             props = dataclasses.replace(props, _icon_html=svg_from_icon(icon))
         with self._lock:
-            self._check_active_locked()
-            handle = handle_type(_GuiHandleState(_make_uuid(), self, props, value, parent, icon))
+            self._check_active()
+            state = _GuiHandleState(str(uuid.uuid4()), self, props, value, parent, icon)
+            handle = handle_type(state)
             for name, attribute in (attributes or {}).items():
                 object.__setattr__(handle, name, attribute)
-            impl = handle._impl
-            impl.props, impl.value = handle._validate(props, value)
+            state.props, state.value = handle._validate(props, value)
             if isinstance(handle, GuiInputHandle) and handle._is_field():
-                impl.initial_value = impl.value
-            impl.update_timestamp = time.time()
+                state.initial_value = state.value
+            state.update_timestamp = time.time()
             siblings = None if parent is None else self._children(parent)
-            container = self._handles.get(parent) if parent is not None else None
+            container = None if parent is None else self._handles.get(parent)
             if isinstance(container, GuiFormHandle):
                 container._admit(handle)
             self._websock_interface.queue_message_or_raise(handle._create_message())
-            self._handles[impl.uuid] = handle
+            self._handles[state.uuid] = handle
             if siblings is not None:
-                siblings[impl.uuid] = handle
+                siblings[state.uuid] = handle
         return handle
 
     def _add_control(
@@ -322,7 +312,7 @@ class GuiApi:
         return container._impl.children
 
     def _unregister(self, handle: _GuiHandle[Any]) -> None:
-        """Forget a retired handle and the work it owns."""
+        """Forget a retired handle and the uploads it owns."""
         impl = handle._impl
         self._handles.pop(impl.uuid, None)
         parent = impl.parent_container_id
@@ -331,23 +321,19 @@ class GuiApi:
         elif parent in self._handles:
             self._handles[parent]._impl.children.pop(impl.uuid, None)
         if isinstance(handle, GuiUploadButtonHandle):
-            self._discard_file_uploads(source_component_uuid=impl.uuid)
+            self._discard_file_uploads(lambda key, upload: upload.handle is handle)
 
     def _ancestor_form(self, container_uuid: str | None) -> GuiFormHandle | None:
         """The form enclosing a container, through folders, tab groups and tabs."""
         while container_uuid is not None and container_uuid != self._root:
             container = self._handles.get(container_uuid)
-            if container is None:
-                return None
-            if isinstance(container, GuiFormHandle):
+            if container is None or isinstance(container, GuiFormHandle):
                 return container
             container_uuid = container._impl.parent_container_id
         return None
 
     def _schedule_callbacks(
-        self,
-        callbacks: tuple[Callable[[Any], object], ...],
-        event: object,
+        self, callbacks: tuple[Callable[[Any], object], ...], event: object
     ) -> None:
         """Run callbacks for a committed programmatic change, in submission order."""
         if not callbacks:
@@ -390,10 +376,7 @@ class GuiApi:
             await await_user_callback(self._thread_executor, callback, event)
 
     def _apply_default_order(self, order: float | None) -> float:
-        """Return a finite explicit order, or the next owner order."""
-        if order is None:
-            return next(self._orders)
-        return float(_validate_number(order, "order"))
+        return next(self._orders) if order is None else float(_validate_number(order, "order"))
 
     def _resolve_client(self, client_id: ClientId) -> ClientHandle | None:
         """The client that sent a message, or None if it has disconnected since."""
@@ -418,8 +401,7 @@ class GuiApi:
             if not handle._accepts_input():
                 return
             reaction = handle._receive(message, client, client_id)
-        if reaction is not None:
-            # User code never runs under the lock.
+        if reaction is not None:  # User code never runs under the lock.
             await self._run_callbacks(*reaction)
 
     async def _handle_gui_refresh(
@@ -431,9 +413,8 @@ class GuiApi:
             if not isinstance(self._handles.get(message.uuid), GuiInputHandle):
                 return
         try:
-            await self._handle_message(
-                client_id, _messages.GuiUpdateMessage(message.uuid, message.updates)
-            )
+            update = _messages.GuiUpdateMessage(message.uuid, message.updates)
+            await self._handle_message(client_id, update)
         finally:
             # A no-op or rejected value must also settle the panes' refresh.
             for page in self._server.pages:
@@ -445,9 +426,7 @@ class GuiApi:
         return client is not None and client._websock_connection.queue_message(message) is not False
 
     def _abort_upload(self, client_id: ClientId, transfer_uuid: str, reason: str) -> None:
-        self._queue_to_client(
-            client_id, _messages.FileTransferAbort(transfer_uuid=transfer_uuid, reason=reason)
-        )
+        self._queue_to_client(client_id, _messages.FileTransferAbort(transfer_uuid, reason))
 
     def _handle_file_transfer_start(
         self, client_id: ClientId, message: _messages.FileTransferStartUpload
@@ -457,9 +436,8 @@ class GuiApi:
             return None  # Not even an abort can name this transfer.
         with self._lock:
             handle = self._handles.get(message.source_component_uuid)
-            # Every GUI API receives the message; only the owner responds.
             if not isinstance(handle, GuiUploadButtonHandle):
-                return None
+                return None  # Another GUI's, which answers it.
             try:
                 validate_file_display_name(message.filename)
                 metadata_valid = message.size_bytes >= 0
@@ -467,10 +445,10 @@ class GuiApi:
                 metadata_valid = False
             if not metadata_valid:
                 reason = "Invalid upload metadata."
-            elif message.size_bytes > _FILE_UPLOAD_MAX_BYTES:
+            elif message.size_bytes > _UPLOAD_MAX_BYTES:
                 reason = "Upload exceeds the 64 MiB limit."
-            elif (client_id, transfer_uuid) in self._uploads or any(
-                key[0] == client_id and upload.handle is handle
+            elif any(
+                key[0] == client_id and (key[1] == transfer_uuid or upload.handle is handle)
                 for key, upload in self._uploads.items()
             ):
                 reason = "An upload is already active for this control."
@@ -492,9 +470,9 @@ class GuiApi:
             received = len(upload.content)
             if not (
                 message.source_component_uuid == upload.handle.id
-                and message.part_index == received // _FILE_UPLOAD_PART_BYTES
+                and message.part_index == received // _UPLOAD_PART_BYTES
                 and isinstance(message.content, bytes)
-                and len(message.content) == min(_FILE_UPLOAD_PART_BYTES, upload.size - received) > 0
+                and len(message.content) == min(_UPLOAD_PART_BYTES, upload.size - received) > 0
             ):
                 del self._uploads[key]
                 self._abort_upload(client_id, message.transfer_uuid, "Invalid upload part.")
@@ -507,30 +485,26 @@ class GuiApi:
     ) -> Coroutine[Any, Any, None] | None:
         """Acknowledge an upload's progress, committing its value once complete.
         Disabling or hiding the button aborts the upload."""
-        if not upload.handle._accepts_input():
+        handle = upload.handle
+        if not handle._accepts_input():
             self._uploads.pop((client_id, transfer_uuid), None)
             self._abort_upload(client_id, transfer_uuid, "Upload target unavailable.")
             return None
         done = len(upload.content) == upload.size
         acknowledged = self._queue_to_client(
             client_id,
-            FileTransferPartAck(
-                source_component_uuid=upload.handle.id,
-                transfer_uuid=transfer_uuid,
-                transferred_bytes=len(upload.content),
-                total_bytes=upload.size,
+            _messages.FileTransferPartAck(
+                handle.id, transfer_uuid, len(upload.content), upload.size
             ),
         )
         if done or not acknowledged:
             self._uploads.pop((client_id, transfer_uuid), None)
         if not done or not acknowledged:
             return None
-        handle = upload.handle
         value = UploadedFile(upload.filename, bytes(upload.content))
         handle._impl.value = value
         handle._impl.update_timestamp = time.time()
-        callbacks = tuple(handle._impl.callbacks)
-        return self._run_upload_callbacks(client_id, handle, value, callbacks)
+        return self._run_upload_callbacks(client_id, handle, value, tuple(handle._impl.callbacks))
 
     async def _run_upload_callbacks(
         self,
@@ -540,10 +514,8 @@ class GuiApi:
         callbacks: tuple[Callable[..., Any], ...],
     ) -> None:
         client = self._resolve_client(client_id)
-        if client is None:
-            return
-        event = GuiEvent(client, client_id, handle, value)
-        await self._run_callbacks(callbacks, event)
+        if client is not None:
+            await self._run_callbacks(callbacks, GuiEvent(client, client_id, handle, value))
 
     def _handle_file_transfer_abort(
         self, client_id: ClientId, message: _messages.FileTransferAbort
@@ -552,18 +524,10 @@ class GuiApi:
         with self._lock:
             self._uploads.pop((client_id, message.transfer_uuid), None)
 
-    def _discard_file_uploads(
-        self,
-        *,
-        client_id: ClientId | None = None,
-        source_component_uuid: str | None = None,
-    ) -> None:
-        """Discard incomplete uploads for a disconnected client or removed button."""
+    def _discard_file_uploads(self, discard: Callable[[Any, _Upload], bool]) -> None:
         with self._lock:
             for key, upload in tuple(self._uploads.items()):
-                if (client_id is None or key[0] == client_id) and (
-                    source_component_uuid is None or upload.handle.id == source_component_uuid
-                ):
+                if discard(key, upload):
                     del self._uploads[key]
 
     def _retire_scope(self) -> None:
@@ -584,7 +548,7 @@ class GuiApi:
     def _discard_client_work(self, client_id: ClientId) -> None:
         """Discard work owned by a browser that has disconnected."""
         with self._lock:
-            self._discard_file_uploads(client_id=client_id)
+            self._discard_file_uploads(lambda key, upload: key[0] == client_id)
             for handle in self._handles.values():
                 if isinstance(handle, GuiPreviewButtonHandle):
                     handle._discard_previews(client_id)
@@ -595,11 +559,9 @@ class GuiApi:
         return stack[-1] if stack else self._root
 
     def _push_container_uuid(self, container_uuid: str) -> None:
-        """Direct new GUI elements in this context into ``container_uuid``."""
         self._container_stack.set((*self._container_stack.get(), container_uuid))
 
     def _pop_container_uuid(self) -> None:
-        """Undo the matching :meth:`_push_container_uuid`."""
         stack = self._container_stack.get()
         if not stack:
             raise RuntimeError("GUI container stack is empty.")
@@ -608,7 +570,7 @@ class GuiApi:
     def reset(self) -> None:
         """Remove every GUI element, modal, command and notification in this scope."""
         with self._lock:
-            self._check_active_locked()
+            self._check_active()
             top = [
                 handle
                 for handle in self._handles.values()
@@ -642,10 +604,7 @@ class GuiApi:
         if theme is not None and (type(theme) is not str or theme not in ("auto", "light", "dark")):
             raise ValueError("theme must be None, 'auto', 'light', or 'dark'.")
         self._websock_interface.queue_message_or_raise(
-            _messages.ThemeConfigurationMessage(
-                control_layout=control_layout,
-                theme="auto" if theme is None else theme,
-            ),
+            _messages.ThemeConfigurationMessage(control_layout, theme or "auto")
         )
 
     def add_notification(
@@ -668,18 +627,11 @@ class GuiApi:
             auto_close_seconds: Delay before it closes itself; ``None`` or ``0``
                 keeps it until it is dismissed, removed or updated.
         """
+        props = _messages.NotificationProps(
+            title, body, loading, with_close_button, auto_close_seconds
+        )
         with self._lock:
-            handle = self._add(
-                NotificationHandle,
-                _messages.NotificationProps(
-                    title=title,
-                    body=body,
-                    loading=loading,
-                    with_close_button=with_close_button,
-                    auto_close_seconds=auto_close_seconds,
-                ),
-                parent=None,
-            )
+            handle = self._add(NotificationHandle, props, parent=None)
             handle._restart_expiry()
         return handle
 
@@ -713,19 +665,8 @@ class GuiApi:
         """
         if callback is not None and not callable(callback):
             raise TypeError("callback must be callable or None")
-        handle = self._add(
-            CommandHandle,
-            _messages.CommandProps(
-                label=label,
-                description=description,
-                hotkey=hotkey,
-                modifier=modifier,
-                _icon_html=None,
-                disabled=disabled,
-            ),
-            parent=self._root,
-            icon=icon,
-        )
+        props = _messages.CommandProps(label, description, hotkey, modifier, disabled)
+        handle = self._add(CommandHandle, props, parent=self._root, icon=icon)
         if callback is not None:
             handle.on_trigger(lambda _: callback())
         return handle
@@ -746,14 +687,9 @@ class GuiApi:
                 a label or with ``popup``.
             popup: Draw the folder as one labelled row whose children open in a
                 popout. Needs a label.
-            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
-            GuiFolderHandle,
-            label=label,
-            expand_by_default=expand_by_default,
-            popup=popup,
-            **kwargs,
+            GuiFolderHandle, label=label, expand_by_default=expand_by_default, popup=popup, **kwargs
         )
 
     def add_form(
@@ -777,7 +713,6 @@ class GuiApi:
             mini: Wrap exactly one direct editable field, drawn as that field's
                 row with a send button and no popout or Reset. Anything else
                 added inside raises :class:`ValueError`.
-            **kwargs: See :class:`GuiOptions`.
         """
         # Nested <form> elements are invalid HTML. Modals render in a separate
         # portal, where the walk stops and a fresh <form> is well-formed.
@@ -793,19 +728,11 @@ class GuiApi:
             title: Title of the modal.
             order: Optional ordering among modals, smallest values first.
         """
-        return self._add(
-            GuiModalHandle,
-            None,
-            parent=None,
-            attributes={"_order": self._apply_default_order(order), "_title": title},
-        )
+        attributes = {"_order": self._apply_default_order(order), "_title": title}
+        return self._add(GuiModalHandle, None, parent=None, attributes=attributes)
 
     def add_tab_group(self, **kwargs: Unpack[GuiOptions]) -> GuiTabGroupHandle:
-        """Add a tab group; add tabs with :meth:`GuiTabGroupHandle.add_tab`.
-
-        Args:
-            **kwargs: See :class:`GuiOptions`.
-        """
+        """Add a tab group; add tabs with :meth:`GuiTabGroupHandle.add_tab`."""
         return self._add_control(GuiTabGroupHandle, **kwargs)
 
     def add_html(self, content: str, **kwargs: Unpack[GuiOptions]) -> GuiHtmlHandle:
@@ -816,7 +743,6 @@ class GuiApi:
 
         Args:
             content: Trusted HTML to display.
-            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(GuiHtmlHandle, content=content, **kwargs)
 
@@ -854,7 +780,6 @@ class GuiApi:
             fps: Frame rate, which enables frame stepping.
             buffering: Whether content is being prepared; pause and seek still work.
             disabled: Whether the controls are disabled.
-            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
             GuiPlaybackHandle,
@@ -885,18 +810,13 @@ class GuiApi:
                 Frame steps need every video to declare the same ``fps``.
             sync_group: The group, which videos join by passing the same
                 ``sync_group``; nonempty, at most 1,024 UTF-16 units.
-            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
             GuiVideoControlsHandle, label=label, sync_group=sync_group, **kwargs
         )
 
     def add_divider(self, **kwargs: Unpack[GuiOptions]) -> GuiDividerHandle:
-        """Add a horizontal divider line.
-
-        Args:
-            **kwargs: See :class:`GuiOptions`.
-        """
+        """Add a horizontal divider line."""
         return self._add_control(GuiDividerHandle, **kwargs)
 
     def add_image(
@@ -916,7 +836,6 @@ class GuiApi:
             format: Transport format; ``"auto"`` uses PNG for RGBA images and
                 JPEG for RGB.
             jpeg_quality: JPEG quality, when JPEG is used.
-            **kwargs: See :class:`GuiOptions`.
         """
         _validate_image_encoding_options(format, jpeg_quality)
         snapshot, resolved_format, data = prepare_image(image, format, jpeg_quality)
@@ -946,7 +865,6 @@ class GuiApi:
             config: Plotly config, such as ``{"displayModeBar": False}``; see
                 https://plotly.com/javascript/configuration-options/
             aspect: Width-to-height ratio of the plot.
-            **kwargs: See :class:`GuiOptions`.
         """
         config = plotly_config(config)
         json_str = plotly_json(figure, config)
@@ -969,7 +887,6 @@ class GuiApi:
             initial_value: Starting percentage, from 0 to 100; assign the
                 handle's ``value`` to move it.
             animated: Whether the bar shows an animated loading state.
-            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
             GuiProgressBarHandle, value=initial_value, animated=animated, **kwargs
@@ -1018,25 +935,24 @@ class GuiApi:
             merge: Whether neighbouring buttons in a row share one segmented
                 track. A row takes one bool, or a sequence with one per gap.
             icon: Optional icon, for a single button.
-            **kwargs: See :class:`GuiInputOptions`.
         """
-        if not isinstance(text, str):
-            if icon is not None:
-                raise ValueError("icon= is for a single button, not a row.")
-            options = tuple(text)
+        if isinstance(text, str):
+            if not isinstance(merge, bool) or not isinstance(color, str):
+                raise ValueError("color= and merge= take one value for a single button.")
             return self._add_control(
-                GuiButtonGroupHandle,
-                options[0] if options else None,
-                label=label,
-                color=color,
-                options=options,
-                merge=merge,
-                **kwargs,
+                GuiButtonHandle, False, text=text, label=label, color=color, icon=icon, **kwargs
             )
-        if not isinstance(merge, bool) or not isinstance(color, str):
-            raise ValueError("color= and merge= take one value for a single button.")
+        if icon is not None:
+            raise ValueError("icon= is for a single button, not a row.")
+        options = tuple(text)
         return self._add_control(
-            GuiButtonHandle, False, text=text, label=label, color=color, icon=icon, **kwargs
+            GuiButtonGroupHandle,
+            options[0] if options else None,
+            label=label,
+            color=color,
+            options=options,
+            merge=merge,
+            **kwargs,
         )
 
     def add_upload_button(
@@ -1051,14 +967,9 @@ class GuiApi:
         Args:
             text: Text on the button.
             mime_type: MIME type filter for the files offered.
-            **kwargs: See :class:`GuiButtonOptions`.
         """
         return self._add_control(
-            GuiUploadButtonHandle,
-            UploadedFile("", b""),
-            text=text,
-            mime_type=mime_type,
-            **kwargs,
+            GuiUploadButtonHandle, UploadedFile("", b""), text=text, mime_type=mime_type, **kwargs
         )
 
     def add_download_button(
@@ -1082,14 +993,10 @@ class GuiApi:
                 returning either, run in the callback thread pool.
             filename: Name to save under; optional only for a path, whose
                 name is the default.
-            **kwargs: See :class:`GuiButtonOptions`.
         """
+        attributes = {"_content": _file_content(content, filename), "_filename": filename}
         return self._add_control(
-            GuiDownloadButtonHandle,
-            False,
-            text=text,
-            attributes={"_content": _file_content(content, filename), "_filename": filename},
-            **kwargs,
+            GuiDownloadButtonHandle, False, text=text, attributes=attributes, **kwargs
         )
 
     def add_preview_button(
@@ -1118,19 +1025,19 @@ class GuiApi:
                 optional only for a path, whose name is the default.
             max_bytes: Size past which the file is not sent and the viewer is
                 told why.
-            **kwargs: See :class:`GuiButtonOptions`.
         """
         _validate_nonnegative_integer(max_bytes, "max_bytes")
+        attributes = {
+            "_content": _file_content(content, filename),
+            "_filename": filename,
+            "_max_bytes": max_bytes,
+        }
         return self._add_control(
             GuiPreviewButtonHandle,
             False,
             text=text,
             _prefetch=True,
-            attributes={
-                "_content": _file_content(content, filename),
-                "_filename": filename,
-                "_max_bytes": max_bytes,
-            },
+            attributes=attributes,
             **kwargs,
         )
 
@@ -1163,7 +1070,6 @@ class GuiApi:
                 row requires one, like a radio group, and a ``multiple`` row
                 does not, like checkboxes.
             merge: Whether neighbouring options share a track; see :meth:`add_button`.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         if isinstance(text, str):
             raise ValueError(
@@ -1189,13 +1095,7 @@ class GuiApi:
     def add_checkbox(
         self, label: str, initial_value: bool, **kwargs: Unpack[GuiInputOptions]
     ) -> GuiCheckboxHandle:
-        """Add a checkbox.
-
-        Args:
-            label: Label beside the checkbox.
-            initial_value: Whether it starts checked.
-            **kwargs: See :class:`GuiInputOptions`.
-        """
+        """Add a checkbox."""
         return self._add_control(GuiCheckboxHandle, initial_value, label=label, **kwargs)
 
     def add_text(
@@ -1222,7 +1122,6 @@ class GuiApi:
 
         Args:
             label: Label beside the text, or None for text filling the row.
-            initial_value: The text.
             editable: Whether the viewer can edit it.
             markdown: Whether to render the text as Markdown; read-only text only.
             multiline: Whether the text runs to several lines; otherwise one
@@ -1231,7 +1130,6 @@ class GuiApi:
                 editable box take three lines and read-only text fit itself.
                 Only with ``multiline``.
             image_root: Optional base directory for relative Markdown images.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         if image_root is not None and not isinstance(image_root, Path):
             raise TypeError("image_root must be a pathlib.Path or None.")
@@ -1295,7 +1193,6 @@ class GuiApi:
             mark: What each row carries: nothing, a ``"check"`` box, or a
                 ``"radio"`` button of which at most one is selected.
             frozen: Fix the rows' number and order, and with a mark their text.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         return self._add_control(
             GuiListHandle, initial_value, label=label, mark=mark, frozen=frozen, **kwargs
@@ -1314,24 +1211,17 @@ class GuiApi:
         """Add a number input.
 
         Args:
-            label: Label beside the input.
-            initial_value: Starting value.
-            min: Optional minimum.
-            max: Optional maximum.
             step: Step size; inferred from the other numbers when unset.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         value = _promoted(_validate_number(initial_value, "initial_value"), min, max, step)
         if step is None:
-            step = cast(
-                IntOrFloat,
-                builtins.min(_compute_step(value), _compute_step(min), _compute_step(max)),
-            )
+            step = cast(IntOrFloat, builtins.min(map(_compute_step, (value, min, max))))
+        precision = _compute_precision_digits(step)
         return self._add_control(
             GuiNumberHandle,
             value,
             label=label,
-            precision=_compute_precision_digits(step),
+            precision=precision,
             step=step,
             min=min,
             max=max,
@@ -1384,23 +1274,17 @@ class GuiApi:
         step: float | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiVectorHandle[Any]:
-        """Add an input for a vector of two or three components.
+        """Add an input for a vector of two or three components, which ``min``
+        and ``max`` bound one by one.
 
         Args:
-            label: Label beside the input.
             initial_value: Starting value, whose length the vector keeps.
-            min: Optional minimum of each component.
-            max: Optional maximum of each component.
             step: Step size; inferred from the other numbers when unset.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         if step is None:
-            components = [
-                *initial_value,
-                *(() if min is None else min),
-                *(() if max is None else max),
-            ]
-            step = builtins.min(_compute_step(float(x)) for x in components)
+            bounds = [*(() if min is None else min), *(() if max is None else max)]
+            step = builtins.min(_compute_step(float(x)) for x in [*initial_value, *bounds])
+        precision = _compute_precision_digits(step)
         return self._add_control(
             GuiVectorHandle,
             initial_value,
@@ -1408,7 +1292,7 @@ class GuiApi:
             min=min,
             max=max,
             step=step,
-            precision=_compute_precision_digits(step),
+            precision=precision,
             **kwargs,
         )
 
@@ -1446,13 +1330,11 @@ class GuiApi:
         """Add a dropdown.
 
         Args:
-            label: Label beside the dropdown.
             options: Options to choose from.
             initial_value: Starting option; the first when unset.
             searchable: Whether the open dropdown has a search box, for lists
                 too long to scan. Without one, the open list keeps the selected
                 option under the cursor.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         return self._add_control(
             GuiDropdownHandle,
@@ -1478,15 +1360,9 @@ class GuiApi:
         """Add a slider.
 
         Args:
-            label: Label beside the slider.
-            initial_value: Starting value.
-            min: Minimum value.
-            max: Maximum value.
-            step: Step size.
             marks: Optional marks below the slider, each a number or a
                 ``(number, label)`` pair.
             show_value: Whether to show an editable number box beside the slider.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         return self._add_control(
             GuiSliderHandle,
@@ -1517,16 +1393,10 @@ class GuiApi:
         """Add a slider with several thumbs.
 
         Args:
-            label: Label beside the slider.
             initial_value: Starting values, in ascending order.
-            min: Minimum value.
-            max: Maximum value.
-            step: Step size.
             min_range: Optional minimum distance between neighbouring values.
             fixed_endpoints: Whether the first and last thumbs are fixed.
-            marks: Optional marks below the slider, each a number or a
-                ``(number, label)`` pair.
-            **kwargs: See :class:`GuiInputOptions`.
+            marks: Optional marks below the slider, as in :meth:`add_slider`.
         """
         values = tuple(
             _promoted(_validate_number(value, "initial_value entries"), min, max, step, min_range)
@@ -1568,9 +1438,7 @@ class GuiApi:
         """Add a color picker: RGB for three channels, RGBA for four.
 
         Args:
-            label: Label beside the picker.
             initial_value: Starting color, whose channel count the picker
                 keeps: integers in [0, 255], or floats in [0, 1] scaled to match.
-            **kwargs: See :class:`GuiInputOptions`.
         """
         return self._add_control(GuiColorHandle, initial_value, label=label, **kwargs)

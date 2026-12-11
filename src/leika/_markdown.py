@@ -12,200 +12,89 @@ from urllib.parse import unquote, urlsplit
 if TYPE_CHECKING:
     from ._transport._http_assets import HttpAsset
 
-
-_MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_[\]{}()#+\-.!<> ])")
-_MARKDOWN_FENCE = re.compile(r"^[ \t]{0,3}([`~]{3,})(.*)$")
-
-
-def _fenced_markdown_ranges(markdown: str) -> list[tuple[int, int]]:
-    """Return fenced-code spans, preserving offsets for the rewrite pass."""
-    ranges: list[tuple[int, int]] = []
-    fence_character: str | None = None
-    fence_length = 0
-    fence_start = 0
-    offset = 0
-    for line in markdown.splitlines(keepends=True):
-        match = _MARKDOWN_FENCE.match(line.rstrip("\r\n"))
-        if fence_character is None:
-            if match is not None:
-                marker = match.group(1)
-                fence_character = marker[0]
-                fence_length = len(marker)
-                fence_start = offset
-        elif (
-            match is not None
-            and match.group(1)[0] == fence_character
-            and len(match.group(1)) >= fence_length
-            and not match.group(2).strip()
-        ):
-            ranges.append((fence_start, offset + len(line)))
-            fence_character = None
-        offset += len(line)
-    if fence_character is not None:
-        ranges.append((fence_start, len(markdown)))
-    return ranges
+_ESCAPE = re.compile(r"\\([\\`*_[\]{}()#+\-.!<> ])")
+_FENCE = re.compile(r"[ \t]{0,3}([`~]{3,})(.*)")
+# A backtick run, or an image opener after an even number of backslashes.
+_TOKEN = re.compile(r"(`+)|(?<!\\)(?:\\\\)*!\[")
+_NESTING = re.compile(r"\\.|[][()]|\s", re.S)
+_OPENING = re.compile(r"\(\s*")
+_ANGLE = re.compile(r"<((?:\\.|[^\\>\r\n])*)>", re.S)
+_TITLE_AND_CLOSE = re.compile(r"""\s*(?:"(?:\\.|[^\\"])*"\s*|'(?:\\.|[^\\'])*'\s*)?\)""", re.S)
 
 
-def _markdown_image_destinations(markdown: str) -> Iterator[tuple[int, int, str]]:
-    """Yield ``(start, end, unescaped destination)`` for each inline image
-    outside code spans and fences."""
-    fenced = _fenced_markdown_ranges(markdown)
-    fence_index = 0
-    index = 0
-    length = len(markdown)
-    while index < length:
-        while fence_index < len(fenced) and index >= fenced[fence_index][1]:
-            fence_index += 1
-        if fence_index < len(fenced) and fenced[fence_index][0] <= index:
-            index = fenced[fence_index][1]
-            continue
-
-        if markdown[index] == "`":
-            run_end = index + 1
-            while run_end < length and markdown[run_end] == "`":
-                run_end += 1
-            delimiter = markdown[index:run_end]
-            closing = markdown.find(delimiter, run_end)
-            while closing >= 0 and (
-                (closing > 0 and markdown[closing - 1] == "`")
-                or (closing + len(delimiter) < length and markdown[closing + len(delimiter)] == "`")
-            ):
-                closing = markdown.find(delimiter, closing + len(delimiter))
-            index = closing + len(delimiter) if closing >= 0 else run_end
-            continue
-
-        if not markdown.startswith("![", index):
-            index += 1
-            continue
-        backslashes = 0
-        cursor = index - 1
-        while cursor >= 0 and markdown[cursor] == "\\":
-            backslashes += 1
-            cursor -= 1
-        if backslashes % 2:
-            index += 2
-            continue
-
-        cursor = index + 2
-        label_depth = 1
-        while cursor < length and label_depth:
-            character = markdown[cursor]
-            if character == "\\" and cursor + 1 < length:
-                cursor += 2
-                continue
-            if character == "[":
-                label_depth += 1
-            elif character == "]":
-                label_depth -= 1
-                if label_depth == 0:
-                    break
-            cursor += 1
-        if label_depth or cursor + 1 >= length or markdown[cursor + 1] != "(":
-            index += 2
-            continue
-
-        cursor += 2
-        while cursor < length and markdown[cursor].isspace():
-            cursor += 1
-        if cursor >= length:
-            return
-
-        if markdown[cursor] == "<":
-            destination_start = cursor + 1
-            cursor += 1
-            while cursor < length:
-                if markdown[cursor] == "\\" and cursor + 1 < length:
-                    cursor += 2
-                    continue
-                if markdown[cursor] == ">":
-                    break
-                if markdown[cursor] in "\r\n":
-                    break
-                cursor += 1
-            if cursor >= length or markdown[cursor] != ">":
-                index += 2
-                continue
-            destination_end = cursor
-            cursor += 1
+def _blank_fences(markdown: str) -> str:
+    """Blank out fenced code blocks, keeping offsets; an unclosed fence runs to the end."""
+    lines = markdown.splitlines(keepends=True)
+    fence = ""
+    for number, line in enumerate(lines):
+        match = _FENCE.match(line)
+        marker, rest = match.groups() if match else ("", "")
+        if fence:
+            if marker[:1] == fence[0] and len(marker) >= len(fence) and not rest.strip():
+                fence = ""
+        elif marker:
+            fence = marker
         else:
-            destination_start = cursor
-            depth = 0
-            destination_end = -1
-            while cursor < length:
-                character = markdown[cursor]
-                if character == "\\" and cursor + 1 < length:
-                    cursor += 2
-                    continue
-                if character == "(":
-                    depth += 1
-                elif character == ")":
-                    if depth == 0:
-                        destination_end = cursor
-                        break
-                    depth -= 1
-                elif character.isspace() and depth == 0:
-                    destination_end = cursor
-                    break
-                cursor += 1
-            if destination_end < 0:
-                index += 2
-                continue
-
-        while cursor < length and markdown[cursor].isspace():
-            cursor += 1
-        if cursor < length and markdown[cursor] in ('"', "'"):
-            quote = markdown[cursor]
-            cursor += 1
-            while cursor < length:
-                if markdown[cursor] == "\\" and cursor + 1 < length:
-                    cursor += 2
-                    continue
-                if markdown[cursor] == quote:
-                    cursor += 1
-                    break
-                cursor += 1
-            else:
-                index += 2
-                continue
-            while cursor < length and markdown[cursor].isspace():
-                cursor += 1
-        if cursor >= length or markdown[cursor] != ")":
-            index += 2
             continue
-
-        destination = markdown[destination_start:destination_end]
-        yield destination_start, destination_end, _MARKDOWN_ESCAPE.sub(r"\1", destination)
-        index = cursor + 1
+        lines[number] = " " * len(line)
+    return "".join(lines)
 
 
-def _rewrite_markdown_images(markdown: str, rewrite: Callable[[str], str | None]) -> str:
-    pieces: list[str] = []
-    cursor = 0
-    for start, end, destination in _markdown_image_destinations(markdown):
-        replacement = rewrite(destination)
-        if replacement is None:
+def _unnested_end(text: str, start: int, brackets: str) -> int:
+    """Return where ``text[start:]`` reaches an unnested closing bracket, or ``len(text)``.
+
+    Backslash escapes are skipped, and a ``"()"`` destination also ends at whitespace.
+    """
+    opener, closer = brackets
+    depth = 0
+    for token in _NESTING.finditer(text, start):
+        if token[0] == opener:
+            depth += 1
+        elif depth == 0 and (token[0] == closer or (brackets == "()" and token[0].isspace())):
+            return token.start()
+        elif token[0] == closer:
+            depth -= 1
+    return len(text)
+
+
+def _image_destinations(markdown: str) -> Iterator[tuple[int, int, str]]:
+    """Yield ``(start, end, unescaped destination)`` for each inline image outside code."""
+    unfenced = _blank_fences(markdown)
+    index = 0
+    # Only a code span or image has to start outside a fence; either may run into one.
+    while token := _TOKEN.search(unfenced, index):
+        index = token.end()
+        if token[1]:
+            closing = re.compile(f"(?<!`){token[1]}(?!`)").search(markdown, index)
+            if closing:
+                index = closing.end()
             continue
-        pieces.extend((markdown[cursor:start], replacement))
-        cursor = end
-    if not pieces:
-        return markdown
-    pieces.append(markdown[cursor:])
-    return "".join(pieces)
+        opening = _OPENING.match(markdown, _unnested_end(markdown, index, "[]") + 1)
+        if opening is None:
+            continue
+        start = opening.end()
+        if markdown.startswith("<", start):
+            angle = _ANGLE.match(markdown, start)
+            if angle is None:
+                continue
+            (start, end), after = angle.span(1), angle.end()
+        else:
+            end = after = _unnested_end(markdown, start, "()")
+        if tail := _TITLE_AND_CLOSE.match(markdown, after):
+            index = tail.end()
+            yield start, end, _ESCAPE.sub(r"\1", markdown[start:end])
 
 
-def _relative_markdown_asset(url: str) -> str | None:
-    """Return a true relative file destination; leave all URI forms alone."""
-    if not url or url.startswith(("#", "//")):
+def _relative_path(url: str) -> str | None:
+    """Return the file path of a true relative URL; ``None`` for every URI form."""
+    if url.startswith(("#", "//")):
         return None
     try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return None
-    if parsed.scheme or parsed.netloc or not parsed.path:
-        return None
-    try:
-        return unquote(parsed.path, errors="strict")
-    except UnicodeDecodeError:
+        parts = urlsplit(url)
+        if parts.scheme or parts.netloc or not parts.path:
+            return None
+        return unquote(parts.path, errors="strict")
+    except ValueError:  # Also an invalid percent-encoding.
         return None
 
 
@@ -222,30 +111,26 @@ def _link_markdown_assets(
     anywhere else. ``on_asset`` receives each unique resolved destination as
     soon as it is registered, in document order.
     """
-
-    linked_urls: dict[str, str] = {}
-
-    def linked(url: str) -> str | None:
-        if url in linked_urls:
-            return linked_urls[url]
-        local_url = _relative_markdown_asset(url)
-        if local_url is None:
-            return None
-        try:
-            asset = register((image_root / local_url).resolve())
-        except (OSError, ValueError):
-            warnings.warn(
-                f"Failed to read image {url}, relative to {image_root}.",
-                stacklevel=2,
-            )
-            return None
-        destination = asset.url
-        if asset.pixel_size is not None:
-            width, height = asset.pixel_size
-            destination = f"{asset.url}?w={width}&h={height}"
-        linked_urls[url] = destination
-        if on_asset is not None:
-            on_asset(url, destination)
-        return destination
-
-    return _rewrite_markdown_images(markdown, linked)
+    linked: dict[str, str] = {}
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, url in _image_destinations(markdown):
+        if url not in linked:
+            path = _relative_path(url)
+            if path is None:
+                continue
+            try:
+                asset = register((image_root / path).resolve())
+            except (OSError, ValueError):
+                warnings.warn(
+                    f"Failed to read image {url}, relative to {image_root}.", stacklevel=2
+                )
+                continue
+            linked[url] = asset.url
+            if asset.pixel_size is not None:
+                linked[url] += "?w={}&h={}".format(*asset.pixel_size)
+            if on_asset is not None:
+                on_asset(url, linked[url])
+        pieces += markdown[cursor:start], linked[url]
+        cursor = end
+    return "".join(pieces) + markdown[cursor:]

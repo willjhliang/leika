@@ -2,267 +2,239 @@
 is what the browser (``MessageHandler.tsx``) branches on.
 
 ``ClientHandle`` does the work and ``Server`` fans out to its clients, so most
-tests drive ``ClientHandle`` against a recording stand-in rather than standing
+tests drive a ``ClientHandle`` over a recording connection rather than standing
 up a websocket and a GUI api.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, List, Tuple
+from typing import Any, Callable, Iterable, Iterator
 
 import pytest
 
-import leika
 from leika import _messages
 from leika import _server as server_impl
 from leika._client_handle import ClientHandle
 from leika._file_transfer import file_parts
 from leika._transport._message_buffer import _FILE_TRANSFER_BUFFER_BYTES
+from leika._transport._websocket import ClientId
 
 TOO_LARGE = ("Too large to preview", "capture.bin is 2.0 KiB, over the 1.0 KiB preview limit.")
 
 
-class _RecordingBuffer:
-    """Production-shaped buffer contract without asynchronous draining."""
+class _Connection:
+    """A connection and its message buffer, recording what is queued and released."""
 
     event_loop = object()
 
+    def __init__(self, deferred: bool) -> None:
+        self.messages: list[Any] = []
+        self.released: list[int] = []
+        self.deferred = deferred
+        self.open_for = math.inf
+        """How many messages it takes before it closes."""
+        self.on_reserve: Callable[[], object] = lambda: None
+
+    def get_message_buffer(self) -> _Connection:
+        return self
+
+    def queue_message(self, message: Any) -> bool:
+        if len(self.messages) >= self.open_for:
+            return False
+        self.messages.append(message)
+        return True
+
+    def queue_reserved_file_message(self, message: Any, size: int) -> bool:
+        return self.queue_message(message)
+
     def reserve_file_bytes(self, size: int) -> bool:
+        self.on_reserve()
         return True
 
     def release_file_bytes(self, size: int) -> None:
-        pass
+        self.released.append(size)
 
     def file_transfer_must_be_deferred(self) -> bool:
-        return False
+        # As inside an atomic block, where opening a path could wait on this
+        # connection's own outbound drain.
+        return self.deferred
 
 
-class _RecordingConnection:
-    def __init__(self) -> None:
-        self.messages: List[Any] = []
-        self.buffer = _RecordingBuffer()
+class _Client(ClientHandle):
+    """A client handle over a recording connection, whose deferred sends run
+    only when the test calls them, as a pool worker would."""
 
-    def get_message_buffer(self) -> _RecordingBuffer:
-        return self.buffer
-
-    def queue_message(self, message: Any) -> bool:
-        self.messages.append(message)
-        return True
-
-    def queue_reserved_file_message(self, message: Any, size: int) -> bool:
-        self.messages.append(message)
-        return True
-
-
-class _CloseAfterStartConnection(_RecordingConnection):
-    def queue_message(self, message: Any) -> bool:
-        if self.messages:
-            return False
-        return super().queue_message(message)
-
-    def queue_reserved_file_message(self, message: Any, size: int) -> bool:
-        return False
-
-
-class _Client:
-    """The members the sending methods touch, with the real sending methods."""
-
-    _send_file = ClientHandle._send_file
-    _send_preview = ClientHandle._send_preview
-    _run_file_transfer = ClientHandle._run_file_transfer
-    _cancel_outgoing_file_transfer = ClientHandle._cancel_outgoing_file_transfer
-
-    def __init__(self) -> None:
-        self._websock_connection = _RecordingConnection()
-        self._transfer_lock = threading.Lock()
-        self._transfer_cancel_from_uuid: dict[str, threading.Event] = {}
+    def __init__(self, deferred: bool = False) -> None:
+        self.connection = _Connection(deferred)
+        self.deferred_sends: list[Callable[[], object]] = []
         self.flushes = 0
-        self.notifications: List[Tuple[str, str]] = []
-        self.gui = SimpleNamespace(
-            add_notification=lambda title, body="", **_: self.notifications.append((title, body))
-        )
+        self.notifications: list[tuple[str, str]] = []
+        executor = SimpleNamespace(submit=self._defer)
+        self._websock_connection = self.connection  # type: ignore[assignment]
+        self._server = SimpleNamespace(_thread_executor=executor)  # type: ignore[assignment]
+        self.gui = SimpleNamespace(add_notification=self._notify)  # type: ignore[assignment]
+        self._transfer_lock = threading.Lock()
+        self._transfer_cancel_from_uuid = {}
 
     @property
-    def messages(self) -> List[Any]:
-        return self._websock_connection.messages
+    def messages(self) -> list[Any]:
+        return self.connection.messages
 
     def flush(self) -> None:
         self.flushes += 1
 
+    def _defer(self, send: Callable[[], object]) -> Any:
+        self.deferred_sends.append(send)
+        return SimpleNamespace(add_done_callback=lambda callback: None)
 
-class _PendingFuture:
-    def add_done_callback(self, callback: Any) -> None:
-        pass
-
-
-class _RecordingExecutor:
-    def __init__(self) -> None:
-        self.callbacks: list[Any] = []
-
-    def submit(self, callback: Any) -> _PendingFuture:
-        self.callbacks.append(callback)
-        return _PendingFuture()
+    def _notify(self, title: str, body: str = "", **_: Any) -> None:
+        self.notifications.append((title, body))
 
 
-def _deferring(client: _Client) -> _RecordingExecutor:
-    """Defer the client's transfers to a recorded worker, as inside an atomic
-    block or on the event loop, where opening a path could wait on this
-    connection's own outbound drain."""
-    executor = _RecordingExecutor()
-    client._server = SimpleNamespace(_thread_executor=executor)  # type: ignore[attr-defined]
-    client._websock_connection.buffer.file_transfer_must_be_deferred = lambda: True  # type: ignore[method-assign]
-    return executor
-
-
-def _broadcast_server(*clients: _Client) -> server_impl.Server:
-    server = server_impl.Server.__new__(server_impl.Server)
-    server._client_lock = threading.RLock()
-    server._connected_clients = dict(enumerate(clients))  # type: ignore[arg-type]
-    return server
-
-
-def _download(filename: Any, content: Any, **kwargs: Any) -> _Client:
+def _sent(kind: str, filename: str, content: Any, **options: Any) -> _Client:
+    """A client that was just sent one file with ``send_file_<kind>``."""
     client = _Client()
-    ClientHandle.send_file_download(client, filename, content, **kwargs)  # type: ignore[arg-type]
+    getattr(client, f"send_file_{kind}")(filename, content, **options)
     return client
 
 
-def _preview(filename: str, content: Any, **kwargs: Any) -> _Client:
-    client = _Client()
-    ClientHandle.send_file_preview(client, filename, content, **kwargs)  # type: ignore[arg-type]
-    return client
+def _start(messages: list[Any]) -> _messages.FileTransferStartDownload:
+    [start] = [m for m in messages if isinstance(m, _messages.FileTransferStartDownload)]
+    return start
 
 
-def _start(messages: List[Any]) -> _messages.FileTransferStartDownload:
-    starts = [m for m in messages if isinstance(m, _messages.FileTransferStartDownload)]
-    assert len(starts) == 1
-    return starts[0]
-
-
-def _parts(messages: List[Any]) -> List[_messages.FileTransferPart]:
+def _parts(messages: list[Any]) -> list[_messages.FileTransferPart]:
     return [m for m in messages if isinstance(m, _messages.FileTransferPart)]
 
 
-@pytest.mark.parametrize("value", [1, 0, "yes", None])
-def test_save_immediately_requires_an_exact_bool(value: object) -> None:
+def _broadcast_server(*clients: ClientHandle) -> server_impl.Server:
+    server = server_impl.Server.__new__(server_impl.Server)
+    server._client_lock = threading.RLock()
+    server._connected_clients = dict(enumerate(clients))
+    return server
+
+
+def _fake_source(monkeypatch: pytest.MonkeyPatch, size: int, chunks: Iterable[bytes]) -> None:
+    """Make every transfer read ``chunks`` from a file that announces ``size`` bytes."""
+
+    @contextmanager
+    def source(content: bytes | Path, chunk_size: int) -> Iterator[tuple[int, Iterator[bytes]]]:
+        yield size, iter(chunks)
+
+    monkeypatch.setattr("leika._client_handle.file_parts", source)
+
+
+_BAD_NAMES = ("", "   ", ".", "..", "../secret.txt", r"..\secret.txt", "a\x00b", "a\nb", "x" * 256)
+
+#: Wrong arguments, each with the send it goes to and what the error says the
+#: argument "must be".
+_REFUSED = [
+    ("download", "save_immediately", (1, 0, "yes", None), TypeError, "a bool"),
+    ("download", "chunk_size", (True, 1.5, "1024", None), TypeError, "an integer"),
+    ("download", "chunk_size", (0, -1), ValueError, "a positive integer"),
+    ("download", "chunk_size", (_FILE_TRANSFER_BUFFER_BYTES + 1,), ValueError, "at most"),
+    ("download", "filename", _BAD_NAMES, ValueError, "a non-empty display name"),
+    ("download", "filename", (123,), TypeError, "a string"),
+    # A str could be the contents or a path, and picking one silently sends
+    # the wrong file half the time.
+    ("download", "content", ("hello",), TypeError, "bytes or a Path"),
+    ("preview", "content", ("hello",), TypeError, "bytes or a Path"),
+    ("preview", "max_bytes", (-1, True), ValueError, "a non-negative integer"),
+]
+
+
+@pytest.mark.parametrize("via", ["client", "server"])
+@pytest.mark.parametrize(
+    ("kind", "argument", "value", "error", "requirement"),
+    [(kind, name, value, *rest) for kind, name, values, *rest in _REFUSED for value in values],
+)
+def test_bad_arguments_are_refused_before_anything_is_sent(
+    via: str, kind: str, argument: str, value: Any, error: Any, requirement: str
+) -> None:
+    # The server checks before its fan-out, so the error surfaces with no
+    # clients connected.
     client = _Client()
-    with pytest.raises(TypeError, match="save_immediately must be a bool"):
-        ClientHandle.send_file_download(
-            client,  # type: ignore[arg-type]
-            "report.csv",
-            b"data",
-            save_immediately=value,  # type: ignore[arg-type]
-        )
-    assert client.messages == []
+    sender = client if via == "client" else _broadcast_server()
+    arguments = {"filename": "x.txt", "content": b"data", argument: value}
+    with pytest.raises(error, match=f"{argument} must be {requirement}"):
+        getattr(sender, f"send_file_{kind}")(**arguments)
+    assert (client.messages, client.notifications) == ([], [])
 
 
-def test_the_start_says_what_to_do_with_the_file() -> None:
-    # One transfer, three endings: the browser saves the file, offers it as a
-    # link, or shows it.
-    assert _start(_download("report.csv", b"a").messages).disposition == "link"
-    saved = _download("report.csv", b"a", save_immediately=True)
-    assert _start(saved.messages).disposition == "save"
-    shown = _preview("notes.md", b"# Title\n")
-    assert (_start(shown.messages).disposition, _start(shown.messages).mime_type) == (
-        "preview",
-        "text/markdown",
-    )
-    assert b"".join(part.content for part in _parts(shown.messages)) == b"# Title\n"
-    unknown = _download("blob.unknownext", b"\x00\x01")
-    assert _start(unknown.messages).mime_type == "application/octet-stream"
+@pytest.mark.parametrize(
+    ("kind", "options", "filename", "disposition", "mime_type"),
+    [
+        # One transfer, three endings: the browser saves the file, offers it as
+        # a link, or shows it.
+        ("download", {}, "report.csv", "link", "text/csv"),
+        ("download", {"save_immediately": True}, "report.csv", "save", "text/csv"),
+        ("preview", {}, "notes.md", "preview", "text/markdown"),
+        ("download", {}, "blob.unknownext", "link", "application/octet-stream"),
+    ],
+)
+def test_the_start_says_what_to_do_with_the_file(
+    kind: str, options: dict[str, Any], filename: str, disposition: str, mime_type: str
+) -> None:
+    client = _sent(kind, filename, b"# Title\n", **options)
+    start = _start(client.messages)
+    assert (start.disposition, start.mime_type) == (disposition, mime_type)
+    assert b"".join(part.content for part in _parts(client.messages)) == b"# Title\n"
 
 
 @pytest.mark.parametrize("from_path", [False, True])
-def test_content_is_chunked_and_reassembles(tmp_path: Path, from_path: bool) -> None:
-    content = bytes(range(256)) * 4
+@pytest.mark.parametrize(
+    ("content", "chunk_size", "part_count"),
+    [
+        (bytes(range(256)) * 4, 100, 11),
+        # An empty file is announced but has no parts, even at the largest part size.
+        (b"", _FILE_TRANSFER_BUFFER_BYTES, 0),
+    ],
+)
+def test_content_is_chunked_and_reassembles(
+    tmp_path: Path, from_path: bool, content: bytes, chunk_size: int, part_count: int
+) -> None:
     path = tmp_path / "report.csv"
     path.write_bytes(content)
-    messages = _download("report.csv", path if from_path else content, chunk_size=100).messages
+    source = path if from_path else content
+    messages = _sent("download", "report.csv", source, chunk_size=chunk_size).messages
     start, parts = _start(messages), _parts(messages)
 
     assert messages == [start, *parts]
     assert (start.filename, start.mime_type) == ("report.csv", "text/csv")
-    assert start.size_bytes == len(content)
-    assert start.part_count == len(parts)
-    assert [part.part_index for part in parts] == list(range(len(parts)))
+    assert (start.size_bytes, start.part_count) == (len(content), part_count)
+    assert [part.part_index for part in parts] == list(range(part_count))
     assert all(part.transfer_uuid == start.transfer_uuid for part in parts)
     assert b"".join(part.content for part in parts) == content
 
 
-def test_an_empty_file_sends_no_parts(tmp_path: Path) -> None:
-    path = tmp_path / "empty.txt"
-    path.write_bytes(b"")
-    for content in (b"", path):
-        messages = _download("empty.txt", content).messages
-        assert (_start(messages).size_bytes, _start(messages).part_count) == (0, 0)
-        assert _parts(messages) == []
-
-
-def test_chunk_size_is_validated_per_client_and_on_the_server(server: leika.Server) -> None:
-    # The server checks before its fan-out, so the error surfaces with no
-    # clients connected.
-    for chunk_size, error, match in (
-        (True, TypeError, "chunk_size must be an integer"),
-        (1.5, TypeError, "chunk_size must be an integer"),
-        ("1024", TypeError, "chunk_size must be an integer"),
-        (None, TypeError, "chunk_size must be an integer"),
-        (0, ValueError, "positive integer"),
-        (-1, ValueError, "positive integer"),
-        (_FILE_TRANSFER_BUFFER_BYTES + 1, ValueError, "at most"),
-    ):
-        for send in (_download, server.send_file_download):
-            with pytest.raises(error, match=match):
-                send("x.txt", b"data", chunk_size=chunk_size)
-    _download("x.txt", b"", chunk_size=_FILE_TRANSFER_BUFFER_BYTES)
-
-
-def test_filename_and_contents_are_validated() -> None:
-    for filename in (
-        "",
-        "   ",
-        ".",
-        "..",
-        "../secret.txt",
-        r"..\secret.txt",
-        "bad\x00name",
-        "bad\nname",
-        "x" * 256,
-    ):
-        with pytest.raises((TypeError, ValueError)):
-            _download(filename, b"data")
-    with pytest.raises(TypeError, match="string"):
-        _download(123, b"data")
-    # A str could be the contents or a path, and picking one silently sends
-    # the wrong file half the time.
-    for send in (_download, _preview):
-        with pytest.raises(TypeError, match="bytes or a Path"):
-            send("notes.txt", "hello")
-    for max_bytes in (-1, True):
-        with pytest.raises(ValueError, match="non-negative integer"):
-            _preview("notes.txt", b"hello", max_bytes=max_bytes)
-    assert _start(_preview("empty.txt", b"", max_bytes=0).messages).size_bytes == 0
-
-
-def test_a_file_over_the_preview_limit_is_described_rather_than_sent(tmp_path: Path) -> None:
+@pytest.mark.parametrize("from_path", [False, True])
+@pytest.mark.parametrize(
+    ("size", "max_bytes", "sent"), [(2048, 1024, False), (1024, 1024, True), (0, 0, True)]
+)
+def test_a_file_over_the_preview_limit_is_described_rather_than_sent(
+    tmp_path: Path, from_path: bool, size: int, max_bytes: int, sent: bool
+) -> None:
     # Showing a file holds all of it in the tab; past some size that is a tab
     # that stops responding, with nothing on screen to say why.
     path = tmp_path / "capture.bin"
-    path.write_bytes(b"x" * 2048)
-    for content in (b"x" * 2048, path):
-        client = _preview("capture.bin", content, max_bytes=1024)
+    path.write_bytes(b"x" * size)
+    source = path if from_path else b"x" * size
+    client = _sent("preview", "capture.bin", source, max_bytes=max_bytes)
+    if sent:
+        assert _start(client.messages).size_bytes == size
+        assert client.notifications == []
+    else:
         assert client.messages == []
         assert client.notifications == [TOO_LARGE]
 
-    at_limit = _preview("capture.bin", b"x" * 1024, max_bytes=1024)
-    assert _start(at_limit.messages).size_bytes == 1024
-    assert at_limit.notifications == []
 
-    # A button's dialog is already waiting for the file, so it is cancelled.
+def test_a_button_dialog_waiting_for_a_file_over_the_limit_is_cancelled() -> None:
     client = _Client()
     client._send_preview("report.md", b"too large", max_bytes=1, source_uuid="button")
     assert client.messages == [_messages.GuiPreviewCancelMessage("button")]
@@ -274,12 +246,8 @@ def test_a_preview_limit_uses_the_source_opened_for_transfer(
 ) -> None:
     # The limit is settled on the descriptor the transfer reads, so a path
     # replaced after a preliminary stat cannot slip past it.
-    @contextmanager
-    def replaced_source(content: bytes | Path, chunk_size: int):
-        yield 2048, iter([b"x" * 2048])
-
-    monkeypatch.setattr("leika._client_handle.file_parts", replaced_source)
-    client = _preview("capture.bin", b"small", max_bytes=1024)
+    _fake_source(monkeypatch, 2048, [b"x" * 2048])
+    client = _sent("preview", "capture.bin", b"small", max_bytes=1024)
     assert client.messages == []
     assert client.notifications == [TOO_LARGE]
 
@@ -287,93 +255,62 @@ def test_a_preview_limit_uses_the_source_opened_for_transfer(
 def test_preview_flushes_metadata_before_reading_contents(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _Client()
 
-    @contextmanager
-    def slow_source(content: bytes | Path, chunk_size: int):
-        def chunks():
-            assert client.flushes == 1
-            assert len(client.messages) == 1
-            assert _start(client.messages).disposition == "preview"
-            yield b"report"
+    def chunks() -> Iterator[bytes]:
+        assert client.flushes == 1
+        assert len(client.messages) == 1
+        assert _start(client.messages).disposition == "preview"
+        yield b"report"
 
-        yield 6, chunks()
-
-    monkeypatch.setattr("leika._client_handle.file_parts", slow_source)
-    client._send_file("report.md", b"ignored", 6, "preview")
+    _fake_source(monkeypatch, 6, chunks())
+    client.send_file_preview("report.md", b"ignored")
     assert b"".join(part.content for part in _parts(client.messages)) == b"report"
 
 
-def test_transfer_stops_when_connection_closes_after_start() -> None:
+@pytest.mark.parametrize("stop", ["the connection closes", "the browser aborts"])
+def test_a_transfer_stops_after_its_start_and_releases_its_reservation(stop: str) -> None:
     client = _Client()
-    client._websock_connection = _CloseAfterStartConnection()
-    ClientHandle.send_file_download(client, "data.bin", b"0123456789", chunk_size=2)  # type: ignore[arg-type]
+    if stop == "the connection closes":
+        client.connection.open_for = 1
+    else:
+        # While a part waits for room, the browser's abort finds its transfer.
+        server = _broadcast_server(client)
 
-    assert len(client.messages) == 1
-    assert isinstance(client.messages[0], _messages.FileTransferStartDownload)
+        def abort() -> None:
+            transfer_uuid = _start(client.messages).transfer_uuid
+            abort = _messages.FileTransferAbort(transfer_uuid, "browser rejected start")
+            server._handle_file_transfer_abort(ClientId(0), abort)
+
+        client.connection.on_reserve = abort
+    client.send_file_download("data.bin", b"0123456789", chunk_size=2)
+
+    assert [type(m) for m in client.messages] == [_messages.FileTransferStartDownload]
+    assert client.connection.released == [2]
     assert client.flushes == 0
-
-
-def test_browser_abort_cancels_download_and_releases_owned_reservation() -> None:
-    client = _Client()
-
-    class CancelOnReserveBuffer(_RecordingBuffer):
-        def __init__(self) -> None:
-            self.released: list[int] = []
-
-        def reserve_file_bytes(self, size: int) -> bool:
-            with client._transfer_lock:
-                (cancelled,) = client._transfer_cancel_from_uuid.values()
-            cancelled.set()
-            return True
-
-        def release_file_bytes(self, size: int) -> None:
-            self.released.append(size)
-
-    buffer = CancelOnReserveBuffer()
-    client._websock_connection.buffer = buffer
-    client._send_file("data.bin", b"0123456789", 2, "preview")
-
-    assert len(client.messages) == 1
-    assert isinstance(client.messages[0], _messages.FileTransferStartDownload)
-    assert buffer.released == [2]
     assert client._transfer_cancel_from_uuid == {}
-
-
-def test_incoming_abort_routes_to_the_matching_client_transfer() -> None:
-    client = _Client()
-    cancelled = threading.Event()
-    client._transfer_cancel_from_uuid["transfer"] = cancelled
-    _broadcast_server(client)._handle_file_transfer_abort(
-        0, _messages.FileTransferAbort("transfer", "browser rejected start")
-    )
-    assert cancelled.is_set()
 
 
 def test_an_interrupted_send_emits_a_terminal_abort(monkeypatch: pytest.MonkeyPatch) -> None:
     failure = OSError("/private/source.bin shrank\n" + "x" * 20_000)
 
-    @contextmanager
-    def interrupted_source(content: bytes | Path, chunk_size: int):
-        def chunks():
-            yield b"first"
-            raise failure
+    def chunks() -> Iterator[bytes]:
+        yield b"first"
+        raise failure
 
-        yield 10, chunks()
-
-    monkeypatch.setattr("leika._client_handle.file_parts", interrupted_source)
+    _fake_source(monkeypatch, 10, chunks())
     client = _Client()
     with pytest.raises(OSError) as captured:
-        client._send_file("data.bin", b"ignored", 5, "preview")
+        client.send_file_preview("data.bin", b"ignored", chunk_size=5)
 
     assert captured.value is failure
-    start = _start(client.messages)
-    assert isinstance(client.messages[1], _messages.FileTransferPart)
-    abort = client.messages[-1]
-    assert isinstance(abort, _messages.FileTransferAbort)
+    start, _, abort = client.messages
+    assert [type(m) for m in client.messages] == [
+        _messages.FileTransferStartDownload,
+        _messages.FileTransferPart,
+        _messages.FileTransferAbort,
+    ]
     assert abort.transfer_uuid == start.transfer_uuid
     # The browser shows the reason, so it is short and names no server path.
     assert abort.reason == "The server could not complete this transfer."
-    assert len(abort.reason) <= 160
-    assert "/private" not in abort.reason
     assert client.flushes == 3
 
 
@@ -409,31 +346,27 @@ def test_a_file_truncated_mid_send_says_so(tmp_path: Path) -> None:
 def test_a_missing_path_fails_in_the_caller_or_in_the_deferred_worker(tmp_path: Path) -> None:
     missing = tmp_path / "missing.bin"
     with pytest.raises(FileNotFoundError):
-        _download("missing.bin", missing)
+        _sent("download", "missing.bin", missing)
 
     # A deferred call returns before opening the path; the worker meets the error.
-    client = _Client()
-    executor = _deferring(client)
-    ClientHandle.send_file_download(client, "missing.bin", missing)  # type: ignore[arg-type]
-    assert len(executor.callbacks) == 1
+    client = _Client(deferred=True)
+    client.send_file_download("missing.bin", missing)
+    [send] = client.deferred_sends
     with pytest.raises(FileNotFoundError):
-        executor.callbacks[0]()
+        send()
 
 
 def test_server_sends_go_through_each_clients_own_path() -> None:
-    first, second = _Client(), _Client()
-    executor = _deferring(second)
+    first, second = _Client(), _Client(deferred=True)
     server = _broadcast_server(first, second)
 
     server.send_file_download("report.csv", b"a,b\n", save_immediately=True)
     assert _start(first.messages).disposition == "save"
     assert second.messages == []
-    executor.callbacks.pop()()
+    second.deferred_sends.pop()()
     assert _start(second.messages).disposition == "save"
 
     server.send_file_preview("capture.bin", b"x" * 2048, max_bytes=1024)
     assert first.notifications == [TOO_LARGE]
-    executor.callbacks.pop()()
+    second.deferred_sends.pop()()
     assert second.notifications == [TOO_LARGE]
-    with pytest.raises(TypeError, match="bytes or a Path"):
-        server.send_file_preview("notes.txt", "hello")  # type: ignore[arg-type]

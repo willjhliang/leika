@@ -210,6 +210,11 @@ versioning.
   `disabled`, `hint`) and `leika.GuiButtonOptions` (also a button's `label`,
   `color`, `icon`), which wrappers can reuse to forward them. Calls are
   unchanged.
+- GUI: every handle has `remove()`, modals included (`close()` still works).
+  Colors are checked as vectors are, so a string color raises `ValueError`
+  rather than `TypeError`.
+- Markdown: an image inside the label of an unfinished image, as in
+  `![a ![b](c.png)](`, now shows its local file.
 
 ## 0.4.0 — 2026-08-19
 

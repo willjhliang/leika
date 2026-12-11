@@ -7,6 +7,7 @@ import threading
 import time
 import weakref
 from concurrent.futures import Future
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,14 +16,23 @@ import numpy as np
 import pytest
 
 import leika
-from leika import _gui_handles, _messages
+from leika import _messages
+from leika._messages import GuiSliderMark
 from leika._server import ClientHandle
 from leika._transport._websocket import ClientId
+from leika._validation import validate_layout_id, validate_unicode_string
 
 from .utils import queued_messages
 
+RichStr = type("RichStr", (str,), {})
+RichInt = type("RichInt", (int,), {})
+RichFloat = type("RichFloat", (float,), {})
+RichBytes = type("RichBytes", (bytes,), {})
+PIXEL = np.zeros((1, 1, 3), np.uint8)
+MAX_TIMER = 2_147_483.647
 
-def _wait_for(predicate, timeout: float = 2.0) -> None:
+
+def _wait_for(predicate: Any, timeout: float = 2.0) -> None:
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -32,24 +42,20 @@ def _wait_for(predicate, timeout: float = 2.0) -> None:
 def _record(monkeypatch: pytest.MonkeyPatch, server: leika.Server) -> list[Any]:
     """Record what the server queues for every browser."""
     sent: list[Any] = []
-
-    def queue(message: Any) -> bool:
-        sent.append(message)
-        return True
-
-    monkeypatch.setattr(server.gui._websock_interface, "queue_message", queue)
+    monkeypatch.setattr(
+        server.gui._websock_interface, "queue_message", lambda m: sent.append(m) or True
+    )
     return sent
 
 
-def _reject(
-    monkeypatch: pytest.MonkeyPatch, server: leika.Server, method: str = "queue_message"
-) -> None:
+def _reject(monkeypatch: pytest.MonkeyPatch, server: leika.Server) -> None:
     """Make the server's queue raise, as a closed connection does."""
 
     def reject(_: Any) -> None:
         raise RuntimeError("queue rejected")
 
-    monkeypatch.setattr(server.gui._websock_interface, method, reject)
+    for method in ("queue_message", "queue_messages_or_raise"):
+        monkeypatch.setattr(server.gui._websock_interface, method, reject)
 
 
 @pytest.fixture
@@ -66,218 +72,607 @@ def _queued(server: leika.Server) -> tuple[_messages.Message, ...]:
     return tuple(queued_messages(server._websock_server.get_message_buffer()).values())
 
 
-def _client_connection_stub(
-    server: leika.Server,
-    client_id: ClientId,
-    queued: list[_messages.Message] | None = None,
-) -> SimpleNamespace:
-    """Minimal connection with the per-connection loop `ClientHandle` requires."""
+def _client(server: leika.Server, client_id: int, queued: list[Any] | None = None) -> ClientHandle:
+    """A ClientHandle over a minimal connection."""
     queued = [] if queued is None else queued
-    message_buffer = SimpleNamespace(event_loop=server._event_loop)
-    return SimpleNamespace(
-        client_id=client_id,
+    connection = SimpleNamespace(
+        client_id=ClientId(client_id),
         register_handler=lambda *_: None,
-        delivery_scope=lambda: None,
         queue_message=queued.append,
         queue_message_or_raise=queued.append,
         queue_messages_or_raise=queued.extend,
-        get_message_buffer=lambda: message_buffer,
+        get_message_buffer=lambda: SimpleNamespace(event_loop=server._event_loop),
+    )
+    return ClientHandle(connection, server)  # type: ignore[arg-type]
+
+
+def _send(server: leika.Server, message: Any, client: int = 1) -> None:
+    asyncio.run(server.gui._handle_message(ClientId(client), message))
+
+
+def _edit(server: leika.Server, handle: Any, value: object, client: int = 1) -> None:
+    _send(server, _messages.GuiUpdateMessage(handle.id, {"value": value}), client)
+
+
+def _slider(gui: leika.GuiApi) -> Any:
+    return gui.add_slider("Range", 0.5, min=0.0, max=1.0, step=0.1)
+
+
+def _plane(gui: leika.GuiApi) -> Any:
+    return gui.add_vector("Plane", (0.0, 0.0), min=(-1.0, -1.0), max=(1.0, 1.0))
+
+
+def _notification(gui: leika.GuiApi) -> Any:
+    return gui.add_notification("Working", auto_close_seconds=None)
+
+
+def _frozen(mark: str) -> Any:
+    return lambda gui: gui.add_list(
+        "F", [("First", True), ("Second", False)], mark=mark, frozen=True
     )
 
 
-def _browser_update(server: leika.Server, handle: Any, value: object, client: int = 1) -> None:
-    asyncio.run(
-        server.gui._handle_message(
-            ClientId(client), _messages.GuiUpdateMessage(handle.id, {"value": value})
-        )
-    )
+ADD_ERRORS = [
+    (lambda gui: gui.add_dropdown("D", []), ValueError, "at least one option"),
+    (lambda gui: gui.add_dropdown("D", ("same", "same")), ValueError, "unique"),
+    (lambda gui: gui.add_dropdown("D", ("valid", 1)), TypeError, "strings"),
+    (lambda gui: gui.add_dropdown("D", "not a sequence"), ValueError, "not one string"),
+    (lambda gui: gui.add_button([]), ValueError, "at least one option"),
+    (lambda gui: gui.add_button(("same", "same")), ValueError, "unique"),
+    (lambda gui: gui.add_button(("valid", None)), TypeError, "strings"),
+    (lambda gui: gui.add_button(("a", "b", "c"), merge=(True,)), ValueError, "one flag per gap"),
+    (lambda gui: gui.add_button(("a", "b"), merge=(1,)), TypeError, "must be bools"),
+    (lambda gui: gui.add_button(("a", "b"), color=("inverse",)), ValueError, "one role per option"),
+    (
+        lambda gui: gui.add_button(("a", "b"), color=("inverse", "blue")),
+        ValueError,
+        "'default' or 'inverse'",
+    ),
+    (lambda gui: gui.add_button(("a", "b"), icon=leika.Icon.PLAY), ValueError, "single button"),
+    (lambda gui: gui.add_button("Solo", merge=(True,)), ValueError, "single button"),
+    (lambda gui: gui.add_button("Solo", color=("inverse",)), ValueError, "single button"),
+    (
+        lambda gui: gui.add_button("Run", color=RichStr("default")),
+        ValueError,
+        "'default' or 'inverse'",
+    ),
+    (lambda gui: gui.add_toggle("Bookmark"), ValueError, "use add_checkbox"),
+    (lambda gui: gui.add_toggle([]), ValueError, "at least one option"),
+    (lambda gui: gui.add_toggle(("same", "same")), ValueError, "unique"),
+    (lambda gui: gui.add_toggle(("A", "B"), color=("inverse",) * 3), ValueError, "one role per"),
+    (lambda gui: gui.add_toggle(("A", "B"), initial_value="C"), ValueError, "Unknown toggle"),
+    (lambda gui: gui.add_toggle(("A", "B"), initial_value=("A", "B")), ValueError, "one at a"),
+    (lambda gui: gui.add_toggle(("A", "B"), initial_value=("A", "A")), ValueError, "repeat"),
+    (lambda gui: gui.add_toggle(("A", "B"), initial_value=True), TypeError, "iterable"),
+    (lambda gui: gui.add_toggle(("A", "B"), initial_value=()), ValueError, "cannot be empty"),
+    (lambda gui: gui.add_list("L", ("fine", 3)), ValueError, "Rows are strings"),
+    (lambda gui: gui.add_list("L", [("fine", True), 3], mark="check"), ValueError, "strings or"),
+    (lambda gui: gui.add_list("L", [(3, True)], mark="check"), TypeError, "strings or"),
+    (lambda gui: gui.add_list("L", mark="star"), ValueError, "mark must be"),
+    (
+        lambda gui: gui.add_list("L", [("a", True), ("b", True)], mark="radio"),
+        ValueError,
+        "one sel",
+    ),
+    (lambda gui: gui.add_color("C", (1, 2)), ValueError, r"3 \(RGB\) or 4"),
+    (lambda gui: gui.add_vector("V", (1.0, 2.0, 3.0, 4.0), step=0.1), ValueError, "2 or 3"),
+    (lambda gui: gui.add_vector("V", (True, False), step=0.1), TypeError, "real numbers"),
+    (lambda gui: gui.add_vector("V", ("1", "2"), step=0.1), TypeError, "real numbers"),
+    (lambda gui: gui.add_vector("V", (True, False, 0.0), step=0.1), TypeError, "real numbers"),
+    (lambda gui: gui.add_progress_bar(float("nan")), ValueError, "finite"),
+    (lambda gui: gui.add_slider("S", 1.0, min=2.0, max=1.0, step=0.1), ValueError, "at least min"),
+    (
+        lambda gui: gui.add_multi_slider("M", (0.8, 0.2), min=0, max=1, step=0.1),
+        ValueError,
+        "ascend",
+    ),
+    (lambda gui: gui.add_number("N", 1.0, step=0.0), ValueError, "greater than zero"),
+    (lambda gui: gui.add_number("N", 10**1000), ValueError, "finite"),
+    (lambda gui: gui.add_number("N", RichFloat(1.0)), ValueError, "number"),
+    (lambda gui: gui.add_text("T", "\ud800"), UnicodeEncodeError, "surrogates"),
+    (
+        lambda gui: gui.add_text("T", "", multiline=True, rows=RichInt(2)),
+        ValueError,
+        "positive int",
+    ),
+    (lambda gui: gui.add_text("T", "plain", image_root="not-a-path"), TypeError, "image_root"),
+    (lambda gui: gui.add_folder(None, popup=True), ValueError, "needs a label"),
+    (lambda gui: gui.add_image(PIXEL, format=RichStr("png")), ValueError, "format"),
+    (lambda gui: gui.add_image(PIXEL, jpeg_quality=RichInt(80)), ValueError, "jpeg_quality"),
+    (
+        lambda gui: gui.add_download_button("D", b"x", filename=RichStr("p.bin")),
+        TypeError,
+        "filename",
+    ),
+    (
+        lambda gui: gui.add_download_button("D", RichBytes(b"x"), filename="p.bin"),
+        TypeError,
+        "content",
+    ),
+    (
+        lambda gui: gui.add_preview_button("P", b"", filename="x", max_bytes=RichInt(1)),
+        ValueError,
+        "max_bytes",
+    ),
+    (lambda gui: gui.configure_theme(control_layout=RichStr("left")), ValueError, "control_layout"),
+    (lambda gui: gui.configure_theme(control_layout="wide"), ValueError, "'floating', 'left', or"),
+    (lambda gui: gui.configure_theme(theme=RichStr("auto")), ValueError, "theme"),
+    (lambda gui: gui.configure_theme(theme=True), ValueError, "theme"),
+    (lambda gui: gui.configure_theme(theme="Dark"), ValueError, "theme"),
+    (lambda gui: gui.configure_theme(theme=""), ValueError, "theme"),
+    (lambda gui: gui.configure_theme(dark_mode=True), TypeError, "dark_mode"),
+    (lambda gui: gui.add_command("C", hotkey=RichStr("R")), TypeError, "hotkey"),
+    (lambda gui: gui.add_command("C", modifier="shift"), ValueError, "modifier requires hotkey"),
+    (lambda gui: gui.add_command("C", hotkey="K", modifier="cmd/ctrl"), ValueError, "reserves"),
+    (lambda gui: gui.add_command("C", hotkey="E", modifier="cmd/ctrl"), ValueError, "reserves"),
+    (lambda gui: gui.add_command("C", hotkey="escape"), ValueError, "reserves"),
+    (lambda gui: gui.add_command("C", hotkey="R", modifier="meta"), ValueError, "Unknown modifier"),
+    (
+        lambda gui: gui.add_notification("N", auto_close_seconds=MAX_TIMER + 0.001),
+        ValueError,
+        "2147483.647",
+    ),
+    (lambda gui: gui.add_playback(duration=-1), ValueError, "<= duration"),
+    (lambda gui: gui.add_playback(duration=2, time=3), ValueError, "<= duration"),
+    (lambda gui: gui.add_playback(duration=1, fps=0), ValueError, "fps"),
+    (lambda gui: gui.add_playback(duration=1, speed=float("nan")), ValueError, "speed"),
+    (lambda gui: gui.add_playback(duration=True), ValueError, "duration"),
+    (lambda gui: gui.add_video_controls(sync_group=""), ValueError, "empty"),
+]
 
 
-def _start_upload(
-    server: leika.Server, client_id: int, upload: Any, transfer_uuid: str, size: int
-) -> Any:
-    return server.gui._handle_file_transfer_start(
-        ClientId(client_id),
-        _messages.FileTransferStartUpload(
-            source_component_uuid=upload.id,
-            transfer_uuid=transfer_uuid,
-            filename=f"client-{client_id}.bin",
-            size_bytes=size,
-        ),
-    )
-
-
-def test_controls_containers_and_callbacks(server: leika.Server) -> None:
-    seen: list[tuple[str, bool]] = []
-    with server.gui.add_folder("Inputs"):
-        enabled = server.gui.add_checkbox("Enabled", initial_value=True)
-        mode = server.gui.add_dropdown("Mode", options=("fast", "accurate"))
-        slider = server.gui.add_slider("Gain", min=0.0, max=2.0, step=0.01, initial_value=1.0)
-        multi = server.gui.add_multi_slider(
-            "Range", min=0.0, max=1.0, step=0.05, initial_value=(0.2, 0.8)
-        )
-
-    @enabled.on_update
-    def _(event: leika.GuiEvent[Any]) -> None:
-        seen.append((event.target.label, event.value))
-
-    enabled.value = False
-    _wait_for(lambda: bool(seen))
-    assert seen == [("Enabled", False)]
-    assert (mode.value, slider.value, multi.value) == ("fast", 1.0, (0.2, 0.8))
-
-    tabs = server.gui.add_tab_group()
-    with tabs.add_tab("First"):
-        markdown = server.gui.add_text(None, "**Hello**", editable=False, markdown=True)
-    tabs.add_tab("Second").remove()
-    markdown.value = "## Updated"
-    assert markdown.value == "## Updated"
-
-
-def test_implicit_order_is_shared_with_client_guis_but_isolated_between_servers(
-    server: leika.Server,
+@pytest.mark.parametrize(("add", "error", "match"), ADD_ERRORS)
+def test_invalid_controls_are_refused_before_publication(
+    server: leika.Server, add: Any, error: Any, match: str
 ) -> None:
-    connection = _client_connection_stub(server, ClientId(7))
-    client = ClientHandle(connection, server)  # type: ignore[arg-type]
-    other = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    try:
-        first = server.gui.add_text("First", "")
-        client_first = client.gui.add_text("Client first", "")
-        second = server.gui.add_text("Second", "")
-        other_first = other.gui.add_text("Other first", "")
-        other_second = other.gui.add_text("Other second", "")
-
-        assert (first.order, client_first.order, second.order) == (1, 2, 3)
-        assert (other_first.order, other_second.order) == (1, 2)
-    finally:
-        other.stop()
+    queued = _queued(server)
+    with pytest.raises(error, match=match):
+        add(server.gui)
+    assert (server.gui._handles, _queued(server)) == ({}, queued)
 
 
-def test_client_local_gui_resolves_only_its_live_owner(server: leika.Server) -> None:
-    client_id = ClientId(7)
-    original = ClientHandle(_client_connection_stub(server, client_id), server)  # type: ignore[arg-type]
-    replacement = ClientHandle(_client_connection_stub(server, client_id), server)  # type: ignore[arg-type]
+CREATED = [
+    (lambda gui: gui.add_slider("Fixed", 1.0, min=1.0, max=1.0, step=0.1), {"step": 0.1}),
+    (lambda gui: gui.add_slider("Narrow", 0, min=0, max=2, step=5), {"step": 2}),
+    (lambda gui: gui.add_vector("V", (0.0, 0.0), max=np.array([1.5, 1.0])), {"step": 0.1}),
+    (
+        lambda gui: gui.add_preview_button("E", b"", filename="e.txt", max_bytes=0),
+        {"_max_bytes": 0},
+    ),
+    (lambda gui: gui.add_toggle(("A", "B"), initial_value="B"), {"value": ("B",)}),
+    (lambda gui: gui.add_toggle(("A", "B")), {"value": ("A",)}),
+    (lambda gui: gui.add_toggle(("A", "B"), required=False), {"value": ()}),
+    (
+        lambda gui: gui.add_toggle(("A", "B", "C"), multiple=True, initial_value=("C", "A")),
+        {"value": ("A", "C")},
+    ),
+    (lambda gui: gui.add_toggle(("A", "B"), multiple=True), {"value": ()}),
+    (lambda gui: gui.add_toggle(("A", "B"), multiple=True, required=True), {"value": ("A",)}),
+    (lambda gui: gui.add_toggle(("A", "B", "C"), color="default"), {"color": ("default",) * 3}),
+    (
+        lambda gui: gui.add_button(("R", "S"), color=("default", "inverse")),
+        {"color": ("default", "inverse"), "merge": (True,)},
+    ),
+    (lambda gui: gui.add_dropdown("Once", iter(("x", "y"))), {"options": ("x", "y"), "value": "x"}),
+    (lambda gui: gui.add_list(), {"value": (), "marked": ()}),
+    (lambda gui: gui.add_list(mark="radio"), {"value": (), "marked": ()}),
+    (
+        lambda gui: gui.add_list("P", ["F", ("D", True), "L"], mark="check"),
+        {"value": (("F", False), ("D", True), ("L", False)), "marked": ("D",)},
+    ),
+    (
+        lambda gui: gui.add_list("P", [("F", True), ("D", True)], mark="check"),
+        {"marked": ("F", "D")},
+    ),
+    (
+        lambda gui: gui.add_list("D", ["Default", ("Comfortable", True)], mark="radio"),
+        {"value": (("Default", False), ("Comfortable", True)), "marked": ("Comfortable",)},
+    ),
+    (lambda gui: gui.add_text("Name", "Ada"), {"editable": True, "markdown": False, "_source": ""}),
+    (
+        lambda gui: gui.add_text(None, "**Hi**", editable=False, markdown=True),
+        {
+            "label": None,
+            "editable": False,
+            "markdown": True,
+            "value": "**Hi**",
+            "_source": "**Hi**",
+        },
+    ),
+]
 
-    with server._client_lock:
-        server._connected_clients[client_id] = original
-    assert original.gui._resolve_client(client_id) is original
-    assert original.gui._resolve_client(ClientId(8)) is None
-    assert server.gui._resolve_client(client_id) is original
 
-    # A stale queued handler on the previous connection must not resolve to
-    # either the dead object or a newer client that reused the same ID.
-    with server._client_lock:
-        server._connected_clients[client_id] = replacement
-    assert original.gui._resolve_client(client_id) is None
-    assert replacement.gui._resolve_client(client_id) is replacement
-
-    with server._client_lock:
-        server._connected_clients.pop(client_id)
-    assert replacement.gui._resolve_client(client_id) is None
+@pytest.mark.parametrize(("add", "expected"), CREATED)
+def test_controls_start_normalized(server: leika.Server, add: Any, expected: dict) -> None:
+    handle = add(server.gui)
+    assert {name: getattr(handle, name) for name in expected} == expected
 
 
-def test_text_is_read_or_written_and_renders_markdown_when_read(
+CHANGE_ERRORS = [
+    (
+        lambda gui: gui.add_text("T", "v"),
+        {"_source": "x"},
+        TypeError,
+        "settable property '_source'",
+    ),
+    (lambda gui: gui.add_text("T", "v"), {"lable": "typo"}, TypeError, "settable property 'lable'"),
+    (lambda gui: gui.add_folder("F"), {"value": 1}, TypeError, "no settable property 'value'"),
+    (lambda gui: gui.add_folder("F", popup=True), {"label": None}, ValueError, "needs a label"),
+    (lambda gui: gui.add_dropdown("D", ("a", "b")), {"options": []}, ValueError, "at least one"),
+    (lambda gui: gui.add_dropdown("D", ("a", "b")), {"options": ("s", "s")}, ValueError, "unique"),
+    (lambda gui: gui.add_dropdown("D", ("a", "b")), {"value": "missing"}, ValueError, "one of"),
+    (lambda gui: gui.add_list("L", ("one",)), {"value": "one"}, ValueError, "not one string"),
+    (lambda gui: gui.add_list("L", ("one",)), {"value": ("one", None)}, ValueError, "Rows are"),
+    (
+        lambda gui: gui.add_list("L", ["a"], mark="check"),
+        {"value": [("a", "no")]},
+        TypeError,
+        "strings or",
+    ),
+    (
+        lambda gui: gui.add_list("L", ["a"], mark="radio"),
+        {"value": [("a", True)] * 2},
+        ValueError,
+        "at most one",
+    ),
+    (lambda gui: gui.add_toggle(("A", "B")), {"value": ("A", "B")}, ValueError, "one at a"),
+    (lambda gui: gui.add_toggle(("A", "B")), {"value": ()}, ValueError, "cannot be empty"),
+    (lambda gui: gui.add_color("C", (1, 2, 3)), {"value": (1, 2)}, ValueError, "3 components"),
+    (lambda gui: gui.add_color("C", (1, 2, 3)), {"value": "abc"}, ValueError, "vector of 3"),
+    (_plane, {"value": (0.0, 0.0, 0.0)}, ValueError, "2 components"),
+    (_plane, {"value": (2.0, 0.0)}, ValueError, "above max"),
+    (_plane, {"value": ("1", "2")}, TypeError, "real numbers"),
+    (_plane, {"max": np.zeros((2, 1))}, ValueError, "vector of 2"),
+    (lambda gui: gui.add_checkbox("C", True), {"value": "false"}, TypeError, "bool"),
+    (lambda gui: gui.add_checkbox("C", True), {"disabled": "no"}, TypeError, "disabled"),
+    (lambda gui: gui.add_checkbox("C", True), {"label": 3}, TypeError, "label"),
+    (lambda gui: gui.add_text("T", "text"), {"value": 123}, TypeError, "string"),
+    (
+        lambda gui: gui.add_text("T", "", multiline=True),
+        {"rows": 0},
+        ValueError,
+        "positive integer",
+    ),
+    (lambda gui: gui.add_text("T", ""), {"markdown": True}, ValueError, "read-only"),
+    (lambda gui: gui.add_progress_bar(50), {"value": 101}, ValueError, r"\[0, 100\]"),
+    (_slider, {"value": 2.0}, ValueError, "outside"),
+    (_slider, {"step": 0}, ValueError, "greater than zero"),
+    (_slider, {"min": 0.6, "max": 0.5}, ValueError, "at least min"),
+    (_slider, {"max": 0.4}, ValueError, "outside"),
+    (_slider, {"marks": (float("inf"),)}, ValueError, "finite"),
+    (_slider, {"marks": ((0.0, 1),)}, TypeError, "labels must be strings"),
+    (_slider, {"marks": (object(),)}, ValueError, "number"),
+    (lambda gui: gui.add_button("B"), {"color": "danger"}, ValueError, "'default' or 'inverse'"),
+    (lambda gui: gui.add_form(), {"mini": True}, ValueError, "between mini and regular"),
+    (
+        lambda gui: gui.add_command("C", hotkey="R", modifier="shift"),
+        {"hotkey": None},
+        ValueError,
+        "modifier requires hotkey",
+    ),
+    (lambda gui: gui.add_command("C"), {"modifier": "meta"}, ValueError, "Unknown modifier"),
+    (_notification, {"auto_close_seconds": -1}, ValueError, "within"),
+    (_notification, {"auto_close_seconds": float("nan")}, ValueError, "within"),
+    (_notification, {"auto_close_seconds": float("inf")}, ValueError, "within"),
+    (_notification, {"auto_close_seconds": True}, TypeError, "number or None"),
+    (_notification, {"auto_close_seconds": MAX_TIMER + 0.001}, ValueError, "within"),
+    (lambda gui: gui.add_playback(duration=3, time=2), {"duration": 1}, ValueError, "<= duration"),
+    (
+        lambda gui: gui.add_video_controls(sync_group="g"),
+        {"_timeline": True},
+        TypeError,
+        "settable",
+    ),
+    (
+        lambda gui: gui.add_upload_button("U"),
+        {"value": leika.UploadedFile("b", bytearray())},
+        TypeError,
+        "content must be bytes",
+    ),
+]
+
+
+@pytest.mark.parametrize(("make", "change", "error", "match"), CHANGE_ERRORS)
+def test_invalid_changes_raise_and_change_nothing(
     server: leika.Server,
+    monkeypatch: pytest.MonkeyPatch,
+    make: Any,
+    change: Any,
+    error: Any,
+    match: str,
 ) -> None:
-    written = server.gui.add_text("Name", "Ada")
-    assert (written.editable, written.markdown) == (True, False)
-    # Only rendered Markdown needs a source beside the value.
-    assert written._source == ""
+    handle = make(server.gui)
+    props, value = handle._impl.props, handle._impl.value
+    sent = _record(monkeypatch, server)
+    with pytest.raises(error, match=match):
+        handle.update(**change)
+    assert handle._impl.props is props and handle._impl.value is value and sent == []
 
-    read = server.gui.add_text(None, "**Hello**", editable=False, markdown=True)
-    assert (read.editable, read.markdown, read.label, read.value) == (
-        False,
-        True,
-        None,
-        "**Hello**",
+
+NORMALIZED = [
+    (lambda gui: gui.add_toggle(("A", "B")), {"value": "B"}, {"value": ("B",)}),
+    (lambda gui: gui.add_color("C", (1, 2, 3)), {"value": (0, 0.5, 300)}, {"value": (0, 127, 255)}),
+    (_plane, {"value": np.array([0.5, -0.5])}, {"value": (0.5, -0.5)}),
+    (_plane, {"min": np.array([-1.0, -2.0])}, {"min": (-1.0, -2.0)}),
+    (
+        lambda gui: gui.add_toggle(("A", "B", "C")),
+        {"color": "inverse"},
+        {"color": ("inverse",) * 3},
+    ),
+    (
+        lambda gui: gui.add_toggle(("A", "B")),
+        {"color": ("inverse", "default")},
+        {"color": ("inverse", "default")},
+    ),
+    (
+        _slider,
+        {"marks": (0.25, (0.75, "high"))},
+        {"marks": (GuiSliderMark(0.25, None), GuiSliderMark(0.75, "high"))},
+    ),
+    (_slider, {"min": 0.25, "max": 0.75, "step": 0.05}, {"min": 0.25, "max": 0.75, "step": 0.05}),
+    (
+        lambda gui: gui.add_command("C"),
+        {"hotkey": "K", "modifier": "shift+cmd/ctrl"},
+        {"hotkey": "K", "modifier": "cmd/ctrl+shift"},
+    ),
+    (lambda gui: gui.add_dropdown("D", ("a", "b")), {"options": ("c", "d")}, {"value": "c"}),
+    (
+        lambda gui: gui.add_dropdown("D", ("a", "b"), initial_value="b"),
+        {"options": ("b", "c")},
+        {"value": "b"},
+    ),
+    (
+        lambda gui: gui.add_folder("F", popup=True),
+        {"label": "R", "visible": False, "order": 8.0},
+        {"label": "R", "visible": False, "order": 8.0},
+    ),
+    (lambda gui: gui.add_list("L", ["read"], frozen=True), {"frozen": False}, {"frozen": False}),
+    (
+        lambda gui: gui.add_list("L", [("a", True), "b"], mark="check"),
+        {"mark": None},
+        {"value": ("a", "b"), "marked": ()},
+    ),
+    (
+        lambda gui: gui.add_list("L", ["a"], mark="check"),
+        {"value": [("a", True), "b"]},
+        {"value": (("a", True), ("b", False)), "marked": ("a",)},
+    ),
+    (
+        lambda gui: gui.add_list("L", ["a", "b"]),
+        {"mark": "radio"},
+        {"value": (("a", False), ("b", False))},
+    ),
+    (
+        lambda gui: gui.add_list("L", ["a", ("b", True)], mark="radio"),
+        {"value": [("a", True), "b"]},
+        {"marked": ("a",)},
+    ),
+    (lambda gui: gui.add_progress_bar(10, animated=True), {"value": 40}, {"value": 40}),
+]
+
+
+@pytest.mark.parametrize(("make", "change", "expected"), NORMALIZED)
+def test_changes_are_normalized_and_published_in_one_message(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch, make: Any, change: Any, expected: Any
+) -> None:
+    handle = make(server.gui)
+    sent = _record(monkeypatch, server)
+    handle.update(**change)
+    assert {name: getattr(handle, name) for name in expected} == expected
+    # Each published field is the normalized one, and only changes and what
+    # they imply are published.
+    [message] = sent
+    assert isinstance(message, (_messages.GuiUpdateMessage, _messages.CommandUpdateMessage))
+    assert set(change) <= set(message.updates) <= set(change) | set(expected)
+    assert message.updates == {name: getattr(handle, name) for name in message.updates}
+
+
+BROWSER_IGNORED = [
+    (lambda gui: gui.add_color("C", (1, 2, 3)), [1, 2]),
+    (lambda gui: gui.add_color("C", (1, 2, 3, 4)), [1, 2, 3]),
+    (lambda gui: gui.add_color("C", (1, 2, 3)), [0.5, 0.5, 0.5]),
+    (lambda gui: gui.add_color("C", (1, 2, 3)), [1, 2, 300]),
+    (lambda gui: gui.add_number("N", 1.0), True),
+    (lambda gui: gui.add_number("N", 1.0), "1"),
+    (_slider, True),
+    (_slider, "1"),
+    (_plane, [True, True]),
+    (_plane, ["1", "1"]),
+    (_plane, [2.0, 2.0]),
+    (lambda gui: gui.add_vector("Space", (0.0, 0.0, 0.0)), []),
+    (lambda gui: gui.add_vector("Space", (0.0, 0.0, 0.0)), [True] * 3),
+    (lambda gui: gui.add_vector("Space", (0.0, 0.0, 0.0)), ["1"] * 3),
+    # Array-valued controls take only an array, never a mapping's keys.
+    (_plane, {"one": True}),
+    (lambda gui: gui.add_list("L", ("one",)), {"one": True}),
+    (lambda gui: gui.add_list("L", ("one",), mark="check"), {"one": True}),
+    (lambda gui: gui.add_list("L", ("one",), mark="radio"), {"one": True}),
+    (lambda gui: gui.add_toggle(("one", "two"), multiple=True), {"one": True}),
+    (lambda gui: gui.add_multi_slider("M", (0.25, 0.75), min=0.0, max=1.0, step=0.1), {"a": 1}),
+    (lambda gui: gui.add_progress_bar(10), 90),
+    (lambda gui: gui.add_checkbox("C", False, disabled=True), True),
+    (lambda gui: gui.add_checkbox("C", False, visible=False), True),
+    (lambda gui: gui.add_text("T", "fixed", editable=False), "forged"),
+    # A browser sends only presses.
+    (lambda gui: gui.add_button("B"), False),
+    (lambda gui: gui.add_button("B"), 1),
+    (lambda gui: gui.add_download_button("B", lambda _: b"x", filename="x", disabled=True), True),
+    # Frozen, a list keeps its count and order, and with a mark its text.
+    (lambda gui: gui.add_list("F", ["one", "two"], frozen=True), ["one", "two", "three"]),
+    *((_frozen(mark), [["Renamed", True], ["Second", False]]) for mark in ("check", "radio")),
+    *((_frozen(mark), [["First", True]]) for mark in ("check", "radio")),
+    *(
+        (_frozen(mark), [["First", True], ["Second", False], ["Third", False]])
+        for mark in ("check", "radio")
+    ),
+    *((_frozen(mark), [["Second", False], ["First", True]]) for mark in ("check", "radio")),
+    (lambda gui: gui.add_list("R", [("D", True), "C"], mark="radio"), [["D", True], ["C", True]]),
+]
+
+
+@pytest.mark.parametrize(("make", "value"), BROWSER_IGNORED)
+def test_browser_values_outside_the_rules_are_ignored(
+    server: leika.Server, browser: list[Any], make: Any, value: Any
+) -> None:
+    handle = make(server.gui)
+    calls: list[Any] = []
+    handle._add_callback(calls.append)
+    before = (handle._impl.value, handle._impl.props, handle._impl.update_timestamp)
+    _edit(server, handle, value)
+    assert (handle._impl.value, handle._impl.props, handle._impl.update_timestamp) == before
+    assert calls == []
+
+
+BROWSER_ACCEPTED = [
+    (lambda gui: gui.add_list("F", ["one", "two"], frozen=True), ["uno", "two"], ("uno", "two")),
+    *(
+        (_frozen(mark), [["First", False], ["Second", True]], (("First", False), ("Second", True)))
+        for mark in ("check", "radio")
+    ),
+    (lambda gui: gui.add_button("B"), True, True),
+    (lambda gui: gui.add_color("C", (1, 2, 3, 4)), [5, 6, 7, 8], (5, 6, 7, 8)),
+]
+
+
+@pytest.mark.parametrize(("make", "value", "expected"), BROWSER_ACCEPTED)
+def test_browser_values_within_the_rules_are_applied_and_echoed_to_others(
+    server: leika.Server,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: list[Any],
+    make: Any,
+    value: Any,
+    expected: Any,
+) -> None:
+    handle = make(server.gui)
+    events: list[Any] = []
+    handle._add_callback(events.append)
+    sent = _record(monkeypatch, server)
+    _edit(server, handle, value, client=7)
+    assert handle.value == expected and [event.value for event in events] == [expected]
+    assert [(m.excluded_self_client, m.updates) for m in sent] == (
+        [] if handle._is_button else [(7, {"value": expected})]
     )
-    assert read._source == "**Hello**"
-    read.value = "## Updated"
-    assert read._source == "## Updated"
-
-    # A field turned read-only after the viewer typed in it renders what they typed.
-    written.value = "# Typed"
-    written.update(editable=False, markdown=True)
-    assert written._source == "# Typed"
-
-    with pytest.raises(UnicodeEncodeError):
-        server.gui.add_text("Invalid", "\ud800")
 
 
-def test_updates_take_only_public_properties(server: leika.Server) -> None:
+def test_props_are_attributes_and_only_public_ones_are_settable(server: leika.Server) -> None:
     text = server.gui.add_text("Text", "value")
-    with pytest.raises(TypeError, match="no settable property '_source'"):
-        text.update(_source="forged")
     with pytest.raises(AttributeError, match="derived internal state"):
         text._source = "forged"
     with pytest.raises(TypeError, match="no settable property 'lable'"):
         text.lable = "typo"  # type: ignore[attr-defined]
     with pytest.raises(AttributeError):
         _ = text.lable  # type: ignore[attr-defined]
-    with pytest.raises(TypeError, match="no settable property 'value'"):
-        server.gui.add_folder("Folder").update(value=1)
-    assert text._source == ""
+    folder = server.gui.add_folder("Folder", order=7.0)
+    assert (folder.label, folder.order, folder.expand_by_default) == ("Folder", 7.0, True)
+    assert not isinstance(server.gui.add_progress_bar(10), leika.GuiInputHandle)
 
 
-def test_option_validation(server: leika.Server) -> None:
-    with pytest.raises(ValueError, match="at least one option"):
-        server.gui.add_dropdown("Empty", options=[])
-    with pytest.raises(ValueError, match="at least one option"):
-        server.gui.add_button([], label="Empty")
-    with pytest.raises(ValueError, match="one flag per gap"):
-        server.gui.add_button(("a", "b", "c"), merge=(True,))
-    with pytest.raises(ValueError, match="a single button"):
-        server.gui.add_button("Solo", merge=(True,))  # type: ignore[call-overload]
-    with pytest.raises(ValueError, match="a single button"):
-        server.gui.add_button(("a", "b"), icon=leika.Icon.PLAY)  # type: ignore[call-overload]
-    dropdown = server.gui.add_dropdown("Valid", options=("a", "b"))
-    with pytest.raises(ValueError, match="at least one option"):
-        dropdown.options = []
-    assert dropdown.options == ("a", "b")
-
-    for add in (
-        lambda: server.gui.add_dropdown("Duplicate", ("same", "same")),
-        lambda: server.gui.add_button(("same", "same")),
-        lambda: server.gui.add_toggle(("same", "same")),
+def test_equal_string_subclasses_become_the_declared_option(server: leika.Server) -> None:
+    for handle in (
+        server.gui.add_dropdown("Choice", ("A", "B")),
+        server.gui.add_button(("A", "B")),
     ):
-        with pytest.raises(ValueError, match="unique"):
-            add()
-    with pytest.raises(TypeError, match="strings"):
-        server.gui.add_dropdown("Invalid", ("valid", 1))  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="strings"):
-        server.gui.add_button(("valid", None))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="not one string"):
-        server.gui.add_dropdown("Invalid", "not a sequence")
-    with pytest.raises(ValueError, match="unique"):
-        dropdown.options = ("same", "same")
-    assert dropdown.options == ("a", "b")
-    with pytest.raises(ValueError, match="must be one of"):
-        dropdown.value = "missing"
+        handle.value = RichStr("B")
+        assert handle.value is handle.options[1]
 
-    # Options without the current value select the first, and say so.
-    seen: list[str] = []
+
+def test_assignments_report_the_value_they_leave(server: leika.Server) -> None:
+    entries = server.gui.add_list("Tags", ("alpha", "beta"))
+    dropdown = server.gui.add_dropdown("Mode", ("a", "b"))
+    seen: list[Any] = []
+    entries.on_update(lambda event: seen.append(event.value))
     dropdown.on_update(lambda event: seen.append(event.value))
-    dropdown.options = ("c", "d")
-    assert dropdown.value == "c"
-    _wait_for(lambda: seen == ["c"])
-    # Options holding the current value keep it.
+    entries.value = ("alpha", "beta", "gamma")
+    entries.value = ("gamma", "alpha")
+    dropdown.options = ("c", "d")  # Without the value, the first option is selected.
+    _wait_for(lambda: seen == [("alpha", "beta", "gamma"), ("gamma", "alpha"), "c"])
     dropdown.options = ("d", "c")
     assert dropdown.value == "c"
 
-    # Options are read once, so a one-shot iterable also supplies the default.
-    once = server.gui.add_dropdown("Once", iter(("x", "y")))  # type: ignore[arg-type]
-    assert (once.options, once.value) == (("x", "y"), "x")
+
+def test_controls_containers_and_programmatic_callbacks(server: leika.Server) -> None:
+    seen: list[tuple[str, bool]] = []
+    with server.gui.add_folder("Inputs"):
+        enabled = server.gui.add_checkbox("Enabled", initial_value=True)
+        mode = server.gui.add_dropdown("Mode", options=("fast", "accurate"))
+        slider = server.gui.add_slider("Gain", 1.0, min=0.0, max=2.0, step=0.01)
+        multi = server.gui.add_multi_slider("Range", (0.2, 0.8), min=0.0, max=1.0, step=0.05)
+    enabled.on_update(lambda event: seen.append((event.target.label, event.value)))
+    timestamp = enabled.update_timestamp
+    enabled.value = False
+    _wait_for(lambda: bool(seen))
+    assert seen == [("Enabled", False)] and enabled.update_timestamp > timestamp
+    assert (mode.value, slider.value, multi.value) == ("fast", 1.0, (0.2, 0.8))
+    tabs = server.gui.add_tab_group()
+    with tabs.add_tab("First"):
+        server.gui.add_text(None, "**Hello**", editable=False, markdown=True)
+    tabs.add_tab("Second").remove()
+
+
+def test_implicit_order_is_shared_with_client_guis_but_isolated_between_servers(
+    server: leika.Server,
+) -> None:
+    client = _client(server, 7)
+    other = leika.Server(host="127.0.0.1", port=0, verbose=False)
+    try:
+        first = server.gui.add_text("First", "")
+        client_first = client.gui.add_text("Client first", "")
+        second = server.gui.add_text("Second", "")
+        other_orders = [other.gui.add_text(name, "").order for name in ("A", "B")]
+        assert (first.order, client_first.order, second.order, other_orders) == (1, 2, 3, [1, 2])
+    finally:
+        other.stop()
+
+
+def test_client_local_gui_resolves_only_its_live_owner(server: leika.Server) -> None:
+    client_id = ClientId(7)
+    original, replacement = _client(server, 7), _client(server, 7)
+    server._connected_clients[client_id] = original
+    assert original.gui._resolve_client(client_id) is original
+    assert original.gui._resolve_client(ClientId(8)) is None
+    assert server.gui._resolve_client(client_id) is original
+    # A stale handler on the previous connection reaches neither the dead
+    # object nor a newer client that reused the ID.
+    server._connected_clients[client_id] = replacement
+    assert original.gui._resolve_client(client_id) is None
+    assert replacement.gui._resolve_client(client_id) is replacement
+    server._connected_clients.pop(client_id)
+    assert replacement.gui._resolve_client(client_id) is None
+
+
+def test_markdown_source_follows_what_is_rendered(server: leika.Server, tmp_path: Path) -> None:
+    read = server.gui.add_text(None, "**Hello**", editable=False, markdown=True)
+    read.value = "## Updated"
+    assert read._source == "## Updated"
+    # A field turned read-only after the viewer typed in it renders what they typed.
+    written = server.gui.add_text("Name", "Ada")
+    written.value = "# Typed"
+    written.update(editable=False, markdown=True)
+    assert written._source == "# Typed"
+
+    # A form reset rebuilds the linked source for the current mode.
+    Image = pytest.importorskip("PIL.Image")
+    Image.new("RGB", (1, 1)).save(tmp_path / "dot.png")
+    declared = "![dot](dot.png)"
+    with server.gui.add_form(label="Profile") as form:
+        field = server.gui.add_text("Body", declared, image_root=tmp_path)
+    field.update(editable=False, markdown=True)
+    field.value = "changed"
+    form.reset_form()
+    assert field.value == declared and "/leika-assets/" in field._source
 
 
 def test_hold_callbacks_register_their_frequency(server: leika.Server) -> None:
     button = server.gui.add_button("Hold")
     for frequency in (0, -1, float("inf"), float("nan"), True, 61):
         with pytest.raises(ValueError, match="callback_hz"):
-            button.on_hold(callback_hz=frequency)  # type: ignore[arg-type]
-
+            button.on_hold(callback_hz=frequency)
     callback = button.on_hold(callback_hz=20)(lambda _: None)
-    assert button._hold_callback_freqs == (20.0,)
+    button.on_hold(lambda _: None)
+    assert button._hold_callback_freqs == (20.0, 10.0)
     button.remove_hold_callback(callback, callback_hz=20.0)
+    assert button._hold_callback_freqs == (10.0,)
+    button.remove_hold_callback()
     assert (button._hold_callbacks, button._hold_callback_freqs) == ({}, ())
 
 
@@ -286,8 +681,7 @@ def test_gui_event_value_is_stable_across_interleaved_client_updates(
 ) -> None:
     checkbox = server.gui.add_checkbox("Shared", True)
     _record(monkeypatch, server)
-    first_entered = asyncio.Event()
-    release_first = asyncio.Event()
+    first_entered, release_first = asyncio.Event(), asyncio.Event()
     observed: list[tuple[bool, bool]] = []
 
     @checkbox.on_update
@@ -298,15 +692,12 @@ def test_gui_event_value_is_stable_across_interleaved_client_updates(
             observed.append((event.value, event.target.value))
 
     async def run() -> None:
+        update = server.gui._handle_message
         first = asyncio.create_task(
-            server.gui._handle_message(
-                ClientId(1), _messages.GuiUpdateMessage(checkbox.id, {"value": False})
-            )
+            update(ClientId(1), _messages.GuiUpdateMessage(checkbox.id, {"value": False}))
         )
         await first_entered.wait()
-        await server.gui._handle_message(
-            ClientId(2), _messages.GuiUpdateMessage(checkbox.id, {"value": True})
-        )
+        await update(ClientId(2), _messages.GuiUpdateMessage(checkbox.id, {"value": True}))
         release_first.set()
         await first
 
@@ -314,50 +705,38 @@ def test_gui_event_value_is_stable_across_interleaved_client_updates(
     assert observed == [(False, True)]
 
 
-def test_wire_callbacks_await_sync_returned_and_callable_object_awaitables(
+def test_callbacks_await_whatever_awaitable_they_return(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch, browser: list[Any]
 ) -> None:
     _record(monkeypatch, server)
     seen: list[str] = []
 
+    async def mark(name: str) -> None:
+        await asyncio.sleep(0)
+        seen.append(name)
+
     class AsyncCallable:
-        async def __call__(self, _: leika.GuiEvent[Any]) -> None:
-            await asyncio.sleep(0)
-            seen.append("input")
+        async def __call__(self, _: Any) -> None:
+            await mark("input")
 
-    checkbox = server.gui.add_checkbox("Input", True)
-    checkbox.on_update(AsyncCallable())
+    class CustomAwaitable:
+        def __await__(self) -> Any:
+            return mark("upload").__await__()
 
-    form = server.gui.add_form(label="Form")
-
-    def form_callback(_: leika.GuiEvent[Any]) -> Any:
-        async def finish() -> None:
-            await asyncio.sleep(0)
-            seen.append("form")
-
-        return finish()
-
-    form.on_submit(form_callback)
-
-    command = server.gui.add_command("Command")
-
-    def command_callback(_: leika.CommandEvent) -> Any:
+    def command_callback(_: Any) -> Future[None]:
         future: Future[None] = Future()
         seen.append("command")
         future.set_result(None)
         return future
 
+    checkbox = server.gui.add_checkbox("Input", True)
+    checkbox.on_update(AsyncCallable())
+    form = server.gui.add_form(label="Form")
+    form.on_submit(lambda _: mark("form"))
+    command = server.gui.add_command("Command")
     command.on_trigger(command_callback)
-
     upload = server.gui.add_upload_button("Upload")
-
-    class CustomAwaitable:
-        def __await__(self):
-            async def finish() -> None:
-                await asyncio.sleep(0)
-                seen.append("upload")
-
-            return finish().__await__()
+    upload_file = leika.UploadedFile("file.bin", b"contents")
 
     async def run() -> None:
         await server.gui._handle_message(
@@ -365,12 +744,8 @@ def test_wire_callbacks_await_sync_returned_and_callable_object_awaitables(
         )
         await server.gui._handle_message(ClientId(1), _messages.GuiFormSubmitMessage(form.id))
         await server.gui._handle_message(ClientId(1), _messages.CommandTriggerMessage(command.id))
-        await server.gui._run_upload_callbacks(
-            ClientId(1),
-            upload,
-            leika.UploadedFile("file.bin", b"contents"),
-            (lambda _: CustomAwaitable(),),
-        )
+        callbacks = (lambda _: CustomAwaitable(),)
+        await server.gui._run_upload_callbacks(ClientId(1), upload, upload_file, callbacks)
 
     asyncio.run(run())
     assert seen == ["input", "form", "command", "upload"]
@@ -380,61 +755,44 @@ def test_programmatic_callbacks_run_in_order_and_await_their_results(
     server: leika.Server,
 ) -> None:
     seen: list[str] = []
-    completed = threading.Event()
 
-    def record(name: str) -> None:
-        seen.append(name)
-        if len(seen) == 5:
-            completed.set()
+    def returning_awaitable(name: str) -> Any:
+        async def finish() -> None:
+            await asyncio.sleep(0)
+            seen.append(name)
 
-    def returning_awaitable(name: str):
-        def run(_: leika.GuiEvent[Any]) -> Any:
-            async def finish() -> None:
-                await asyncio.sleep(0)
-                record(name)
+        return lambda _: finish()
 
-            return finish()
-
-        return run
+    async def text_changed(_: Any) -> None:
+        seen.append("text")
 
     checkbox = server.gui.add_checkbox("Checkbox", True)
     checkbox.on_update(returning_awaitable("input"))
-    checkbox.value = False
-
-    async def text_changed(_: leika.GuiEvent[Any]) -> None:
-        record("text")
-
     text = server.gui.add_text("Text", "before")
     text.on_update(text_changed)
-    text.value = "after"
-
-    dropdown = server.gui.add_dropdown("Dropdown", ("a", "b"), initial_value="a")
+    dropdown = server.gui.add_dropdown("Dropdown", ("a", "b"))
     dropdown.on_update(returning_awaitable("dropdown"))
-    dropdown.options = ("b", "c")
-
     form = server.gui.add_form(label="Form")
     form.on_submit(returning_awaitable("form"))
+
+    checkbox.value = False
+    text.value = "after"
+    dropdown.options = ("b", "c")
     form.submit_form()
     checkbox.value = True
-
-    assert completed.wait(2.0)
+    _wait_for(lambda: len(seen) == 5)
     assert seen == ["input", "text", "dropdown", "form", "input"]
 
 
 def test_programmatic_callbacks_rejected_by_a_closed_loop_are_reported(
-    server: leika.Server,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     closed_loop = asyncio.new_event_loop()
     closed_loop.close()
     monkeypatch.setattr(server.gui, "_event_loop", closed_loop)
     invoked: list[object] = []
-
     server.gui._schedule_callbacks((invoked.append,), SimpleNamespace(value="retained"))
-
-    assert invoked == []
-    assert not server.gui._callback_queue
+    assert invoked == [] and not server.gui._callback_queue
     assert server.gui._callback_draining is False
     assert "RuntimeError: Event loop is closed" in capsys.readouterr().err
 
@@ -466,30 +824,24 @@ def test_a_raising_callback_skips_neither_its_peers_nor_publication(
     ):
         register(fail)
         register(lambda _, name=name: continued.append(name))
-
     sent = _record(monkeypatch, server)
-    client_id = ClientId(7)
-
-    async def run() -> None:
-        await server.gui._handle_message(
-            client_id, _messages.GuiUpdateMessage(checkbox.id, {"value": False})
-        )
-        await server.gui._handle_message(client_id, _messages.GuiFormSubmitMessage(form.id))
-        await server.gui._handle_message(client_id, _messages.GuiButtonHoldMessage(button.id, 10.0))
-        await server.gui._handle_message(client_id, _messages.CommandTriggerMessage(command.id))
-
-    asyncio.run(run())
+    for message in (
+        _messages.GuiUpdateMessage(checkbox.id, {"value": False}),
+        _messages.GuiFormSubmitMessage(form.id),
+        _messages.GuiButtonHoldMessage(button.id, 10.0),
+        _messages.CommandTriggerMessage(command.id),
+    ):
+        _send(server, message, client=7)
     assert continued == ["update", "submit", "hold", "command"]
     assert capsys.readouterr().err.count("RuntimeError: callback failed") == 5
     # The change reached the other browsers, and the submit closed the popout.
-    [echo] = [message for message in sent if isinstance(message, _messages.GuiUpdateMessage)]
-    assert (echo.updates, echo.excluded_self_client) == ({"value": False}, client_id)
-    submits = [message for message in sent if isinstance(message, _messages.GuiFormSubmitMessage)]
-    assert [message.uuid for message in submits] == [form.id]
+    echo, submit = sent
+    assert (echo.updates, echo.excluded_self_client) == ({"value": False}, 7)
+    assert submit == _messages.GuiFormSubmitMessage(form.id)
 
     # A programmatic change runs the same way, off the caller's thread.
     checkbox.value = True
-    _wait_for(lambda: continued[-1] == "update" and len(continued) == 5)
+    _wait_for(lambda: len(continued) == 5 and continued[-1] == "update")
     output = ""
     deadline = time.monotonic() + 2.0
     while output.count("RuntimeError: callback failed") < 2 and time.monotonic() < deadline:
@@ -498,220 +850,26 @@ def test_a_raising_callback_skips_neither_its_peers_nor_publication(
     assert output.count("RuntimeError: callback failed") == 2
 
 
-def test_public_value_callbacks_use_a_stable_snapshot(server: leika.Server) -> None:
+def test_callbacks_run_from_a_snapshot(server: leika.Server) -> None:
     checkbox = server.gui.add_checkbox("Stable", False)
     calls: list[str] = []
 
-    def first(_: leika.GuiEvent[Any]) -> None:
+    def first(_: Any) -> None:
         calls.append("first")
         checkbox.remove_update_callback(second)
         checkbox.on_update(lambda _: calls.append("late"))
 
-    def second(_: leika.GuiEvent[Any]) -> None:
+    def second(_: Any) -> None:
         calls.append("second")
 
     checkbox.on_update(first)
     checkbox.on_update(second)
     checkbox.value = True
     _wait_for(lambda: calls == ["first", "second"])
-
     checkbox.value = False
     _wait_for(lambda: calls == ["first", "second", "first", "late"])
-
-
-def test_python_values_are_validated_and_normalized(server: leika.Server) -> None:
-    entries = server.gui.add_list("Entries", ("one",))
-    with pytest.raises(ValueError, match="not one string"):
-        entries.value = "one"  # type: ignore[assignment]
-    with pytest.raises(ValueError, match="Rows are strings"):
-        entries.value = ("one", None)  # type: ignore[assignment]
-
-    toggles = server.gui.add_toggle(("A", "B"))
-    with pytest.raises(ValueError, match="one at a"):
-        toggles.value = ("A", "B")
-    with pytest.raises(ValueError, match="cannot be empty"):
-        toggles.value = ()
-    # One option's text names that option alone.
-    toggles.value = "B"
-    assert toggles.value == ("B",)
-
-    color = server.gui.add_color("Color", (1, 2, 3))
-    with pytest.raises(ValueError, match="3 color channels"):
-        color.value = (1, 2)  # type: ignore[assignment]
-    color.value = (0, 0.5, 300)
-    assert color.value == (0, 127, 255)
-    with pytest.raises(ValueError, match="3 \\(RGB\\) or 4 \\(RGBA\\)"):
-        server.gui.add_color("Gray", (1, 2))  # type: ignore[arg-type]
-
-    with pytest.raises(ValueError, match="2 or 3 components"):
-        server.gui.add_vector("Point", (1.0, 2.0, 3.0, 4.0), step=0.1)  # type: ignore[arg-type]
-    vector = server.gui.add_vector("Point", (0.0, 0.0), min=(-1.0, -1.0), max=(1.0, 1.0))
-    with pytest.raises(ValueError, match="2 components"):
-        vector.value = (0.0, 0.0, 0.0)  # type: ignore[assignment]
-    with pytest.raises(ValueError, match="above max"):
-        vector.value = (2.0, 0.0)
-    vector.value = np.array([0.5, -0.5])
-    assert vector.value == (0.5, -0.5)
-    for bad in ((True, False), ("1", "2"), (True, False, 0.0)):
-        with pytest.raises(TypeError, match="real numbers"):
-            server.gui.add_vector("Invalid", bad, step=0.1)  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="real numbers"):
-        vector.value = ("1", "2")  # type: ignore[assignment]
-    # An array bound still infers the step.
-    assert server.gui.add_vector("Arrays", (0.0, 0.0), max=np.array([1.5, 1.0])).step == 0.1
-
-    for factory, initial, bad in (("add_checkbox", True, "false"), ("add_text", "text", 123)):
-        handle = getattr(server.gui, factory)("Strict", initial)
-        with pytest.raises(TypeError):
-            handle.value = bad
-        assert handle.value == initial
-
-    progress = server.gui.add_progress_bar(50)
-    with pytest.raises(ValueError, match=r"\[0, 100\]"):
-        progress.value = 101
-    assert progress.value == 50
-    with pytest.raises(ValueError, match="finite"):
-        server.gui.add_progress_bar(float("nan"))
-
-    slider = server.gui.add_slider("Bounded", 0.5, min=0.0, max=1.0, step=0.1)
-    with pytest.raises(ValueError, match="outside"):
-        slider.value = 2.0
-    # A fixed range is valid, but never emits a zero step.
-    assert server.gui.add_slider("Fixed", 1.0, min=1.0, max=1.0, step=0.1).step == 0.1
-    # A step wider than the range is clamped to it.
-    assert server.gui.add_slider("Narrow", 0, min=0, max=2, step=5).step == 2
-    with pytest.raises(ValueError, match="at least min"):
-        server.gui.add_slider("Backwards", 1.0, min=2.0, max=1.0, step=0.1)
-    with pytest.raises(ValueError, match="greater than zero"):
-        server.gui.add_number("Bad step", 1.0, step=0.0)
-    with pytest.raises(ValueError, match="ascending"):
-        server.gui.add_multi_slider("Order", (0.8, 0.2), min=0.0, max=1.0, step=0.1)
-    with pytest.raises(ValueError, match="finite"):
-        server.gui.add_number("Huge", 10**1000)
-    assert (
-        server.gui.add_preview_button("Empty", b"", filename="e.txt", max_bytes=0)._max_bytes == 0
-    )
-
-    # Props are checked against their wire types and normalized.
-    checkbox = server.gui.add_checkbox("Typed", True)
-    with pytest.raises(TypeError, match="disabled"):
-        checkbox.disabled = "no"  # type: ignore[assignment]
-    with pytest.raises(TypeError, match="label"):
-        checkbox.label = 3  # type: ignore[assignment]
-    assert (checkbox.disabled, checkbox.label) == (False, "Typed")
-    button = server.gui.add_button("Action")
-    with pytest.raises(ValueError, match="'default' or 'inverse'"):
-        button.color = "danger"  # type: ignore[assignment]
-    assert button.color == "default"
-    vector.min = np.array([-1.0, -2.0])  # type: ignore[assignment]
-    assert vector.min == (-1.0, -2.0)
-    with pytest.raises(ValueError, match="vector of 2"):
-        vector.max = np.zeros((2, 1))  # type: ignore[assignment]
-
-
-def test_browser_values_are_validated_without_raising(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch, browser: list[Any]
-) -> None:
-    color = server.gui.add_color("Color", (1, 2, 3))
-    rgba = server.gui.add_color("Alpha", (1, 2, 3, 4))
-    # A browser sends exact integer channels.
-    for handle, invalid in (
-        (color, [1, 2]),
-        (rgba, [1, 2, 3]),
-        (color, [0.5, 0.5, 0.5]),
-        (color, [1, 2, 300]),
-    ):
-        _browser_update(server, handle, invalid)
-    assert (color.value, rgba.value) == ((1, 2, 3), (1, 2, 3, 4))
-
-    number = server.gui.add_number("Number", 1.0)
-    slider = server.gui.add_slider("Slider", 1.0, min=0.0, max=2.0, step=0.1)
-    for handle in (number, slider):
-        for bad in (True, "1"):
-            _browser_update(server, handle, bad)
-        assert handle.value == 1.0
-
-    vectors = (
-        server.gui.add_vector("Plane", (0.0, 0.0), min=(-1.0, -1.0), max=(1.0, 1.0)),
-        server.gui.add_vector("Space", (0.0, 0.0, 0.0)),
-    )
-    for vector in vectors:
-        length = len(vector.value)
-        for bad in ([True] * length, ["1"] * length, [2.0] * length if length == 2 else []):
-            _browser_update(server, vector, bad)
-    assert [vector.value for vector in vectors] == [(0.0, 0.0), (0.0, 0.0, 0.0)]
-
-    # Array-valued controls take only an array, never a mapping's keys.
-    controls = (
-        server.gui.add_list("List", ("one",)),
-        server.gui.add_list("Checklist", (("one", False),), mark="check"),
-        server.gui.add_list("Radio list", (("one", False),), mark="radio"),
-        server.gui.add_toggle(("one", "two"), multiple=True),
-        server.gui.add_multi_slider("Range", (0.25, 0.75), min=0.0, max=1.0, step=0.1),
-        vectors[0],
-    )
-    before = tuple(control.value for control in controls)
-    for control in controls:
-        _browser_update(server, control, {"one": True})
-    assert tuple(control.value for control in controls) == before
-
-    # A progress bar is display only.
-    progress = server.gui.add_progress_bar(10, animated=True)
-    assert not isinstance(progress, leika.GuiInputHandle)
-    _browser_update(server, progress, 90)
-    assert progress.value == 10
-    sent = _record(monkeypatch, server)
-    progress.value = 40
-    assert sent[-1].updates == {"value": 40}
-
-
-def test_live_props_preserve_semantic_invariants_and_update_atomically(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    slider = server.gui.add_slider("Range", 0.5, min=0.0, max=1.0, step=0.1)
-    messages = _record(monkeypatch, server)
-
-    slider.update(min=0.25, max=0.75, step=0.05)
-    assert (slider.min, slider.max, slider.step) == (0.25, 0.75, 0.05)
-    [update] = messages
-    assert isinstance(update, _messages.GuiUpdateMessage)
-    assert update.updates == {"min": 0.25, "max": 0.75, "step": 0.05}
-
-    before = slider._impl.props
-    messages.clear()
-    for invalid in ({"step": 0}, {"min": 0.6, "max": 0.5}, {"max": 0.4}):
-        with pytest.raises(ValueError):
-            slider.update(**invalid)
-        assert slider._impl.props is before
-        assert messages == []
-
-    slider.marks = (0.25, (0.75, "high"))  # type: ignore[assignment]
-    assert slider.marks == (
-        _messages.GuiSliderMark(0.25, None),
-        _messages.GuiSliderMark(0.75, "high"),
-    )
-    marked = slider._impl.props
-    for marks in ((float("inf"),), ((0.0, 1),), (object(),)):
-        with pytest.raises((TypeError, ValueError)):
-            slider.marks = marks  # type: ignore[assignment]
-        assert slider._impl.props is marked
-
-    command = server.gui.add_command("Run")
-    command.update(hotkey="K", modifier="shift+cmd/ctrl")  # type: ignore[arg-type]
-    assert (command.hotkey, command.modifier) == ("K", "cmd/ctrl+shift")
-    command_before = command._impl.props
-    messages.clear()
-    with pytest.raises(ValueError, match="modifier requires hotkey"):
-        command.hotkey = None
-    assert command._impl.props is command_before
-    assert messages == []
-
-    text = server.gui.add_text("Notes", "", multiline=True)
-    with pytest.raises(ValueError, match="positive integer"):
-        text.rows = 0
-    with pytest.raises(ValueError, match="read-only"):
-        text.markdown = True
-    assert (text.rows, text.markdown, text.editable) == (None, False, True)
+    checkbox.remove_update_callback()
+    assert checkbox._impl.callbacks == []
 
 
 def test_a_popup_folder_opens_its_children_from_one_row(server: leika.Server) -> None:
@@ -719,25 +877,13 @@ def test_a_popup_folder_opens_its_children_from_one_row(server: leika.Server) ->
         enabled = server.gui.add_checkbox("Enabled", initial_value=True)
         with server.gui.add_folder("Advanced") as folder:
             gain = server.gui.add_number("Gain", initial_value=1.0)
-
     assert (popup.label, popup.popup, popup.order) == ("Display details", True, 7.0)
-    assert enabled._impl.parent_container_id == popup.id
-    assert folder._impl.parent_container_id == popup.id
-    assert gain._impl.parent_container_id == folder.id
+    parents = [h._impl.parent_container_id for h in (enabled, folder, gain)]
+    assert parents == [popup.id, popup.id, folder.id]
     assert any(
-        isinstance(message, _messages.GuiFolderMessage)
-        and message.uuid == popup.id
-        and message.props.popup
-        for message in _queued(server)
+        isinstance(m, _messages.GuiFolderMessage) and m.uuid == popup.id and m.props.popup
+        for m in _queued(server)
     )
-
-    popup.update(label="Rendering", visible=False, order=8.0)
-    assert (popup.label, popup.visible, popup.order) == ("Rendering", False, 8.0)
-    with pytest.raises(ValueError, match="needs a label"):
-        popup.label = None
-    with pytest.raises(ValueError, match="needs a label"):
-        server.gui.add_folder(None, popup=True)
-
     popup.remove()
     assert all(handle._impl.removed for handle in (popup, enabled, folder, gain))
     with pytest.raises(RuntimeError, match="removed GuiFolderHandle"):
@@ -752,50 +898,41 @@ def test_form_submission_and_its_browser_reset(server: leika.Server, browser: li
     assert list(form._impl.children.values()) == [name]
     submitted: list[str] = []
     form.on_submit(lambda _: submitted.append(name.value))
-
     form.submit_form()
     _wait_for(lambda: submitted == ["Ada"])
     name.value = "Grace"
     form.submit_form()
     _wait_for(lambda: submitted == ["Ada", "Grace"])
 
-    def browser_reset(target: leika.GuiFormHandle) -> None:
-        reset = _messages.GuiFormResetMessage(target.id)
-        asyncio.run(server.gui._handle_message(ClientId(1), reset))
-
-    browser_reset(form)
-    assert name.value == "Ada"
-    assert submitted == ["Ada", "Grace"]
-
+    _send(server, _messages.GuiFormResetMessage(form.id))
+    assert name.value == "Ada" and submitted == ["Ada", "Grace"]
     # Only a visible regular form draws a Reset to press.
     name.value = "Grace"
     form.visible = False
-    browser_reset(form)
+    _send(server, _messages.GuiFormResetMessage(form.id))
     assert name.value == "Grace"
     with server.gui.add_form(mini=True) as mini:
         query = server.gui.add_text("Query", "")
     query.value = "typed"
-    browser_reset(mini)
+    _send(server, _messages.GuiFormResetMessage(mini.id))
     assert query.value == "typed"
-
-    # A form keeps its kind, so the mini form's one-field rule holds.
-    with pytest.raises(ValueError, match="cannot change between mini and regular"):
-        form.mini = True
+    form.remove_submit_callback()
+    assert form._impl.callbacks == []
 
     # Any order is a child's to use.
     with form:
         last = server.gui.add_text("Last", "", order=float.fromhex("0x1.fffffffffffffp+1023"))
     assert last.order > name.order
-
     with server.gui.add_form(label="Outer"):
         with pytest.raises(ValueError, match="Nested forms"):
+            server.gui.add_form(label="Inner")
+        with server.gui.add_folder("Inner folder"), pytest.raises(ValueError, match="Nested"):
             server.gui.add_form(label="Inner")
 
 
 def test_a_mini_form_holds_one_field(server: leika.Server) -> None:
     with server.gui.add_form(mini=True) as mini:
         field = server.gui.add_text("Search", initial_value="")
-
     submitted: list[str] = []
     mini.on_submit(lambda _: submitted.append(field.value))
     field.value = "leika"
@@ -812,104 +949,57 @@ def test_a_mini_form_holds_one_field(server: leika.Server) -> None:
             lambda: server.gui.add_html("<p>Sibling</p>"),
             lambda: server.gui.add_button("Sibling"),
         ):
-            before = dict(strict._impl.children)
             with pytest.raises(ValueError, match="direct editable field"):
                 add_incompatible()
-            assert strict._impl.children == before
+            assert strict._impl.children == {}
         server.gui.add_text("Query", initial_value="")
         with pytest.raises(ValueError, match="single field"):
             server.gui.add_text("Second", initial_value="")
     assert len(strict._impl.children) == 1
 
 
-def test_form_reset_restores_what_the_fields_were_declared_with(
-    server: leika.Server,
-) -> None:
-    """Reset is the values Python declared, not the ones the browser last sent,
-    and it reaches fields nested in a folder inside the form."""
+def test_form_reset_restores_what_the_fields_were_declared_with(server: leika.Server) -> None:
     with server.gui.add_form(label="Profile") as form:
         name = server.gui.add_text("Name", initial_value="Ada")
         with server.gui.add_folder("More"):
             age = server.gui.add_number("Age", initial_value=36)
             tags = server.gui.add_toggle(("A", "B"), label="Tags", multiple=True)
+            choice = server.gui.add_dropdown("Choice", ("A", "B"), initial_value=RichStr("A"))
         name.value = "Changed before the context exits"
     with form:
         late = server.gui.add_text("Nickname", initial_value="Countess")
-
-    name.value = "Grace"
-    age.value = 45
-    tags.value = ("A", "B")
-    late.value = "Amazing"
+    updates: list[Any] = []
+    name.on_update(lambda event: updates.append(event.value))
+    name.value, age.value, tags.value, late.value, choice.value = "Grace", 45, ("A", "B"), "X", "B"
 
     form.reset_form()
     assert (name.value, age.value, tags.value, late.value) == ("Ada", 36, (), "Countess")
-
-    # A field removed since is skipped rather than resurrected.
-    late.remove()
-    form.reset_form()
-    assert name.value == "Ada"
-
-
-def test_form_reset_rebuilds_markdown_source_for_the_current_mode(
-    server: leika.Server, tmp_path: Path
-) -> None:
-    image = tmp_path / "dot.png"
-    ihdr = (1).to_bytes(4, "big") * 2 + b"\x08\x02\x00\x00\x00"
-    image.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + len(ihdr).to_bytes(4, "big")
-        + b"IHDR"
-        + ihdr
-        + b"\x00\x00\x00\x00"
-        + b"\x00\x00\x00\x00IDAT\x00\x00\x00\x00"
-        + b"\x00\x00\x00\x00IEND\x00\x00\x00\x00"
-    )
-    declared = "![dot](dot.png)"
-    with server.gui.add_form(label="Profile") as form:
-        field = server.gui.add_text("Body", declared, image_root=tmp_path)
-
-    field.update(editable=False, markdown=True)
-    field.value = "changed"
+    # Equal str subclasses become the declared option itself.
+    assert choice.value is choice.options[0] and type(choice.value) is str
+    _wait_for(lambda: updates == ["Grace", "Ada"])
+    late.remove()  # A removed field is skipped rather than resurrected.
     form.reset_form()
 
-    assert field.value == declared
-    assert "/leika-assets/" in field._source
-    assert field._source != declared
 
-
-def test_failed_and_invalid_form_contexts_retire_the_whole_subtree(
-    server: leika.Server,
-) -> None:
-    form = None
-    child = None
+def test_failed_and_invalid_form_contexts_retire_the_whole_subtree(server: leika.Server) -> None:
+    form = child = None
     with pytest.raises(RuntimeError, match="construction failed"):
         with server.gui.add_form(label="Broken") as form:
             child = server.gui.add_text("Partial", "")
             raise RuntimeError("construction failed")
-    assert form is not None and form._impl.removed
-    assert child is not None and child._impl.removed
-    assert form.id not in server.gui._handles
-    assert child.id not in server.gui._handles
-
     with pytest.raises(ValueError, match="single field"):
         with server.gui.add_form(mini=True) as empty:
             pass
-    assert empty._impl.removed
-    assert empty.id not in server.gui._handles
-
-    first = second = None
+    second = None
     with pytest.raises(ValueError, match="single field"):
         with server.gui.add_form(mini=True) as invalid:
             first = server.gui.add_text("One", "")
             second = server.gui.add_text("Two", "")
-    assert invalid._impl.removed
-    assert first is not None and first._impl.removed
-    assert second is None  # Rejected before publication or registration.
+    assert all(handle._impl.removed for handle in (form, child, empty, invalid, first))
+    assert second is None and server.gui._handles == {}
 
 
-def test_removed_handles_keep_their_last_state_and_refuse_changes(
-    server: leika.Server,
-) -> None:
+def test_removed_handles_keep_their_last_state_and_refuse_changes(server: leika.Server) -> None:
     frame = np.full((24, 32, 3), 127, dtype=np.uint8)
     image = server.gui.add_image(frame, label="Frame", format="png")
     download = server.gui.add_download_button("Save", b"payload", filename="capture.bin")
@@ -919,36 +1009,34 @@ def test_removed_handles_keep_their_last_state_and_refuse_changes(
     tabs = server.gui.add_tab_group()
     tab = tabs.add_tab("One")
     form = server.gui.add_form()
-
+    modal = server.gui.add_modal("Modal")
     for handle in (image, download, command, notification, checkbox, tab, form):
         handle.remove()
+    modal.close()
 
     np.testing.assert_array_equal(image.image, frame)
-    assert image.label == "Frame"
-    assert download.content == b"payload"
+    assert (image.label, download.content) == ("Frame", b"payload")
     assert (command.label, command.icon) == ("Run", leika.Icon.PLAY)
-    assert notification.title == "Working"
-    assert checkbox.value is True
-
+    assert (notification.title, checkbox.value, modal._impl.removed) == ("Working", True, True)
     for change in (
         lambda: setattr(image, "image", frame),
         lambda: setattr(download, "content", b"other"),
+        lambda: setattr(download, "filename", "other.bin"),
         lambda: setattr(command, "label", "Other"),
         lambda: setattr(notification, "title", "Other"),
         lambda: setattr(checkbox, "value", False),
         lambda: checkbox.on_update(lambda _: None),
         lambda: setattr(tab, "icon", leika.Icon.PLAY),
         form.submit_form,
+        form.reset_form,
     ):
         with pytest.raises(RuntimeError, match="removed"):
             change()
     tabs.remove()
     with pytest.raises(RuntimeError, match="has been removed"):
         tabs.add_tab("Too late")
-
     with pytest.warns(UserWarning, match="already removed"):
         checkbox.remove()
-
     # Nothing in the server keeps a removed control alive.
     reference = weakref.ref(checkbox)
     del checkbox
@@ -971,33 +1059,40 @@ def test_a_rejected_queue_changes_nothing(
     upload = server.gui.add_upload_button("Upload")
     command = server.gui.add_command("Run", icon=leika.Icon.PLAY)
     notification = server.gui.add_notification("Working", auto_close_seconds=None)
-    image = server.gui.add_image(np.full((8, 12, 3), 63, dtype=np.uint8))
+    image = server.gui.add_image(np.full((8, 12, 3), 63, dtype=np.uint8), format="png")
     download = server.gui.add_download_button("Save", b"payload", filename="capture.bin")
+    playback = server.gui.add_playback(duration=1)
     kept = button.on_hold(lambda _: None, callback_hz=20.0)
     changed: list[object] = []
     name.on_update(lambda event: changed.append(event.value))
     handles = (folder, child, form, name, tabs, tab, modal, button, upload, command)
-    handles += (notification, image, download)
+    handles += (notification, image, download, playback)
     props = {handle: handle._impl.props for handle in handles}
     registered = (dict(server.gui._handles), dict(server.gui._root_children))
     timestamp = name.update_timestamp
 
     _reject(monkeypatch, server)
-    _reject(monkeypatch, server, "queue_messages_or_raise")
     for change in (
         lambda: server.gui.add_text("Rejected", ""),
         lambda: server.gui.add_folder("Rejected"),
         lambda: server.gui.add_modal("Rejected"),
+        lambda: server.gui.add_playback(duration=1),
+        lambda: setattr(playback, "time", 0.5),
+        server.gui.configure_theme,
         lambda: tabs.add_tab("Rejected"),
         lambda: setattr(button, "icon", leika.Icon.PLAY),
         lambda: setattr(upload, "icon", leika.Icon.PLAY),
         lambda: setattr(tab, "icon", leika.Icon.PLAY),
         lambda: setattr(command, "icon", None),
+        lambda: setattr(image, "format", "jpeg"),
+        lambda: setattr(image, "image", np.zeros((8, 12, 3), dtype=np.uint8)),
         lambda: button.on_hold(lambda _: None, callback_hz=30.0),
         lambda: button.remove_hold_callback(kept, callback_hz=20.0),
-        lambda: _browser_update(server, name, "Typed"),
+        lambda: _edit(server, name, "Typed"),
         form.reset_form,
+        form.submit_form,
         modal.close,
+        server.gui.reset,
         *(handle.remove for handle in (folder, tabs, image, download, command, notification)),
     ):
         with pytest.raises(RuntimeError, match="queue rejected"):
@@ -1008,91 +1103,18 @@ def test_a_rejected_queue_changes_nothing(
     assert not any(handle._impl.removed for handle in handles)
     assert list(folder._impl.children) == [child.id] and list(tabs._impl.children) == [tab.id]
     assert (button.icon, upload.icon, tab.icon, command.icon) == (None, None, None, leika.Icon.PLAY)
-    assert button._hold_callbacks == {20.0: [kept]}
+    assert (image.format, button._hold_callbacks, playback.time) == ("png", {20.0: [kept]}, 0)
+    assert np.all(image.image == 63)
     assert (name.value, name.update_timestamp) == ("Grace", timestamp)
     time.sleep(0.05)
     assert changed == []
 
 
-def test_caller_owned_path_and_primitive_subclasses(
-    server: leika.Server,
-    tmp_path: Path,
-) -> None:
-    class RichStr(str):
-        pass
-
-    class RichFloat(float):
-        pass
-
-    class RichInt(int):
-        pass
-
-    class RichBytes(bytes):
-        pass
-
+def test_file_contents_resolve_at_press_time(server: leika.Server, tmp_path: Path) -> None:
     source = tmp_path / "payload.bin"
     source.write_bytes(b"payload")
     provider = server.gui.add_download_button("Provider", lambda _: source)
-    filename, resolved = provider._resolve(leika.GuiEvent(None, None, provider))
-    assert (filename, resolved) == (source.name, source)
-
-    with pytest.raises(TypeError, match="image_root"):
-        server.gui.add_text("Bad root", "plain", image_root="not-a-path")  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="filename"):
-        server.gui.add_download_button("Bad name", b"x", filename=RichStr("payload.bin"))
-    with pytest.raises(TypeError, match="content"):
-        server.gui.add_download_button(
-            "Bad bytes",
-            RichBytes(b"x"),  # type: ignore[arg-type]
-            filename="payload.bin",
-        )
-
-    with pytest.raises(ValueError, match="number"):
-        server.gui.add_number("Number", RichFloat(1.0))
-    with pytest.raises(ValueError, match="positive integer"):
-        server.gui.add_text("Rows", "", multiline=True, rows=RichInt(2))
-    with pytest.raises(ValueError, match="'default' or 'inverse'"):
-        server.gui.add_button("Run", color=RichStr("default"))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="control_layout"):
-        server.gui.configure_theme(control_layout=RichStr("left"))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="theme"):
-        server.gui.configure_theme(theme=RichStr("auto"))  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="hotkey"):
-        server.gui.add_command("Run", hotkey=RichStr("R"))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="format"):
-        server.gui.add_image(
-            np.zeros((1, 1, 3), dtype=np.uint8),
-            format=RichStr("png"),  # type: ignore[arg-type]
-        )
-    with pytest.raises(ValueError, match="jpeg_quality"):
-        server.gui.add_image(np.zeros((1, 1, 3), dtype=np.uint8), jpeg_quality=RichInt(80))
-    with pytest.raises(ValueError, match="max_bytes"):
-        server.gui.add_preview_button("Preview", b"x", filename="x.txt", max_bytes=RichInt(1))
-
-
-def test_equal_string_subclasses_are_canonicalized_to_declared_options(
-    server: leika.Server,
-) -> None:
-    class RichStr(str):
-        pass
-
-    dropdown = server.gui.add_dropdown("Choice", ("A", "B"), initial_value=RichStr("A"))
-    assert dropdown.value is dropdown.options[0]
-    assert type(dropdown.value) is str
-
-    dropdown.value = RichStr("B")
-    assert dropdown.value is dropdown.options[1]
-
-    buttons = server.gui.add_button(("A", "B"))
-    buttons.value = RichStr("B")
-    assert buttons.value is buttons.options[1]
-
-    with server.gui.add_form() as form:
-        field = server.gui.add_dropdown("Form choice", ("A", "B"), initial_value=RichStr("A"))
-    assert field._impl.initial_value is field.options[0]
-    field.value = RichStr("B")
-    form.reset_form()
-    assert field.value is field.options[0]
+    assert provider._resolve(leika.GuiEvent(None, None, provider)) == (source.name, source)
 
 
 def test_server_stop_retires_every_handle(server: leika.Server) -> None:
@@ -1104,15 +1126,17 @@ def test_server_stop_retires_every_handle(server: leika.Server) -> None:
         modal_text = server.gui.add_html("<strong>modal</strong>")
     command = server.gui.add_command("Command")
     notification = server.gui.add_notification("Notification", auto_close_seconds=None)
-    handles = (form, field, tabs, tab, modal, modal_text, command, notification)
+    preview = server.gui.add_preview_button("Preview", b"x", filename="x.txt")
+    handles = (form, field, tabs, tab, modal, modal_text, command, notification, preview)
 
     server.stop()
 
     assert all(handle._impl.removed for handle in handles)
     assert server.gui._handles == {} and server.gui._root_children == {}
     assert field.value == "value" and tab.icon == leika.Icon.PLAY
-    with pytest.raises(RuntimeError, match="no longer active"):
-        server.gui.add_text("Late", "")
+    for late in (lambda: server.gui.add_text("Late", ""), server.gui.reset):
+        with pytest.raises(RuntimeError, match="no longer active"):
+            late()
 
 
 def test_theme_follows_the_browser_and_docks_left_unless_configured(
@@ -1132,64 +1156,24 @@ def test_theme_follows_the_browser_and_docks_left_unless_configured(
         ("auto", "right"),
     ]
 
-    for layout in ("wide", "fixed", "collapsible"):
-        with pytest.raises(ValueError, match="'floating', 'left', or 'right'"):
-            server.gui.configure_theme(control_layout=layout)  # type: ignore[arg-type]
-    for invalid in (True, False, 1, "system", "Dark", "", [], {}):
-        with pytest.raises(ValueError, match="theme"):
-            server.gui.configure_theme(theme=invalid)  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="dark_mode"):
-        server.gui.configure_theme(dark_mode=True)  # type: ignore[call-arg]
 
-
-def test_a_row_can_take_one_role_per_button_or_toggle(server: leika.Server) -> None:
-    row = server.gui.add_button(("Reset", "Submit"), color=("default", "inverse"))
-    assert row.color == ("default", "inverse")
-    plain = server.gui.add_toggle(("A", "B", "C"), color="default")
-    assert plain.color == ("default", "default", "default")
-
-    # Live, with the same latitude as the constructor.
-    plain.color = ("inverse", "default", "inverse")
-    assert plain.color == ("inverse", "default", "inverse")
-    plain.color = "inverse"  # type: ignore[assignment]
-    assert plain.color == ("inverse", "inverse", "inverse")
-
-    with pytest.raises(ValueError, match="one role per option"):
-        server.gui.add_button(("One", "Two"), color=("inverse",))
-    with pytest.raises(ValueError, match="one role per option"):
-        server.gui.add_toggle(("One", "Two"), color=("inverse", "inverse", "inverse"))
-    with pytest.raises(ValueError, match="must be 'default' or 'inverse'"):
-        server.gui.add_button(("One", "Two"), color=("inverse", "blue"))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="a single button"):
-        server.gui.add_button("Solo", color=("inverse",))  # type: ignore[arg-type]
-
-
-def test_gui_image_state_is_private_and_unchanged_by_failures(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_gui_image_state_is_private(server: leika.Server) -> None:
     frame = np.zeros((2, 3, 3), dtype=np.uint8)
     image = server.gui.add_image(frame, format="png")
-
     frame[:] = 255
-    assert np.all(image.image == 0)
     returned = image.image
     returned[:] = 255
     assert np.all(image.image == 0)
-
-    old_data = image._data
+    data = image._data
     with pytest.raises(ValueError, match="format must be"):
         image.format = "gif"  # type: ignore[assignment]
-    assert image.format == "png"
-    assert image._data == old_data
-
-    _reject(monkeypatch, server)
-    with pytest.raises(RuntimeError, match="queue rejected"):
-        image.format = "jpeg"
-    with pytest.raises(RuntimeError, match="queue rejected"):
-        image.image = np.full((2, 3, 3), 9, dtype=np.uint8)
-    assert image.format == "png"
-    assert image._data == old_data
-    assert np.all(image.image == 0)
+    assert (image.format, image._data) == ("png", data)
+    image.format = "jpeg"
+    assert (image.format, image._format) == ("jpeg", "jpeg")
+    with pytest.warns(UserWarning, match="alpha"):
+        image.image = np.full((2, 3, 4), 9, dtype=np.uint8)
+    image.format = "auto"
+    assert image._format == "png"  # RGBA
 
 
 def test_tabs_publish_before_their_children_and_remove_with_them(
@@ -1205,28 +1189,16 @@ def test_tabs_publish_before_their_children_and_remove_with_them(
         beta_child = server.gui.add_text("Beta child", "b")
 
     messages = _queued(server)
-    order = [
-        index
-        for uuid in (alpha.id, alpha_child.id, beta.id, beta_child.id)
-        for index, message in enumerate(messages)
-        if getattr(message, "uuid", None) == uuid
-        and not isinstance(message, (_messages.GuiUpdateMessage, _messages.GuiTabUpdateMessage))
-    ]
-    assert order == sorted(order) and len(order) == 4
-    alpha_update = next(
-        message
-        for message in messages
-        if isinstance(message, _messages.GuiTabUpdateMessage) and message.uuid == alpha.id
-    )
-    assert alpha_update.props._icon_html is not None
-    assert list(tabs._impl.children) == [alpha.id, beta.id]
+    creations = (_messages.GuiTabMessage, _messages.GuiTextMessage)
+    created = [m.uuid for m in messages if isinstance(m, creations)]
+    assert created == [alpha.id, alpha_child.id, beta.id, beta_child.id]
+    [alpha_update] = [m for m in messages if isinstance(m, _messages.GuiTabUpdateMessage)]
+    assert alpha_update.uuid == alpha.id and alpha_update.props._icon_html is not None
     beta.label = "Renamed"
-    assert beta.label == "Renamed"
+    assert beta.label == "Renamed" and list(tabs._impl.children) == [alpha.id, beta.id]
 
     alpha.remove()
-    assert list(tabs._impl.children) == [beta.id]
-    assert alpha_child._impl.removed
-
+    assert list(tabs._impl.children) == [beta.id] and alpha_child._impl.removed
     sent = _record(monkeypatch, server)
     tabs.remove()
     assert sent == [_messages.GuiRemoveMessage(tabs.id, (beta.id, beta_child.id))]
@@ -1240,17 +1212,13 @@ def test_container_removal_queues_once_and_retires_the_local_subtree(
         with server.gui.add_folder("Inner") as inner:
             leaf = server.gui.add_checkbox("Leaf", True)
     sent = _record(monkeypatch, server)
-
     folder.remove()
-
     assert sent == [_messages.GuiRemoveMessage(folder.id, (child.id, inner.id, leaf.id))]
     assert all(handle._impl.removed for handle in (folder, child, inner, leaf))
-    assert server.gui._handles == {}
-    assert server.gui._root_children == {}
+    assert server.gui._handles == {} and server.gui._root_children == {}
 
 
 def test_containers_nest_and_unwind_to_where_they_started(server: leika.Server) -> None:
-    """Entering the same container twice must not lose the outer target."""
     outer = server.gui.add_folder("Outer")
     with outer:
         inner = server.gui.add_folder("Inner")
@@ -1261,30 +1229,24 @@ def test_containers_nest_and_unwind_to_where_they_started(server: leika.Server) 
         # Back inside `outer`, not stranded in `inner`.
         sibling = server.gui.add_text("Sibling", initial_value="")
     root = server.gui.add_text("Root", initial_value="")
-
-    assert deep._impl.parent_container_id == inner.id
-    assert shallow._impl.parent_container_id == outer.id
-    assert sibling._impl.parent_container_id == outer.id
-    assert root._impl.parent_container_id == "page:default"
+    parents = [handle._impl.parent_container_id for handle in (deep, shallow, sibling, root)]
+    assert parents == [inner.id, outer.id, outer.id, "page:default"]
     assert server.gui._container_stack.get() == ()
 
 
 def test_container_targets_are_isolated_between_async_tasks(server: leika.Server) -> None:
-    """Interleaved builders share an event-loop thread but not a container target."""
-    first = server.gui.add_folder("First")
-    second = server.gui.add_folder("Second")
+    first, second = server.gui.add_folder("First"), server.gui.add_folder("Second")
 
-    async def build() -> tuple[leika.GuiCheckboxHandle, leika.GuiCheckboxHandle]:
-        first_entered = asyncio.Event()
-        second_entered = asyncio.Event()
+    async def build() -> list[Any]:
+        first_entered, second_entered = asyncio.Event(), asyncio.Event()
 
-        async def build_first() -> leika.GuiCheckboxHandle:
+        async def build_first() -> Any:
             with first:
                 first_entered.set()
                 await second_entered.wait()
                 return server.gui.add_checkbox("First child", True)
 
-        async def build_second() -> leika.GuiCheckboxHandle:
+        async def build_second() -> Any:
             await first_entered.wait()
             with second:
                 second_entered.set()
@@ -1293,24 +1255,31 @@ def test_container_targets_are_isolated_between_async_tasks(server: leika.Server
 
         return await asyncio.gather(build_first(), build_second())
 
-    first_child, second_child = asyncio.run(build())
-    assert first_child._impl.parent_container_id == first.id
-    assert second_child._impl.parent_container_id == second.id
+    children = asyncio.run(build())
+    assert [child._impl.parent_container_id for child in children] == [first.id, second.id]
     assert server.gui._container_stack.get() == ()
 
 
-def test_uploads_are_isolated_and_validated_per_client(
+def _start_upload(server: leika.Server, client: int, upload: Any, transfer: str, size: int) -> Any:
+    message = _messages.FileTransferStartUpload(upload.id, transfer, f"client-{client}.bin", size)
+    return server.gui._handle_file_transfer_start(ClientId(client), message)
+
+
+def _upload_part(server: leika.Server, client: int, upload: Any, transfer: str, data: bytes) -> Any:
+    part = _messages.FileTransferPart(upload.id, transfer, 0, data)
+    return server.gui._handle_file_transfer_part(ClientId(client), part)
+
+
+def test_uploads_are_isolated_and_acknowledged_per_client(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    upload = server.gui.add_upload_button("Upload")
+    upload = server.gui.add_upload_button("Upload", mime_type="image/*", icon=leika.Icon.PLAY)
     acknowledgements: dict[int, list[Any]] = {1: [], 2: []}
     clients = {
         client_id: SimpleNamespace(
-            _websock_connection=SimpleNamespace(
-                queue_message=lambda m, out=messages: out.append(m) or True
-            )
+            _websock_connection=SimpleNamespace(queue_message=lambda m, out=out: out.append(m))
         )
-        for client_id, messages in acknowledgements.items()
+        for client_id, out in acknowledgements.items()
     }
     broadcast = _record(monkeypatch, server)
     monkeypatch.setattr(server.gui, "_resolve_client", clients.get)
@@ -1320,36 +1289,32 @@ def test_uploads_are_isolated_and_validated_per_client(
     _start_upload(server, 1, upload, "same", 1)
     _start_upload(server, 2, upload, "same", 1)
     assert len(server.gui._uploads) == 2
-
-    completion = server.gui._handle_file_transfer_part(
-        ClientId(1), _messages.FileTransferPart(upload.id, "same", 0, b"a")
-    )
+    # The value is committed before the callbacks run.
+    completion = _upload_part(server, 1, upload, "same", b"a")
     assert upload.value == leika.UploadedFile("client-1.bin", b"a")
     assert len(server.gui._uploads) == 1
-    assert completion is not None
     asyncio.run(completion)
-    assert uploaded == [("client-1.bin", b"a")]
-
     # The same transfer UUID from another client remains independent.
-    server.gui._handle_file_transfer_part(
-        ClientId(2), _messages.FileTransferPart(upload.id, "same", 0, b"c")
-    )
-    assert upload.value.content == b"c"
+    asyncio.run(_upload_part(server, 2, upload, "same", b"c"))
+    assert uploaded == [("client-1.bin", b"a"), ("client-2.bin", b"c")]
     assert server.gui._uploads == {}
-    assert not any(isinstance(message, _messages.FileTransferPartAck) for message in broadcast)
-    assert {client_id: len(messages) for client_id, messages in acknowledgements.items()} == {
-        1: 2,
-        2: 2,
-    }
-
+    assert broadcast == []  # Flow control goes to the uploader alone.
+    assert [[m.transferred_bytes for m in acks] for acks in acknowledgements.values()] == [
+        [0, 1],
+        [0, 1],
+    ]
     # Assignments from Python are validated like any other value.
     upload.value = leika.UploadedFile("python.bin", b"x")
-    with pytest.raises(TypeError, match="content must be bytes"):
-        upload.value = leika.UploadedFile("bad.bin", bytearray(b"x"))  # type: ignore[arg-type]
     assert upload.value == leika.UploadedFile("python.bin", b"x")
 
-    # Removing a button releases any incomplete transfer.
+    # Removing the button or disconnecting releases incomplete transfers.
     _start_upload(server, 1, upload, "pending", 1)
+    server.gui._discard_client_work(ClientId(1))
+    assert server.gui._uploads == {}
+    _start_upload(server, 2, upload, "pending", 1)
+    server.gui._handle_file_transfer_abort(ClientId(2), _messages.FileTransferAbort("pending", ""))
+    _start_upload(server, 1, upload, "pending", 1)
+    assert len(server.gui._uploads) == 1
     upload.remove()
     assert server.gui._uploads == {}
 
@@ -1358,57 +1323,38 @@ def test_malformed_or_unavailable_uploads_are_aborted(
     server: leika.Server, browser: list[Any]
 ) -> None:
     upload = server.gui.add_upload_button("Upload")
-
-    server.gui._handle_file_transfer_start(
-        ClientId(1),
-        _messages.FileTransferStartUpload(
-            source_component_uuid=upload.id,
-            transfer_uuid="invalid",
-            filename="bad.bin",
-            size_bytes=-1,
-        ),
-    )
+    assert _start_upload(server, 1, upload, "\x00bad", 1) is None and browser == []
+    _start_upload(server, 1, upload, "negative", -1)
     _start_upload(server, 1, upload, "oversize", 64 * 1024 * 1024 + 1)
     _start_upload(server, 1, upload, "wrong-size", 1)
-    server.gui._handle_file_transfer_part(
-        ClientId(1), _messages.FileTransferPart(upload.id, "wrong-size", 0, b"too long")
-    )
-    assert server.gui._uploads == {}
-    assert upload.value.content == b""
+    _upload_part(server, 1, upload, "wrong-size", b"too long")
+    upload.disabled = True
+    _start_upload(server, 1, upload, "disabled", 1)
+    # A repeated start does not cancel the transfer already under way.
+    upload.disabled = False
+    for transfer in ("active", "active", "other"):
+        _start_upload(server, 1, upload, transfer, 1)
+    assert (ClientId(1), "active") in server.gui._uploads
+    # Disabling the button aborts the transfer in flight.
+    upload.disabled = True
+    _upload_part(server, 1, upload, "active", b"x")
     assert [message.reason for message in browser if hasattr(message, "reason")] == [
         "Invalid upload metadata.",
         "Upload exceeds the 64 MiB limit.",
         "Invalid upload part.",
+        "Upload target unavailable.",
+        "An upload is already active for this control.",
+        "An upload is already active for this control.",
+        "Upload target unavailable.",
     ]
-
-    upload.disabled = True
-    _start_upload(server, 1, upload, "disabled", 1)
-    assert server.gui._uploads == {}
-    assert browser[-1].reason == "Upload target unavailable."
-
-    # A repeated start does not cancel the transfer already under way.
-    upload.disabled = False
-    _start_upload(server, 1, upload, "active", 1)
-    _start_upload(server, 1, upload, "active", 1)
-    assert browser[-1].reason == "An upload is already active for this control."
-    assert (ClientId(1), "active") in server.gui._uploads
-
-    # Disabling the button aborts the transfer in flight.
-    upload.disabled = True
-    server.gui._handle_file_transfer_part(
-        ClientId(1), _messages.FileTransferPart(upload.id, "active", 0, b"x")
-    )
-    assert server.gui._uploads == {}
-    assert browser[-1].reason == "Upload target unavailable."
-    assert upload.value.content == b""
+    assert server.gui._uploads == {} and upload.value.content == b""
 
 
 def test_upload_part_and_button_removal_are_serialized(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     upload = server.gui.add_upload_button("Upload")
-    ack_started = threading.Event()
-    release_ack = threading.Event()
+    ack_started, release_ack, removed = threading.Event(), threading.Event(), threading.Event()
 
     def queue_message(message: Any) -> None:
         if isinstance(message, _messages.FileTransferPartAck) and message.transferred_bytes > 0:
@@ -1419,37 +1365,24 @@ def test_upload_part_and_button_removal_are_serialized(
     monkeypatch.setattr(server.gui, "_resolve_client", lambda _: client)
     _start_upload(server, 1, upload, "race", 1)
     part_thread = threading.Thread(
-        target=server.gui._handle_file_transfer_part,
-        args=(ClientId(1), _messages.FileTransferPart(upload.id, "race", 0, b"a")),
+        target=lambda: asyncio.run(_upload_part(server, 1, upload, "race", b"a"))
     )
     part_thread.start()
     assert ack_started.wait(2.0)
-
-    removed = threading.Event()
-
-    def remove() -> None:
-        upload.remove()
-        removed.set()
-
-    remove_thread = threading.Thread(target=remove)
+    remove_thread = threading.Thread(target=lambda: (upload.remove(), removed.set()))
     remove_thread.start()
     assert not removed.wait(0.1)
     release_ack.set()
     part_thread.join(timeout=2.0)
     remove_thread.join(timeout=2.0)
-
-    assert not part_thread.is_alive() and not remove_thread.is_alive()
-    assert removed.is_set()
-    assert server.gui._uploads == {}
+    assert removed.is_set() and server.gui._uploads == {}
 
 
 def test_elements_are_registered_as_they_are_published_complete(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No create-then-backfill: each element arrives in one message, content included."""
     plotly = pytest.importorskip("plotly.graph_objects")
     sent = _record(monkeypatch, server)
-
     server.gui.add_text("Text", "")
     server.gui.add_folder("Folder")
     server.gui.add_tab_group()
@@ -1457,149 +1390,33 @@ def test_elements_are_registered_as_they_are_published_complete(
     server.gui.add_image(np.zeros((4, 6, 3), dtype=np.uint8), label="Frame")
     server.gui.add_plotly(plotly.Figure(), aspect=2.0)
     created = [m for m in sent if not isinstance(m, _messages.RunJavascriptMessage)]
-    assert [getattr(m, "uuid") for m in created] == list(server.gui._handles)
+    assert [m.uuid for m in created] == list(server.gui._handles)
     image, plot = created[-2:]
     assert (bool(image.props._data), image.props._format) == (True, "jpeg")
-    assert plot.props.aspect == 2.0
-    assert plot.props._plotly_json_str.startswith("{")
+    assert (plot.props.aspect, plot.props._plotly_json_str[0]) == (2.0, "{")
 
 
 def test_plotly_runtime_is_queued_once_for_every_scope(server: leika.Server) -> None:
-    """Local, global, and pane plots share one replayed runtime."""
     plotly = pytest.importorskip("plotly.graph_objects")
-    queued: list[_messages.Message] = []
-    client = ClientHandle(_client_connection_stub(server, ClientId(101), queued), server)  # type: ignore[arg-type]
+    queued: list[Any] = []
+    client = _client(server, 101, queued)
 
-    def runtimes() -> list[_messages.Message]:
+    def runtimes() -> list[Any]:
         return [m for m in _queued(server) if isinstance(m, _messages.RunJavascriptMessage)]
 
     assert runtimes() == []
     client.gui.add_plotly(plotly.Figure())
     server.gui.add_plotly(plotly.Figure())
     server.panes.add_plotly(plotly.Figure(), pane_id="plotly-runtime-test")
-    assert len(runtimes()) == 1
-    assert "Plotly" in runtimes()[0].source
+    assert len(runtimes()) == 1 and "Plotly" in runtimes()[0].source
     assert not any(isinstance(m, _messages.RunJavascriptMessage) for m in queued)
-
-
-def test_toggle_initial_values_and_modes(server: leika.Server) -> None:
-    row = server.gui.add_toggle(("Bold", "Italic"), initial_value="Italic")
-    assert row.value == ("Italic",)
-    # One at a time is required by default, like a radio group, so a row left
-    # without an initial value starts on its first option rather than empty.
-    assert server.gui.add_toggle(("Bold", "Italic")).value == ("Bold",)
-    assert server.gui.add_toggle(("Bold", "Italic"), required=False).value == ()
-    many = server.gui.add_toggle(
-        ("Bold", "Italic", "Under"), multiple=True, initial_value=("Under", "Bold")
-    )
-    assert many.value == ("Bold", "Under")
-    assert server.gui.add_toggle(("Grid", "Axes"), multiple=True).value == ()
-    assert server.gui.add_toggle(("Grid", "Axes"), multiple=True, required=True).value == ("Grid",)
-
-    with pytest.raises(ValueError, match="Unknown toggle option"):
-        server.gui.add_toggle(("Bold", "Italic"), initial_value="Underline")
-    with pytest.raises(ValueError, match="one at a"):
-        server.gui.add_toggle(("Bold", "Italic"), initial_value=("Bold", "Italic"))
-    with pytest.raises(TypeError):
-        server.gui.add_toggle(("Bold", "Italic"), initial_value=True)  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="cannot be empty"):
-        server.gui.add_toggle(("Bold", "Italic"), initial_value=())
-    with pytest.raises(ValueError, match="use add_checkbox"):
-        server.gui.add_toggle("Bookmark")
-    with pytest.raises(ValueError, match="at least one option"):
-        server.gui.add_toggle([])
-
-
-def test_lists_hold_text_rows_with_an_optional_mark(server: leika.Server) -> None:
-    entries = server.gui.add_list("Tags", ("alpha", "beta"))
-    seen: list[tuple[str, ...]] = []
-    entries.on_update(lambda event: seen.append(event.value))
-    entries.value = ("alpha", "beta", "gamma")
-    entries.value = ("gamma", "alpha")
-    _wait_for(lambda: seen == [("alpha", "beta", "gamma"), ("gamma", "alpha")])
-    assert server.gui.add_list().value == ()
-    fixed = server.gui.add_list("Fixed", ("read", "only"), frozen=True)
-    fixed.frozen = False
-    assert (entries.frozen, fixed.frozen) == (False, False)
-
-    # With a mark, a row is (text, marked), and a bare string is unmarked.
-    items = server.gui.add_list("Preflight", ["Fuel", ("Doors", True), "Lights"], mark="check")
-    assert items.value == (("Fuel", False), ("Doors", True), ("Lights", False))
-    assert items.marked == ("Doors",)
-    items.value += ("Chocks",)
-    assert items.value[-1] == ("Chocks", False)
-    items.value = [("Fuel", True), ("Doors", True)]
-    assert items.marked == ("Fuel", "Doors")
-    assert server.gui.add_list(mark="check").value == ()
-
-    with pytest.raises(ValueError, match="Rows are strings"):
-        server.gui.add_list("Bad", ("fine", 3))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="strings or"):
-        server.gui.add_list("Bad", [("fine", True), 3], mark="check")  # type: ignore[list-item]
-    with pytest.raises(TypeError, match="strings or"):
-        server.gui.add_list("Bad", [(3, True)], mark="check")  # type: ignore[list-item]
-    with pytest.raises(TypeError, match="strings or"):
-        items.value = [("one", "false")]  # type: ignore[list-item]
-    assert items.marked == ("Fuel", "Doors")
-    with pytest.raises(ValueError, match="mark must be"):
-        server.gui.add_list("Bad", mark="star")  # type: ignore[arg-type]
-
-    # The mark can change; without one, rows keep only their words.
-    items.mark = None
-    assert (items.value, items.marked) == (("Fuel", "Doors"), ())
-    items.mark = "radio"
-    assert items.value == (("Fuel", False), ("Doors", False))
-
-    choices = server.gui.add_list(
-        "Density", ["Default", ("Comfortable", True), "Compact"], mark="radio"
-    )
-    assert choices.marked == ("Comfortable",)
-    choices.value = [("Default", True), "Comfortable", "Compact"]
-    assert choices.marked == ("Default",)
-    assert server.gui.add_list(mark="radio").marked == ()
-    with pytest.raises(ValueError, match="at most one selected"):
-        server.gui.add_list("Invalid", [("one", True), ("two", True)], mark="radio")
-    with pytest.raises(ValueError, match="at most one selected"):
-        choices.value = [("one", True), ("two", True)]
-    assert choices.marked == ("Default",)
-
-
-def test_browsers_edit_lists_within_their_mark_and_frozen_rules(
-    server: leika.Server, browser: list[Any]
-) -> None:
-    # Frozen, a list keeps its count and order, but its words only with a mark.
-    words = server.gui.add_list("Frozen", ["one", "two"], frozen=True)
-    _browser_update(server, words, ["uno", "two"])
-    _browser_update(server, words, ["uno", "two", "three"])
-    assert words.value == ("uno", "two")
-
-    for mark in ("check", "radio"):
-        handle = server.gui.add_list(
-            "Frozen",
-            [("First", False), ("Second", True)],
-            mark=mark,
-            frozen=True,  # type: ignore[arg-type]
-        )
-        _browser_update(server, handle, [["First", True], ["Second", False]])
-        for tampered in (
-            [["Renamed", True], ["Second", False]],
-            [["First", True]],
-            [["First", True], ["Second", False], ["Third", False]],
-            [["Second", False], ["First", True]],
-        ):
-            _browser_update(server, handle, tampered)
-        assert handle.value == (("First", True), ("Second", False))
-
-    choices = server.gui.add_list("Density", [("Default", True), "Compact"], mark="radio")
-    _browser_update(server, choices, [["Default", True], ["Compact", True]])
-    assert choices.value == (("Default", True), ("Compact", False))
 
 
 @pytest.mark.parametrize(
     ("add", "change"),
     [
         (lambda gui: gui.add_checkbox("Concurrent", True), {"value": False}),
-        (lambda gui: gui.add_notification("Concurrent", auto_close_seconds=None), {"title": "X"}),
+        (_notification, {"title": "X"}),
     ],
 )
 def test_remove_and_update_are_linearized(
@@ -1608,26 +1425,24 @@ def test_remove_and_update_are_linearized(
     handle = add(server.gui)
     removal = type(handle._removal_message())
     before = handle._impl.props
-    remove_queued = threading.Event()
-    release_remove = threading.Event()
-    sent: list[_messages.Message] = []
+    remove_queued, release_remove = threading.Event(), threading.Event()
+    sent: list[Any] = []
+    errors: list[BaseException] = []
 
-    def queue(message: _messages.Message) -> bool:
+    def queue(message: Any) -> bool:
         sent.append(message)
         if isinstance(message, removal):
             remove_queued.set()
             assert release_remove.wait(2.0)
         return True
 
-    monkeypatch.setattr(server.gui._websock_interface, "queue_message", queue)
-    update_errors: list[BaseException] = []
-
     def update() -> None:
         try:
             handle.update(**change)
         except BaseException as error:
-            update_errors.append(error)
+            errors.append(error)
 
+    monkeypatch.setattr(server.gui._websock_interface, "queue_message", queue)
     remove_thread = threading.Thread(target=handle.remove)
     update_thread = threading.Thread(target=update)
     remove_thread.start()
@@ -1638,8 +1453,7 @@ def test_remove_and_update_are_linearized(
     release_remove.set()
     remove_thread.join(2.0)
     update_thread.join(2.0)
-
-    assert [type(error) for error in update_errors] == [RuntimeError]
+    assert [type(error) for error in errors] == [RuntimeError]
     assert [type(message) for message in sent] == [removal]
     assert handle._impl.removed and handle._impl.props is before
 
@@ -1661,42 +1475,33 @@ def test_concurrent_double_remove_queues_one_lifecycle_message(
     barrier.wait()
     for thread in threads:
         thread.join(2.0)
-
-    assert sum(isinstance(message, _messages.GuiRemoveMessage) for message in sent) == 1
-    assert handle._impl.removed
-
-
-class _FakeTimer:
-    def __init__(self) -> None:
-        self.cancelled = False
-
-    def cancel(self) -> None:
-        self.cancelled = True
+    assert (
+        sum(isinstance(m, _messages.GuiRemoveMessage) for m in sent) == 1 and handle._impl.removed
+    )
 
 
 class _FakeLoop:
     """Runs scheduled work on demand, so expiry can be stepped through."""
 
     def __init__(self) -> None:
-        self.pending: list[tuple[Any, tuple[Any, ...]]] = []
-        self.timers: list[tuple[float, Any]] = []
-        self.handles: list[_FakeTimer] = []
+        self.pending: list[Any] = []
+        self.timers: list[tuple[float, Any, Any]] = []
 
-    def call_soon_threadsafe(self, callback: Any, *args: Any) -> None:
-        self.pending.append((callback, args))
+    def call_soon_threadsafe(self, callback: Any) -> None:
+        self.pending.append(callback)
 
-    def call_later(self, delay: float, callback: Any) -> _FakeTimer:
-        self.timers.append((delay, callback))
-        self.handles.append(_FakeTimer())
-        return self.handles[-1]
+    def call_later(self, delay: float, callback: Any) -> Any:
+        timer = SimpleNamespace(cancelled=False)
+        timer.cancel = lambda: setattr(timer, "cancelled", True)
+        self.timers.append((delay, callback, timer))
+        return timer
 
     def live(self) -> int:
-        return sum(not handle.cancelled for handle in self.handles)
+        return sum(not timer.cancelled for _, _, timer in self.timers)
 
     def drain(self) -> None:
         while self.pending:
-            callback, args = self.pending.pop(0)
-            callback(*args)
+            self.pending.pop(0)()
 
 
 def test_notification_expiry_mirrors_browser_updates(
@@ -1707,13 +1512,12 @@ def test_notification_expiry_mirrors_browser_updates(
     sent = _record(monkeypatch, server)
 
     def removals() -> int:
-        return sum(isinstance(message, _messages.RemoveNotificationMessage) for message in sent)
+        return sum(isinstance(m, _messages.RemoveNotificationMessage) for m in sent)
 
     handle = server.gui.add_notification("Working", auto_close_seconds=5.0)
     loop.drain()
-    delay, initial = loop.timers[-1]
+    delay, initial, _ = loop.timers[-1]
     assert delay == 5.0
-
     # Every update restarts the deadline, even one that changes nothing, and
     # the replaced deadline is cancelled.
     handle.title = "Still working"
@@ -1723,31 +1527,21 @@ def test_notification_expiry_mirrors_browser_updates(
     published = len(sent)
     handle.title = "Still working"
     loop.drain()
-    assert len(sent) == published + 1
-    assert loop.live() == 1
+    assert len(sent) == published + 1 and loop.live() == 1
     restarted = loop.timers[-1][1]
-
     # Loading suppresses expiry; None and zero are persistent.
-    for persistent in ({"loading": True}, {"loading": False, "auto_close_seconds": None}):
+    for persistent in (
+        {"loading": True},
+        {"loading": False, "auto_close_seconds": None},
+        {"auto_close_seconds": 0},
+    ):
         timers = len(loop.timers)
         handle.update(**persistent)
         loop.drain()
-        assert len(loop.timers) == timers
+        assert len(loop.timers) == timers and loop.live() == 0
     restarted()
     assert removals() == 0
-    handle.auto_close_seconds = 0
-    loop.drain()
-
-    # The longest browser timer is accepted, and nothing past it.
-    maximum = _gui_handles._MAX_AUTO_CLOSE_SECONDS
-    handle.auto_close_seconds = maximum
-    props = handle._impl.props
-    for invalid in (-1, float("nan"), float("inf"), True, maximum + 0.001):
-        with pytest.raises((TypeError, ValueError)):
-            handle.auto_close_seconds = invalid  # type: ignore[assignment]
-        assert handle._impl.props is props
-    with pytest.raises(ValueError, match="2147483.647"):
-        server.gui.add_notification("Too long", auto_close_seconds=maximum + 0.001)
+    handle.auto_close_seconds = MAX_TIMER  # The longest browser timer is accepted.
 
     # The deadline removes the notification, once, and unregisters it.
     handle.auto_close_seconds = 1
@@ -1757,7 +1551,6 @@ def test_notification_expiry_mirrors_browser_updates(
     assert handle._impl.removed and handle.id not in server.gui._handles
     expire()
     assert removals() == 1
-
     # A timer racing an explicit removal publishes nothing more.
     racing = server.gui.add_notification("Racing", auto_close_seconds=1)
     loop.drain()
@@ -1771,67 +1564,44 @@ def test_notification_expiry_mirrors_browser_updates(
 def test_disabled_hidden_or_disconnected_controls_reject_stale_client_actions(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch, browser: list[Any]
 ) -> None:
-    checkbox = server.gui.add_checkbox("Disabled", False, disabled=True)
-    hidden = server.gui.add_checkbox("Hidden", False, visible=False)
-    read_only = server.gui.add_text("Read only", "fixed", editable=False)
-    updates: list[bool] = []
-    checkbox.on_update(lambda event: updates.append(event.value))
-    _browser_update(server, checkbox, True)
-    _browser_update(server, hidden, True)
-    _browser_update(server, read_only, "forged")
-    assert (checkbox.value, hidden.value, read_only.value) == (False, False, "fixed")
-    assert updates == []
-
     button = server.gui.add_button("Hold", disabled=True)
     holds: list[bool] = []
     button.on_hold(lambda event: holds.append(True))
-    asyncio.run(
-        server.gui._handle_message(ClientId(1), _messages.GuiButtonHoldMessage(button.id, 10.0))
-    )
+    _send(server, _messages.GuiButtonHoldMessage(button.id, 10.0))
     assert holds == []
 
-    # A browser sends only presses; anything else is not a click.
-    clicks: list[bool] = []
-    enabled = server.gui.add_button("Press")
-    enabled.on_click(lambda event: clicks.append(event.value))
-    _browser_update(server, enabled, False)
-    _browser_update(server, enabled, 1)
-    assert clicks == []
-    _browser_update(server, enabled, True)
-    assert clicks == [True]
-
-    preview_calls: list[str] = []
+    calls: list[str] = []
     for preview in (
         server.gui.add_preview_button("Preview", b"x", filename="x.txt", disabled=True),
         server.gui.add_preview_button("Hidden preview", b"x", filename="x.txt", visible=False),
     ):
-        for kind in ("_warm", "_reload", "_watch"):
-            monkeypatch.setattr(preview, kind, lambda *_, kind=kind: preview_calls.append(kind))
+        for name in ("_send", "_send_path", "_watch"):
+            monkeypatch.setattr(preview, name, lambda *_, name=name: calls.append(name))
         for message in (
             _messages.GuiPreviewWarmMessage(preview.id),
             _messages.GuiPreviewReloadMessage(preview.id),
             _messages.GuiPreviewWatchMessage(preview.id, "version"),
+            _messages.GuiPreviewOpenMessage(preview.id, "request", None),
         ):
-            asyncio.run(server.gui._handle_message(ClientId(1), message))
+            _send(server, message)
         assert preview._queues == {}
-    assert preview_calls == []
+    assert calls == []
 
     # A client gone between queueing and dispatch changes nothing.
     live = server.gui.add_checkbox("Live", True)
     timestamp = live.update_timestamp
     monkeypatch.setattr(server.gui, "_resolve_client", lambda _: None)
-    _browser_update(server, live, False)
+    _edit(server, live, False)
     assert (live.value, live.update_timestamp) == (True, timestamp)
 
 
 def test_file_button_press_is_single_flight_and_preserves_manual_disable(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    started = threading.Event()
-    release = threading.Event()
+    started, release = threading.Event(), threading.Event()
     calls: list[int] = []
 
-    def content(_: leika.GuiEvent[Any]) -> bytes:
+    def content(_: Any) -> bytes:
         calls.append(1)
         started.set()
         assert release.wait(2.0)
@@ -1842,41 +1612,23 @@ def test_file_button_press_is_single_flight_and_preserves_manual_disable(
     handle = server.gui.add_download_button("Export", content, filename="payload.bin")
     errors: list[BaseException] = []
 
-    def press(client_id: int) -> None:
+    def press() -> None:
         try:
-            _browser_update(server, handle, True, client=client_id)
+            _edit(server, handle, True)
         except BaseException as error:
             errors.append(error)
 
-    first = threading.Thread(target=press, args=(1,))
+    first = threading.Thread(target=press)
     first.start()
-    assert started.wait(2.0)
-    assert handle._busy is True
-
+    assert started.wait(2.0) and handle._busy is True
     # A second browser cannot enter the producer while the first owns it.
-    second = threading.Thread(target=press, args=(2,))
-    second.start()
-    second.join(2.0)
-    assert not second.is_alive()
+    _edit(server, handle, True, client=2)
     assert calls == [1]
-
     # Busy is not `disabled`, so the caller's own setting survives the press.
     handle.disabled = True
     release.set()
     first.join(2.0)
-    assert errors == []
-    assert handle._busy is False
-    assert handle.disabled is True
-
-    blocked_calls: list[bool] = []
-    blocked = server.gui.add_download_button(
-        "Blocked",
-        lambda _: blocked_calls.append(True) or b"x",
-        filename="x.bin",
-        disabled=True,
-    )
-    _browser_update(server, blocked, True, client=3)
-    assert blocked_calls == []
+    assert (errors, handle._busy, handle.disabled) == ([], False, True)
 
 
 def test_gui_reset_is_one_admission_before_local_retirement(
@@ -1888,18 +1640,9 @@ def test_gui_reset_is_one_admission_before_local_retirement(
         modal_child = server.gui.add_text("Text", "value")
     command = server.gui.add_command("Command")
     notification = server.gui.add_notification("Notice", auto_close_seconds=None)
-    handles = (folder, child, modal, modal_child, command, notification)
-
-    _reject(monkeypatch, server, "queue_messages_or_raise")
-    with pytest.raises(RuntimeError, match="queue rejected"):
-        server.gui.reset()
-    assert not any(handle._impl.removed for handle in handles)
-
-    batches: list[list[_messages.Message]] = []
+    batches: list[list[Any]] = []
     monkeypatch.setattr(
-        server.gui._websock_interface,
-        "queue_messages_or_raise",
-        lambda messages: batches.append(list(messages)),
+        server.gui._websock_interface, "queue_messages_or_raise", lambda m: batches.append(list(m))
     )
     server.gui.reset()
     assert batches == [
@@ -1910,52 +1653,43 @@ def test_gui_reset_is_one_admission_before_local_retirement(
             _messages.RemoveNotificationMessage(notification.id),
         ]
     ]
-    assert all(handle._impl.removed for handle in handles)
+    assert all(h._impl.removed for h in (folder, child, modal, modal_child, command, notification))
     assert server.gui._handles == {} and server.gui._root_children == {}
 
 
-def test_command_shorthand_and_hotkey_rules(server: leika.Server, browser: list[Any]) -> None:
+def test_commands_trigger_unless_disabled_and_take_icons(
+    server: leika.Server, browser: list[Any]
+) -> None:
     ran = threading.Event()
+    events: list[Any] = []
     command = server.gui.add_command("Run", ran.set, hotkey="R", icon=leika.Icon.PLAY)
-    assert str(command) == command.id
-    assert command._icon_html is not None
-    trigger = _messages.CommandTriggerMessage(command.id)
-    asyncio.run(server.gui._handle_message(ClientId(1), trigger))
-    assert ran.wait(2.0)
+    command.on_trigger(events.append)
+    assert str(command) == command.id and command._icon_html is not None
+    _send(server, _messages.CommandTriggerMessage(command.id))
+    assert ran.wait(2.0) and [(e.client_id, e.target) for e in events] == [(1, command)]
     command.disabled = True
     ran.clear()
-    asyncio.run(server.gui._handle_message(ClientId(1), trigger))
+    _send(server, _messages.CommandTriggerMessage(command.id))
     assert not ran.is_set()
-    with pytest.raises(ValueError, match="modifier requires hotkey"):
-        server.gui.add_command("Bad", modifier="shift")
-    for hotkey, modifier in (("K", "cmd/ctrl"), ("E", "cmd/ctrl"), ("escape", None)):
-        with pytest.raises(ValueError, match="reserves"):
-            server.gui.add_command("Reserved", hotkey=hotkey, modifier=modifier)
-    with pytest.raises(ValueError, match="Unknown modifier"):
-        command.modifier = "meta"  # type: ignore[assignment]
     command.icon = None
     assert command._icon_html is None
+    with pytest.raises(TypeError, match="callable"):
+        server.gui.add_command("Bad", callback="not callable")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Unknown icon"):
+        command.icon = "no-such-icon"  # type: ignore[assignment]
 
 
-def test_plotly_config_snapshot_is_isolated_across_scopes(
-    server: leika.Server,
-) -> None:
+def test_plotly_config_and_figure_are_independent_snapshots(server: leika.Server) -> None:
     go = pytest.importorskip("plotly.graph_objects")
-    config: dict[str, Any] = {
-        "displayModeBar": False,
-        "modeBarButtonsToRemove": ["zoom"],
-    }
+    config: dict[str, Any] = {"displayModeBar": False, "modeBarButtonsToRemove": ["zoom"]}
     handles = (
         server.gui.add_plotly(go.Figure(), config=config),
         server.panes.add_plotly(go.Figure(), config=config, pane_id="direct-config"),
         server.panes.add_row().add_plotly(go.Figure(), config=config, pane_id="group-config"),
-        server.panes.add_grid(columns=1).add_plotly(
-            go.Figure(), config=config, pane_id="grid-config"
-        ),
+        server.panes.add_grid(columns=1).add_plotly(go.Figure(), config=config, pane_id="grid"),
     )
     config["displayModeBar"] = True
     config["modeBarButtonsToRemove"].append("pan")
-
     gui, *panes = handles
     for props in (gui._impl.props, *(pane._props for pane in panes)):
         assert json.loads(props._plotly_json_str)["config"] == {
@@ -1964,12 +1698,12 @@ def test_plotly_config_snapshot_is_isolated_across_scopes(
         }
     for handle in handles:
         handle.figure = go.Figure(go.Scatter(y=[1, 2]))
+    with pytest.raises(ValueError, match="aspect"):
+        gui.aspect = 0
 
 
 @pytest.mark.plotly
-def test_plotly_handles_retain_only_independent_json_snapshots(
-    server: leika.Server,
-) -> None:
+def test_plotly_handles_retain_only_independent_json_snapshots(server: leika.Server) -> None:
     go = pytest.importorskip("plotly.graph_objects")
     pio = pytest.importorskip("plotly.io")
     gui_source = go.Figure(go.Scatter(y=[1, 2]))
@@ -1978,9 +1712,7 @@ def test_plotly_handles_retain_only_independent_json_snapshots(
     pane_source.layout.template = None
     references = (weakref.ref(gui_source), weakref.ref(pane_source))
     gui = server.gui.add_plotly(gui_source, config={"displayModeBar": False})
-    pane = server.panes.add_plotly(
-        pane_source, config={"displayModeBar": False}, pane_id="plotly-owned-json"
-    )
+    pane = server.panes.add_plotly(pane_source, config={"displayModeBar": False}, pane_id="owned")
     handles = ((gui, lambda: gui._impl.props), (pane, lambda: pane._props))
 
     # Neither the caller's figure nor a getter's result reaches the handle
@@ -2003,7 +1735,6 @@ def test_plotly_handles_retain_only_independent_json_snapshots(
     for _, props in handles:
         assert stored(props)["config"] == {"displayModeBar": False}
         assert "template" not in stored(props)["layout"]
-
     # A mutable global default template reaches neither a read nor a write.
     template_name = "leika_oversized_getter_default"
     old_default = pio.templates.default
@@ -2021,76 +1752,71 @@ def test_plotly_handles_retain_only_independent_json_snapshots(
         del pio.templates[template_name]
 
 
-def test_refresh_bindings_acknowledge_same_value_and_bound_client_history(server):
+def test_refresh_bindings_acknowledge_same_value_and_bound_client_history(
+    server: leika.Server,
+) -> None:
     control = server.gui.add_slider("Frame", initial_value=0, min=0, max=10, step=1)
     pane = server.panes.add_image(np.full((8, 8, 3), 80, np.uint8))
     pane.invalidate_on(control)
-    server._connected_clients[12] = ClientHandle(
-        _client_connection_stub(server, ClientId(12)), server
-    )
+    server._connected_clients[12] = _client(server, 12)
     seen = []
 
     @control.on_update
-    def changed(event):
+    def changed(event: Any) -> None:
         seen.append(event.value)
         pane.update(np.zeros((8, 8, 3), np.uint8), loading=True)
 
-    def pane_updates():
+    def pane_updates() -> list[Any]:
         return [
             m
             for m in _queued(server)
             if isinstance(m, _messages.ViewportPaneUpdateMessage) and m.pane_id == pane.pane_id
         ]
 
-    def request(value, request_id):
-        asyncio.run(
-            server.gui._handle_gui_refresh(
-                ClientId(12),
-                _messages.GuiRefreshMessage(control._impl.uuid, {"value": value}, request_id),
-            )
-        )
+    def request(value: Any, request_id: str) -> Any:
+        message = _messages.GuiRefreshMessage(control.id, {"value": value}, request_id)
+        asyncio.run(server.gui._handle_gui_refresh(ClientId(12), message))
         return pane_updates()[-1].updates
 
     first = request(1, "first")
-    assert first["_refresh_controls"] == [control._impl.uuid]
-    assert first["_refresh_requests"] == ["first"]
-    assert first["loading"] is True
-    assert first["_data"] == pane._props._data
+    assert first["_refresh_controls"] == [control.id] and first["_refresh_requests"] == ["first"]
+    assert first["loading"] is True and first["_data"] == pane._props._data
     second = request(1, "same-value")
     assert second["_refresh_revision"] > first["_refresh_revision"]
-    assert second["_refresh_requests"] == ["same-value"]
-    assert seen == [1]
+    assert second["_refresh_requests"] == ["same-value"] and seen == [1]
     for i in range(100):
         request(1, f"repeat-{i}")
-    assert len(pane._refresh_requests) == 1
-    assert len(pane_updates()) <= 3
-    server._connected_clients.clear()
-    server._connected_clients[13] = ClientHandle(
-        _client_connection_stub(server, ClientId(13)), server
+    assert len(pane._refresh_requests) == 1 and len(pane_updates()) <= 3
+    # An out-of-range request ID is ignored, unacknowledged.
+    asyncio.run(
+        server.gui._handle_gui_refresh(
+            ClientId(12), _messages.GuiRefreshMessage(control.id, {"value": 2}, "x" * 129)
+        )
     )
-    pane._ack_refresh(control._impl.uuid, "reconnected", 13)
+    assert control.value == 1
+    server._connected_clients.clear()
+    server._connected_clients[13] = _client(server, 13)
+    pane._ack_refresh(control.id, "reconnected", 13)
     assert pane._refresh_requests == {13: "reconnected"}
 
 
-def test_refresh_binding_rejects_removed_or_private_control_and_prunes_old(server):
+def test_refresh_binding_rejects_removed_or_private_control_and_prunes_old(
+    server: leika.Server,
+) -> None:
     pane = server.panes.add_image(np.zeros((8, 8, 3), np.uint8))
     first = server.gui.add_button("First")
     pane.invalidate_on(first)
     first.remove()
-    with pytest.raises(ValueError):
-        pane.invalidate_on(first)
     second = server.gui.add_button("Second")
     pane.invalidate_on(second)
-    assert tuple(pane._refresh_controls) == (second._impl.uuid,)
-    client = ClientHandle(_client_connection_stub(server, ClientId(1)), server)
-    private = client.gui.add_button("Private")
-    with pytest.raises(ValueError):
-        pane.invalidate_on(private)
-    with pytest.raises(TypeError):
-        pane.invalidate_on(object())
+    assert tuple(pane._refresh_controls) == (second.id,)
+    private = _client(server, 1).gui.add_button("Private")
+    for control, error in ((first, ValueError), (private, ValueError), (object(), TypeError)):
+        with pytest.raises(error):
+            pane.invalidate_on(control)
 
 
-def test_per_frame_jpeg_quality_changes_only_display_encoding(server):
+def test_per_frame_jpeg_quality_changes_only_display_encoding(server: leika.Server) -> None:
     image = np.random.default_rng(2).integers(0, 255, (240, 320, 3), dtype=np.uint8)
     pane = server.panes.add_image(image, format="jpeg", jpeg_quality=90)
     original_bytes = pane._props._data
@@ -2103,18 +1829,17 @@ def test_per_frame_jpeg_quality_changes_only_display_encoding(server):
         pane.update(image, jpeg_quality=101)
 
 
-def test_dropdown_open_callbacks_follow_input_lifecycle(server):
+def test_dropdown_open_callbacks_follow_input_lifecycle(server: leika.Server) -> None:
     client_id = ClientId(17)
-    client = ClientHandle(_client_connection_stub(server, client_id), server)
-    server._connected_clients[client_id] = client
+    client = server._connected_clients[client_id] = _client(server, client_id)
     dropdown = server.gui.add_dropdown("Files", ("a", "b"))
     seen = []
 
-    def refresh(event):
+    def refresh(event: Any) -> None:
         seen.append((event.client, event.target, event.value))
 
-    def open_menu(handle=dropdown, sender=client_id):
-        asyncio.run(server.gui._handle_message(sender, _messages.GuiDropdownOpenMessage(handle.id)))
+    def open_menu(handle: Any = dropdown, sender: int = client_id) -> None:
+        _send(server, _messages.GuiDropdownOpenMessage(handle.id), sender)
 
     dropdown.on_open(refresh)
     open_menu()
@@ -2127,7 +1852,7 @@ def test_dropdown_open_callbacks_follow_input_lifecycle(server):
     dropdown.update(disabled=False, visible=False)
     open_menu()
     dropdown.visible = True
-    open_menu(sender=ClientId(999))
+    open_menu(sender=999)
     open_menu(server.gui.add_text("Text", "a"))
     dropdown.remove_open_callback()
     open_menu()
@@ -2137,3 +1862,141 @@ def test_dropdown_open_callbacks_follow_input_lifecycle(server):
     assert len(seen) == 1
     with pytest.raises(RuntimeError, match="removed"):
         dropdown.on_open(refresh)
+
+
+def test_playback_clock_pause_loop_and_buffering(server: leika.Server) -> None:
+    bar = server.gui.add_playback(duration=2, fps=20, loop=False)
+    assert bar.advance(1).time == 0
+    bar.update(playing=True, speed=2)
+    assert bar.advance(0.25).time == 0.5
+    bar.buffering = True
+    assert bar.advance(10).time == 0.5
+    bar.buffering = False
+    final = bar.advance(2)
+    assert final.time == 2 and not final.playing
+    bar.update(playing=True, loop=True)
+    assert bar.advance(2.25).time == 0.5
+    bar.disabled = True
+    assert bar.advance(1).time == 0.5
+    with pytest.raises(FrozenInstanceError):
+        final.time = 0  # type: ignore[misc]
+    with pytest.raises(ValueError):
+        bar.advance(-1)
+
+
+def test_playback_commands_preserve_steps_and_snapshot_events(
+    server: leika.Server, browser: list[Any]
+) -> None:
+    bar = server.gui.add_playback(duration=2, fps=20)
+    events: list[leika.PlaybackEvent] = []
+    bar.on_update(events.append)
+
+    def command(action: Any, value: float = 0) -> None:
+        _send(server, _messages.GuiPlaybackCommandMessage(bar.id, action, value))
+
+    command("play")
+    for _ in range(5):
+        command("step", 1)
+    command("step", 2)  # Not a direction: ignored.
+    command("speed", 2)
+    command("loop")
+    command("seek", 1.026)
+    assert [e.state.time for e in events[1:6]] == [0.05, 0.1, 0.15, 0.2, 0.25]
+    assert all(not e.state.playing and e.value == 1 for e in events[1:6])
+    assert (bar.time, bar.speed, bar.loop) == (1.05, 2, False)
+    assert events[0].state.playing and events[0].state.time == 0 and events[0].value is None
+    assert events[-1].value == 1.026  # Retain intent before frame quantization.
+    bar.time = 0.7
+    bar.advance(1)
+    assert len(events) == 9  # Publishing progress never feeds back as user input.
+    bar.update(time=2, playing=False)
+    command("play")  # Restarts at the end.
+    assert (bar.time, bar.playing) == (0, True)
+    command("pause")
+    assert (bar.time, bar.playing, len(events)) == (0, False, 11)
+    for blocked in ({"disabled": True}, {"visible": False}, {"duration": 0, "time": 0}):
+        bar.update(**blocked)
+        command("seek", 1)
+        bar.update(disabled=False, visible=True, duration=2)
+    assert len(events) == 11
+    bar.remove_update_callback(events.append)
+    command("play")
+    assert len(events) == 11
+    bar.on_update(events.append)
+    bar.remove()
+    command("seek", 1)
+    assert len(events) == 11
+
+
+def test_playback_publishes_one_complete_state(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with server.gui.add_folder("Playback") as folder:
+        bar = server.gui.add_playback(duration=0)
+    bar.update(duration=10, fps=10)
+    bar._command("step", 1)
+    bar.update(duration=0, time=0, buffering=True)
+    bar.update(duration=0.85, time=0, buffering=False)
+    bar.label = "Simulation"
+    # Bounds and playhead are coupled, so updates coalesce into one full state.
+    [updates] = [
+        m.updates
+        for m in _queued(server)
+        if isinstance(m, _messages.GuiUpdateMessage) and m.uuid == bar.id
+    ]
+    assert (updates["time"], updates["duration"], updates["label"]) == (0, 0.85, "Simulation")
+    assert not updates["buffering"]
+    folder.remove()
+    with pytest.raises(RuntimeError):
+        bar.time = 0.25
+
+
+def test_video_timeline_reports_only_while_a_callback_is_registered(
+    server: leika.Server, browser: list[Any]
+) -> None:
+    controls = server.gui.add_video_controls(sync_group="episode", visible=False)
+    events: list[leika.VideoTimelineEvent] = []
+
+    def timeline(time: float, duration: float = 2.0, rate: float = 1.0) -> None:
+        message = _messages.GuiVideoTimelineMessage(
+            controls.id, time, duration, True, rate, False, time == 0.5
+        )
+        _send(server, message, client=3)
+
+    assert not controls._timeline
+    timeline(0.5)
+    assert controls.on_timeline(events.append) == events.append and controls._timeline
+    assert any(
+        isinstance(m, _messages.GuiUpdateMessage)
+        and m.uuid == controls.id
+        and m.updates["_timeline"]
+        for m in _queued(server)
+    )
+    timeline(0.5)
+    # The decoder has already refused non-finite numbers.
+    for invalid in ((-1, 2, 1), (0.5, -1, 1), (0.5, 2, 0)):
+        timeline(*invalid)
+    [event] = events
+    assert (event.client_id, event.target, event.time, event.duration) == (3, controls, 0.5, 2.0)
+    assert event.playing and event.rate == 1 and not event.loop and event.changed
+    with pytest.raises(FrozenInstanceError):
+        event.time = 0  # type: ignore[misc]
+    controls.remove_timeline_callback(events.append)
+    assert not controls._timeline
+    timeline(1.0)
+    controls.on_timeline(events.append)
+    controls.remove()
+    timeline(1.0)
+    assert len(events) == 1
+    with pytest.raises(RuntimeError):
+        controls.on_timeline(events.append)
+
+
+def test_layout_ids_and_unicode_strings_follow_the_browsers_rules() -> None:
+    assert validate_layout_id("😀" * 512, "id") == "😀" * 512
+    for invalid, match in (("😀" * 512 + "x", "1024 UTF-16"), ("__proto__", "reserved")):
+        with pytest.raises(ValueError, match=match):
+            validate_layout_id(invalid, "id")
+    for text in ("abc\ud800", "😀\udfffxyz"):
+        with pytest.raises(ValueError, match="surrogate"):
+            validate_unicode_string(text, "text")

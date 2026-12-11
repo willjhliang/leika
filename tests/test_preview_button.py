@@ -1,19 +1,20 @@
-"""What only a preview button does: show rather than save, refuse a file too
-large to hold in a tab, and keep an open dialog current. What it shares with
-the download button is tested over both in ``test_download_button.py``.
+"""What only a preview button does: show rather than save, send a file on disk
+ahead of a press or again once it changes, run each client's work in order,
+and stream text and images ahead of the transfer. What it shares with the
+download button is tested over both in ``test_download_button.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
+import queue
 import re
 import threading
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, List, Tuple
+from typing import Any, Callable, TypeVar
 from unittest import mock
 
 import pytest
@@ -25,302 +26,253 @@ from leika._file_transfer import PREVIEW_MAX_BYTES, iter_preview_text
 from leika._gui_handles import GuiEvent, GuiPreviewButtonHandle
 from leika._transport._websocket import ClientId
 
+_M = TypeVar("_M")
+
 
 class _Client:
-    """A client that records what it was asked to show.
+    """A client that records each file a preview button sends it.
 
-    It has no ``send_file_download``, so a preview that tried to save would
-    fail. ``_server`` is what a path-backed Markdown file registers images with.
+    It has no ``send_file_download`` and no ``add_notification``, so a preview
+    that tried to save, or to tell anyone, would raise. Markdown registers its
+    images with ``_server``.
     """
 
-    def __init__(self, server: leika.Server | None = None) -> None:
+    def __init__(self, server: leika.Server) -> None:
         self._server = server
+        self.gui = SimpleNamespace(_retire_scope=lambda: None)
         self.messages: list[_messages.Message] = []
         self._websock_connection = SimpleNamespace(queue_message=self.messages.append)
-        #: Every file sent to a dialog, in order: disposition, name, contents,
-        #: size limit, and the source and version the dialog asks again with.
-        self.shown: List[Tuple[str, str, Any, int, str | None, str | None]] = []
-        self.warmed: List[Tuple[str, Any, str | None, str | None]] = []
+        #: Each file in order: disposition, name, contents, size limit, and the
+        #: source and version the browser asks for it again with.
+        self.sent: list[tuple[str, str, Any, int, str | None, str | None]] = []
 
     def flush(self) -> None:
         pass
 
-    @property
-    def previewed(self) -> List[Tuple[str, Any, int]]:
-        """The files that opened a dialog."""
-        return [(name, data, limit) for d, name, data, limit, _, _ in self.shown if d == "preview"]
-
-    @property
-    def reloaded(self) -> List[Tuple[str, Any, int]]:
-        """The files that landed in a dialog already open."""
-        return [(name, data, limit) for d, name, data, limit, _, _ in self.shown if d == "reload"]
+    def messages_of(self, kind: type[_M]) -> list[_M]:
+        return [message for message in self.messages if isinstance(message, kind)]
 
     def _send_file(
-        self, filename: str, content: Any, chunk_size: int, disposition: str, **kwargs: Any
-    ) -> int | None:
-        assert disposition == "warm"
-        size = len(content) if isinstance(content, bytes) else content.stat().st_size
-        if size > kwargs["max_bytes"]:
-            return size
-        self.warmed.append((filename, content, kwargs["source_uuid"], kwargs["source_version"]))
-        return None
+        self, filename: str, content: Any, chunk_size: int, disposition: str, **source: Any
+    ) -> None:
+        self._send_preview(filename, content, disposition=disposition, **source)
 
-    def _send_preview(self, filename: str, content: Any, **kwargs: Any) -> None:
-        self.shown.append(
-            (
-                kwargs.get("disposition", "preview"),
-                filename,
-                content,
-                kwargs["max_bytes"],
-                kwargs["source_uuid"],
-                kwargs["source_version"],
-            )
-        )
+    def _send_preview(
+        self,
+        filename: str,
+        content: Any,
+        *,
+        disposition: str,
+        max_bytes: int,
+        source_uuid: str | None,
+        source_version: str | None,
+    ) -> None:
+        self.sent.append((disposition, filename, content, max_bytes, source_uuid, source_version))
 
 
-def _press(handle: GuiPreviewButtonHandle, server: leika.Server | None = None) -> _Client:
+#: Each way a button is asked for its file: a press opens a dialog, a reload
+#: refills an open one, a warm sends it ahead of a press, and a watch resends
+#: it if it changed since the version the dialog shows.
+_ASKS: dict[str, Callable[[GuiPreviewButtonHandle, Any], None]] = {
+    "press": lambda handle, client: handle._send(GuiEvent(client, 0, handle)),
+    "reload": lambda handle, client: handle._send(GuiEvent(client, 0, handle), None, "reload"),
+    "warm": lambda handle, client: handle._send_path(client, "warm"),
+    "watch": lambda handle, client: handle._watch(client, "an older version"),
+}
+
+
+def _press(server: leika.Server, handle: GuiPreviewButtonHandle) -> _Client:
     client = _Client(server)
-    handle._send(GuiEvent(client, 0, handle))  # type: ignore[arg-type]
+    _ASKS["press"](handle, client)
     return client
 
 
-def _version(client: _Client) -> str | None:
-    """The version the last file went out under."""
-    return client.shown[-1][5]
+@pytest.mark.parametrize(
+    ("content", "ask", "sent"),
+    [
+        # A press or reload sends the contents as resolved, running a function
+        # each time; an oversized file still goes out, for the client to refuse.
+        ("bytes", "press", "preview"),
+        ("path", "press", "preview"),
+        ("function", "press", "preview"),
+        ("oversized", "press", "preview"),
+        ("path", "reload", "reload"),
+        ("function", "reload", "reload"),
+        # Nobody pressed for a warm or a watch, so only a file on disk goes: a
+        # function is the caller's code, and bytes have no version to hold a copy by.
+        ("path", "warm", "warm"),
+        ("path", "watch", "reload"),
+        ("named path", "warm", "warm"),
+        ("named path", "watch", "reload"),
+        ("bytes", "warm", None),
+        ("bytes", "watch", None),
+        ("function", "warm", None),
+        ("function", "watch", None),
+        # A file missing (as while rewritten in place) or oversized is skipped
+        # silently; the next watch or a press finds it.
+        ("missing", "warm", None),
+        ("missing", "watch", None),
+        ("oversized", "warm", None),
+        ("oversized", "watch", None),
+    ],
+)
+def test_what_each_ask_sends(
+    server: leika.Server,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    ask: str,
+    sent: str | None,
+) -> None:
+    document = tmp_path / "notes.md"
+    document.write_bytes(b"# hi\n")
+    big = tmp_path / "big.md"
+    big.write_bytes(b"x" * 100)
+    calls: list[GuiEvent[Any]] = []
 
+    def provide(event: GuiEvent[Any]) -> Path:
+        calls.append(event)
+        return document
 
-def _watch(handle: GuiPreviewButtonHandle, version: str | None) -> _Client:
-    client = _Client()
-    handle._watch(client, version)  # type: ignore[arg-type]
-    return client
-
-
-def _one_pixel_png() -> bytes:
-    return base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
-        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    contents = {
+        "bytes": b"# hi\n",
+        "path": document,
+        "named path": document,
+        "function": provide,
+        "oversized": big,
+        "missing": tmp_path / "gone.md",
+    }
+    filename = {"bytes": "notes.md", "named path": "named.md"}.get(content)
+    handle = server.gui.add_preview_button(
+        "Look", contents[content], filename=filename, max_bytes=64
     )
+    # An oversized file goes out as its path, never read whole.
+    monkeypatch.setattr(Path, "read_bytes", mock.Mock(side_effect=AssertionError("read whole")))
+    client = _Client(server)
+    _ASKS[ask](handle, client)
+
+    # Only a file on disk has a version, for the dialog to ask again with.
+    version = handle._version()
+    assert (version is not None) == (content in ("path", "named path", "oversized"))
+    name, payload = (
+        ("big.md", big) if content == "oversized" else (filename or "notes.md", b"# hi\n")
+    )
+    assert client.sent == ([] if sent is None else [(sent, name, payload, 64, handle.id, version)])
+    assert [event.client for event in calls] == ([client] if content == "function" and sent else [])
 
 
-def _asset_url(document: bytes) -> str:
-    """The bare asset path a document's first figure points at."""
-    found = re.search(r"\(/leika-assets/[^?)]*", document.decode())
-    assert found is not None
-    return found.group(0)[1:]
+def test_a_watch_resends_a_file_only_once_it_changes(server: leika.Server, tmp_path: Path) -> None:
+    # A dialog left open asks once a second; an unchanged file costs nothing.
+    document = tmp_path / "notes.txt"
+    document.write_text("# hi\n")
+    handle = server.gui.add_preview_button("Look", document)
+    version = _press(server, handle).sent[0][5]
+    client = _Client(server)
+    handle._watch(client, version)  # type: ignore[arg-type]
+    assert client.sent == []
 
-
-def test_a_press_shows_the_file_under_its_size_limit(server: leika.Server) -> None:
-    default = server.gui.add_preview_button("Look", b"# Title\n", filename="notes.md")
-    limited = server.gui.add_preview_button("Look", b"data", filename="data.bin", max_bytes=2048)
-    assert _press(default).previewed == [("notes.md", b"# Title\n", PREVIEW_MAX_BYTES)]
-    assert _press(limited).previewed == [("data.bin", b"data", 2048)]
+    document.write_text("# hi\n\nRewritten.\n")
+    handle._watch(client, version)  # type: ignore[arg-type]
+    [(disposition, _, content, _, _, rewritten)] = client.sent
+    assert (disposition, content) == ("reload", document)
+    assert rewritten not in (None, version)
 
 
 @pytest.mark.parametrize("figure_directory", ["figures", "../figures"])
-def test_a_path_backed_markdown_preview_links_relative_images(
+def test_a_markdown_files_images_are_linked_by_url(
     server: leika.Server, tmp_path: Path, figure_directory: str
 ) -> None:
     # The browser gets the document as a blob with no base URL, so images
-    # beside the file are registered with the server and linked by URL.
+    # beside the file are registered with the server and linked by URL. One
+    # that cannot be read keeps its reference, broken as it would be anywhere.
     docs = tmp_path / "docs"
     docs.mkdir()
-    figures = docs / figure_directory
-    figures.mkdir(parents=True)
-    png = _one_pixel_png()
-    figures.joinpath("plot.png").write_bytes(png)
+    figure = docs / figure_directory / "plot.png"
+    figure.parent.mkdir()
+    Image.new("RGB", (1, 1)).save(figure)
     document = docs / "notes.md"
     document.write_text(
         f"# Results\n\n![plot]({figure_directory}/plot.png)\n\n"
         "Text with (parentheses) between figures.\n\n"
-        f"![plot again]({figure_directory}/plot.png)\n"
+        f"![plot again]({figure_directory}/plot.png)\n\n![gone](figures/missing.png)\n"
     )
-
     handle = server.gui.add_preview_button("Look", document)
-    filename, content, _ = _press(handle, server).previewed[0]
+    with pytest.warns(UserWarning, match="missing.png"):
+        [(_, filename, content, limit, _, _)] = _press(server, handle).sent
 
-    assert filename == "notes.md"
-    assert isinstance(content, bytes)
-    urls = re.findall(r"!\[[^]]*\]\(([^)]*)\)", content.decode())
-    assert len(urls) == 2 and urls[0] == urls[1]
+    assert (filename, limit) == ("notes.md", PREVIEW_MAX_BYTES)
+    text = content.decode()
+    asset = re.search(r"/leika-assets/[^?)]*\.png", text)
+    assert asset is not None
     # The declared size rides along so the browser can reserve the figure's
     # room before it arrives; serving ignores the query.
-    assert urls[0] == f"{_asset_url(content)}?w=1&h=1"
-    assert _asset_url(content).startswith("/leika-assets/")
-    assert _asset_url(content).endswith(".png")
-    assert b"figures/plot.png" not in content
-    assert b"base64" not in content
-    with urllib.request.urlopen(f"http://127.0.0.1:{server.port}{urls[0]}") as response:
-        assert response.read() == png
+    url = f"{asset.group(0)}?w=1&h=1"
+    assert re.findall(r"!\[[^]]*\]\(([^)]*)\)", text) == [url, url, "figures/missing.png"]
+    assert "base64" not in text
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.port}{url}") as response:
+        assert response.read() == figure.read_bytes()
         assert response.headers["Content-Type"] == "image/png"
 
 
-def test_oversized_path_markdown_is_not_read_before_preview_rejection(
+def test_an_asset_url_is_the_hash_of_one_read(
     server: leika.Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    document = tmp_path / "notes.md"
-    document.write_bytes(b"12345")
-    handle = server.gui.add_preview_button("Look", document, max_bytes=4)
-
-    def forbidden_read(self: Path) -> bytes:
-        raise AssertionError("oversized Markdown was read before its size gate")
-
-    monkeypatch.setattr(Path, "read_bytes", forbidden_read)
-    assert _press(handle, server).previewed == [("notes.md", document, 4)]
-
-
-def test_an_image_that_cannot_be_read_keeps_its_reference(
-    server: leika.Server, tmp_path: Path
-) -> None:
-    # The document still shows, with the broken figure it would show anywhere.
-    document = tmp_path / "notes.md"
-    document.write_text("# Results\n\n![gone](figures/missing.png)\n")
-
-    handle = server.gui.add_preview_button("Look", document)
-    with pytest.warns(UserWarning, match="missing.png"):
-        client = _press(handle, server)
-
-    assert b"![gone](figures/missing.png)" in client.previewed[0][1]
-
-
-def test_an_asset_url_is_the_hash_of_one_read(server: leika.Server, tmp_path: Path) -> None:
     # The URL moves only when the bytes do, and the picture size comes from
     # the same read as the digest rather than another one.
     asset = tmp_path / "plot.png"
-    asset.write_bytes(_one_pixel_png())
-    reads: List[Any] = []
-    original = Path.read_bytes
+    Image.new("RGB", (1, 1)).save(asset)
+    reads: list[Path] = []
+    read_bytes = Path.read_bytes
 
     def counted(path: Path) -> bytes:
         if path == asset:
             reads.append(path)
-        return original(path)
+        return read_bytes(path)
 
-    with mock.patch.object(Path, "read_bytes", counted):
-        first = server._websock_server.register_http_asset(asset)
-        again = server._websock_server.register_http_asset(asset)
-
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    first = server._websock_server.register_http_asset(asset)
     assert first.pixel_size == (1, 1)
-    assert again == first
+    assert server._websock_server.register_http_asset(asset) == first
     assert len(reads) == 2, "pixel-size detection performed an extra file read"
     asset.write_bytes(b"two, longer")
     assert server.register_http_asset(asset) != first.url
 
 
-def test_a_press_stamps_only_a_file_on_disk_with_its_source_and_version(
-    server: leika.Server, tmp_path: Path
-) -> None:
-    # The dialog is given only the transfer, so what it needs to ask for the
-    # file again travels on it. Bytes cannot change behind the reader, and a
-    # function's next answer is unknowable without running it, so neither is
-    # stamped, and an unstamped file is never watched.
-    document = tmp_path / "notes.txt"
-    document.write_text("# hi\n")
-    handle = server.gui.add_preview_button("Look", document)
+class _Work:
+    """Stands in for buttons' sending, recording the work each runs as
+    (button, client, kind) and holding every warm until released."""
 
-    disposition, _, _, _, source_uuid, first = _press(handle).shown[0]
-    assert (disposition, source_uuid) == ("preview", handle._impl.uuid)
-    assert first is not None
-    document.write_text("# hi\n\nAnd more.\n")
-    assert _version(_press(handle)) not in (None, first)
-
-    assert _version(_press(server.gui.add_preview_button("A", b"x", filename="a.txt"))) is None
-    assert _version(_press(server.gui.add_preview_button("B", lambda _: document))) is None
-
-
-def test_a_watch_resends_only_a_changed_file_within_the_limit(
-    server: leika.Server, tmp_path: Path
-) -> None:
-    document = tmp_path / "notes.txt"
-    document.write_text("# hi\n")
-    handle = server.gui.add_preview_button("Look", document, max_bytes=64)
-    version = _version(_press(handle))
-    # A dialog left open asks once a second; an unchanged file costs nothing.
-    assert _watch(handle, version).shown == []
-
-    document.write_text("# hi\n\nRewritten.\n")
-    client = _watch(handle, version)
-    # Into the open dialog, as the press would send it, under its new version.
-    assert client.reloaded == [("notes.txt", document, 64)]
-    assert client.previewed == []
-    assert _version(client) not in (None, version)
-
-    # A file rewritten in place is briefly missing; blanking the preview for
-    # that moment is worse than waiting for the next watch.
-    document.unlink()
-    assert _watch(handle, version).shown == []
-    # Over the limit a press notifies; a watch every second must not, so it
-    # simply stops sending.
-    document.write_text("# hi\n" + "x" * 64)
-    assert _watch(handle, version).shown == []
-
-
-def test_a_function_runs_for_a_press_or_reload_but_never_a_watch_or_warm(
-    server: leika.Server,
-) -> None:
-    # A function is the caller's code, with its own cost and side effects. A
-    # dialog left open or a button scrolled past is not a press; a reload is,
-    # and lands in the open dialog rather than opening another.
-    answers: List[Any] = []
-
-    def content(event: Any) -> bytes:
-        answers.append(event)
-        return f"# answer {len(answers)}\n".encode()
-
-    handle = server.gui.add_preview_button("Look", content, filename="notes.md")
-    client = _Client(server)
-    handle._watch(client, None)  # type: ignore[arg-type]
-    handle._warm(client)  # type: ignore[arg-type]
-    assert (client.shown, client.warmed, answers) == ([], [], [])
-
-    handle._send(GuiEvent(client, 0, handle))  # type: ignore[arg-type]
-    handle._reload(GuiEvent(client, 0, handle))  # type: ignore[arg-type]
-    assert client.previewed == [("notes.md", b"# answer 1\n", PREVIEW_MAX_BYTES)]
-    assert client.reloaded == [("notes.md", b"# answer 2\n", PREVIEW_MAX_BYTES)]
-
-
-def test_a_warm_holds_a_file_on_disk_and_otherwise_stays_silent(
-    server: leika.Server, tmp_path: Path
-) -> None:
-    # A warm is the press's transfer sent early, held rather than shown. Bytes
-    # have no version to address a held copy by; an oversized or missing file
-    # warms nothing and, with nobody looking, tells nobody (this client has no
-    # `add_notification`, so telling would raise).
-    document = tmp_path / "notes.md"
-    document.write_bytes(b"# hi\n")
-    big = tmp_path / "big.md"
-    big.write_bytes(b"x" * 100)
-    handle = server.gui.add_preview_button("Look", document)
-    client = _Client(server)
-    for warmed in (
-        handle,
-        server.gui.add_preview_button("Bytes", b"# hi\n", filename="bytes.md"),
-        server.gui.add_preview_button("Big", big, max_bytes=10),
-        server.gui.add_preview_button("Gone", tmp_path / "gone.md"),
-    ):
-        warmed._warm(client)  # type: ignore[arg-type]
-
-    [(filename, content, source_uuid, version)] = client.warmed
-    assert (filename, content, source_uuid) == ("notes.md", b"# hi\n", handle._impl.uuid)
-    assert version is not None
-    assert client.shown == []
-
-
-class _HeldWarm:
-    """Stands in for a handle's warm, holding its preview queue until released."""
-
-    def __init__(self, events: List[str]) -> None:
-        self.events = events
-        self.client: Any = None
-        self.started = threading.Event()
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *handles: GuiPreviewButtonHandle) -> None:
+        self.done: queue.Queue[tuple[GuiPreviewButtonHandle, Any, str]] = queue.Queue()
+        self.warming = threading.Event()
         self.release = threading.Event()
+        for handle in handles:
+            self._stand_in(monkeypatch, handle)
 
-    def __call__(self, client: Any) -> None:
-        self.client = client
-        self.events.append("warm:start")
-        self.started.set()
-        if not self.release.wait(5.0):
-            raise AssertionError("test did not release the warm")
-        self.events.append("warm:end")
+    def _stand_in(self, monkeypatch: pytest.MonkeyPatch, handle: GuiPreviewButtonHandle) -> None:
+        def send(event: GuiEvent[Any], request: Any = None, disposition: str = "preview") -> None:
+            self.done.put((handle, event.client, disposition))
+
+        def send_path(client: Any, disposition: str) -> None:
+            self.warming.set()
+            if not self.release.wait(5.0):
+                raise AssertionError("the test did not release the warm")
+            self.done.put((handle, client, disposition))
+
+        def watch(client: Any, version: str | None) -> None:
+            self.done.put((handle, client, "watch"))
+
+        monkeypatch.setattr(handle, "_send", send)
+        monkeypatch.setattr(handle, "_send_path", send_path)
+        monkeypatch.setattr(handle, "_watch", watch)
+
+
+def _connect(server: leika.Server, client_id: ClientId) -> _Client:
+    """A client the server counts as connected, so the GUI takes its messages."""
+    client = _Client(server)
+    with server._client_lock:
+        server._connected_clients[client_id] = client  # type: ignore[assignment]
+    return client
 
 
 def _deliver(
@@ -336,116 +288,56 @@ def _deliver(
     asyncio.run(server.gui._handle_message(client_id, message))
 
 
-def test_preview_work_for_one_client_and_source_is_fifo(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_one_clients_work_runs_in_order_until_it_disconnects(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch, disconnect: bool
 ) -> None:
     # A slow old operation must not land after a newer request. A watch is
-    # advisory, so it is dropped while other work is pending.
+    # advisory, so it is dropped while other work is pending. Disconnecting
+    # drops the queue, and the dropped press reopens the button.
     handle = server.gui.add_preview_button("Look", b"x", filename="x.txt")
-    client = _Client(server)
     client_id = ClientId(17)
-    monkeypatch.setattr(server.gui, "_resolve_client", {client_id: client}.get)
-    events: List[str] = []
-    warm = _HeldWarm(events)
-    done = threading.Event()
-
-    def preview(event: GuiEvent[Any], request: Any) -> None:
-        assert event.client is client
-        events.append("preview")
-
-    def reload(event: GuiEvent[Any]) -> None:
-        assert event.client is client
-        events.append("reload")
-        if events.count("reload") == 2:
-            done.set()
-
-    monkeypatch.setattr(handle, "_warm", warm)
-    monkeypatch.setattr(handle, "_send", preview)
-    monkeypatch.setattr(handle, "_reload", reload)
-    monkeypatch.setattr(handle, "_watch", lambda client, version: events.append("watch"))
+    client = _connect(server, client_id)
+    work = _Work(monkeypatch, handle)
     try:
         _deliver(server, client_id, handle, "warm")
-        assert warm.started.wait(2.0)
+        assert work.warming.wait(2.0)
+        with server.gui._lock:
+            worker = handle._queues[client_id].worker
         for kind in ("press", "reload", "reload", "watch"):
             _deliver(server, client_id, handle, kind)
+        assert handle._busy is True
+        if disconnect:
+            asyncio.run(server._on_disconnect(SimpleNamespace(client_id=client_id)))  # type: ignore[arg-type]
+            with server.gui._lock:
+                assert client_id not in handle._queues
+            assert handle._busy is False
     finally:
-        warm.release.set()
+        work.release.set()
 
-    assert done.wait(2.0)
-    assert warm.client is client
-    assert events == ["warm:start", "warm:end", "preview", "reload", "reload"]
+    assert worker is not None
+    worker.result(timeout=2.0)
+    ran = ["warm"] if disconnect else ["warm", "preview", "reload", "reload"]
+    assert list(work.done.queue) == [(handle, client, kind) for kind in ran]
+    assert handle._busy is False
 
 
-def test_preview_work_is_independent_across_clients_and_sources(
+def test_work_for_other_clients_and_buttons_does_not_wait(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = server.gui.add_preview_button("First", b"1", filename="1.txt")
     second = server.gui.add_preview_button("Second", b"2", filename="2.txt")
-    first_client, second_client = _Client(server), _Client(server)
-    first_id, second_id = ClientId(21), ClientId(22)
-    clients = {first_id: first_client, second_id: second_client}
-    monkeypatch.setattr(server.gui, "_resolve_client", clients.get)
-    warm = _HeldWarm([])
-    other_client_done = threading.Event()
-    other_source_done = threading.Event()
-
-    def first_reload(event: GuiEvent[Any]) -> None:
-        if event.client is second_client:
-            other_client_done.set()
-
-    def second_reload(event: GuiEvent[Any]) -> None:
-        if event.client is first_client:
-            other_source_done.set()
-
-    monkeypatch.setattr(first, "_warm", warm)
-    monkeypatch.setattr(first, "_reload", first_reload)
-    monkeypatch.setattr(second, "_reload", second_reload)
+    one, two = _connect(server, ClientId(21)), _connect(server, ClientId(22))
+    work = _Work(monkeypatch, first, second)
     try:
-        _deliver(server, first_id, first, "warm")
-        assert warm.started.wait(2.0)
-        _deliver(server, second_id, first, "reload")
-        _deliver(server, first_id, second, "reload")
-        assert other_client_done.wait(2.0)
-        assert other_source_done.wait(2.0)
+        _deliver(server, ClientId(21), first, "warm")
+        assert work.warming.wait(2.0)
+        _deliver(server, ClientId(22), first, "reload")
+        _deliver(server, ClientId(21), second, "reload")
+        done = {work.done.get(timeout=2.0) for _ in range(2)}
+        assert done == {(first, two, "reload"), (second, one, "reload")}
     finally:
-        warm.release.set()
-
-
-def test_disconnecting_drops_queued_preview_work(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    handle = server.gui.add_preview_button("Look", b"x", filename="x.txt")
-    client = _Client(server)
-    client_id = ClientId(29)
-    monkeypatch.setattr(server.gui, "_resolve_client", {client_id: client}.get)
-    client.gui = SimpleNamespace(_retire_scope=lambda: None)  # type: ignore[attr-defined]
-    with server._client_lock:
-        server._connected_clients[client_id] = client  # type: ignore[assignment]
-    events: List[str] = []
-    warm = _HeldWarm(events)
-    monkeypatch.setattr(handle, "_warm", warm)
-    monkeypatch.setattr(handle, "_send", lambda event, request: events.append("preview"))
-    monkeypatch.setattr(handle, "_reload", lambda event: events.append("reload"))
-    try:
-        _deliver(server, client_id, handle, "warm")
-        assert warm.started.wait(2.0)
-        _deliver(server, client_id, handle, "press")
-        assert handle._busy is True
-        _deliver(server, client_id, handle, "reload")
-        _deliver(server, client_id, handle, "reload")
-        with server.gui._lock:
-            worker = handle._queues[client_id].worker
-        asyncio.run(server._on_disconnect(SimpleNamespace(client_id=client_id)))  # type: ignore[arg-type]
-        with server.gui._lock:
-            assert client_id not in handle._queues
-        # The dropped press reopens the button.
-        assert handle._busy is False
-    finally:
-        warm.release.set()
-
-    assert worker is not None
-    worker.result(timeout=2.0)
-    assert events == ["warm:start", "warm:end"]
+        work.release.set()
 
 
 @pytest.mark.parametrize("size_bytes", [32 * 1024, 8 * 1024 * 1024])
@@ -454,12 +346,12 @@ def test_text_lead_reads_only_a_bounded_prefix(tmp_path: Path, size_bytes: int) 
     with path.open("wb") as stream:
         stream.write(b"# First screen\n" + b"a" * 8192)
         stream.truncate(size_bytes)
-    original_open = open
+    real_open = open
     reads = []
 
     @contextlib.contextmanager
     def tracked_open(path, mode):
-        with original_open(path, mode) as stream:
+        with real_open(path, mode) as stream:
             tracked = mock.Mock(wraps=stream)
             try:
                 yield tracked
@@ -467,79 +359,75 @@ def test_text_lead_reads_only_a_bounded_prefix(tmp_path: Path, size_bytes: int) 
                 reads.extend(tracked.read.call_args_list)
 
     with mock.patch.object(_file_transfer, "open", tracked_open, create=True):
-        with contextlib.closing(iter_preview_text(path.name, path, size_bytes)) as parts:
-            lead = next(parts)
+        parts = iter_preview_text(path.name, path, size_bytes)
+        with contextlib.closing(parts):  # type: ignore[type-var]
+            _, size, _, text, _ = next(parts)
     assert reads == [mock.call(_file_transfer.PREVIEW_TEXT_LEAD_BYTES)]
-    assert lead is not None
-    assert lead[1] == size_bytes
-    assert lead[3].startswith("# First screen")
-    assert len(lead[3]) == _file_transfer.PREVIEW_TEXT_LEAD_BYTES
+    assert size == size_bytes
+    assert text.startswith("# First screen")
+    assert len(text) == _file_transfer.PREVIEW_TEXT_LEAD_BYTES
 
 
-def test_text_lead_does_not_cut_a_utf8_character() -> None:
-    data = b"a" * 8191 + "😀".encode()
-    lead = next(iter_preview_text("report.txt", data, len(data)))
-    assert lead is not None
-    assert lead[3] == "a" * 8191
-    assert list(iter_preview_text("report.txt", data, 10)) == []
-    assert list(iter_preview_text("image.png", data, len(data))) == []
-
-
-@pytest.mark.parametrize("path_backed", [True, False])
-def test_streamed_text_is_complete_ordered_and_utf8_safe(tmp_path: Path, path_backed: bool) -> None:
+@pytest.mark.parametrize("from_path", [False, True])
+def test_streamed_text_is_complete_ordered_and_utf8_safe(tmp_path: Path, from_path: bool) -> None:
     content = ("a" * 8191 + "😀" + "more text\n" * 12000).encode()
     path = tmp_path / "streamed.md"
     path.write_bytes(content)
-    parts = list(iter_preview_text(path.name, path if path_backed else content, len(content)))
+    source = path if from_path else content
+    parts = list(iter_preview_text("streamed.md", source, len(content)))
     assert len(parts) > 3
     assert [part[2] for part in parts] == list(range(len(parts)))
-    assert "".join(part[3] for part in parts) == content.decode()
+    # The lead stops short of the character its last byte would cut.
     assert parts[0][3] == "a" * 8191
+    assert "".join(part[3] for part in parts) == content.decode()
     assert [part[4] for part in parts] == [False] * (len(parts) - 1) + [True]
+    # Nothing for a file over the limit, or one that is not text.
+    assert list(iter_preview_text("streamed.md", source, len(content) - 1)) == []
+    assert list(iter_preview_text("image.png", source, len(content))) == []
 
 
-def _open_cached(handle: GuiPreviewButtonHandle, server: leika.Server, key: str | None) -> _Client:
+def _open(server: leika.Server, handle: GuiPreviewButtonHandle, cached_key: str | None) -> _Client:
+    """Press as a browser holding a copy under ``cached_key`` does."""
     client = _Client(server)
-    handle._send(
-        GuiEvent(client, 0, handle),  # type: ignore[arg-type]
-        _messages.GuiPreviewOpenMessage(handle._impl.uuid, "request", key),
-    )
+    request = _messages.GuiPreviewOpenMessage(handle.id, "request", cached_key)
+    handle._send(GuiEvent(client, 0, handle), request)  # type: ignore[arg-type]
     return client
 
 
 def _ready(client: _Client) -> _messages.GuiPreviewReadyMessage:
-    return next(m for m in client.messages if isinstance(m, _messages.GuiPreviewReadyMessage))
+    [ready] = client.messages_of(_messages.GuiPreviewReadyMessage)
+    return ready
 
 
-def test_reopening_identical_markdown_revalidates_provider_without_resending(
+def test_reopening_identical_markdown_runs_the_function_but_resends_nothing(
     server: leika.Server,
 ) -> None:
     calls = []
-    content = b"# First version\n"
+    contents = [b"# First version\n"]
 
-    def provide(_):
+    def provide(_: GuiEvent[Any]) -> bytes:
         calls.append(True)
-        return content
+        return contents[-1]
 
     handle = server.gui.add_preview_button("Report", provide, filename="report.md")
-    key = _ready(_open_cached(handle, server, None)).cache_key
+    key = _ready(_open(server, handle, None)).cache_key
     assert key is not None
-    again = _open_cached(handle, server, key)
+    again = _open(server, handle, key)
     assert len(calls) == 2
-    assert again.shown == []
-    assert len(again.messages) == 1
+    assert (again.sent, again.messages) == ([], [_ready(again)])
     assert _ready(again).reused is True
 
-    content = b"# Newer version\n"
-    changed = _open_cached(handle, server, key)
-    assert changed.previewed[0][1] == content
+    contents.append(b"# Newer version\n")
+    changed = _open(server, handle, key)
+    assert changed.sent == [
+        ("preview", "report.md", b"# Newer version\n", PREVIEW_MAX_BYTES, handle.id, None)
+    ]
     assert _ready(changed).reused is False
     assert _ready(changed).cache_key != key
 
     # A rename changes the download and document identity even with equal bytes.
     handle.filename = "renamed.md"
-    renamed = _open_cached(handle, server, _ready(changed).cache_key)
-    assert _ready(renamed).reused is False
+    assert _ready(_open(server, handle, _ready(changed).cache_key)).reused is False
 
 
 def test_reopening_markdown_revalidates_images_even_when_document_is_unchanged(
@@ -550,22 +438,25 @@ def test_reopening_markdown_revalidates_images_even_when_document_is_unchanged(
     figure = tmp_path / "figure.png"
     Image.new("RGB", (8, 6), "red").save(figure)
     handle = server.gui.add_preview_button("Report", document)
-    first = _open_cached(handle, server, None)
-    key = _ready(first).cache_key
-    version = _ready(first).source_version
-    assert _ready(_open_cached(handle, server, key)).reused is True
+    first = _open(server, handle, None)
+    key, version = _ready(first).cache_key, _ready(first).source_version
+    assert _ready(_open(server, handle, key)).reused is True
 
     Image.new("RGB", (8, 6), "blue").save(figure)
-    changed = _open_cached(handle, server, key)
+    changed = _open(server, handle, key)
     assert _ready(changed).source_version == version
     assert _ready(changed).reused is False
     assert _ready(changed).cache_key != key
-    assert changed.previewed[0][1] != first.previewed[0][1]
+    assert changed.sent[0][2] != first.sent[0][2]
 
 
-@pytest.mark.parametrize("warming", [False, True])
-def test_preview_publishes_images_in_order_before_later_images_are_prepared(
-    server: leika.Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warming: bool
+@pytest.mark.parametrize(("ask", "disposition"), [("press", "preview"), ("warm", "warm")])
+def test_images_are_announced_in_order_before_later_ones_are_prepared(
+    server: leika.Server,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ask: str,
+    disposition: str,
 ) -> None:
     document = tmp_path / "report.md"
     document.write_text(
@@ -576,24 +467,25 @@ def test_preview_publishes_images_in_order_before_later_images_are_prepared(
     handle = server.gui.add_preview_button("Report", document)
     client = _Client(server)
     register = server._websock_server.register_http_asset
-    reads = []
+    registered = []
 
     def inspected(path: Path, **kwargs: Any):
-        reads.append(path.name)
+        registered.append(path.name)
         if path.name == "later.png":
-            images = [m for m in client.messages if isinstance(m, _messages.GuiPreviewImageMessage)]
-            assert [m.source for m in images] == ["first.png"]
-            text = [m for m in client.messages if isinstance(m, _messages.GuiPreviewTextMessage)]
-            assert text[-1].done
-            assert images[0].stream_uuid == text[0].stream_uuid
-            assert images[0].url.startswith("/leika-assets/")
-            assert not client.shown and not client.warmed
+            # The first figure is out, on the finished text stream; the file is not.
+            [image] = client.messages_of(_messages.GuiPreviewImageMessage)
+            text = client.messages_of(_messages.GuiPreviewTextMessage)
+            assert (image.source, image.stream_uuid) == ("first.png", text[0].stream_uuid)
+            assert image.url.startswith("/leika-assets/")
+            assert text[-1].done and client.sent == []
         return register(path, **kwargs)
 
     monkeypatch.setattr(server._websock_server, "register_http_asset", inspected)
-    if warming:
-        handle._warm(client)  # type: ignore[arg-type]
-    else:
-        handle._send(GuiEvent(client, 0, handle))  # type: ignore[arg-type]
-    assert reads == ["first.png", "later.png"]
-    assert len([m for m in client.messages if isinstance(m, _messages.GuiPreviewImageMessage)]) == 2
+    _ASKS[ask](handle, client)
+    assert registered == ["first.png", "later.png"]
+    images = client.messages_of(_messages.GuiPreviewImageMessage)
+    assert [image.source for image in images] == ["first.png", "later.png"]
+    # What goes out is the document with its figures linked.
+    [(sent, _, content, _, _, _)] = client.sent
+    assert sent == disposition
+    assert b"/leika-assets/" in content

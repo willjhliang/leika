@@ -35,24 +35,19 @@ _KEY_MODIFIER_CANONICAL_ORDER: Tuple[str, ...] = ("cmd/ctrl", "alt", "shift")
 def _normalize_key_modifier(modifier: Optional[str]) -> Optional[KeyModifier]:
     """Validate a :data:`KeyModifier` in any order and return it in canonical
     order; ``None`` and ``""`` mean no modifier."""
-    if modifier is None or modifier == "":
+    if modifier in (None, ""):
         return None
     parts = modifier.split("+")
-    modifier_set = set(parts)
-    valid = set(_KEY_MODIFIER_CANONICAL_ORDER)
-    unknown = modifier_set - valid
+    unknown = set(parts).difference(_KEY_MODIFIER_CANONICAL_ORDER)
     if unknown:
         raise ValueError(
             f"Unknown modifier(s) in {modifier!r}: {sorted(unknown)!r}. "
-            f"Valid modifiers: {sorted(valid)!r}."
+            f"Valid modifiers: {sorted(_KEY_MODIFIER_CANONICAL_ORDER)!r}."
         )
-    if len(parts) != len(modifier_set):
-        duplicates = [p for p in parts if parts.count(p) > 1]
-        raise ValueError(f"Duplicate modifier(s) in {modifier!r}: {sorted(set(duplicates))!r}.")
-    return cast(
-        KeyModifier,
-        "+".join(m for m in _KEY_MODIFIER_CANONICAL_ORDER if m in modifier_set),
-    )
+    if len(parts) != len(set(parts)):
+        duplicates = sorted({part for part in parts if parts.count(part) > 1})
+        raise ValueError(f"Duplicate modifier(s) in {modifier!r}: {duplicates!r}.")
+    return cast(KeyModifier, "+".join(m for m in _KEY_MODIFIER_CANONICAL_ORDER if m in parts))
 
 
 HotkeyKey = Literal[

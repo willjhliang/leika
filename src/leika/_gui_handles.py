@@ -16,7 +16,7 @@ import inspect
 import math
 import numbers
 import time
-import uuid as uuid_module
+import uuid
 import warnings
 import weakref
 import zipfile
@@ -43,19 +43,13 @@ from typing_extensions import Self, override
 
 from . import _messages
 from ._async_errors import callback_result_is_awaitable, print_async_errors, print_async_exception
-from ._file_transfer import (
-    MARKDOWN_RENDER_MAX_BYTES,
-    iter_preview_text,
-    validate_file_display_name,
-)
+from ._file_transfer import MARKDOWN_RENDER_MAX_BYTES, iter_preview_text, validate_file_display_name
 from ._icons_enum import IconName
 from ._image_encoding import _validate_image_encoding_options, prepare_image
 from ._markdown import _link_markdown_assets
 from ._messages import (
     ButtonColor,
     CommandProps,
-    CommandUpdateMessage,
-    FileDisposition,
     GuiButtonGroupProps,
     GuiButtonProps,
     GuiCheckboxProps,
@@ -64,27 +58,18 @@ from ._messages import (
     GuiDropdownProps,
     GuiFolderProps,
     GuiFormProps,
-    GuiFormSubmitMessage,
     GuiHtmlProps,
     GuiImageProps,
     GuiListProps,
-    GuiModalMessage,
     GuiMultiSliderProps,
     GuiNumberProps,
     GuiPlaybackProps,
     GuiPlotlyProps,
-    GuiPreviewImageMessage,
-    GuiPreviewOpenMessage,
-    GuiPreviewReadyMessage,
-    GuiPreviewTextMessage,
     GuiProgressBarProps,
-    GuiRemoveMessage,
     GuiSliderMark,
     GuiSliderProps,
     GuiTabGroupProps,
-    GuiTabMessage,
     GuiTabProps,
-    GuiTabUpdateMessage,
     GuiTextProps,
     GuiToggleGroupProps,
     GuiUpdateMessage,
@@ -93,13 +78,7 @@ from ._messages import (
     GuiVideoControlsProps,
     Message,
     NotificationProps,
-    NotificationShowMessage,
-    NotificationUpdateMessage,
     PlaybackAction,
-    RegisterCommandMessage,
-    RemoveCommandMessage,
-    RemoveNotificationMessage,
-    _normalize_key_modifier,
 )
 from ._plotly import plotly_figure, plotly_json
 from ._transport._websocket import ClientId
@@ -113,41 +92,28 @@ if TYPE_CHECKING:
     from ._client_handle import ClientHandle
     from ._gui_api import GuiApi
 
-
 T = TypeVar("T")
 TGuiHandle = TypeVar("TGuiHandle", bound="_GuiHandle")
 NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
-
 _Reaction = Union[Tuple[Tuple[Callable[..., Any], ...], Any], None]
 """Callbacks to run once a browser message is handled, with their event."""
-
 
 _ICONS_ARCHIVE = Path(__file__).resolve().parent / "_icons" / "lucide-icons.zip"
 
 
 @functools.lru_cache(maxsize=32)
 def svg_from_icon(icon_name: IconName) -> str:
-    """Read a Lucide icon and return it as an ``<svg />`` markup string.
-
-    Raises:
-        ValueError: If no icon with that name is bundled.
-    """
+    """A bundled Lucide icon's ``<svg />`` markup; ValueError for an unknown name."""
     if not isinstance(icon_name, str):
         raise TypeError("icon_name must be a string from leika.Icon.")
-    with zipfile.ZipFile(_ICONS_ARCHIVE) as zip_file:
+    with zipfile.ZipFile(_ICONS_ARCHIVE) as archive:
         try:
-            with zip_file.open(f"{icon_name}.svg") as icon_file:
-                return icon_file.read().decode("utf-8")
+            return archive.read(f"{icon_name}.svg").decode("utf-8")
         except KeyError:
             raise ValueError(
                 f"Unknown icon {icon_name!r}. Names come from `leika.Icon.*`; "
                 "see https://lucide.dev/icons/ for the full set."
             ) from None
-
-
-def _make_uuid() -> str:
-    """Return a unique ID for referencing GUI elements."""
-    return str(uuid_module.uuid4())
 
 
 @functools.cache
@@ -177,11 +143,11 @@ def _options(values: Any, name: str) -> tuple[str, ...]:
 
 
 def _option(options: tuple[str, ...], value: Any, name: str) -> str:
-    """The declared option equal to ``value``."""
-    option = next((option for option in options if option == value), None)
-    if option is None:
-        raise ValueError(f"{name} value must be one of {options!r}; got {value!r}.")
-    return option
+    """The declared option equal to ``value``, so a str subclass becomes the option."""
+    for option in options:
+        if option == value:
+            return option
+    raise ValueError(f"{name} value must be one of {options!r}; got {value!r}.")
 
 
 def _bool(value: Any, name: str) -> bool:
@@ -199,32 +165,48 @@ def _role(color: Any) -> ButtonColor:
     return cast(ButtonColor, color)
 
 
-def _roles(count: int, color: Any) -> tuple[ButtonColor, ...]:
-    """One role per button: a single role answers for the whole row."""
-    if isinstance(color, str):
-        return (_role(color),) * count
-    colors: tuple[ButtonColor, ...] = tuple(_role(one) for one in color)
-    if len(colors) != count:
-        raise ValueError(
-            f"color= takes one role per option: {count} for this row, but got {len(colors)}."
-        )
-    return colors
-
-
-def _merge_flags(count: int, merge: Any) -> tuple[bool, ...]:
-    """One flag per gap between buttons: a single bool answers for every gap."""
-    gaps = max(0, count - 1)
-    if isinstance(merge, bool):
-        return (merge,) * gaps
-    flags = tuple(merge)
-    if any(type(flag) is not bool for flag in flags):
+def _flag(flag: Any) -> bool:
+    if type(flag) is not bool:
         raise TypeError("merge= sequence entries must be bools.")
-    if len(flags) != gaps:
-        raise ValueError(
-            f"merge= takes one flag per gap between options: {gaps} for {count}, but got"
-            f" {len(flags)}."
-        )
-    return flags
+    return flag
+
+
+def _per_item(value: Any, count: int, single: type, check: Callable[[Any], Any], what: str) -> Any:
+    """One entry per item, checked; a single value answers for every item."""
+    if isinstance(value, single):
+        return (check(value),) * count
+    entries = tuple(check(entry) for entry in value)
+    if len(entries) != count:
+        raise ValueError(f"{what}: {count} for this row, but got {len(entries)}.")
+    return entries
+
+
+def _row(props: Any, name: str) -> tuple[Any, tuple[str, ...]]:
+    """A button or toggle row's props with options, roles and merge flags normalized."""
+    options = _options(props.options, name)
+    count = len(options)
+    color = _per_item(props.color, count, str, _role, "color= takes one role per option")
+    merge = _per_item(props.merge, max(0, count - 1), bool, _flag, "merge= takes one flag per gap")
+    return dataclasses.replace(props, options=options, color=color, merge=merge), options
+
+
+def _reals(value: Any, length: int, name: str) -> tuple[Any, ...]:
+    """A fixed-length sequence, or 1-D array, of finite real numbers."""
+    if isinstance(value, (str, bytes)) or (isinstance(value, np.ndarray) and value.ndim != 1):
+        raise ValueError(f"{name} must be a vector of {length} numbers.")
+    items = tuple(value)
+    if len(items) != length:
+        raise ValueError(f"{name} must have {length} components, got {len(items)}.")
+    for item in items:
+        if isinstance(item, (bool, np.bool_)) or not isinstance(item, numbers.Real):
+            raise TypeError(f"{name} components must be real numbers; got {item!r}.")
+        if not math.isfinite(item):
+            raise ValueError(f"{name} components must be finite.")
+    return items
+
+
+def _vector(value: Any, length: int, name: str = "value") -> tuple[float, ...]:
+    return tuple(float(item) for item in _reals(value, length, name))
 
 
 def _slider_marks(marks: Any) -> tuple[GuiSliderMark, ...] | None:
@@ -247,41 +229,56 @@ def _slider_marks(marks: Any) -> tuple[GuiSliderMark, ...] | None:
     return tuple(normalized)
 
 
-def _vector(value: Any, length: int, name: str = "value") -> tuple[float, ...]:
-    """A fixed-length vector of finite reals, from a sequence or a 1-D array."""
-    if isinstance(value, (str, bytes)) or (isinstance(value, np.ndarray) and value.ndim != 1):
-        raise ValueError(f"{name} must be a vector of {length} numbers.")
-    components = tuple(value)
-    if len(components) != length:
-        raise ValueError(f"{name} must have {length} components, got {len(components)}.")
-    vector: list[float] = []
-    for component in components:
-        if isinstance(component, (bool, np.bool_)) or not isinstance(component, numbers.Real):
-            raise TypeError(f"{name} components must be real numbers; got {component!r}.")
-        if not math.isfinite(component):
-            raise ValueError(f"{name} components must be finite.")
-        vector.append(float(component))
-    return tuple(vector)
+def _slider_range(props: Any) -> Any:
+    """Check a slider's range, clamp its step to the range, and normalize its marks."""
+    step = _positive_number(props.step, "step")
+    if _finite_number(props.min, "min") > _finite_number(props.max, "max"):
+        raise ValueError(f"max= must be at least min=; got {props.min} > {props.max}.")
+    if props.max > props.min:
+        step = min(step, props.max - props.min)
+    return dataclasses.replace(props, step=step, marks=_slider_marks(props.marks))
 
 
-def _color(value: Any, channels: int) -> tuple[int, ...]:
-    """Color channels: integers in [0, 255], or floats in [0, 1] scaled to match."""
-    if isinstance(value, (str, bytes)):
-        raise TypeError("Color values must be a sequence of numeric channels.")
-    components = tuple(value)
-    if len(components) != channels:
-        raise ValueError(f"Expected {channels} color channels, got {len(components)}.")
-    color: list[int] = []
-    for channel in components:
-        if isinstance(channel, (bool, np.bool_)) or not isinstance(channel, numbers.Real):
-            raise TypeError("Color channels must be integers or floats.")
-        scaled = float(channel)
-        if isinstance(channel, (float, np.floating)):
-            if not math.isfinite(scaled):
-                raise ValueError("Color channels must be finite.")
-            scaled *= 255
-        color.append(max(0, min(255, int(scaled))))
-    return tuple(color)
+def _list_rows(value: Any, mark: Any) -> Any:
+    """A list's rows: strings without a mark, ``(text, marked)`` pairs with one.
+
+    A bare string is an unmarked row; without a mark, a pair keeps its text.
+    """
+    if mark not in (None, "check", "radio"):
+        raise ValueError(f"mark must be None, 'check', or 'radio'; got {mark!r}.")
+    if isinstance(value, str):
+        raise ValueError("A list value must be a sequence of rows, not one string.")
+    rows: list[Tuple[str, bool]] = []
+    for row in value:
+        if isinstance(row, str):
+            row = (row, False)
+        try:
+            text, marked = row
+        except (TypeError, ValueError):
+            raise ValueError(f"Rows are strings or (text, bool) pairs; got {row!r}.") from None
+        if not isinstance(text, str) or type(marked) is not bool:
+            raise TypeError(f"Rows are strings or (text, bool) pairs; got {row!r}.")
+        rows.append((text, marked))
+    if mark is None:
+        return tuple(text for text, _ in rows)
+    if mark == "radio" and sum(marked for _, marked in rows) > 1:
+        raise ValueError("A radio list can have at most one selected row.")
+    return tuple(rows)
+
+
+@dataclasses.dataclass(frozen=True)
+class GuiEvent(Generic[TGuiHandle]):
+    """A GUI update or click, as passed to callbacks."""
+
+    client: ClientHandle | None
+    """Client that triggered this event, or None for a change made in Python."""
+    client_id: int | None
+    """ID of that client, or None."""
+    target: TGuiHandle
+    """GUI element that was affected."""
+    value: Any = dataclasses.field(default=None, repr=False)
+    """The value when the event happened, which later updates do not change;
+    None for a handle without a value."""
 
 
 @dataclasses.dataclass
@@ -292,20 +289,17 @@ class _GuiHandleState(Generic[T]):
     uuid: str
     gui_api: GuiApi
     props: Any
-    """The handle's wire props, or None for a handle without any."""
     value: T
     parent_container_id: str | None
-    """Container this handle is placed in: a page's root for a top-level
-    control or a command; None outside any page (modals and notifications)."""
+    """A page's root for a top-level control or command; None for modals and
+    notifications, which belong to no page."""
     icon: IconName | None = None
     initial_value: Any = None
-    """The value a field was declared with, which a form reset restores; None
-    for handles that are not fields."""
+    """What a form reset restores; None for handles that are not fields."""
     update_timestamp: float = 0.0
     callbacks: list[Callable[..., Any]] = dataclasses.field(default_factory=list)
     children: dict[str, _GuiHandle[Any]] = dataclasses.field(default_factory=dict)
-    """Contained handles in creation order: a container's elements, a tab
-    group's tabs."""
+    """Contained handles in creation order, a tab group's tabs included."""
     removed: bool = False
 
 
@@ -322,7 +316,11 @@ class _Change:
 
 
 class _GuiHandle(Generic[T]):
-    """Base of every handle: identity, synchronized props, callbacks and retirement."""
+    """Base of every handle: identity, synchronized props, callbacks and removal.
+
+    Each handle also subclasses its props dataclass, so type checkers see the
+    props as attributes; reads come from ``_impl.props``, and assignments publish.
+    """
 
     _impl: _GuiHandleState[T]
     _is_button: ClassVar[bool] = False
@@ -358,11 +356,8 @@ class _GuiHandle(Generic[T]):
             object.__setattr__(self, name, value)
 
     def update(self, **changes: Any) -> None:
-        """Validate and publish one or more properties together.
-
-        The browser receives them in one message, and Python commits them only
-        once that message is queued.
-        """
+        """Validate and publish one or more properties together, in one
+        message; Python commits them once that message is queued."""
         props = self._impl.props
         fields = frozenset() if props is None else _field_names(type(props))
         names = {name for name in fields if not name.startswith("_")}
@@ -375,8 +370,24 @@ class _GuiHandle(Generic[T]):
             raise TypeError(f"{type(self).__name__} has no settable property {unknown[0]!r}.")
         self._update(changes)
 
+    def remove(self) -> None:
+        """Permanently remove this element, and everything inside it.
+
+        Removal is terminal: later updates and callback registrations raise
+        ``RuntimeError``, while reads return the last state.
+        """
+        gui_api = self._impl.gui_api
+        with gui_api._lock:
+            if self._impl.removed:
+                warnings.warn(
+                    f"Attempted to remove an already removed {type(self).__name__}.", stacklevel=2
+                )
+                return
+            gui_api._websock_interface.queue_message_or_raise(self._removal_message())
+            self._retire()
+
     def _update(self, changes: dict[str, Any]) -> None:
-        """Publish a change, including derived private props, then run value callbacks."""
+        """Publish a change, private props included, then run value callbacks."""
         gui_api = self._impl.gui_api
         with gui_api._lock:
             change = self._prepare(changes)
@@ -400,8 +411,9 @@ class _GuiHandle(Generic[T]):
             icon = changes.pop("icon")
             changes["_icon_html"] = None if icon is None else svg_from_icon(icon)
         old = self._impl.props
-        props = dataclasses.replace(old, **changes) if changes else old
-        props, value = self._validate(props, value)
+        props, value = self._validate(
+            dataclasses.replace(old, **changes) if changes else old, value
+        )
         updates: dict[str, Any] = {}
         if props is not None:
             _messages.check_wire_types(props)
@@ -419,7 +431,7 @@ class _GuiHandle(Generic[T]):
         return _Change(props, value, icon, updates, value_set)
 
     def _validate(self, props: Any, value: T) -> tuple[Any, T]:
-        """Check and normalize a candidate state; each component has one of these."""
+        """Check and normalize a candidate state."""
         return props, value
 
     def _commit(self, change: _Change, exclude_client: ClientId | None = None) -> None:
@@ -449,7 +461,6 @@ class _GuiHandle(Generic[T]):
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
         """Act on a browser message naming this handle, holding the GUI lock,
         and return the callbacks to run after it."""
-        del message, client, client_id
         return None
 
     def _create_message(self) -> Message:
@@ -462,29 +473,16 @@ class _GuiHandle(Generic[T]):
         )
 
     def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
-        del props
         return GuiUpdateMessage(self._impl.uuid, updates)
 
     def _removal_message(self) -> Message:
-        return GuiRemoveMessage(self._impl.uuid, tuple(child.id for child in self._descendants()))
+        descendants = tuple(child.id for child in self._descendants())
+        return _messages.GuiRemoveMessage(self._impl.uuid, descendants)
 
     def _descendants(self) -> Iterator[_GuiHandle[Any]]:
         for child in self._impl.children.values():
             yield child
             yield from child._descendants()
-
-    def _remove(self) -> None:
-        """Remove this handle and everything inside it, for every browser."""
-        gui_api = self._impl.gui_api
-        with gui_api._lock:
-            if self._impl.removed:
-                warnings.warn(
-                    f"Attempted to remove an already removed {type(self).__name__}.",
-                    stacklevel=3,
-                )
-                return
-            gui_api._websock_interface.queue_message_or_raise(self._removal_message())
-            self._retire()
 
     def _retire(self) -> None:
         """Mark this subtree removed and unregister it, without messages."""
@@ -507,9 +505,7 @@ class _GuiHandle(Generic[T]):
         return func
 
     def _remove_callback(
-        self,
-        callback: Literal["all"] | Callable[..., Any],
-        callbacks: list[Callable[..., Any]] | None = None,
+        self, callback: Literal["all"] | Callable[..., Any], callbacks: list[Any] | None = None
     ) -> None:
         with self._impl.gui_api._lock:
             callbacks = self._impl.callbacks if callbacks is None else callbacks
@@ -523,22 +519,12 @@ class _HasIcon:
 
     @property
     def icon(self) -> IconName | None:
-        """Icon to display. When set to None, no icon is displayed."""
+        """Icon to display, or None for none."""
         return self._impl.icon
 
     @icon.setter
     def icon(self, icon: IconName | None) -> None:
         cast(_GuiHandle[Any], self).update(icon=icon)
-
-
-class _Removable(_GuiHandle[T]):
-    def remove(self) -> None:
-        """Permanently remove this element, and everything inside it.
-
-        Removal is terminal: later updates and callback registrations raise
-        ``RuntimeError``, while reads return the last state.
-        """
-        self._remove()
 
 
 class GuiContainer(_GuiHandle[None]):
@@ -552,23 +538,16 @@ class GuiContainer(_GuiHandle[None]):
         self._impl.gui_api._push_container_uuid(self.id)
         return self
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: Any,
-    ) -> None:
-        del exc_value, traceback
+    def __exit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> None:
         self._impl.gui_api._pop_container_uuid()
         if exc_type is not None and not self._impl.removed:
             try:
-                self._remove()
-            except Exception as cleanup_error:
-                # Preserve the caller's original exception.
+                self.remove()
+            except Exception as cleanup_error:  # Keep the caller's exception.
                 print_async_exception(cleanup_error)
 
 
-class GuiInputHandle(_Removable[T], Generic[T]):
+class GuiInputHandle(_GuiHandle[T], Generic[T]):
     """A control with a value.
 
     Added through a page's :attr:`Page.gui`, its state is shared by every
@@ -627,9 +606,7 @@ class GuiInputHandle(_Removable[T], Generic[T]):
 
     def _client_value(self, value: Any) -> Any:
         """A browser's value, before the validation every value goes through.
-
-        A sequence-valued control takes only an array from the browser, never
-        another iterable such as a mapping's keys."""
+        A sequence-valued control takes only an array, never a mapping's keys."""
         if isinstance(self._impl.value, tuple) and type(value) is not list:
             raise TypeError("This control takes an array from the browser.")
         return value
@@ -663,13 +640,7 @@ class GuiToggleGroupHandle(GuiInputHandle[Tuple[str, ...]], GuiToggleGroupProps)
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, tuple[str, ...]]:
-        options = _options(props.options, "Toggle")
-        props = dataclasses.replace(
-            props,
-            options=options,
-            color=_roles(len(options), props.color),
-            merge=_merge_flags(len(options), props.merge),
-        )
+        props, options = _row(props, "Toggle")
         wanted = (value,) if isinstance(value, str) else _strings(value, "Toggle value")
         unknown = [option for option in wanted if option not in options]
         if unknown:
@@ -684,34 +655,6 @@ class GuiToggleGroupHandle(GuiInputHandle[Tuple[str, ...]], GuiToggleGroupProps)
         if props.required and not wanted:
             raise ValueError("A required row of toggles cannot be empty.")
         return props, tuple(option for option in options if option in wanted)
-
-
-def _list_rows(value: Any, mark: Any) -> Any:
-    """A list's rows: strings without a mark, ``(text, marked)`` pairs with one.
-
-    A bare string is an unmarked row; without a mark, a pair keeps its text.
-    """
-    if mark not in (None, "check", "radio"):
-        raise ValueError(f"mark must be None, 'check', or 'radio'; got {mark!r}.")
-    if isinstance(value, str):
-        raise ValueError("A list value must be a sequence of rows, not one string.")
-    rows: list[Tuple[str, bool]] = []
-    for row in value:
-        if isinstance(row, str):
-            rows.append((row, False))
-            continue
-        try:
-            text, marked = row
-        except (TypeError, ValueError):
-            raise ValueError(f"Rows are strings or (text, bool) pairs; got {row!r}.") from None
-        if not isinstance(text, str) or type(marked) is not bool:
-            raise TypeError(f"Rows are strings or (text, bool) pairs; got {row!r}.")
-        rows.append((text, marked))
-    if mark is None:
-        return tuple(text for text, _ in rows)
-    if mark == "radio" and sum(marked for _, marked in rows) > 1:
-        raise ValueError("A radio list can have at most one selected row.")
-    return tuple(rows)
 
 
 TRows = TypeVar("TRows", Tuple[str, ...], Tuple[Tuple[str, bool], ...])
@@ -741,9 +684,8 @@ class GuiListHandle(GuiInputHandle[TRows], Generic[TRows], GuiListProps):
 
     @override
     def _client_value(self, value: Any) -> Any:
-        props = self._impl.props
+        props, current = self._impl.props, self._impl.value
         rows = _list_rows(super()._client_value(value), props.mark)
-        current = self._impl.value
         if props.frozen and (
             len(rows) != len(current)
             or (props.mark is not None and [t for t, _ in rows] != [t for t, _ in current])
@@ -779,10 +721,8 @@ class GuiTextHandle(GuiInputHandle[str], GuiTextProps):
         elif self._image_root is None:
             source = value
         else:
-            server = self._impl.gui_api._server
-            source = _link_markdown_assets(
-                value, self._image_root, server._websock_server.register_http_asset
-            )
+            register = self._impl.gui_api._server._websock_server.register_http_asset
+            source = _link_markdown_assets(value, self._image_root, register)
         return dataclasses.replace(props, _source=source), value
 
 
@@ -809,16 +749,6 @@ class GuiNumberHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiNumber
         return props, value
 
 
-def _check_slider_range(props: Any) -> Any:
-    """Check a slider's range, clamp its step to the range, and normalize its marks."""
-    step = _positive_number(props.step, "step")
-    if _finite_number(props.min, "min") > _finite_number(props.max, "max"):
-        raise ValueError(f"max= must be at least min=; got {props.min} > {props.max}.")
-    if props.max > props.min:
-        step = min(step, props.max - props.min)
-    return dataclasses.replace(props, step=step, marks=_slider_marks(props.marks))
-
-
 class GuiSliderHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiSliderProps):
     """Handle for a slider.
 
@@ -828,7 +758,7 @@ class GuiSliderHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiSlider
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
-        props = _check_slider_range(props)
+        props = _slider_range(props)
         value = type(self._impl.value)(_finite_number(value))
         if not props.min <= value <= props.max:
             raise ValueError(f"value {value} is outside [{props.min}, {props.max}].")
@@ -846,21 +776,22 @@ class GuiMultiSliderHandle(
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
-        props = _check_slider_range(props)
+        props = _slider_range(props)
         if isinstance(value, (str, bytes)):
             raise ValueError("value must be a sequence of numbers.")
         number = type(self._impl.value[0]) if self._impl.value else float
         values = tuple(number(_finite_number(item, "value entries")) for item in value)
+        gaps = [right - left for left, right in zip(values, values[1:])]
         if not values:
             raise ValueError("value must contain at least one slider value.")
         if any(not props.min <= item <= props.max for item in values):
             raise ValueError(f"value {values} has entries outside [{props.min}, {props.max}].")
-        if any(left > right for left, right in zip(values, values[1:])):
+        if any(gap < 0 for gap in gaps):
             raise ValueError("value entries must be in ascending order.")
         if props.min_range is not None:
             if props.min_range < 0:
                 raise ValueError("min_range must be non-negative.")
-            if any(right - left < props.min_range for left, right in zip(values, values[1:])):
+            if any(gap < props.min_range for gap in gaps):
                 raise ValueError("value entries are closer than min_range.")
         return props, values
 
@@ -889,7 +820,11 @@ class GuiColorHandle(GuiInputHandle[TColor], Generic[TColor], GuiColorProps):
         channels = len(self._impl.value)
         if channels not in (3, 4):
             raise ValueError(f"A color has 3 (RGB) or 4 (RGBA) channels, got {channels}.")
-        return props, _color(value, channels)
+        scaled = (
+            channel * 255 if isinstance(channel, (float, np.floating)) else channel
+            for channel in _reals(value, channels, "color")
+        )
+        return props, tuple(max(0, min(255, int(channel))) for channel in scaled)
 
 
 TVector = TypeVar("TVector", bound=Tuple[float, ...])
@@ -978,21 +913,6 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
         return dataclasses.replace(props, options=options), _option(options, value, "Dropdown")
 
 
-@dataclasses.dataclass(frozen=True)
-class GuiEvent(Generic[TGuiHandle]):
-    """A GUI update or click, as passed to callbacks."""
-
-    client: ClientHandle | None
-    """Client that triggered this event, or None for a change made in Python."""
-    client_id: int | None
-    """ID of that client, or None."""
-    target: TGuiHandle
-    """GUI element that was affected."""
-    value: Any = dataclasses.field(default=None, repr=False)
-    """The value when the event happened, which later updates do not change;
-    None for a handle without a value."""
-
-
 class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     """Handle for a button.
 
@@ -1003,6 +923,7 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     """
 
     _is_button = True
+    _HoldCallback = Callable[["GuiEvent[GuiButtonHandle]"], "None | Coroutine"]
 
     def __init__(self, impl: _GuiHandleState[bool]) -> None:
         super().__init__(impl)
@@ -1015,7 +936,6 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
 
     @override
     def _client_value(self, value: Any) -> Any:
-        """A browser sends only presses, which are True."""
         if value is not True:
             raise ValueError("A browser button update must be a press.")
         return value
@@ -1033,26 +953,16 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
         """Call ``func`` when the button is pressed."""
         return self._add_callback(func)
 
-    _HoldCallback = Callable[["GuiEvent[GuiButtonHandle]"], "None | Coroutine"]
-
     @overload
     def on_hold(
-        self,
-        func: None = None,
-        callback_hz: float = 10.0,
+        self, func: None = None, callback_hz: float = 10.0
     ) -> Callable[[_HoldCallback], _HoldCallback]: ...
 
     @overload
-    def on_hold(
-        self,
-        func: _HoldCallback,
-        callback_hz: float = 10.0,
-    ) -> _HoldCallback: ...
+    def on_hold(self, func: _HoldCallback, callback_hz: float = 10.0) -> _HoldCallback: ...
 
     def on_hold(
-        self,
-        func: _HoldCallback | None = None,
-        callback_hz: float = 10.0,
+        self, func: _HoldCallback | None = None, callback_hz: float = 10.0
     ) -> Callable[[_HoldCallback], _HoldCallback] | _HoldCallback:
         """Call ``func`` when the button is pressed, then repeatedly until it
         is released. Use as ``@button.on_hold`` or
@@ -1066,24 +976,19 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
         if callback_hz > 60.0:
             raise ValueError("callback_hz must be a positive number no greater than 60 Hz.")
 
-        def register_callback(f: GuiButtonHandle._HoldCallback) -> GuiButtonHandle._HoldCallback:
+        def register(f: GuiButtonHandle._HoldCallback) -> GuiButtonHandle._HoldCallback:
             if not callable(f):
                 raise TypeError("callback must be callable")
             with self._impl.gui_api._lock:
-                frequencies = (*self._hold_callbacks, callback_hz)
-                self._update({"_hold_callback_freqs": tuple(dict.fromkeys(frequencies))})
+                frequencies = tuple(dict.fromkeys((*self._hold_callbacks, callback_hz)))
+                self._update({"_hold_callback_freqs": frequencies})
                 self._hold_callbacks.setdefault(callback_hz, []).append(f)
             return f
 
-        if func is not None:
-            return register_callback(func)
-        return register_callback
+        return register if func is None else register(func)
 
     def remove_hold_callback(
-        self,
-        callback: Literal["all"] | _HoldCallback = "all",
-        *,
-        callback_hz: float | None = None,
+        self, callback: Literal["all"] | _HoldCallback = "all", *, callback_hz: float | None = None
     ) -> None:
         """Remove hold callbacks, optionally only at one registered frequency."""
         with self._impl.gui_api._lock:
@@ -1095,6 +1000,29 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
                     remaining[frequency] = callbacks
             self._update({"_hold_callback_freqs": tuple(remaining)})
             self._hold_callbacks = remaining
+
+
+class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
+    """Handle for a row of buttons.
+
+    .. attribute:: value
+       :type: str
+
+       The option last pressed.
+    """
+
+    _is_button = True
+
+    def on_click(
+        self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
+    ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
+        """Call ``func`` when any button in the row is pressed."""
+        return self._add_callback(func)
+
+    @override
+    def _validate(self, props: Any, value: Any) -> tuple[Any, str]:
+        props, options = _row(props, "Button")
+        return props, _option(options, value, "Button")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1149,8 +1077,9 @@ def _file_content(content: object, filename: str | None) -> FileContent:
         raise TypeError(
             "content= must be bytes, a Path, or a synchronous callable returning one of those"
         )
-    call = getattr(content, "__call__", None)
-    if inspect.iscoroutinefunction(content) or inspect.iscoroutinefunction(call):
+    if inspect.iscoroutinefunction(content) or inspect.iscoroutinefunction(
+        getattr(content, "__call__", None)
+    ):
         raise TypeError(
             "content providers must be synchronous callables; async providers are not supported"
         )
@@ -1198,9 +1127,8 @@ class _GuiFileButtonHandle(GuiButtonHandle):
         """The name and contents to send for one press."""
         content = self._content(event) if callable(self._content) else self._content
         if callback_result_is_awaitable(content):
-            close = getattr(content, "close", None)
-            if callable(close):
-                close()
+            if callable(close := getattr(content, "close", None)):
+                close()  # Not left to warn "never awaited".
             raise TypeError(
                 "content providers must return bytes or a Path directly; async "
                 "providers are not supported"
@@ -1211,7 +1139,6 @@ class _GuiFileButtonHandle(GuiButtonHandle):
             return self._filename, content
         if isinstance(content, Path):
             return validate_file_display_name(content.name), content
-        # Raised at press time: a callable's return type is known only then.
         raise ValueError("Bytes have no name to save under; pass filename=, or return a Path.")
 
     @override
@@ -1234,12 +1161,7 @@ class _GuiFileButtonHandle(GuiButtonHandle):
 
 class GuiDownloadButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that saves a file on the client that presses it.
-
-    .. attribute:: value
-       :type: bool
-
-       True once pressed; set it back to False to detect the next press.
-    """
+    Its ``value`` is a :class:`GuiButtonHandle`'s."""
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
@@ -1259,10 +1181,6 @@ class GuiDownloadButtonHandle(_GuiFileButtonHandle):
             self._finish_press()
 
 
-def _is_markdown(filename: str) -> bool:
-    return Path(filename).suffix.lower() in (".md", ".markdown")
-
-
 _PreviewWork = Literal["warm", "preview", "reload", "watch"]
 
 
@@ -1280,16 +1198,13 @@ class _PreviewQueue:
 
 class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that shows a file in a dialog on the client that
-    presses it.
-
-    .. attribute:: value
-       :type: bool
-
-       True once pressed; set it back to False to detect the next press.
-    """
+    presses it. Its ``value`` is a :class:`GuiButtonHandle`'s."""
 
     _max_bytes: int
     _PENDING_MAX = 32
+    _IMAGES_MAX = 128
+    """Early image messages per stream; the browser keeps no more, and the rest
+    arrive with the completed document."""
 
     def __init__(self, impl: _GuiHandleState[bool]) -> None:
         super().__init__(impl)
@@ -1298,17 +1213,15 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
         if isinstance(message, _messages.GuiPreviewWarmMessage):
-            self._queue("warm", client, client_id, lambda: self._warm(client))
+            self._queue("warm", client, client_id, lambda: self._send_path(client, "warm"))
         elif isinstance(message, _messages.GuiPreviewWatchMessage):
-            version = message.version
-            self._queue("watch", client, client_id, lambda: self._watch(client, version))
+            self._queue("watch", client, client_id, lambda: self._watch(client, message.version))
         elif isinstance(message, _messages.GuiPreviewReloadMessage):
             event = GuiEvent(client, client_id, self, self._impl.value)
-            self._queue("reload", client, client_id, lambda: self._reload(event))
+            self._queue("reload", client, client_id, lambda: self._send(event, None, "reload"))
         else:
-            request = message if isinstance(message, GuiPreviewOpenMessage) else None
-            if request is not None:
-                # A press, with its busy state and on_click callbacks.
+            request = message if isinstance(message, _messages.GuiPreviewOpenMessage) else None
+            if request is not None:  # A press, with its busy state and on_click callbacks.
                 message = GuiUpdateMessage(self.id, {"value": True})
             reaction = super()._receive(message, client, client_id)
             if reaction is not None and isinstance(message, GuiUpdateMessage):
@@ -1372,8 +1285,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
                     run()
             except BaseException as error:
                 print_async_exception(error)
-                if kind == "preview":
-                    # Close the loading dialog the click opened.
+                if kind == "preview":  # Close the loading dialog the click opened.
                     with contextlib.suppress(Exception):
                         queue.client._websock_connection.queue_message(
                             _messages.GuiPreviewCancelMessage(self.id)
@@ -1406,77 +1318,41 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         super()._retire()
         self._discard_previews()
 
-    def _send_text_stream(
-        self, client: ClientHandle, filename: str, content: bytes | Path, version: str | None
-    ) -> str | None:
-        filename = validate_file_display_name(filename)
-        stream_uuid = f"{self._impl.uuid}:{version}" if version is not None else _make_uuid()
-        for mime, size, index, text, done in iter_preview_text(filename, content, self._max_bytes):
-            queued = client._websock_connection.queue_message(
-                GuiPreviewTextMessage(
-                    self._impl.uuid,
-                    filename,
-                    mime,
-                    size,
-                    text,
-                    stream_uuid,
-                    version,
-                    index,
-                    done,
-                )
-            )
-            if queued is False:
-                return None
-            client.flush()
-        return stream_uuid
-
-    def _prepared(
+    def _send(
         self,
-        client: ClientHandle,
-        filename: str,
-        content: bytes | Path,
-        stream_uuid: str | None = None,
-    ) -> bytes | Path:
-        """The contents as the browser should receive them.
+        event: GuiEvent[Any],
+        request: _messages.GuiPreviewOpenMessage | None = None,
+        disposition: Literal["preview", "reload"] = "preview",
+    ) -> None:
+        """Resolve the file as a press does, running a content function, and
+        open it in a dialog or refill the open one."""
+        if event.client is not None:
+            filename, content = self._resolve(event)
+            self._show(event.client, filename, content, disposition, request)
 
-        The browser receives a document as a blob without a base URL, so a
-        path-backed Markdown file's relative images are registered with the
-        server and linked by URL. Bytes have no directory and pass unchanged.
-        """
-        if not isinstance(content, Path) or not _is_markdown(filename):
-            return content
-        limit = min(self._max_bytes, MARKDOWN_RENDER_MAX_BYTES)
-        with open(content, "rb") as file:
-            payload = file.read(limit + 1)
-        if len(payload) > limit:
-            return content
-        published_images = 0
+    def _watch(self, client: ClientHandle, version: str | None) -> None:
+        """Resend the file into the open dialog if it changed since ``version``."""
+        if self._version() not in (None, version):
+            self._send_path(client, "reload")
 
-        def image_ready(source: str, url: str) -> None:
-            nonlocal published_images
-            # The browser retains at most 128 early resolutions per stream.
-            # Remaining figures still arrive through the completed document.
-            if published_images >= 128:
-                return
-            published_images += 1
-            assert stream_uuid is not None
-            client._websock_connection.queue_message(
-                GuiPreviewImageMessage(self._impl.uuid, stream_uuid, source, url)
-            )
-            client.flush()
-
-        linked = _link_markdown_assets(
-            payload.decode("utf-8", errors="replace"),
-            content.parent,
-            client._server._websock_server.register_http_asset,
-            image_ready if stream_uuid is not None else None,
-        ).encode("utf-8")
-        return linked if len(linked) <= MARKDOWN_RENDER_MAX_BYTES else content
+    def _send_path(self, client: ClientHandle, disposition: Literal["warm", "reload"]) -> None:
+        """Send the file on disk without a press: to warm a button or refresh
+        a watched dialog. Never runs a content function, and quietly sends
+        nothing for bytes or a missing, oversized or unreadable file."""
+        path = self._content
+        if not isinstance(path, Path):
+            return
+        try:
+            filename = self._filename or validate_file_display_name(path.name)
+            if path.stat().st_size <= self._max_bytes:
+                self._show(client, filename, path, disposition)
+        except (OSError, ValueError):
+            return  # Missing or changing: the next watch or a press finds it.
 
     def _version(self) -> str | None:
-        """The watched file's modification time and size, or None for contents
-        that are not a path or a file that is missing (as while it is rewritten
-        in place, which should not blank the preview)."""
+        """The file's modification time and size, or None for contents that
+        are not a path or a file that is missing (as while it is rewritten in
+        place, which should not blank the preview)."""
         if not isinstance(self._content, Path):
             return None
         try:
@@ -1490,167 +1366,130 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         client: ClientHandle,
         filename: str,
         content: bytes | Path,
-        disposition: FileDisposition,
-        *,
-        request_uuid: str | None = None,
-        cached_key: str | None = None,
+        disposition: Literal["preview", "reload", "warm"],
+        request: _messages.GuiPreviewOpenMessage | None = None,
     ) -> None:
-        """Send one file to one client's dialog, opening it or refilling it.
+        """Send one file to one client's dialog: to open it, to refill it, or
+        held ahead of a press (``warm``).
 
         The version is read before the contents, so a file written during the
         send looks newer than what went out and the next watch resends it.
         """
         version = self._version()
+        cached_key = None if request is None else request.cached_key
         stream_uuid = None
-        if disposition == "preview" and cached_key is None:
+        if disposition != "reload" and cached_key is None:
             stream_uuid = self._send_text_stream(client, filename, content, version)
         prepared = self._prepared(client, filename, content, stream_uuid)
-        # Hash the prepared Markdown, including its immutable image URLs. Only
-        # identical output may reuse a browser copy.
+        source = {"source_uuid": self.id, "source_version": version, "max_bytes": self._max_bytes}
+        if disposition == "warm":
+            client._send_file(filename, prepared, 1024 * 1024, "warm", **source)
+            return
+        # Only identical prepared Markdown, image URLs included, may reuse a
+        # browser's copy.
         cache_key = None
-        if (
-            isinstance(prepared, bytes)
-            and len(prepared) <= MARKDOWN_RENDER_MAX_BYTES
-            and _is_markdown(filename)
-        ):
-            cache_key = hashlib.sha256(filename.encode() + b"\0" + prepared).hexdigest()
+        if isinstance(prepared, bytes) and len(prepared) <= MARKDOWN_RENDER_MAX_BYTES:
+            if _is_markdown(filename):
+                cache_key = hashlib.sha256(filename.encode() + b"\0" + prepared).hexdigest()
         reused = cached_key is not None and cached_key == cache_key
         client._websock_connection.queue_message(
-            GuiPreviewReadyMessage(self._impl.uuid, request_uuid, cache_key, version, reused)
+            _messages.GuiPreviewReadyMessage(
+                self.id,
+                None if request is None else request.request_uuid,
+                cache_key,
+                version,
+                reused,
+            )
         )
         if reused:
             client.flush()
             return
-        if disposition == "preview" and cached_key is not None:
+        if cached_key is not None:
             self._send_text_stream(client, filename, content, version)
-        client._send_preview(
-            filename,
-            prepared,
-            max_bytes=self._max_bytes,
-            disposition=disposition,
-            source_uuid=self._impl.uuid,
-            source_version=version,
-        )
+        client._send_preview(filename, prepared, disposition=disposition, **source)
 
-    def _send(self, event: GuiEvent[Any], request: GuiPreviewOpenMessage | None = None) -> None:
-        """Show the file for one press, revalidating a document the browser kept."""
-        if event.client is None:
-            return
-        filename, content = self._resolve(event)
-        self._show(
-            event.client,
-            filename,
-            content,
-            "preview",
-            request_uuid=None if request is None else request.request_uuid,
-            cached_key=None if request is None else request.cached_key,
-        )
-
-    def _reload(self, event: GuiEvent[Any]) -> None:
-        """Resolve the file as a press does and refill the open dialog."""
-        if event.client is None:
-            return
-        filename, content = self._resolve(event)
-        self._show(event.client, filename, content, "reload")
-
-    def _watch(self, client: ClientHandle, version: str | None) -> None:
-        """Resend the file if it changed since ``version``; quietly nothing
-        for an unwatchable, unchanged or oversized file."""
-        current = self._version()
-        if current is None or current == version or not isinstance(self._content, Path):
-            return
-        path = self._content
-        try:
-            filename = self._filename or validate_file_display_name(path.name)
-            if path.stat().st_size > self._max_bytes:
-                return
-            self._show(client, filename, path, "reload")
-        except (OSError, ValueError):
-            # Changed between the stat and the send; the next watch finds it.
-            return
-
-    def _warm(self, client: ClientHandle) -> None:
-        """Send a path's file ahead of a press, held rather than shown.
-
-        A callable runs only on a press, and bytes have no revision to address
-        a warmed copy by.
-        """
-        content = self._content
-        if not isinstance(content, Path):
-            return
-        try:
-            filename = self._filename or validate_file_display_name(content.name)
-            version = self._version()
-            stream_uuid = self._send_text_stream(client, filename, content, version)
-            prepared = self._prepared(client, filename, content, stream_uuid)
-            client._send_file(
-                filename,
-                prepared,
-                1024 * 1024,
-                "warm",
-                source_uuid=self._impl.uuid,
-                source_version=version,
-                max_bytes=self._max_bytes,
+    def _send_text_stream(
+        self, client: ClientHandle, filename: str, content: bytes | Path, version: str | None
+    ) -> str | None:
+        """Stream a text file's text ahead of its transfer; the stream's ID."""
+        filename = validate_file_display_name(filename)
+        stream_uuid = f"{self.id}:{version}" if version is not None else str(uuid.uuid4())
+        for mime, size, index, text, done in iter_preview_text(filename, content, self._max_bytes):
+            message = _messages.GuiPreviewTextMessage(
+                self.id, filename, mime, size, text, stream_uuid, version, index, done
             )
-        except (OSError, ValueError):
-            # An unreadable file warms nothing; a press will say so.
-            return
+            if client._websock_connection.queue_message(message) is False:
+                return None
+            client.flush()
+        return stream_uuid
+
+    def _prepared(
+        self, client: ClientHandle, filename: str, content: bytes | Path, stream_uuid: str | None
+    ) -> bytes | Path:
+        """The contents as the browser should receive them.
+
+        The browser receives a document as a blob without a base URL, so a
+        path-backed Markdown file's relative images are registered with the
+        server and linked by URL, each announced on the text stream as soon as
+        it is ready. Bytes have no directory and pass unchanged.
+        """
+        if not isinstance(content, Path) or not _is_markdown(filename):
+            return content
+        limit = min(self._max_bytes, MARKDOWN_RENDER_MAX_BYTES)
+        with open(content, "rb") as file:
+            payload = file.read(limit + 1)
+        if len(payload) > limit:
+            return content
+        images = 0
+
+        def image_ready(source: str, url: str) -> None:
+            nonlocal images
+            if stream_uuid is None or images >= self._IMAGES_MAX:
+                return
+            images += 1
+            client._websock_connection.queue_message(
+                _messages.GuiPreviewImageMessage(self.id, stream_uuid, source, url)
+            )
+            client.flush()
+
+        linked = _link_markdown_assets(
+            payload.decode("utf-8", errors="replace"),
+            content.parent,
+            client._server._websock_server.register_http_asset,
+            image_ready,
+        ).encode("utf-8")
+        return linked if len(linked) <= MARKDOWN_RENDER_MAX_BYTES else content
 
 
-class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
-    """Handle for a row of buttons.
-
-    .. attribute:: value
-       :type: str
-
-       The option last pressed.
-    """
-
-    _is_button = True
-
-    def on_click(
-        self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
-    ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
-        """Call ``func`` when any button in the row is pressed."""
-        return self._add_callback(func)
-
-    @override
-    def _validate(self, props: Any, value: Any) -> tuple[Any, str]:
-        options = _options(props.options, "Button")
-        props = dataclasses.replace(
-            props,
-            options=options,
-            color=_roles(len(options), props.color),
-            merge=_merge_flags(len(options), props.merge),
-        )
-        return props, _option(options, value, "Button")
+def _is_markdown(filename: str) -> bool:
+    return Path(filename).suffix.lower() in (".md", ".markdown")
 
 
-class GuiTabGroupHandle(_Removable[None], GuiTabGroupProps):
+class GuiTabGroupHandle(_GuiHandle[None], GuiTabGroupProps):
     """Handle for a tab group."""
 
     def add_tab(self, label: str, icon: IconName | None = None) -> GuiTabHandle:
         """Add a tab, and return a handle to fill it with."""
         return self._impl.gui_api._add(
-            GuiTabHandle, GuiTabProps(label=label, _icon_html=None), parent=self.id, icon=icon
+            GuiTabHandle, GuiTabProps(label=label), parent=self.id, icon=icon
         )
 
 
-class GuiTabHandle(_HasIcon, GuiContainer, _Removable[None], GuiTabProps):
+class GuiTabHandle(_HasIcon, GuiContainer, GuiTabProps):
     """Use as a context to place GUI elements into a tab."""
 
     @override
     def _create_message(self) -> Message:
         impl = self._impl
-        return GuiTabMessage(impl.uuid, cast(str, impl.parent_container_id), impl.props)
+        return _messages.GuiTabMessage(impl.uuid, cast(str, impl.parent_container_id), impl.props)
 
     @override
     def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
-        impl = self._impl
-        return GuiTabUpdateMessage(impl.uuid, cast(str, impl.parent_container_id), props)
+        group = cast(str, self._impl.parent_container_id)
+        return _messages.GuiTabUpdateMessage(self._impl.uuid, group, props)
 
 
-class GuiFolderHandle(GuiContainer, _Removable[None], GuiFolderProps):
+class GuiFolderHandle(GuiContainer, GuiFolderProps):
     """Use as a context to place GUI elements into a folder."""
 
     @override
@@ -1660,7 +1499,7 @@ class GuiFolderHandle(GuiContainer, _Removable[None], GuiFolderProps):
         return props, value
 
 
-class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
+class GuiFormHandle(GuiContainer, GuiFormProps):
     """Use as a context to place fields whose answers are submitted together.
 
     A form takes one panel row: its label and a button opening the fields in a
@@ -1687,10 +1526,9 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
-        if isinstance(message, GuiFormSubmitMessage):
+        if isinstance(message, _messages.GuiFormSubmitMessage):
             return self._submit(), GuiEvent(client, client_id, self)
-        # Only a regular form draws a Reset.
-        if not self.mini:
+        if not self.mini:  # Only a regular form draws a Reset.
             self.reset_form()
         return None
 
@@ -1705,20 +1543,14 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
             )
 
     @override
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: Any,
-    ) -> None:
+    def __exit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> None:
         super().__exit__(exc_type, exc_value, traceback)
         if exc_type is None and self._impl.props.mini and not self._impl.children:
             self.remove()
             raise ValueError("A mini form holds a single field, but none was added to this one.")
 
     def on_submit(
-        self,
-        func: Callable[[GuiEvent[GuiFormHandle]], NoneOrCoroutine],
+        self, func: Callable[[GuiEvent[GuiFormHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[GuiFormHandle]], NoneOrCoroutine]:
         """Call ``func`` when the form is submitted."""
         return self._add_callback(func)
@@ -1748,12 +1580,9 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
                 gui_api._websock_interface.queue_messages_or_raise(messages)
             for field, change in changes:
                 field._apply(change)
-            work = [
-                (tuple(field._impl.callbacks), GuiEvent(None, None, field, change.value))
-                for field, change in changes
-            ]
-        for callbacks, event in work:
-            gui_api._schedule_callbacks(callbacks, event)
+        for field, change in changes:
+            event = GuiEvent(None, None, field, change.value)
+            gui_api._schedule_callbacks(tuple(field._impl.callbacks), event)
 
     def submit_form(self) -> None:
         """Submit the form: run ``on_submit`` callbacks and close its popout on
@@ -1766,7 +1595,9 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
         gui_api = self._impl.gui_api
         with gui_api._lock:
             self._check_live()
-            gui_api._websock_interface.queue_message_or_raise(GuiFormSubmitMessage(self.id))
+            gui_api._websock_interface.queue_message_or_raise(
+                _messages.GuiFormSubmitMessage(self.id)
+            )
             return tuple(self._impl.callbacks)
 
 
@@ -1778,20 +1609,19 @@ class GuiModalHandle(GuiContainer):
 
     def close(self) -> None:
         """Close this modal and permanently remove all contained GUI elements."""
-        self._remove()
+        self.remove()
 
     @override
     def _create_message(self) -> Message:
-        return GuiModalMessage(self._order, self._impl.uuid, self._title)
+        return _messages.GuiModalMessage(self._order, self._impl.uuid, self._title)
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
-        """A browser dismissed the modal: close it for every browser."""
-        self.close()
+        self.close()  # A browser dismissed it: close it for every browser.
         return None
 
 
-class GuiProgressBarHandle(_Removable[None], GuiProgressBarProps):
+class GuiProgressBarHandle(_GuiHandle[None], GuiProgressBarProps):
     """Handle for a progress bar, whose ``value`` is a percentage."""
 
     @override
@@ -1801,8 +1631,12 @@ class GuiProgressBarHandle(_Removable[None], GuiProgressBarProps):
         return props, value
 
 
-class GuiHtmlHandle(_Removable[None], GuiHtmlProps):
+class GuiHtmlHandle(_GuiHandle[None], GuiHtmlProps):
     """Handle for trusted raw HTML, which the browser injects unsanitized."""
+
+
+class GuiDividerHandle(_GuiHandle[None], GuiDividerProps):
+    """Handle for a divider."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1831,7 +1665,7 @@ class PlaybackEvent:
     state: PlaybackState
 
 
-class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
+class GuiPlaybackHandle(_GuiHandle[None], GuiPlaybackProps):
     """Playback controls for a clock that Python owns.
 
     Assign ``time``, ``playing``, ``speed``, ``loop``, ``duration``, ``fps`` or
@@ -1844,12 +1678,8 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
     def state(self) -> PlaybackState:
         """A consistent snapshot; safe to keep after the next update."""
         props = self._impl.props
-        return PlaybackState(
-            **{
-                field.name: getattr(props, field.name)
-                for field in dataclasses.fields(PlaybackState)
-            }
-        )
+        names = _field_names(PlaybackState)
+        return PlaybackState(**{name: getattr(props, name) for name in names})
 
     def on_update(
         self, func: Callable[[PlaybackEvent], NoneOrCoroutine]
@@ -1864,9 +1694,8 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
-        for name in ("time", "duration"):
-            _finite_number(getattr(props, name), name)
-        if not 0 <= props.time <= props.duration:
+        duration = _finite_number(props.duration, "duration")
+        if not 0 <= _finite_number(props.time, "time") <= duration:
             raise ValueError("playback requires 0 <= time <= duration")
         _positive_number(props.speed, "speed")
         if props.fps is not None:
@@ -1898,20 +1727,19 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
         loop, and return the resulting state. A non-looping timeline stops at
         its end; a looping one wraps. Callbacks are not called.
         """
-        _finite_number(seconds, "seconds")
-        if seconds < 0:
+        if _finite_number(seconds, "seconds") < 0:
             raise ValueError("seconds must be nonnegative")
         with self._impl.gui_api._lock:
             state = self.state
             if not state.playing or state.buffering or self.disabled or state.duration == 0:
                 return state
             target = state.time + seconds * state.speed
-            if target >= state.duration:
-                if not state.loop:
-                    self.update(time=state.duration, playing=False)
-                    return self.state
-                target %= state.duration
-            self.time = target
+            if target < state.duration:
+                self.time = target
+            elif state.loop:
+                self.time = target % state.duration
+            else:
+                self.update(time=state.duration, playing=False)
             return self.state
 
     def _command(self, action: PlaybackAction, value: float) -> None:
@@ -1959,7 +1787,7 @@ class VideoTimelineEvent:
     frame that playback presented on its own."""
 
 
-class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
+class GuiVideoControlsHandle(_GuiHandle[None], GuiVideoControlsProps):
     """Controls for a video group whose playback belongs to each browser."""
 
     @override
@@ -1976,17 +1804,8 @@ class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
         if message.time < 0 or message.duration < 0 or message.rate <= 0:
             return None
-        event = VideoTimelineEvent(
-            client,
-            client_id,
-            self,
-            message.time,
-            message.duration,
-            message.playing,
-            message.rate,
-            message.loop,
-            message.changed,
-        )
+        fields = (message.time, message.duration, message.playing, message.rate, message.loop)
+        event = VideoTimelineEvent(client, client_id, self, *fields, message.changed)
         return tuple(self._impl.callbacks), event
 
     def on_timeline(
@@ -2017,11 +1836,7 @@ class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
                 self._update({"_timeline": False})
 
 
-class GuiDividerHandle(_Removable[None], GuiDividerProps):
-    """Handle for a divider."""
-
-
-class GuiPlotlyHandle(_Removable[None], GuiPlotlyProps):
+class GuiPlotlyHandle(_GuiHandle[None], GuiPlotlyProps):
     """Handle for a Plotly figure, kept as JSON rather than the caller's Figure."""
 
     _config: dict[str, Any] | None
@@ -2042,7 +1857,7 @@ class GuiPlotlyHandle(_Removable[None], GuiPlotlyProps):
         self._update({"_plotly_json_str": plotly_json(figure, self._config)})
 
 
-class GuiImageHandle(_Removable[None], GuiImageProps):
+class GuiImageHandle(_GuiHandle[None], GuiImageProps):
     """Handle for an image."""
 
     _image: np.ndarray
@@ -2057,12 +1872,7 @@ class GuiImageHandle(_Removable[None], GuiImageProps):
 
     @image.setter
     def image(self, image: np.ndarray) -> None:
-        user_format = self._user_format
-        prepared = prepare_image(image, user_format, self._jpeg_quality)
-        with self._impl.gui_api._lock:
-            if self._user_format != user_format:  # Changed while this encoded.
-                prepared = prepare_image(image, self._user_format, self._jpeg_quality)
-            self._commit_image(prepared, self._user_format)
+        self._encode(image, self._user_format)
 
     @property
     def format(self) -> Literal["auto", "jpeg", "png"]:
@@ -2072,23 +1882,22 @@ class GuiImageHandle(_Removable[None], GuiImageProps):
     @format.setter
     def format(self, value: Literal["auto", "jpeg", "png"]) -> None:
         _validate_image_encoding_options(value, self._jpeg_quality)
-        image = self._image
-        prepared = prepare_image(image, value, self._jpeg_quality)
-        with self._impl.gui_api._lock:
-            if self._image is not image:  # Replaced while this encoded.
-                prepared = prepare_image(self._image, value, self._jpeg_quality)
-            self._commit_image(prepared, value)
+        self._encode(None, value)
 
-    def _commit_image(
-        self,
-        prepared: tuple[np.ndarray, Literal["jpeg", "png"], bytes],
-        user_format: Literal["auto", "jpeg", "png"],
-    ) -> None:
-        """Publish an encoding made outside the lock; the caller holds it."""
-        snapshot, resolved_format, data = prepared
-        self._update({"_format": resolved_format, "_data": data})
-        self._image = snapshot
-        self._user_format = user_format
+    def _encode(self, image: np.ndarray | None, user_format: Any) -> None:
+        """Publish ``image`` (None keeps the current one) in ``user_format``,
+        encoding outside the lock and again if either changed meanwhile."""
+        source = self._image if image is None else image
+        prepared = prepare_image(source, user_format, self._jpeg_quality)
+        with self._impl.gui_api._lock:
+            if image is None and self._image is not source:
+                prepared = prepare_image(self._image, user_format, self._jpeg_quality)
+            elif image is not None and self._user_format != user_format:
+                user_format = self._user_format
+                prepared = prepare_image(image, user_format, self._jpeg_quality)
+            snapshot, resolved_format, data = prepared
+            self._update({"_format": resolved_format, "_data": data})
+            self._image, self._user_format = snapshot, user_format
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2111,7 +1920,7 @@ _RESERVED_HOTKEYS = {
 }
 
 
-class CommandHandle(_HasIcon, _Removable[None], CommandProps):
+class CommandHandle(_HasIcon, _GuiHandle[None], CommandProps):
     """Handle for a command in the command palette (Ctrl/Cmd+K), optionally
     bound to a hotkey. Experimental: this API may change."""
 
@@ -2121,13 +1930,14 @@ class CommandHandle(_HasIcon, _Removable[None], CommandProps):
     @override
     def _create_message(self) -> Message:
         impl = self._impl
-        return RegisterCommandMessage(impl.uuid, cast(str, impl.parent_container_id), impl.props)
+        container = cast(str, impl.parent_container_id)
+        return _messages.RegisterCommandMessage(impl.uuid, container, impl.props)
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
         if props.modifier is not None and not isinstance(props.modifier, str):
             raise TypeError("modifier must be a string or None")
-        modifier = _normalize_key_modifier(props.modifier)
+        modifier = _messages._normalize_key_modifier(props.modifier)
         if props.hotkey is None and modifier is not None:
             raise ValueError("modifier requires hotkey to also be set.")
         if (props.hotkey, modifier) in _RESERVED_HOTKEYS:
@@ -2139,11 +1949,11 @@ class CommandHandle(_HasIcon, _Removable[None], CommandProps):
 
     @override
     def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
-        return CommandUpdateMessage(self._impl.uuid, updates)
+        return _messages.CommandUpdateMessage(self._impl.uuid, updates)
 
     @override
     def _removal_message(self) -> Message:
-        return RemoveCommandMessage(self._impl.uuid)
+        return _messages.RemoveCommandMessage(self._impl.uuid)
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
@@ -2160,7 +1970,7 @@ _MAX_AUTO_CLOSE_SECONDS = 2_147_483.647
 """The longest delay a browser timer accepts."""
 
 
-class NotificationHandle(_Removable[None], NotificationProps):
+class NotificationHandle(_GuiHandle[None], NotificationProps):
     """Handle for a notification.
 
     Each update restarts its auto-close deadline. Loading notifications, and
@@ -2186,26 +1996,25 @@ class NotificationHandle(_Removable[None], NotificationProps):
 
     @override
     def _create_message(self) -> Message:
-        return NotificationShowMessage(self._impl.uuid, self._impl.props)
+        return _messages.NotificationShowMessage(self._impl.uuid, self._impl.props)
 
     @override
     def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
         # The full props each time, so the client shares the show path.
-        return NotificationUpdateMessage(self._impl.uuid, props)
+        return _messages.NotificationUpdateMessage(self._impl.uuid, props)
 
     @override
     def _removal_message(self) -> Message:
-        return RemoveNotificationMessage(self._impl.uuid)
+        return _messages.RemoveNotificationMessage(self._impl.uuid)
 
     @override
     def _prepare(self, changes: dict[str, Any]) -> _Change | None:
         # Every update restarts the deadline, in the browser too, so even an
         # unchanged one is published.
-        change = super()._prepare(changes)
-        if change is None:
-            props = self._impl.props
-            change = _Change(props, None, None, dataclasses.asdict(props), False)
-        return change
+        props = self._impl.props
+        return super()._prepare(changes) or _Change(
+            props, None, None, dataclasses.asdict(props), False
+        )
 
     @override
     def _apply(self, change: _Change) -> None:
@@ -2219,25 +2028,20 @@ class NotificationHandle(_Removable[None], NotificationProps):
 
     def _restart_expiry(self) -> None:
         """Replace the deadline that mirrors the browser's timer, so a closed
-        notification is not replayed to browsers that connect later. The timer
+        notification is not replayed to browsers that connect later. The loop
         holds this handle weakly."""
         self._expiry_generation += 1
-        generation = self._expiry_generation
-        props = self._impl.props
-        delay = props.auto_close_seconds
-        if self._impl.removed or props.loading or not delay:
-            delay = None
+        generation, props = self._expiry_generation, self._impl.props
+        delay = None if self._impl.removed or props.loading else props.auto_close_seconds or None
         handle = weakref.ref(self)
         loop = self._impl.gui_api._event_loop
 
         def expire() -> None:
-            notification = handle()
-            if notification is not None:
+            if (notification := handle()) is not None:
                 notification._expire(generation)
 
         def install() -> None:
-            notification = handle()
-            if notification is None:
+            if (notification := handle()) is None:
                 return
             if notification._expiry_timer is not None:
                 notification._expiry_timer.cancel()
@@ -2251,4 +2055,4 @@ class NotificationHandle(_Removable[None], NotificationProps):
                 return
             # The server can finish stopping between the timer and the removal.
             with contextlib.suppress(RuntimeError):
-                self._remove()
+                self.remove()
