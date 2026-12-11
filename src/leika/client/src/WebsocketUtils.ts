@@ -1,22 +1,18 @@
-import { prepareGuiRefresh } from "./prepareGuiRefresh";
 import React from "react";
-import { Message } from "./WebsocketMessages";
+
+import { randomUuid } from "./utils/randomUuid";
 import {
   useViewer,
   type MessageSender,
   type ViewerContextContents,
 } from "./ViewerContext";
+import type { Message } from "./WebsocketMessages";
 
 export const GUI_MESSAGE_THROTTLE_MS = 50;
 
-/** Easier, hook version of makeThrottledMessageSender.
- *
- * Memoized so the returned ``{send}`` keeps a stable identity across
- * renders: callers wire ``send`` into ``useCallback`` dep arrays and into
- * context provider values, where a fresh object every render would defeat
- * memoization downstream and cause unrelated re-renders. The pending
- * throttle timer is also cleared on unmount so a teardown doesn't leave a
- * dangling closure pinning the viewer. */
+/** A throttled sender for this viewer. Its identity is stable, since it goes
+ * into effect dependencies and context values, and its timer is cleared on
+ * unmount. */
 export function useThrottledMessageSender(throttleMilliseconds: number) {
   const viewer = useViewer();
   const sender = React.useMemo(
@@ -27,14 +23,9 @@ export function useThrottledMessageSender(throttleMilliseconds: number) {
   return sender;
 }
 
-/** What a deferred message is filed under while it waits out the window.
- *
- * Every message the panel sends is addressed to one component and says one
- * kind of thing about it, so the address is the key: a newer value for a
- * slider replaces the last one, which is what makes a drag one message per
- * window rather than one per frame. A hold tick keys on its frequency for the
- * same reason -- it carries nothing but the fact of itself, so the extras
- * inside a window are the rate cap doing its job. */
+/** The slot a deferred message waits in: one per control and kind of message,
+ * so a newer slider value replaces the last, and per hold frequency, so hold
+ * ticks are rate-capped. */
 function coalescingKey(message: Message): string {
   const parts: string[] = [message.type];
   if ("uuid" in message) parts.push(message.uuid);
@@ -49,26 +40,25 @@ function coalescingKey(message: Message): string {
   return parts.join(":");
 }
 
-/** Returns a function for sending messages, with automatic throttling.
- *
- * One message goes out per window per THING -- see coalescingKey -- and the
- * rest wait for the window to close. Not one message per window full stop:
- * the panel shares a single sender across every control it draws, so a single
- * pending slot meant a press could overwrite the edit that came before it and
- * the edit would never be sent at all. Typing into a field and immediately
- * submitting the form around it lost the typing.
- *
- * Deferred messages keep the order they were first filed in, so an edit and
- * the submit that commits it arrive that way round.
- *
- * ``send`` takes ``coalesce: false`` for a message that is an EVENT rather
- * than a state: a button press is a thing that happened, and two of them
- * inside one window are two presses, not one. Anything that would rather
- * arrive late than not at all belongs here.
- *
- * Returns ``cancel`` to clear any pending throttle timer (e.g. on unmount);
- * after ``cancel`` the sender is still usable and will fire the next message
- * immediately. */
+/** A value edit that invalidates panes clears them now, before the throttle,
+ * and is sent as a refresh whose receipt travels with the last queued value. */
+function prepareGuiRefresh(
+  viewer: ViewerContextContents,
+  message: Message,
+): Message {
+  if (message.type !== "GuiUpdateMessage" || !("value" in message.updates))
+    return message;
+  const requestId = randomUuid();
+  return viewer.viewportActions.invalidateForInput(message.uuid, requestId)
+    ? { ...message, type: "GuiRefreshMessage", request_id: requestId }
+    : message;
+}
+
+/** Send at most one message per window per coalescing key; the rest wait for
+ * the window to close, in the order first filed, so an edit arrives before
+ * the submit that commits it. `coalesce: false` gives an event, such as a
+ * press, a slot of its own: two presses are two presses. `cancel` drops what
+ * waits; the sender stays usable. */
 export function makeThrottledMessageSender(
   viewer: ViewerContextContents,
   throttleMilliseconds: number,
@@ -82,22 +72,16 @@ export function makeThrottledMessageSender(
     { message: Message; sendMessage: MessageSender }
   >();
 
-  /** Send everything that waited out the window. Returns whether anything
-   * went, which is what decides if a fresh window opens behind it. */
-  function emitPending(): boolean {
-    if (pending.size === 0) return false;
-    const queued = [...pending.values()];
-    pending.clear();
-    for (const { message, sendMessage } of queued) sendMessage(message);
-    return true;
-  }
-
   function openWindow() {
     readyToSend = false;
     pendingTimer = setTimeout(() => {
       pendingTimer = null;
       readyToSend = true;
-      if (emitPending()) openWindow();
+      if (pending.size === 0) return;
+      const queued = [...pending.values()];
+      pending.clear();
+      for (const { message, sendMessage } of queued) sendMessage(message);
+      openWindow();
     }, throttleMilliseconds);
   }
 

@@ -2,7 +2,7 @@ import React from "react";
 import { VideoPlaybackRegistry } from "./viewport/videoPlayback";
 import { reportVideoTimelines } from "./viewport/videoTimeline";
 
-import { useClientSettings } from "./ClientSettings";
+import { createClientSettings } from "./ClientSettings";
 import { useGuiState } from "./ControlPanel/GuiState";
 import { useViewportState } from "./viewport/ViewportState";
 import { FileDownloadAssembler } from "./fileDownloadAssembler";
@@ -55,8 +55,7 @@ export function ViewerProvider({
       ),
     [guiState, videoPlayback],
   );
-  const { store: settingsStore, actions: settingsActions } =
-    useClientSettings();
+  const [settings] = React.useState(() => createClientSettings());
   // Memoized: a rebuilt context value would re-render every consumer in the
   // app whenever its provider re-renders.
   const viewer: ViewerContextContents = React.useMemo(
@@ -68,18 +67,10 @@ export function ViewerProvider({
       guiActions: guiState.actions,
       useViewport: viewportState.store,
       viewportActions: viewportState.actions,
-      useSettings: settingsStore,
-      settingsActions: settingsActions,
+      useSettings: settings,
       mutable,
     }),
-    [
-      server,
-      guiState,
-      viewportState,
-      settingsStore,
-      settingsActions,
-      videoPlayback,
-    ],
+    [server, guiState, viewportState, settings, videoPlayback],
   );
 
   return (

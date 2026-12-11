@@ -1,10 +1,10 @@
-// What the websocket owner counts, and how those counts become something a
-// reader can act on.
-//
-// The socket keeps raw running totals and nothing else: bytes are weighed as
-// frames arrive and leave, before decoding or React. Every rate, median and
-// verdict here is derived from snapshots, so all of it is testable without a
-// socket.
+// The connection's running totals, what they read as, and the store between
+// the socket that counts them and the popout that shows them. The socket keeps
+// raw totals only; rates, medians and verdicts derive from snapshots.
+
+import { useMemo } from "react";
+
+import { createStore } from "./store";
 
 /** Running totals for one page's connection. */
 export interface ConnectionCounters {
@@ -12,14 +12,13 @@ export interface ConnectionCounters {
   atMs: number;
   /** When the current connection opened, or null while it is down. */
   connectedSinceMs: number | null;
-  /** Connections opened after the first: every one is a drop recovered from. */
   reconnects: number;
   bytesReceived: number;
   bytesSent: number;
   messagesReceived: number;
   messagesSent: number;
-  /** Recent round trips in milliseconds, oldest first. Only measured while
-   * someone is watching, so an empty window means "not asked yet". */
+  /** Recent round trips in milliseconds, oldest first, measured only while
+   * someone is watching. */
   roundTripsMs: number[];
   /** Messages the page tried to send with the socket shut. */
   droppedSends: number;
@@ -39,31 +38,19 @@ export function emptyCounters(atMs: number): ConnectionCounters {
   };
 }
 
-export type ConnectionQuality = "good" | "fair" | "poor" | "unknown";
+type ConnectionQuality = "good" | "fair" | "poor" | "unknown";
 
-/** Round trip at or under which the connection is called good, then fair.
- *
- * The two thresholds interaction latency is usually judged against, rather
- * than numbers picked for this panel:
- *
- * - 100ms is the limit at which a response reads as instantaneous, from
- *   Miller (1968) and Nielsen's response-time limits, and the same budget
- *   Google's RAIL model gives a UI for answering an input.
- * - 300ms is a round trip of ITU-T G.114's 150ms one-way recommendation for
- *   interactive traffic -- past it, conversation and dragging both start to
- *   feel like waiting for the other end. */
-export const GOOD_ROUND_TRIP_MS = 100;
-export const FAIR_ROUND_TRIP_MS = 300;
-
+/** 100 ms is where a response stops reading as instantaneous (Nielsen); 300 ms
+ * is a round trip of ITU-T G.114's 150 ms one-way limit for interactive
+ * traffic. */
 export function qualityOf(medianMs: number | null): ConnectionQuality {
   if (medianMs === null) return "unknown";
-  if (medianMs <= GOOD_ROUND_TRIP_MS) return "good";
-  if (medianMs <= FAIR_ROUND_TRIP_MS) return "fair";
+  if (medianMs <= 100) return "good";
+  if (medianMs <= 300) return "fair";
   return "poor";
 }
 
-/** The middle value, which is what a round trip wants: one stalled reply
- * should not move the number the way an average lets it. */
+/** The middle round trip: one stalled reply should not move it. */
 export function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
@@ -75,38 +62,29 @@ export function median(values: number[]): number | null {
 
 /** One reading of the connection, ready to display. */
 export interface ConnectionReading {
-  /** The most recent round trip, and the middle of the window behind it. */
   latencyMs: number | null;
   medianLatencyMs: number | null;
   quality: ConnectionQuality;
-  /** Bytes per second each way, or null until two snapshots exist to
-   * subtract. */
+  /** Bytes per second, or null until two snapshots exist. */
   downBytesPerSec: number | null;
   upBytesPerSec: number | null;
   bytesReceived: number;
   bytesSent: number;
   messagesReceived: number;
   messagesSent: number;
-  /** How long the current connection has been up, or null while it is down. */
   connectedForMs: number | null;
   reconnects: number;
   droppedSends: number;
 }
 
-/** Read the connection from the latest counters and the ones before them.
- *
- * `previous` is optional because the first snapshot arrives alone: everything
- * cumulative is readable immediately, and the two rates fill in one snapshot
- * later rather than being guessed at from a single point. */
+/** Read the latest counters against the snapshot before them, if any. */
 export function readConnection(
   current: ConnectionCounters,
   previous: ConnectionCounters | null,
 ): ConnectionReading {
   const elapsedSec =
     previous === null ? 0 : (current.atMs - previous.atMs) / 1000;
-  // A snapshot pair from the same millisecond would divide by ~zero and report
-  // a rate in the gigabytes; a pair from a restarted counter would report a
-  // negative one. Neither is a rate, so neither is shown.
+  // A zero interval or a restarted counter gives no rate at all.
   const rate = (now: number, before: number): number | null => {
     if (previous === null || elapsedSec <= 0) return null;
     const delta = now - before;
@@ -115,8 +93,7 @@ export function readConnection(
   const roundTrips = current.roundTripsMs;
   const medianLatencyMs = median(roundTrips);
   return {
-    latencyMs:
-      roundTrips.length === 0 ? null : roundTrips[roundTrips.length - 1],
+    latencyMs: roundTrips.at(-1) ?? null,
     medianLatencyMs,
     quality: qualityOf(medianLatencyMs),
     downBytesPerSec: rate(current.bytesReceived, previous?.bytesReceived ?? 0),
@@ -136,8 +113,7 @@ export function readConnection(
 
 const BYTE_UNITS = ["B", "kB", "MB", "GB", "TB"];
 
-/** A size in the largest unit that leaves it above 1, to three significant
- * figures. Decimal units, because that is what a transfer rate is quoted in. */
+/** Decimal units, to three significant figures. */
 export function formatBytes(bytes: number): string {
   let value = bytes;
   let unit = 0;
@@ -153,8 +129,8 @@ export function formatRate(bytesPerSec: number | null): string {
   return bytesPerSec === null ? "--" : `${formatBytes(bytesPerSec)}/s`;
 }
 
-/** A duration a round trip is quoted in: sub-millisecond links are real on
- * localhost, and rounding them to "0 ms" would read as a broken measurement. */
+/** Sub-millisecond round trips are real on localhost, so they keep decimals
+ * rather than reading as "0 ms". */
 export function formatLatency(ms: number | null): string {
   if (ms === null) return "--";
   if (ms < 1) return `${ms.toFixed(2)} ms`;
@@ -162,8 +138,6 @@ export function formatLatency(ms: number | null): string {
   return `${Math.round(ms)} ms`;
 }
 
-/** How long the connection has been up, in the coarsest unit that still says
- * something: nobody reads seconds off a session that has run for hours. */
 export function formatDuration(ms: number | null): string {
   if (ms === null) return "--";
   const seconds = Math.floor(ms / 1000);
@@ -180,3 +154,38 @@ export const QUALITY_LABELS: Record<ConnectionQuality, string> = {
   poor: "Poor",
   unknown: "Measuring...",
 };
+
+const store = createStore<{
+  /** Components asking for measurements; the socket pings only while there
+   * are any. */
+  watchers: number;
+  latest: ConnectionCounters | null;
+  previous: ConnectionCounters | null;
+}>({ watchers: 0, latest: null, previous: null });
+
+export const connectionStats = {
+  store,
+  /** Start measuring, and return the function that stops. */
+  watch: (): (() => void) => {
+    store.set((state) => ({ watchers: state.watchers + 1 }));
+    return () =>
+      store.set((state) => ({ watchers: Math.max(0, state.watchers - 1) }));
+  },
+  record: (counters: ConnectionCounters): void => {
+    store.set((state) => ({ latest: counters, previous: state.latest }));
+  },
+  /** Drop the snapshots of a connection that is being replaced. */
+  forget: (): void => {
+    store.set({ latest: null, previous: null });
+  },
+};
+
+/** The connection as it stands, or null before the first snapshot. */
+export function useConnectionReading(): ConnectionReading | null {
+  const latest = store((state) => state.latest);
+  const previous = store((state) => state.previous);
+  return useMemo(
+    () => (latest === null ? null : readConnection(latest, previous)),
+    [latest, previous],
+  );
+}

@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import gzip
 import hashlib
 import http.client
 import os
 import struct
-import threading
-from collections.abc import Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -17,8 +14,6 @@ import pytest
 from websockets import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Request
-from websockets.sync.client import connect
-from websockets.typing import Subprotocol
 
 import leika
 import leika._client_autobuild
@@ -26,49 +21,9 @@ import leika._transport._http_assets as asset_impl
 import leika._transport._http_security as security_impl
 import leika._transport._websocket as websocket_impl
 from leika._transport._http_assets import HttpAsset, HttpAssetRegistry
-from leika._transport._typescript import protocol_fingerprint
-from leika._transport._websocket import WebsockClientConnection, WebsockServer
+from leika._transport._http_security import HttpRequestPolicy
 
-PROTOCOL = Subprotocol(f"leika-{protocol_fingerprint()}")
-
-
-@pytest.fixture(autouse=True)
-def _skip_client_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
-
-
-async def _ignore(_: WebsockClientConnection) -> None:
-    pass
-
-
-def _server(**kwargs: Any) -> WebsockServer:
-    kwargs.setdefault("on_connect", _ignore)
-    kwargs.setdefault("on_disconnect", _ignore)
-    return WebsockServer("127.0.0.1", 0, verbose=False, **kwargs)
-
-
-@contextlib.contextmanager
-def _serving(**kwargs: Any) -> Iterator[WebsockServer]:
-    server = _server(**kwargs)
-    server.start()
-    try:
-        yield server
-    finally:
-        server.stop()
-
-
-def _get(port: int, path: str, headers: dict[str, str] | None = None):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request("GET", path, headers=headers or {})
-        response = connection.getresponse()
-        return (
-            response.status,
-            {key.lower(): value for key, value in response.getheaders()},
-            response.read(),
-        )
-    finally:
-        connection.close()
+from .serving import http_get, serving, websock_server, ws_connect
 
 
 def test_index_is_served_from_memory_with_etags_gzip_and_304(tmp_path: Path) -> None:
@@ -77,9 +32,9 @@ def test_index_is_served_from_memory_with_etags_gzip_and_304(tmp_path: Path) -> 
     index.write_bytes(payload)
     identity = '"' + hashlib.sha256(payload).hexdigest()[:32] + '"'
     gzipped = identity[:-1] + '-gzip"'
-    with _serving(index_html=index) as server:
+    with serving(index_html=index) as server:
         for path in ("/", "/index.html", "/?reload=1"):
-            status, headers, body = _get(server._port, path)
+            status, headers, body = http_get(server._port, path)
             assert (status, body) == (200, payload)
             assert headers["etag"] == identity
             assert headers["cache-control"] == "no-cache"
@@ -87,7 +42,7 @@ def test_index_is_served_from_memory_with_etags_gzip_and_304(tmp_path: Path) -> 
             assert headers["content-type"] == "text/html; charset=utf-8"
             assert "content-encoding" not in headers
 
-        status, headers, body = _get(server._port, "/", {"Accept-Encoding": "br, GZip"})
+        status, headers, body = http_get(server._port, "/", {"Accept-Encoding": "br, GZip"})
         assert status == 200
         assert headers["content-encoding"] == "gzip"
         assert headers["etag"] == gzipped
@@ -95,20 +50,20 @@ def test_index_is_served_from_memory_with_etags_gzip_and_304(tmp_path: Path) -> 
 
         for encoding, etag in (("identity", identity), ("gzip", gzipped)):
             for condition in (etag, f"W/{etag}", f'"other", {etag}', "*"):
-                status, headers, body = _get(
+                status, headers, body = http_get(
                     server._port, "/", {"Accept-Encoding": encoding, "If-None-Match": condition}
                 )
                 assert (status, body) == (304, b"")
                 assert headers["etag"] == etag
         # Each representation has its own validator.
-        assert _get(server._port, "/", {"If-None-Match": gzipped})[0] == 200
+        assert http_get(server._port, "/", {"If-None-Match": gzipped})[0] == 200
 
 
 def test_only_the_index_routes_serve_the_client_page(tmp_path: Path) -> None:
     index = tmp_path / "index.html"
     index.write_bytes(b"page")
     (tmp_path / "sibling.js").write_bytes(b"never served")
-    with _serving(index_html=index) as server:
+    with serving(index_html=index) as server:
         for path in (
             "/sibling.js",
             "/index.htm",
@@ -116,27 +71,27 @@ def test_only_the_index_routes_serve_the_client_page(tmp_path: Path) -> None:
             "/..%2fsibling.js",
             "/leika-assets/missing",
         ):
-            assert _get(server._port, path)[0] == 404
+            assert http_get(server._port, path)[0] == 404
         index.unlink()
-        assert _get(server._port, "/")[0] == 404
-    with _serving() as server:
-        assert _get(server._port, "/")[0] == 404
+        assert http_get(server._port, "/")[0] == 404
+    with serving() as server:
+        assert http_get(server._port, "/")[0] == 404
 
 
 def test_index_reloads_after_an_in_place_rebuild(tmp_path: Path) -> None:
     index = tmp_path / "index.html"
     index.write_bytes(b"first bundle")
-    with _serving(index_html=index) as server:
-        _, first_headers, first = _get(server._port, "/")
+    with serving(index_html=index) as server:
+        _, first_headers, first = http_get(server._port, "/")
         index.write_bytes(b"second bundle, a different size")
-        status, second_headers, second = _get(
+        status, second_headers, second = http_get(
             server._port, "/", {"If-None-Match": first_headers["etag"]}
         )
         # A same-size rebuild is noticed through its modification time.
         index.write_bytes(second.upper())
         metadata = index.stat()
         os.utime(index, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 1_000_000_000))
-        _, third_headers, third = _get(server._port, "/")
+        _, third_headers, third = http_get(server._port, "/")
 
     assert first == b"first bundle"
     assert (status, second) == (200, b"second bundle, a different size")
@@ -147,18 +102,14 @@ def test_index_reloads_after_an_in_place_rebuild(tmp_path: Path) -> None:
 def test_registered_asset_is_an_immutable_snapshot_served_from_memory(tmp_path: Path) -> None:
     source = tmp_path / "asset.txt"
     source.write_bytes(b"first")
-    with _serving() as server:
+    with serving() as server:
         first = server.register_http_asset(source).url
         source.write_bytes(b"other")
         second = server.register_http_asset(source).url
         source.unlink()
-        assert _get(server._port, first)[2] == b"first"
-        assert _get(server._port, second)[2] == b"other"
+        assert http_get(server._port, first)[2] == b"first"
+        assert http_get(server._port, second)[2] == b"other"
     assert first != second
-
-
-def _gif(width: int, height: int) -> bytes:
-    return b"GIF89a" + struct.pack("<HH", width, height) + b"\x00" * 7
 
 
 def test_asset_names_carry_content_hash_picture_size_and_safe_suffix(
@@ -166,7 +117,7 @@ def test_asset_names_carry_content_hash_picture_size_and_safe_suffix(
 ) -> None:
     registry = HttpAssetRegistry()
     picture = tmp_path / "Figure.GIF"
-    picture.write_bytes(_gif(640, 360))
+    picture.write_bytes(b"GIF89a" + struct.pack("<HH", 640, 360) + b"\x00" * 7)
     digest = hashlib.sha256(picture.read_bytes()).hexdigest()
     assert registry.register(picture) == HttpAsset(
         f"/leika-assets/{digest}-640x360.gif", (640, 360)
@@ -210,9 +161,9 @@ def test_equal_assets_share_a_snapshot_and_the_oldest_are_evicted(
 def test_runtime_assets_are_released_on_stop(tmp_path: Path) -> None:
     asset = tmp_path / "asset.bin"
     asset.write_bytes(b"cached")
-    with _serving() as server:
+    with serving() as server:
         url = server.register_http_asset(asset).url
-        assert _get(server._port, url)[2] == b"cached"
+        assert http_get(server._port, url)[2] == b"cached"
     registry = server._http_asset_registry
     assert (registry._snapshots, registry._bytes) == ({}, 0)
     with pytest.raises(RuntimeError, match="after server shutdown"):
@@ -224,8 +175,8 @@ def test_runtime_assets_are_csp_sandboxed_even_when_embedding_is_allowed(
 ) -> None:
     active = tmp_path / "active.html"
     active.write_text("<script>parent.document.body.textContent = 'owned'</script>")
-    with _serving(allow_embedding=True) as server:
-        status, headers, body = _get(server._port, server.register_http_asset(active).url)
+    with serving(allow_embedding=True) as server:
+        status, headers, body = http_get(server._port, server.register_http_asset(active).url)
     assert status == 200
     assert body.startswith(b"<script>")
     assert headers["content-type"] == "text/html"
@@ -259,31 +210,24 @@ def test_runtime_asset_byte_ranges(
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"0123456789")
     url = server.register_http_asset(clip)
-    actual, headers, payload = _get(server.port, url, {"Range": value})
+    actual, headers, payload = http_get(server.port, url, {"Range": value})
     assert actual == status
     assert payload == body
     assert headers.get("content-range") == content_range
     assert headers["accept-ranges"] == "bytes"
     assert int(headers["content-length"]) == len(body)
-    assert _get(server.port, url, {"Range": "bytes=0-1", "If-Range": '"stale"'})[0] == 200
-    assert _get(server.port, url, {"Range": "bytes=0-1", "If-Range": headers["etag"]})[0] == 206
+    assert http_get(server.port, url, {"Range": "bytes=0-1", "If-Range": '"stale"'})[0] == 200
+    assert http_get(server.port, url, {"Range": "bytes=0-1", "If-Range": headers["etag"]})[0] == 206
 
 
-def test_ephemeral_port_is_reported_back() -> None:
-    """`port=0` asks the OS to choose; the server must report the real port."""
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    try:
-        assert server.port != 0
-        assert str(server.port) in server.url
-        status, _, body = _get(server.port, "/")
-        assert status == 200
-        assert body
-    finally:
-        server.stop()
+def test_ephemeral_port_is_reported_back(server: leika.Server) -> None:
+    assert server.port != 0
+    assert str(server.port) in server.url
+    assert http_get(server.port, "/")[0] == 200
 
 
 def test_start_propagates_background_worker_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    server = _server()
+    server = websock_server()
     failure = RuntimeError("startup failed before ready")
 
     def fail_before_ready(_: Future[None]) -> None:
@@ -312,7 +256,7 @@ def test_http_setup_failure_releases_worker_loop(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(asyncio, "new_event_loop", capture_loop)
     monkeypatch.setattr(websocket_impl, "HttpRequestHandler", fail_setup)
-    server = _server()
+    server = websock_server()
     with pytest.raises(OSError, match="HTTP setup failed"):
         server.start()
 
@@ -321,32 +265,6 @@ def test_http_setup_failure_releases_worker_loop(monkeypatch: pytest.MonkeyPatch
     assert server._background_event_loop is None
     assert server._server_thread is not None
     assert not server._server_thread.is_alive()
-
-
-def test_failing_connect_callback_is_isolated_and_teardown_cleans_state(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    disconnected = threading.Event()
-
-    async def fail_connect(_: WebsockClientConnection) -> None:
-        raise RuntimeError("connect callback failed")
-
-    async def mark_disconnected(_: WebsockClientConnection) -> None:
-        disconnected.set()
-
-    with _serving(on_connect=fail_connect, on_disconnect=mark_disconnected) as server:
-        with connect(
-            f"ws://127.0.0.1:{server._port}", subprotocols=[PROTOCOL], open_timeout=5
-        ) as websocket:
-            # The connection outlives its failed callback.
-            assert websocket.ping().wait(2.0)
-        assert disconnected.wait(2.0)
-        assert server._client_state_from_id == {}
-    assert "RuntimeError: connect callback failed" in capsys.readouterr().err
-
-
-def _request(*headers: tuple[str, str], path: str = "/") -> Request:
-    return Request(path, Headers(headers))
 
 
 @pytest.mark.parametrize(
@@ -389,7 +307,9 @@ def test_allowed_hosts_are_canonicalized_and_collapse_duplicates() -> None:
         ("example.com/", "http", None),
         ("example.com?x", "http", None),
         ("example.com#x", "http", None),
+        ("example.com?", "http", None),
         ("user@example.com", "http", None),
+        ("@example.com", "http", None),
         ("example.com:99999", "http", None),
     ],
 )
@@ -414,145 +334,102 @@ def test_origin_normalization_is_strict(origin: str, expected: tuple[str, str, i
     assert security_impl._parse_origin(origin) == expected
 
 
-def test_wildcard_bind_blocks_dns_rebinding_and_preserves_ip_access() -> None:
-    kwargs = {
-        "bind_host": "0:0:0:0:0:0:0:0",
-        "allowed_hosts": frozenset(),
-        "trusted_proxy_hosts": frozenset(),
-    }
-    assert security_impl._request_address(_request(("Host", "attacker.example")), **kwargs) is None
-    assert security_impl._request_address(_request(("Host", "localhost:8080")), **kwargs)
-    assert security_impl._request_address(_request(("Host", "192.168.1.5:8080")), **kwargs)
-    assert security_impl._request_address(_request(("Host", "[::1]:8080")), **kwargs)
-
-    allowed = security_impl._request_address(
-        _request(("Host", "dashboard.tailnet.example:8080")),
-        bind_host="::",
-        allowed_hosts=frozenset({"dashboard.tailnet.example"}),
-        trusted_proxy_hosts=frozenset(),
-    )
-    assert allowed is not None
-    assert allowed.origin == ("http", "dashboard.tailnet.example", 8080)
+TUNNEL = "quick.trycloudflare.com"
 
 
-def test_explicit_and_loopback_binds_allow_only_sane_host_forms() -> None:
-    common = {"allowed_hosts": frozenset(), "trusted_proxy_hosts": frozenset()}
-    assert security_impl._request_address(
-        _request(("Host", "dashboard.example:9000")),
-        bind_host="dashboard.example",
-        **common,
-    )
-    assert (
-        security_impl._request_address(
-            _request(("Host", "other.example:9000")),
-            bind_host="dashboard.example",
-            **common,
-        )
-        is None
-    )
-    assert security_impl._request_address(
-        _request(("Host", "localhost:9000")),
-        bind_host="127.0.0.1",
-        **common,
-    )
-    assert security_impl._request_address(
-        _request(("Host", "[::1]:9000")),
-        bind_host="127.0.0.1",
-        **common,
-    )
+def _origin(
+    *headers: tuple[str, str], bind: str = "127.0.0.1", allowed: tuple[str, ...] = ()
+) -> tuple[str, str, int] | None:
+    policy = HttpRequestPolicy(bind, frozenset(allowed), allow_embedding=False)
+    policy.trust_proxy_host(TUNNEL)
+    return policy.origin(Request("/", Headers(headers)))
 
 
-def test_browser_origin_must_match_effective_origin() -> None:
-    common = {
-        "bind_host": "0.0.0.0",
-        "allowed_hosts": frozenset(),
-        "trusted_proxy_hosts": frozenset(),
-    }
-    assert security_impl._request_address(
-        _request(("Host", "127.0.0.1:8080"), ("Origin", "http://127.0.0.1:8080")),
-        **common,
-    )
-    assert (
-        security_impl._request_address(
-            _request(("Host", "127.0.0.1:8080"), ("Origin", "https://evil.example")),
-            **common,
-        )
-        is None
-    )
-    assert (
-        security_impl._request_address(
-            _request(
-                ("Host", "127.0.0.1:8080"),
-                ("Origin", "http://127.0.0.1:8080"),
-                ("Origin", "http://127.0.0.1:8080"),
-            ),
-            **common,
-        )
-        is None
-    )
-
-
-def test_quick_tunnel_forwarding_is_narrow_and_exact() -> None:
-    common = {
-        "bind_host": "127.0.0.1",
-        "allowed_hosts": frozenset(),
-        "trusted_proxy_hosts": frozenset({"quick.trycloudflare.com"}),
-    }
-    direct = security_impl._request_address(
-        _request(
-            ("Host", "quick.trycloudflare.com"),
-            ("X-Forwarded-Proto", "https"),
-            ("Origin", "https://quick.trycloudflare.com"),
+@pytest.mark.parametrize(
+    ("bind", "allowed", "headers", "expected"),
+    [
+        # A wildcard bind takes localhost and IP literals, never an unlisted
+        # name: that is DNS rebinding.
+        ("0:0:0:0:0:0:0:0", (), [("Host", "attacker.example")], None),
+        ("0:0:0:0:0:0:0:0", (), [("Host", "localhost:8080")], ("http", "localhost", 8080)),
+        ("0:0:0:0:0:0:0:0", (), [("Host", "192.168.1.5:80")], ("http", "192.168.1.5", 80)),
+        ("0:0:0:0:0:0:0:0", (), [("Host", "[::1]:8080")], ("http", "::1", 8080)),
+        ("::", ("tail.example",), [("Host", "tail.example:8080")], ("http", "tail.example", 8080)),
+        # An explicit bind takes its own name; a loopback bind, any loopback.
+        ("dash.example", (), [("Host", "dash.example:9000")], ("http", "dash.example", 9000)),
+        ("dash.example", (), [("Host", "other.example:9000")], None),
+        ("127.0.0.1", (), [("Host", "localhost:9000")], ("http", "localhost", 9000)),
+        ("127.0.0.1", (), [("Host", "[::1]:9000")], ("http", "::1", 9000)),
+        ("127.0.0.1", (), [("Host", "a:1"), ("Host", "a:1")], None),
+        # A browser Origin must match the effective origin, exactly once.
+        (
+            "0.0.0.0",
+            (),
+            [("Host", "127.0.0.1:8080"), ("Origin", "http://127.0.0.1:8080")],
+            ("http", "127.0.0.1", 8080),
         ),
-        **common,
-    )
-    assert direct is not None and direct.secure
-    assert direct.origin == ("https", "quick.trycloudflare.com", 443)
-
-    with_host = security_impl._request_address(
-        _request(
-            ("Host", "quick.trycloudflare.com"),
-            ("X-Forwarded-Proto", "https"),
-            ("X-Forwarded-Host", "quick.trycloudflare.com"),
+        ("0.0.0.0", (), [("Host", "127.0.0.1:8080"), ("Origin", "https://evil.example")], None),
+        (
+            "0.0.0.0",
+            (),
+            [("Host", "127.0.0.1:80")] + [("Origin", "http://127.0.0.1")] * 2,
+            None,
         ),
-        **common,
-    )
-    assert with_host is not None and with_host.secure
-
-    refused = [
-        _request(("Host", "quick.trycloudflare.com"), ("X-Forwarded-Proto", "http")),
-        _request(
-            ("Host", "quick.trycloudflare.com"),
-            ("X-Forwarded-Proto", "https,http"),
+        # Only the trusted tunnel may forward, only https, naming only itself.
+        (
+            "127.0.0.1",
+            (),
+            [("Host", TUNNEL), ("X-Forwarded-Proto", "https"), ("Origin", f"https://{TUNNEL}")],
+            ("https", TUNNEL, 443),
         ),
-        _request(
-            ("Host", "quick.trycloudflare.com"),
-            ("X-Forwarded-Proto", "https"),
-            ("X-Forwarded-Host", "evil.example"),
+        (
+            "127.0.0.1",
+            (),
+            [("Host", TUNNEL), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", TUNNEL)],
+            ("https", TUNNEL, 443),
         ),
-        _request(
-            ("Host", "quick.trycloudflare.com"),
-            ("X-Forwarded-Proto", "https"),
-            ("X-Forwarded-Host", "quick.trycloudflare.com:8443"),
+        ("127.0.0.1", (), [("Host", TUNNEL), ("X-Forwarded-Proto", "http")], None),
+        ("127.0.0.1", (), [("Host", TUNNEL), ("X-Forwarded-Proto", "https,http")], None),
+        ("127.0.0.1", (), [("Host", TUNNEL), ("X-Forwarded-Host", TUNNEL)], None),
+        (
+            "127.0.0.1",
+            (),
+            [
+                ("Host", TUNNEL),
+                ("X-Forwarded-Proto", "https"),
+                ("X-Forwarded-Host", "evil.example"),
+            ],
+            None,
         ),
-        _request(("Host", "untrusted.example"), ("X-Forwarded-Proto", "https")),
-    ]
-    assert all(security_impl._request_address(request, **common) is None for request in refused)
+        (
+            "127.0.0.1",
+            (),
+            [
+                ("Host", TUNNEL),
+                ("X-Forwarded-Proto", "https"),
+                ("X-Forwarded-Host", f"{TUNNEL}:8443"),
+            ],
+            None,
+        ),
+        ("127.0.0.1", (), [("Host", "untrusted.example"), ("X-Forwarded-Proto", "https")], None),
+    ],
+)
+def test_request_host_origin_and_forwarding_policy(
+    bind: str,
+    allowed: tuple[str, ...],
+    headers: list[tuple[str, str]],
+    expected: tuple[str, str, int] | None,
+) -> None:
+    assert _origin(*headers, bind=bind, allowed=allowed) == expected
 
 
 def test_real_websocket_origin_rejection_does_not_harm_server_health() -> None:
-    with _serving() as server:
+    with serving() as server:
         url = f"ws://127.0.0.1:{server._port}"
         with pytest.raises(InvalidStatus) as rejected:
-            connect(url, origin="https://evil.example", subprotocols=[PROTOCOL], open_timeout=2)
+            ws_connect(url, origin="https://evil.example")
         assert rejected.value.response.status_code == 403
-
-        with connect(
-            url,
-            origin=f"http://127.0.0.1:{server._port}",
-            subprotocols=[PROTOCOL],
-            open_timeout=2,
-        ):
+        with ws_connect(url, origin=f"http://127.0.0.1:{server._port}"):
             pass
 
 
@@ -562,9 +439,9 @@ def test_security_headers_cover_success_not_found_and_embedding_opt_in(
     index = tmp_path / "index.html"
     index.write_bytes(b"<html>safe</html>")
     for allow_embedding in (False, True):
-        with _serving(index_html=index, allow_embedding=allow_embedding) as server:
+        with serving(index_html=index, allow_embedding=allow_embedding) as server:
             for path in ("/", "/missing"):
-                _, headers, _ = _get(server._port, path)
+                _, headers, _ = http_get(server._port, path)
                 assert headers["x-content-type-options"] == "nosniff"
                 assert headers["referrer-policy"] == "no-referrer"
                 assert headers["cross-origin-resource-policy"] == "same-origin"
@@ -583,8 +460,8 @@ def test_security_headers_cover_success_not_found_and_embedding_opt_in(
     ],
 )
 def test_native_handshake_errors_receive_security_headers(method, invalid_headers) -> None:
-    with leika.Server(host="127.0.0.1", port=0, verbose=False) as server:
-        connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    with serving() as server:
+        connection = http.client.HTTPConnection("127.0.0.1", server._port, timeout=5)
         try:
             connection.request(
                 method,
@@ -605,7 +482,7 @@ def test_native_handshake_errors_receive_security_headers(method, invalid_header
             assert response.read()
         finally:
             connection.close()
-        assert _get(server.port, "/")[0] == 200
+        assert http_get(server._port, "/")[0] == 404
 
 
 def test_ordinary_http_forces_close_and_sequential_client_requests_reconnect(
@@ -613,7 +490,7 @@ def test_ordinary_http_forces_close_and_sequential_client_requests_reconnect(
 ) -> None:
     index = tmp_path / "index.html"
     index.write_bytes(b"ok")
-    with _serving(index_html=index) as server:
+    with serving(index_html=index) as server:
         connection = http.client.HTTPConnection("127.0.0.1", server._port, timeout=5)
         try:
             for _ in range(2):

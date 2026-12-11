@@ -2,7 +2,6 @@ import { expect, it, vi } from "vitest";
 import { toast } from "./components/ui/toast";
 import {
   dismissNotification,
-  fileDownloadToastOptions,
   resetNotifications,
   showNotification,
   toastOptionsFor,
@@ -45,15 +44,6 @@ it("keeps a loading notification open without an empty description", () => {
     type: "loading",
     timeout: 0,
     data: { closeButton: false },
-  });
-});
-
-it("keeps a named download link available until dismissed", () => {
-  expect(fileDownloadToastOptions("signal.csv", "blob:abc123")).toEqual({
-    title: "signal.csv",
-    link: { href: "blob:abc123", download: "signal.csv" },
-    timeout: 0,
-    data: { closeButton: true },
   });
 });
 

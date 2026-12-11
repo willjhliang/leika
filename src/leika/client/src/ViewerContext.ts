@@ -1,8 +1,9 @@
 import React from "react";
 import type { VideoPlaybackRegistry } from "./viewport/videoPlayback";
 
-import { useClientSettings } from "./ClientSettings";
+import type { ClientSettings } from "./ClientSettings";
 import type { GuiSession } from "./ControlPanel/GuiState";
+import type { Store } from "./store";
 import { Message } from "./WebsocketMessages";
 import type { FileDownloadAssembler } from "./fileDownloadAssembler";
 import type { FileUploadAckBroker } from "./fileUploadAckBroker";
@@ -32,8 +33,8 @@ export type ViewerContextContents = {
   guiActions: GuiSession["actions"];
   useViewport: ViewportSession["store"];
   viewportActions: ViewportSession["actions"];
-  useSettings: ReturnType<typeof useClientSettings>["store"];
-  settingsActions: ReturnType<typeof useClientSettings>["actions"];
+  /** The browser's display preferences; setting one stores it. */
+  useSettings: Store<ClientSettings>;
   mutable: React.MutableRefObject<ViewerMutable>;
 };
 

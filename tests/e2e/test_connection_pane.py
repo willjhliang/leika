@@ -1,9 +1,6 @@
-"""What the status badge opens, and what it is measuring.
+"""The connection badge's popout: the ping round trip and the socket counts.
 
-The arithmetic is pinned in `connectionStats.test.ts`, which needs no browser.
-What needs one is the loop: a ping leaving the page, the server answering it,
-and the answer coming back as a number a reader can act on. None of that is
-observable anywhere but here.
+The arithmetic is tested in `connectionStats.test.ts`.
 """
 
 from __future__ import annotations
@@ -38,8 +35,6 @@ def test_the_badge_opens_what_the_connection_is_doing(
     popover = open_connection(leika_page)
 
     expect(popover.get_by_text("Connection", exact=True)).to_be_visible()
-    # A round trip has to happen before there is anything to say, so the
-    # verdict starts as "Measuring..." and is replaced by one.
     expect(row(popover, "Quality")).to_contain_text(re.compile(r"Good|Fair|Poor"), timeout=10_000)
     expect(row(popover, "Latency")).to_contain_text("ms")
     assert page_errors == []
@@ -48,12 +43,9 @@ def test_the_badge_opens_what_the_connection_is_doing(
 def test_the_page_counts_what_crosses_the_socket(
     leika_server: leika.Server, leika_page: Page, page_errors: list[str]
 ) -> None:
-    """Bytes are weighed as frames arrive, so the GUI that arrived counts."""
     leika_server.gui.add_slider("Weight", 0.5, min=0.0, max=1.0, step=0.1)
     popover = open_connection(leika_page)
 
-    # The GUI above arrived over this socket, so the page has received bytes
-    # and messages; the pings it is sending are what it has sent.
     expect(row(popover, "Down")).to_contain_text(re.compile(r"\d+(\.\d+)? [kMG]?B total\)"))
     expect(row(popover, "Messages")).to_contain_text(
         re.compile(r"[1-9]\d* in, [1-9]\d* out"), timeout=10_000
@@ -65,8 +57,7 @@ def test_the_page_counts_what_crosses_the_socket(
 def test_the_answers_to_its_own_pings_go_no_further(
     leika_server: leika.Server, leika_page: Page, page_errors: list[str]
 ) -> None:
-    """A pong is the socket's business. Forwarded to the app it would reach the
-    message handler, which knows nothing about it and says so in the console."""
+    """Pongs stop at the socket instead of reaching the message handler."""
     del leika_server
     warnings: list[str] = []
     leika_page.on(
@@ -86,11 +77,7 @@ def test_the_answers_to_its_own_pings_go_no_further(
 def test_nothing_is_measured_until_the_badge_is_opened(
     leika_server: leika.Server, leika_page: Page, page_errors: list[str]
 ) -> None:
-    """Pinging a connection nobody is looking at would be traffic the feature
-    invented for itself.
-
-    Counted where the pings land, which needs no instrumentation of the page.
-    """
+    """Pings start only while the popout is open."""
     pings: list[float] = []
     leika_server._websock_server.register_handler(
         _messages.ClientPingMessage,
@@ -109,8 +96,7 @@ def test_nothing_is_measured_until_the_badge_is_opened(
 def test_the_badge_still_opens_on_a_phone(
     leika_server: leika.Server, leika_page: Page, page_errors: list[str]
 ) -> None:
-    """The bottom sheet's handle is one big button, and a button cannot hold
-    another, so the badge sits beside it there rather than inside it."""
+    """On the phone the badge sits beside the sheet's fold button."""
     del leika_server
     leika_page.set_viewport_size({"width": 420, "height": 700})
     handle = leika_page.locator("[data-leika-bottom-panel-handle]")
@@ -119,7 +105,6 @@ def test_the_badge_still_opens_on_a_phone(
 
     popover = open_connection(leika_page)
     expect(row(popover, "Latency")).to_contain_text("ms", timeout=10_000)
-    # Opening it must not have folded the sheet away underneath.
     expect(handle).to_have_attribute("aria-expanded", "true")
     assert page_errors == []
 

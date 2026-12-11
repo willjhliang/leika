@@ -84,8 +84,6 @@ def _icon_enums(icon_names: list[str]) -> tuple[str, str]:
         "# Icons from Lucide (https://lucide.dev), ISC licensed.",
     ]
     summary = "'Enum' class for referencing Lucide icons."
-    # Why this isn't an enum belongs next to the code rather than in the
-    # docstring, which is published as user-facing API documentation.
     class_comment = [
         "# Not an enum.Enum subclass: importing an enum with thousands of names can cost",
         "# hundreds of milliseconds at import time.",

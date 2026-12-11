@@ -34,10 +34,8 @@ export interface GuiState {
   /** Each tab group's tabs, in order. */
   tabsFromGroupUuid: { [groupUuid: string]: GuiTab[] | undefined };
   guiOrderFromUuid: { [id: string]: number };
-  /** The most recent form submit, as its form's UUID and a counter that only
-   * goes up. A signal rather than a state: a form's popout closes when its
-   * count changes, and there is nothing to clean up when the form goes away.
-   * Null until the first submit of the session. */
+  /** The latest form submit, as its form's UUID and a rising count. A form's
+   * popout closes when the count changes. */
   lastFormSubmit: { uuid: string; count: number } | null;
   uploadsInProgress: {
     [uuid: string]: {
@@ -90,35 +88,11 @@ export function isGuiStateMessage(
   }
 }
 
-export interface GuiActions {
-  setTheme: (theme: ThemeConfigurationMessage) => void;
-  /** Apply server GUI messages in order as one state transaction. */
-  applyMessages: (messages: readonly GuiStateMessage[]) => void;
-  /** Apply a local edit, ahead of the message that reports it to Python. */
-  updateGuiProps: (id: string, updates: Record<string, unknown>) => void;
-  resetGui: () => void;
-  updateUploadState: (
-    state: (
-      | { uploadedBytes: number; totalBytes: number; filename?: never }
-      | GuiState["uploadsInProgress"][string]
-    ) & { componentId: string; transferUuid: string },
-  ) => void;
-  /** Remove only the transfer that is finishing. A late completion from a
-   * cancelled upload must not erase a newer upload on the same control. */
-  clearUploadState: (componentId: string, transferUuid: string) => void;
-}
-
-const cleanGuiState: GuiState = {
-  theme: {
-    type: "ThemeConfigurationMessage",
-    control_layout: "left",
-    // Matches the server's default, so the scheme does not change under the
-    // viewer when the first theme message arrives.
-    theme: "auto",
-  },
+/** State that belongs to one connection and is cleared when it ends. The
+ * workspace ID is among it so a new session cannot read or write the previous
+ * workspace's layout before its own WorkspaceConfigurationMessage. */
+const connectionGuiState = {
   workspaceId: null,
-  websocketState: "inactive",
-  connectionError: null,
   guiUuidSetFromContainerUuid: {},
   modals: [],
   tabsFromGroupUuid: {},
@@ -127,11 +101,24 @@ const cleanGuiState: GuiState = {
   uploadsInProgress: {},
   commands: {},
   videoTimelines: {},
+} satisfies Omit<GuiState, "theme" | "websocketState" | "connectionError">;
+
+const cleanGuiState: GuiState = {
+  // Matches the server's default, so the scheme does not change under the
+  // viewer when the first theme message arrives.
+  theme: {
+    type: "ThemeConfigurationMessage",
+    control_layout: "left",
+    theme: "auto",
+  },
+  websocketState: "inactive",
+  connectionError: null,
+  ...connectionGuiState,
 };
 
 /** Apply property and value updates to a GUI component, returning the same
  * config when nothing changed so its subscribers do not re-render. */
-export function applyGuiConfigUpdate(
+function applyGuiConfigUpdate(
   config: GuiComponentMessage,
   updates: Record<string, unknown>,
 ): GuiComponentMessage {
@@ -183,9 +170,7 @@ function ownImageBytes(
 export function createGuiState() {
   const store = createStore<GuiState>(cleanGuiState);
 
-  // Per-component config store, keyed by UUID, so one component's update
-  // re-renders one component. Tabs have their own flat lifecycle, indexed
-  // here from each tab to its group.
+  // Keyed by UUID so one component's update re-renders one component.
   const configStore = createKeyedStore<GuiComponentMessage>();
   const tabOwnerFromUuid = new Map<string, string>();
 
@@ -214,14 +199,6 @@ export function createGuiState() {
     let modals: Map<string, GuiModalMessage> | undefined;
     const editModals = () =>
       (modals ??= new Map(state.modals.map((modal) => [modal.uuid, modal])));
-
-    const setTabs = (
-      groupUuid: string,
-      update: (tabs: GuiTab[]) => GuiTab[],
-    ) => {
-      const tabs = edit("tabsFromGroupUuid");
-      tabs[groupUuid] = update(tabs[groupUuid] ?? []);
-    };
 
     // Python lists every removed descendant, tabs included, so removal needs
     // no local walk.
@@ -280,13 +257,15 @@ export function createGuiState() {
         case "GuiTabUpdateMessage": {
           const tab = { uuid: message.uuid, props: message.props };
           tabOwnerFromUuid.set(message.uuid, message.group_uuid);
-          setTabs(message.group_uuid, (current) =>
-            current.some((other) => other.uuid === message.uuid)
-              ? current.map((other) =>
-                  other.uuid === message.uuid ? tab : other,
-                )
-              : [...current, tab],
-          );
+          const tabs = edit("tabsFromGroupUuid");
+          const current = tabs[message.group_uuid] ?? [];
+          tabs[message.group_uuid] = current.some(
+            (other) => other.uuid === message.uuid,
+          )
+            ? current.map((other) =>
+                other.uuid === message.uuid ? tab : other,
+              )
+            : [...current, tab];
           break;
         }
         case "GuiModalMessage":
@@ -345,66 +324,53 @@ export function createGuiState() {
     store.set(draft);
   };
 
-  const actions: GuiActions = {
-    setTheme: (theme) => store.set({ theme }),
+  const actions = {
+    setTheme: (theme: ThemeConfigurationMessage) => store.set({ theme }),
+    /** Apply server GUI messages in order as one state transaction. */
     applyMessages,
-    updateGuiProps: (uuid, updates) =>
+    /** Apply a local edit, ahead of the message that reports it to Python. */
+    updateGuiProps: (uuid: string, updates: Record<string, unknown>) =>
       applyMessages([{ type: "GuiUpdateMessage", uuid, updates }]),
+    /** Clear the connection's GUI, keeping the theme to avoid a flash. */
     resetGui: () => {
-      // Keep the theme to avoid a visual flash. Every GUI owner belongs to the
-      // connection and must not cross reconnects.
-      store.set({
-        // The persistence namespace belongs to this connection. Clear it
-        // until the next WorkspaceConfigurationMessage arrives so a new
-        // session cannot read or write the previous workspace's layout.
-        workspaceId: cleanGuiState.workspaceId,
-        guiUuidSetFromContainerUuid: cleanGuiState.guiUuidSetFromContainerUuid,
-        modals: cleanGuiState.modals,
-        tabsFromGroupUuid: cleanGuiState.tabsFromGroupUuid,
-        guiOrderFromUuid: cleanGuiState.guiOrderFromUuid,
-        lastFormSubmit: cleanGuiState.lastFormSubmit,
-        uploadsInProgress: cleanGuiState.uploadsInProgress,
-        commands: cleanGuiState.commands,
-        videoTimelines: cleanGuiState.videoTimelines,
-      });
+      store.set(connectionGuiState);
       tabOwnerFromUuid.clear();
       configStore.clear();
     },
-    updateUploadState: (uploadState) => {
-      const state = store.get();
-      const { componentId, transferUuid } = uploadState;
-      const current = state.uploadsInProgress[componentId];
-      // A new selection supersedes the previous one immediately. By
-      // contrast, an ACK from a superseded transfer cannot recreate or
-      // overwrite the progress belonging to the current selection.
-      if (uploadState.filename !== undefined) {
-        store.set({
-          uploadsInProgress: {
-            ...state.uploadsInProgress,
-            [componentId]: {
-              transferUuid,
-              uploadedBytes: uploadState.uploadedBytes,
-              totalBytes: uploadState.totalBytes,
-              filename: uploadState.filename,
-            },
-          },
-        });
-        return;
-      }
-      if (current === undefined || current.transferUuid !== transferUuid)
+    /** Record upload progress. A filename starts a new upload, superseding
+     * the control's previous one; progress from a superseded transfer is
+     * dropped. */
+    updateUploadState: ({
+      componentId,
+      filename,
+      ...progress
+    }: {
+      componentId: string;
+      transferUuid: string;
+      uploadedBytes: number;
+      totalBytes: number;
+      filename?: string;
+    }) => {
+      const uploads = store.get().uploadsInProgress;
+      const current = uploads[componentId];
+      if (
+        filename === undefined &&
+        current?.transferUuid !== progress.transferUuid
+      )
         return;
       store.set({
         uploadsInProgress: {
-          ...state.uploadsInProgress,
+          ...uploads,
           [componentId]: {
-            ...current,
-            uploadedBytes: uploadState.uploadedBytes,
-            totalBytes: uploadState.totalBytes,
+            ...progress,
+            filename: filename ?? current!.filename,
           },
         },
       });
     },
-    clearUploadState: (componentId, transferUuid) => {
+    /** Remove only the finishing transfer: a late completion from a cancelled
+     * upload must not erase a newer upload on the same control. */
+    clearUploadState: (componentId: string, transferUuid: string) => {
       const state = store.get();
       if (state.uploadsInProgress[componentId]?.transferUuid !== transferUuid)
         return;

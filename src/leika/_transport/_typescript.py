@@ -103,12 +103,10 @@ def generate_typescript_interfaces() -> str:
 
 @functools.cache
 def protocol_fingerprint() -> str:
-    """A short hash of the package version and message schema.
+    """A short hash of the package version and the generated TypeScript schema.
 
-    The client sends it when connecting, so a page built from different code
-    than the server runs is turned away with a reason instead of breaking on
-    fields it cannot read. The schema part hashes the generated TypeScript,
-    so it changes exactly when the file the client is built from changes.
+    The client offers it when connecting, so a page built from other code is
+    turned away with a reason instead of misreading fields.
     """
     from .. import __version__
 

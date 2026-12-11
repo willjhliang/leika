@@ -1,3 +1,8 @@
+import type { RegisterCommandMessage } from "./WebsocketMessages";
+
+type CommandProps = RegisterCommandMessage["props"];
+export type HotkeyKey = NonNullable<CommandProps["hotkey"]>;
+export type KeyModifier = CommandProps["modifier"];
 export type HotkeyBinding = [definition: string, handler: () => void];
 
 type HotkeyEvent = Pick<
@@ -5,31 +10,24 @@ type HotkeyEvent = Pick<
   "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"
 >;
 
-/** Compose built-in palette bindings with the server-registered commands. */
-export function commandPaletteHotkeys(
-  hasCommands: boolean,
-  openPalette: () => void,
-  commandHotkeys: HotkeyBinding[],
-): HotkeyBinding[] {
-  if (!hasCommands) return [];
-  return [
-    ["mod+k", openPalette],
-    ["mod+shift+p", openPalette],
-    ...commandHotkeys,
-  ];
+/** A command's hotkey as a definition `hotkeyMatches` reads, such as
+ * "mod+shift+r". */
+export function commandHotkey(key: HotkeyKey, modifier: KeyModifier): string {
+  return modifier === null
+    ? key
+    : `${modifier.replace("cmd/ctrl", "mod")}+${key}`;
 }
 
-/** Match a normalized hotkey definition against one keyboard event. */
+/** Whether a key event presses a "+"-joined definition. `mod` is Ctrl or
+ * Cmd, either one; every other modifier must match exactly. */
 export function hotkeyMatches(event: HotkeyEvent, definition: string): boolean {
   const parts = definition.toLowerCase().split("+");
-  const key = parts.at(-1);
   const mod = parts.includes("mod");
+  // The space bar's `key` is " ", which a "+"-joined definition names "space".
+  const key = event.key === " " ? "space" : event.key.toLowerCase();
   return (
-    event.key.toLowerCase() === key &&
-    (mod
-      ? event.ctrlKey || event.metaKey
-      : event.ctrlKey === parts.includes("ctrl")) &&
-    (mod || event.metaKey === parts.includes("meta")) &&
+    key === parts.at(-1) &&
+    (mod ? event.ctrlKey || event.metaKey : !event.ctrlKey && !event.metaKey) &&
     event.shiftKey === parts.includes("shift") &&
     event.altKey === parts.includes("alt")
   );

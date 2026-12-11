@@ -1,15 +1,8 @@
-"""Password gate for the HTTP/websocket server.
+"""Password gate for every HTTP request and websocket handshake.
 
-Everything leika serves -- the static client and the websocket -- funnels
-through one ``process_request`` hook, so a single guard object can protect
-both. The guard is transport-agnostic on purpose: it is what keeps a leaked
-share URL useless, whether the bytes arrive over localhost or a tunnel.
-
-The ``websockets`` library only parses GET requests, so there is no POST
-login form. Instead the login page submits the password as a request header
-via ``fetch``, and a successful check answers with a session cookie. The
-browser then sends that cookie on every request, including the websocket
-handshake.
+The ``websockets`` handshake hook parses only GET requests, so the login page
+sends the password in a header via ``fetch`` and receives a session cookie,
+which the browser then sends with every request, the websocket included.
 """
 
 from __future__ import annotations
@@ -23,49 +16,42 @@ from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from urllib.parse import unquote
 
-from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
+
+from ._http_security import is_websocket_upgrade, response
 
 AUTH_PATH = "/auth/session"
 COOKIE_NAME = "leika_session"
 PASSWORD_HEADER = "x-leika-password"
 
-# Wrong guesses tolerated before the guard stops evaluating passwords for a
-# while. Ten in a minute is beyond any human's typos but caps an online
-# brute-force at a rate where even a modest password outlives the attacker.
-# Global rather than per-client: through a tunnel, addresses are cheap.
+# Ten wrong guesses a minute is beyond any human's typos but caps an online
+# brute force. Global, not per client: through a tunnel, addresses are cheap.
 MAX_PASSWORD_FAILURES = 10
 FAILURE_WINDOW_SECONDS = 60.0
 MAX_PASSWORD_BYTES = 1024
 MAX_PASSWORD_HEADER_CHARS = 4096
 
-# The client inlines Geist into its single-file build, which sits behind the
-# gate, so the login page gets its faces from pre-auth endpoints: Geist for
-# the text and Almarai for the brand wordmark, both latin subsets, which
-# cover every string the page renders. (Almarai's OFL ships in _licenses.)
+# The login page renders in the client's faces, but the client's inlined fonts
+# sit behind the gate: these latin subsets are served before auth.
 FONT_PATH = "/auth/font.woff2"
 WORDMARK_FONT_PATH = "/auth/wordmark.woff2"
-_FONT_FILES = {
-    FONT_PATH: Path(__file__).resolve().parent / "geist-latin-wght-normal.woff2",
-    WORDMARK_FONT_PATH: Path(__file__).resolve().parent / "almarai-latin-400.woff2",
+_FONTS = {
+    url_path: (Path(__file__).resolve().parent / name).read_bytes()
+    for url_path, name in (
+        (FONT_PATH, "geist-latin-wght-normal.woff2"),
+        (WORDMARK_FONT_PATH, "almarai-latin-400.woff2"),
+    )
 }
 
 
 class HttpPasswordGuard:
-    """Gate every HTTP request and websocket handshake behind a password.
+    """Gate every request behind a password or this process's session cookie.
 
-    Sessions are a random per-process token handed out as a cookie after a
-    correct password; restarting the server signs everyone out. The password
-    itself is also accepted directly in the ``x-leika-password`` header
-    (URL-encoded), which is what the login page uses and what makes ``curl``
-    scripting possible without a cookie jar.
-
-    Guesses are throttled: after ``MAX_PASSWORD_FAILURES`` wrong passwords
-    within ``FAILURE_WINDOW_SECONDS``, password evaluation pauses until the
-    window drains. The throttle covers every place a password is accepted --
-    the login endpoint and the header on any path -- because an attacker gets
-    to pick which door to knock on. Session cookies stay unaffected, so a
-    lockout never interrupts whoever is already in.
+    The password is also accepted, URL-encoded, in the ``x-leika-password``
+    header on any path, which is what the login page and ``curl`` use. After
+    ``MAX_PASSWORD_FAILURES`` wrong passwords within ``FAILURE_WINDOW_SECONDS``,
+    no password is evaluated until the window drains; session cookies keep
+    working throughout.
     """
 
     def __init__(self, password: str) -> None:
@@ -84,51 +70,35 @@ class HttpPasswordGuard:
     def process(self, request: Request, *, secure: bool = False) -> Response | None:
         """Check one request. ``None`` means authenticated: let it through."""
         path = request.path.partition("?")[0]
-        if path in _FONT_FILES:
-            # Pre-auth on purpose: the login page renders in the client's
-            # typefaces, and a font discloses nothing about the workspace.
-            return _font_response(path)
+        if path in _FONTS:
+            # A font discloses nothing about the workspace.
+            return response(http.HTTPStatus.OK, _FONTS[path], {"Content-Type": "font/woff2"})
         if path == AUTH_PATH:
             return self._handle_login(request, secure=secure)
         if self._authenticated(request):
             return None
-        upgrades = request.headers.get_all("Upgrade")
-        if len(upgrades) == 1 and upgrades[0].lower() == "websocket":
-            # Rejecting the handshake here (rather than after the upgrade)
-            # keeps unauthenticated sockets out of the connection accounting.
-            return _plain_response(http.HTTPStatus.UNAUTHORIZED, b"UNAUTHORIZED")
-        return Response(
-            http.HTTPStatus.UNAUTHORIZED,
-            "UNAUTHORIZED",
-            Headers(
-                **{
-                    "Content-Type": "text/html; charset=utf-8",
-                    "Cache-Control": "no-store",
-                }
-            ),
-            _LOGIN_PAGE,
+        if is_websocket_upgrade(request):
+            # Refused at the handshake, before any connection accounting.
+            return _plain(http.HTTPStatus.UNAUTHORIZED)
+        return response(
+            http.HTTPStatus.UNAUTHORIZED, _LOGIN_PAGE, {"Content-Type": "text/html; charset=utf-8"}
         )
 
     def _handle_login(self, request: Request, *, secure: bool) -> Response:
         if self._throttled():
-            return _plain_response(http.HTTPStatus.TOO_MANY_REQUESTS, b"TOO MANY REQUESTS")
+            return _plain(http.HTTPStatus.TOO_MANY_REQUESTS)
         if not self._password_matches(request):
-            return _plain_response(http.HTTPStatus.FORBIDDEN, b"FORBIDDEN")
+            return _plain(http.HTTPStatus.FORBIDDEN)
         cookie = f"{COOKIE_NAME}={self._session_token}; Path=/; HttpOnly; SameSite=Lax"
-        # `Secure` only when the browser reached us over TLS (i.e. through a
-        # tunnel); over plain http://localhost it would strand the cookie.
+        # Only over TLS (a tunnel): over plain http://localhost it strands the cookie.
         if secure:
             cookie += "; Secure"
-        return Response(
-            http.HTTPStatus.NO_CONTENT,
-            "NO CONTENT",
-            Headers(**{"Set-Cookie": cookie, "Cache-Control": "no-store"}),
-        )
+        return response(http.HTTPStatus.NO_CONTENT, b"", {"Set-Cookie": cookie})
 
     def _authenticated(self, request: Request) -> bool:
         cookie: SimpleCookie = SimpleCookie()
-        # A client may fold cookies into several headers; parse each.
         try:
+            # A client may fold cookies into several headers.
             for header_value in request.headers.get_all("Cookie"):
                 cookie.load(header_value)
         except CookieError:
@@ -144,25 +114,17 @@ class HttpPasswordGuard:
 
     def _password_matches(self, request: Request) -> bool:
         headers = request.headers.get_all(PASSWORD_HEADER)
-        # No header is anonymous browsing, not a guess. Duplicates are
-        # malformed rather than an exception or an ambiguous credential.
-        if len(headers) != 1:
-            return False
-        header = headers[0]
-        if len(header) > MAX_PASSWORD_HEADER_CHARS:
+        # No header is anonymous browsing, not a guess; duplicates are malformed.
+        if len(headers) != 1 or len(headers[0]) > MAX_PASSWORD_HEADER_CHARS:
             return False
         if self._throttled():
             return False
-        # URL-encoded so passwords survive the ASCII-only header rules that
-        # `fetch` enforces; a no-op for the plain-ASCII common case.
-        supplied = unquote(header)
+        # URL-encoded so any password survives fetch's ASCII-only header rule.
         try:
-            supplied_bytes = supplied.encode("utf-8")
+            supplied = unquote(headers[0]).encode("utf-8")
         except UnicodeEncodeError:
             return False
-        if len(supplied_bytes) <= MAX_PASSWORD_BYTES and compare_digest(
-            supplied_bytes, self._password_bytes
-        ):
+        if len(supplied) <= MAX_PASSWORD_BYTES and compare_digest(supplied, self._password_bytes):
             self._failure_times.clear()
             return True
         self._failure_times.append(time.monotonic())
@@ -175,56 +137,15 @@ class HttpPasswordGuard:
         )
 
 
-_FONT_PAYLOADS = {url_path: path.read_bytes() for url_path, path in _FONT_FILES.items()}
+def _plain(status: http.HTTPStatus) -> Response:
+    body = status.phrase.upper().encode()
+    return response(status, body, {"Content-Type": "text/plain; charset=utf-8"})
 
 
-def _font_response(path: str) -> Response:
-    payload = _FONT_PAYLOADS[path]
-    return Response(
-        http.HTTPStatus.OK,
-        "OK",
-        Headers(
-            **{
-                "Content-Type": "font/woff2",
-                "Content-Length": str(len(payload)),
-                # The faces change only with a leika release, and a login page
-                # that re-fetches tens of KB on every visit helps no one.
-                "Cache-Control": "public, max-age=86400",
-            }
-        ),
-        payload,
-    )
-
-
-def _plain_response(status: http.HTTPStatus, body: bytes) -> Response:
-    return Response(
-        status,
-        status.phrase.upper(),
-        Headers(
-            **{
-                "Content-Type": "text/plain; charset=utf-8",
-                "Cache-Control": "no-store",
-            }
-        ),
-        body,
-    )
-
-
-# Self-contained on purpose: served before any static asset is reachable, so
-# it cannot lean on the client bundle for styling or scripts. Everything below
-# nonetheless mirrors the client exactly:
-#
-# - The design tokens are the client's `index.css` values verbatim (oklch
-#   neutrals, `--radius: 0.25rem`, Geist at weights 300/400, 13px text-sm),
-#   and the dark palette is the client's `.dark` block.
-# - The card, input, button, and error line transcribe the vendored shadcn
-#   components' Tailwind recipes into plain CSS: Card's `rounded-xl` +
-#   `ring-1 ring-foreground/10` (no border, no drop shadow), Input's and
-#   Button's default `h-8 rounded-lg px-2.5` sizes with border-color focus
-#   (no focus ring), FieldError's `text-sm font-normal text-destructive`.
-# - The theme is decided the way the app decides it: the reader's stored
-#   `darkMode` choice (same-origin localStorage) outranks the OS preference,
-#   and lands as a `dark` class on <html>, not a media query.
+# Self-contained, since no client asset is reachable before login, but it
+# mirrors the client: the tokens are `index.css`'s light and `.dark` values, the
+# card, input and button transcribe the shadcn components' Tailwind recipes,
+# and a stored `darkMode` setting outranks the OS preference, as in the app.
 _LOGIN_PAGE = (
     """<!doctype html>
 <html lang="en">
@@ -233,8 +154,7 @@ _LOGIN_PAGE = (
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>leika</title>
     <script>
-      // Before the first paint: the same resolution the app performs, where
-      // a viewer who has worked the settings switch outranks the OS.
+      // Before the first paint, resolved as the app resolves it.
       (() => {
         let dark = matchMedia("(prefers-color-scheme: dark)").matches;
         try {
@@ -299,17 +219,13 @@ _LOGIN_PAGE = (
         justify-content: center;
         background: var(--background);
         color: var(--foreground);
-        /* text-sm at the app's weight-300 normal. */
         font-family: "Geist Variable", sans-serif;
         font-size: 0.8125rem;
         font-weight: 300;
         line-height: 1.4285714;
       }
-      /* Card: rounded-xl, ring-1 ring-foreground/10, --card-spacing 1rem.
-         Plus the app's shadow-md, which is how its floating panels come off
-         the workspace background -- in light mode card and background are
-         the same white, and the even glow (one color in both themes, by the
-         client's design) is what draws the boundary. */
+      /* Card, plus the app's shadow-md: in light mode card and background
+         are the same white, and the glow draws the boundary. */
       form {
         width: min(20rem, calc(100vw - 2rem));
         display: flex;
@@ -323,16 +239,12 @@ _LOGIN_PAGE = (
           0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
           0 0 8px oklch(0 0 0 / 0.16);
       }
-      /* CardHeader: grid gap-1 px-(--card-spacing). */
       header {
         display: grid;
         gap: 0.25rem;
         padding: 0 1rem;
       }
-      /* The brand lockup, as the docs compose it (leika.css): the bloom and
-         the Almarai wordmark side by side, centered on each other, with the
-         logo and gap measured off the wordmark's type size. Sized at the
-         sidebar-brand scale rather than the homepage masthead's. */
+      /* The brand lockup, as the docs' leika.css composes it. */
       #title {
         display: flex;
         align-items: center;
@@ -348,7 +260,6 @@ _LOGIN_PAGE = (
         width: 1.275em;
         height: auto;
       }
-      /* CardDescription: text-sm text-muted-foreground. */
       #description {
         margin: 0;
         color: var(--muted-foreground);
@@ -359,8 +270,6 @@ _LOGIN_PAGE = (
         gap: 0.75rem;
         padding: 0 1rem;
       }
-      /* Input: h-8 rounded-lg border-input bg-transparent px-2.5 py-1,
-         border-color focus. */
       input {
         height: 2rem;
         width: 100%;
@@ -386,8 +295,6 @@ _LOGIN_PAGE = (
       .dark input {
         background: color-mix(in oklab, var(--input) 30%, transparent);
       }
-      /* Button, default variant and size: h-8 rounded-lg px-2.5 font-medium
-         bg-primary, hover 80% fill, active down a pixel. */
       button {
         height: 2rem;
         display: inline-flex;
@@ -416,26 +323,13 @@ _LOGIN_PAGE = (
       button:focus-visible {
         border-color: var(--ring);
       }
-      /* A wrong password shakes the button instead of printing an error:
-         there is only one field, so nothing else needs pointing at. The
-         amplitude decays so the motion reads as a headshake, not a buzz. */
+      /* A wrong password shakes the button, decaying like a headshake. */
       @keyframes shake {
-        0%,
-        100% {
-          transform: translateX(0);
-        }
-        20% {
-          transform: translateX(-5px);
-        }
-        40% {
-          transform: translateX(5px);
-        }
-        60% {
-          transform: translateX(-3px);
-        }
-        80% {
-          transform: translateX(2px);
-        }
+        0%, 100% { transform: translateX(0); }
+        20% { transform: translateX(-5px); }
+        40% { transform: translateX(5px); }
+        60% { transform: translateX(-3px); }
+        80% { transform: translateX(2px); }
       }
       button.shake {
         animation: shake 0.4s cubic-bezier(0.4, 0, 0.2, 1);
@@ -446,10 +340,8 @@ _LOGIN_PAGE = (
     <form id="form">
       <header>
         <div id="title">
-          <!-- The leika bloom (docs/_static/leika.svg): six petals blended
-               with `screen`, so overlaps mix additively. `isolation` keeps
-               the blending self-contained, so it renders the same on either
-               theme's card. -->
+          <!-- The bloom (docs/_static/leika.svg); isolation keeps its
+               screen blending the same on either theme's card. -->
           <svg viewBox="2.5 0 357 357" aria-hidden="true">
             <defs>
               <path id="p0" d="M180.955 194.727C210.082 194.727 233.694 151.136 233.694 97.3637C233.694 43.5912 210.082 6.10352e-05 180.955 6.10352e-05C151.828 6.10352e-05 128.216 43.5912 128.216 97.3637C128.216 151.136 151.828 194.727 180.955 194.727Z"/>

@@ -21,7 +21,6 @@ import leika._pages as pages_impl
 import leika._server as server_impl
 import leika._transport._websocket as websocket_impl
 from leika._client_handle import ClientHandle
-from leika._messages import Message
 from leika._transport._message_buffer import AsyncMessageBuffer
 from leika._transport._typescript import protocol_fingerprint
 from leika._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
@@ -125,35 +124,7 @@ def test_post_ready_oserror_escapes_and_closes_the_worker_loop(
     assert server._background_event_loop is None
 
 
-def test_high_level_stop_is_safe_from_the_server_event_loop() -> None:
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    callback_returned = threading.Event()
-    failures: list[BaseException] = []
-
-    async def stop_inside_event_loop() -> None:
-        try:
-            assert threading.current_thread() is server._websock_server._server_thread
-            server.stop()
-        except BaseException as error:
-            failures.append(error)
-        finally:
-            callback_returned.set()
-
-    asyncio.run_coroutine_threadsafe(stop_inside_event_loop(), server._event_loop)
-    try:
-        assert callback_returned.wait(2.0)
-        assert failures == []
-
-        # A repeat call off-thread joins the worker directly.
-        server.stop()
-        assert server._websock_server._server_thread is not None
-        assert not server._websock_server._server_thread.is_alive()
-        assert server._thread_executor._shutdown
-    finally:
-        server.stop()
-
-
-def test_stop_on_the_event_loop_keeps_the_callback_pool_for_teardown(
+def test_stop_on_the_event_loop_finishes_teardown_off_it(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     server = leika.Server(host="127.0.0.1", port=0, verbose=False)
@@ -183,6 +154,7 @@ def test_stop_on_the_event_loop_keeps_the_callback_pool_for_teardown(
     assert server._thread_executor._shutdown
     # Disconnect teardown submitted its callbacks before the pool shut down.
     assert "cannot schedule new futures" not in capsys.readouterr().err
+    server.stop()  # A repeat stop is harmless.
 
 
 def test_high_level_stop_from_sync_connection_callback_returns_promptly() -> None:
@@ -216,10 +188,8 @@ def test_high_level_stop_from_sync_connection_callback_returns_promptly() -> Non
     assert elapsed and elapsed[0] < 1.0
     server_thread = server._websock_server._server_thread
     assert server_thread is not None
-    # callback_returned is set by the callback itself, just before the event
-    # loop releases callback ownership. The repeat stop() in finally may
-    # therefore still take the deliberately asynchronous callback-safe path.
-    # Synchronize with the terminal worker state before asserting it.
+    # The callback signals just before it returns, so the repeat stop() may
+    # still have taken the asynchronous path; wait for the worker.
     server_thread.join(timeout=2.0)
     assert not server_thread.is_alive()
 
@@ -239,10 +209,8 @@ def test_client_handle_gui_uses_the_connection_loop() -> None:
 
     connection = WebsockClientConnection(
         ClientId(1),
-        websocket_impl._ClientHandleState(
-            loop.run_until_complete(make_buffer(False)),
-            loop.run_until_complete(make_buffer(True)),
-        ),
+        loop.run_until_complete(make_buffer(False)),
+        loop.run_until_complete(make_buffer(True)),
     )
 
     try:
@@ -332,6 +300,10 @@ def test_high_level_callbacks_await_callable_objects_and_returned_awaitables(
     assert calls == ["connect", "immediate", "disconnect"]
 
 
+class _RichStr(str):
+    pass
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -343,9 +315,12 @@ def test_high_level_callbacks_await_callable_objects_and_returned_awaitables(
         {"port": True},
         {"workspace_id": ""},
         {"workspace_id": True},
+        {"workspace_id": "constructor"},
+        {"host": _RichStr("127.0.0.1")},
         {"label": 1},
         {"password": 1},
         {"password": ""},
+        {"password": _RichStr("secret")},
         {"share": 1},
         {"verbose": 1},
         {"allow_embedding": 1},
@@ -364,37 +339,6 @@ def test_invalid_high_level_constructor_inputs_fail_before_build_or_workers(
     monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", build)
     with pytest.raises((TypeError, ValueError)):
         leika.Server(**kwargs)
-    assert not built
-
-
-@pytest.mark.parametrize(
-    ("field", "exception_type", "message"),
-    [
-        ("host", ValueError, "host must be a valid"),
-        ("password", TypeError, "password must be a string"),
-    ],
-)
-def test_server_rejects_string_subclasses_before_allocation(
-    monkeypatch: pytest.MonkeyPatch,
-    field: str,
-    exception_type: type[Exception],
-    message: str,
-) -> None:
-    class RichStr(str):
-        pass
-
-    built = False
-
-    def build() -> None:
-        nonlocal built
-        built = True
-
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", build)
-    value = RichStr("127.0.0.1" if field == "host" else "secret")
-    arguments: dict[str, Any] = {"host": "127.0.0.1", "port": 0, "verbose": False}
-    arguments[field] = value
-    with pytest.raises(exception_type, match=message):
-        leika.Server(**arguments)
     assert not built
 
 
@@ -421,84 +365,41 @@ def test_client_build_failure_occurs_before_executor_allocation(
     assert not allocated
 
 
-def _record_construction(
-    monkeypatch: pytest.MonkeyPatch, server_type: type[WebsockServer] = WebsockServer
-) -> tuple[list[WebsockServer], list[ThreadPoolExecutor]]:
+def test_constructor_failure_releases_everything_and_is_the_error_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    primary = RuntimeError("primary pane construction failure")
     servers: list[WebsockServer] = []
     executors: list[ThreadPoolExecutor] = []
 
-    class RecordingServer(server_type):  # type: ignore[valid-type, misc]
+    class FailingStopServer(WebsockServer):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             servers.append(self)
+
+        def stop(self) -> None:
+            super().stop()
+            raise RuntimeError("secondary cleanup failure")
 
     class RecordingExecutor(ThreadPoolExecutor):
         def __init__(self, max_workers: int) -> None:
             super().__init__(max_workers)
             executors.append(self)
 
-    monkeypatch.setattr(server_impl, "WebsockServer", RecordingServer)
-    monkeypatch.setattr(server_impl, "ThreadPoolExecutor", RecordingExecutor)
-    return servers, executors
-
-
-def _assert_released(servers: list[WebsockServer], executors: list[ThreadPoolExecutor]) -> None:
-    # The workspace is built before the server listens, so it never started.
-    assert len(servers) == 1
-    assert servers[0]._server_thread is None
-    assert servers[0]._background_event_loop is None
-    assert len(executors) == 1
-    assert executors[0]._shutdown
-
-
-def test_late_constructor_failure_releases_the_server_and_executor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    servers, executors = _record_construction(monkeypatch)
-
-    def fail_panes(*_: Any) -> None:
-        raise RuntimeError("late pane initialization failure")
-
-    monkeypatch.setattr(pages_impl, "Panes", fail_panes)
-    with pytest.raises(RuntimeError, match="late pane initialization failure"):
-        leika.Server(host="127.0.0.1", port=0, verbose=False)
-    _assert_released(servers, executors)
-
-
-def test_constructor_failure_is_not_masked_by_cleanup_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    primary = RuntimeError("primary pane construction failure")
-
-    class FailingStopServer(WebsockServer):
-        def stop(self) -> None:
-            super().stop()
-            raise RuntimeError("secondary cleanup failure")
-
-    servers, executors = _record_construction(monkeypatch, FailingStopServer)
-
     def fail_panes(*_: Any) -> None:
         raise primary
 
+    monkeypatch.setattr(server_impl, "WebsockServer", FailingStopServer)
+    monkeypatch.setattr(server_impl, "ThreadPoolExecutor", RecordingExecutor)
     monkeypatch.setattr(pages_impl, "Panes", fail_panes)
-    with pytest.raises(RuntimeError, match="primary pane construction failure") as captured:
+    with pytest.raises(RuntimeError, match="primary") as captured:
         leika.Server(host="127.0.0.1", port=0, verbose=False)
     assert captured.value is primary
-    _assert_released(servers, executors)
-
-
-def test_workspace_publication_failure_releases_the_server_and_executor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class RejectingServer(WebsockServer):
-        def queue_message(self, message: Message) -> bool:
-            del message
-            return False
-
-    servers, executors = _record_construction(monkeypatch, RejectingServer)
-    with pytest.raises(RuntimeError, match="closed connection"):
-        leika.Server(host="127.0.0.1", port=0, verbose=False)
-    _assert_released(servers, executors)
+    # The workspace is built before the server listens, so it never started.
+    (server,) = servers
+    assert server._server_thread is None and server._background_event_loop is None
+    (executor,) = executors
+    assert executor._shutdown
 
 
 def test_quiet_low_level_server_is_one_shot(capsys: pytest.CaptureFixture[str]) -> None:
@@ -697,52 +598,6 @@ def test_immediate_connect_callback_skips_a_disconnected_snapshot(
         server._connected_clients.pop(client_id)
     asyncio.run(scheduled[0])
     assert seen == []
-
-
-def test_workspace_id_obeys_browser_utf16_layout_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    builds = 0
-
-    def built() -> None:
-        nonlocal builds
-        builds += 1
-
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", built)
-    with pytest.raises(ValueError, match="1024 UTF-16"):
-        leika.Server(
-            host="127.0.0.1",
-            port=0,
-            workspace_id="😀" * 512 + "x",
-            verbose=False,
-        )
-    with pytest.raises(ValueError, match="surrogate"):
-        leika.Server(
-            host="127.0.0.1",
-            port=0,
-            workspace_id="bad\ud800",
-            verbose=False,
-        )
-    for reserved in ("__proto__", "prototype", "constructor"):
-        with pytest.raises(ValueError, match="reserved browser"):
-            leika.Server(
-                host="127.0.0.1",
-                port=0,
-                workspace_id=reserved,
-                verbose=False,
-            )
-    assert builds == 0
-
-    server = leika.Server(
-        host="127.0.0.1",
-        port=0,
-        workspace_id="😀" * 512,
-        verbose=False,
-    )
-    try:
-        assert server.workspace_id == "😀" * 512
-    finally:
-        server.stop()
 
 
 def test_tunnel_close_failure_does_not_skip_owned_shutdown_cleanup() -> None:

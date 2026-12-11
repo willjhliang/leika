@@ -1,9 +1,9 @@
-export interface PersistedStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
+import { parseBoundedPersistedJson } from "../persistenceLimits";
 
-function browserStorage(): PersistedStorage | null {
+export type PersistedStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** The page's localStorage, or null where the browser blocks it. */
+export function browserStorage(): Storage | null {
   try {
     return window.localStorage;
   } catch {
@@ -22,7 +22,9 @@ export function persisted<T>(
   let current: T;
   try {
     const stored = storage?.getItem(storageKey) ?? null;
-    current = parse(stored === null ? undefined : JSON.parse(stored));
+    current = parse(
+      stored === null ? undefined : parseBoundedPersistedJson(stored),
+    );
   } catch {
     current = parse(undefined);
   }

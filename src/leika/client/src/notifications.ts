@@ -1,39 +1,22 @@
-// Bridges the server's notification protocol onto the shadcn toast component.
-//
-// A server notification's toast id is its uuid: showing it again updates the
-// toast in place. Server notifications are connection-owned, so the ids are
-// remembered to close exactly those toasts when the connection resets.
+// Server notifications as toasts. A toast's id is its notification's uuid, so
+// showing it again updates it in place, and the ids are kept to close exactly
+// these toasts when the connection resets.
 
-import { toast, type ToastData } from "./components/ui/toast";
+import { toast } from "./components/ui/toast";
 import type { NotificationShowMessage } from "./WebsocketMessages";
 
-/** The server's notification props (inlined by the protocol generator). */
 export type NotificationProps = NotificationShowMessage["props"];
-
-export interface NotificationToastOptions {
-  title: string;
-  description: string | undefined;
-  type: string | undefined;
-  timeout: number;
-  data: ToastData;
-}
 
 const serverToastIds = new Set<string>();
 
-/** Translate one notification's props into toast manager options. */
-export function toastOptionsFor(
-  props: NotificationProps,
-): NotificationToastOptions {
+export function toastOptionsFor(props: NotificationProps) {
   return {
     title: props.title,
-    // An empty body would otherwise render an empty description line under
-    // the title, which reads as a layout bug rather than an absent body.
+    // An empty body would render an empty line under the title.
     description: props.body === "" ? undefined : props.body,
-    // Selects the toast's icon; "loading" is the spinner. Anything else is an
-    // ordinary notification, which the protocol has no severity levels for.
+    // "loading" selects the spinner icon.
     type: props.loading ? "loading" : undefined,
-    // The protocol counts seconds and treats null as "stay until dismissed";
-    // the toast manager counts milliseconds and spells that same case 0.
+    // The toast manager spells "until dismissed" as 0.
     timeout:
       props.auto_close_seconds === null ? 0 : props.auto_close_seconds * 1_000,
     data: { closeButton: props.with_close_button },
@@ -63,31 +46,4 @@ export function dismissNotification(uuid: string): void {
 export function resetNotifications(): void {
   for (const uuid of serverToastIds) toast.close(uuid);
   serverToastIds.clear();
-}
-
-export interface FileDownloadToastOptions {
-  title: string;
-  link: { href: string; download: string };
-  timeout: number;
-  data: ToastData;
-}
-
-/** Toast options for offering a finished download as a link.
- *
- * Used when the server sends `save_immediately=false`: instead of saving on the
- * user's behalf, the client surfaces a link they can click -- or right click
- * and "Save as..." to choose a location themselves.
- */
-export function fileDownloadToastOptions(
-  filename: string,
-  href: string,
-): FileDownloadToastOptions {
-  return {
-    title: filename,
-    link: { href, download: filename },
-    // The object URL is revoked once the toast is removed, so auto-closing
-    // would revoke the link out from under a user who hadn't clicked it yet.
-    timeout: 0,
-    data: { closeButton: true },
-  };
 }

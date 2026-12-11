@@ -303,6 +303,8 @@ def test_header_popups_keep_a_collapsed_panel_visible(
         badge.hover()
         trigger.click()
         expect(content).to_be_visible()
+        # The press was the button's, not the header's.
+        expect(card).to_have_attribute("data-leika-collapsed", "true")
         content.hover()
         page.wait_for_timeout(1_100)
         expect(card).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
@@ -316,6 +318,7 @@ def test_header_popups_keep_a_collapsed_panel_visible(
             expect(content).to_have_count(0)
             expect(trigger).to_be_focused()
             expect(card).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        expect(card).to_have_attribute("data-leika-collapsed", "true")
     assert page_errors == []
 
 
@@ -395,25 +398,6 @@ def test_a_theme_change_moves_the_panel_until_the_viewer_moves_it(
     leika_server.gui.configure_theme(control_layout="right", theme="dark")
     page.wait_for_timeout(400)
     expect(panel(page)).to_have_attribute("data-leika-placement", "floating")
-    assert page_errors == []
-
-
-def test_settings_and_connection_open_from_a_collapsed_header(
-    leika_server: leika.Server, page: Page, page_errors: list[str]
-) -> None:
-    open_app(page, leika_server, "right")
-    click_handle(page)
-    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-    for trigger, popover in (
-        ("[data-leika-settings-trigger]", "[data-leika-settings-popover]"),
-        ("[data-leika-connection-trigger]", "[data-leika-connection-popover]"),
-    ):
-        panel(page).locator(trigger).click()
-        expect(page.locator(popover)).to_be_visible(timeout=5_000)
-        # The press was the button's, not the header's.
-        expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-        page.keyboard.press("Escape")
-        expect(page.locator(popover)).to_have_count(0, timeout=5_000)
     assert page_errors == []
 
 

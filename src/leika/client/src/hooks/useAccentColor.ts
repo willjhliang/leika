@@ -4,11 +4,8 @@ import { accentForeground } from "../components/colorUtils";
 
 /** Paint a chosen accent over the theme's `--primary` pair, or clear it.
  *
- * The properties are written inline on `<html>`, which outranks both the
- * `:root` and `.dark` blocks in `index.css`, so one write serves either scheme
- * and clearing it restores whichever stock accent is in force. Every control
- * that reads `bg-primary` -- checkboxes, slider ranges, default buttons,
- * progress bars, badges -- follows without knowing an accent exists. */
+ * Written inline on `<html>`, which outranks both the `:root` and `.dark`
+ * blocks in `index.css`, so one write serves either scheme. */
 export function useAccentColor(accentColor: string | null): void {
   React.useEffect(() => {
     const root = document.documentElement;

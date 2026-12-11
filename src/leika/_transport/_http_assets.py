@@ -56,21 +56,15 @@ class HttpAssetRegistry:
             return self._snapshots.get(name)
 
     def register(self, path: Path) -> HttpAsset:
-        """Snapshot a file under a URL named by its content hash.
-
-        A changed file registers under a different URL, so responses can be
-        cached forever. Raises ``OSError`` if the file cannot be read.
-        """
-        if not isinstance(path, Path):
-            raise TypeError("path must be a pathlib.Path")
+        """Snapshot a file under a URL named by its content hash, so responses
+        can be cached forever. Raises ``OSError`` if the file cannot be read."""
         if path.stat().st_size > _HTTP_ASSET_MAX_BYTES:
             raise ValueError(f"{path} is larger than the {_HTTP_ASSET_MAX_BYTES} byte limit")
         content = path.read_bytes()
         suffix = path.suffix.lower()
         if _HTTP_ASSET_SUFFIX_PATTERN.fullmatch(suffix) is None:
             suffix = ""
-        # A picture's name carries its size, which the browser reserves for
-        # it before the bytes arrive.
+        # A picture's name carries its size, so the browser can reserve its room.
         pixel_size = image_pixel_size(content)
         size = "" if pixel_size is None else f"-{pixel_size[0]}x{pixel_size[1]}"
         name = hashlib.sha256(content).hexdigest() + size + suffix

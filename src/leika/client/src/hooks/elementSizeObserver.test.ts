@@ -10,14 +10,12 @@ class TestResizeObserver {
   constructor(private readonly callback: ResizeObserverCallback) {
     TestResizeObserver.instances.push(this);
   }
-  emit(target: HTMLElement, width: number, height: number, borderBox = true) {
+  emit(target: HTMLElement, width: number, height: number) {
     this.callback(
       [
         {
           target,
-          borderBoxSize: borderBox
-            ? [{ inlineSize: width, blockSize: height }]
-            : [],
+          borderBoxSize: [{ inlineSize: width, blockSize: height }],
         } as unknown as ResizeObserverEntry,
       ],
       this as unknown as ResizeObserver,
@@ -105,20 +103,5 @@ describe("shared plot size observer", () => {
     });
     TestResizeObserver.instances[1].emit(target, 300, 100);
     expect(nextCallback).toHaveBeenLastCalledWith({ width: 300, height: 100 });
-  });
-
-  it("falls back to DOM measurement when a browser has no border-box entry", () => {
-    const target = element();
-    cleanup.push(observeElementSize(target, vi.fn()));
-    TestResizeObserver.instances[0].emit(target, 100, 50, false);
-    expect(target.getBoundingClientRect).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps initial measurement available without ResizeObserver", () => {
-    vi.stubGlobal("ResizeObserver", undefined);
-    const onSize = vi.fn();
-    cleanup.push(observeElementSize(element(), onSize));
-    expect(onSize).toHaveBeenCalledExactlyOnceWith({ width: 100, height: 50 });
-    expect(TestResizeObserver.instances).toHaveLength(0);
   });
 });

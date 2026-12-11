@@ -1,32 +1,17 @@
-"""Modals, and the client's ability to dismiss them.
-
-A modal is created from Python but dismissed from the browser, so closing is a
-round trip: the client asks, the server tears down the contained components, and
-the modal leaves the screen only when that removal echoes back. These drive the
-real server API and assert on both ends of that trip.
-"""
+"""Modals: dismissal is a round trip, so these assert on both ends of it."""
 
 from __future__ import annotations
-
-import time
 
 import pytest
 from playwright.sync_api import Browser, Locator, Page, expect
 
 import leika
 
-from .utils import assert_dialog_on_top
+from .utils import assert_dialog_on_top, wait_until
 
 
 def dialog(page: Page) -> Locator:
     return page.locator('[data-slot="dialog-content"]')
-
-
-def wait_until_closed(modal: leika.GuiModalHandle, timeout: float = 5.0) -> None:
-    """Block until the server has torn the modal down."""
-    deadline = time.monotonic() + timeout
-    while not modal._impl.removed and time.monotonic() < deadline:
-        time.sleep(0.01)
 
 
 def open_modal(server: leika.Server, page: Page) -> leika.GuiModalHandle:
@@ -67,8 +52,7 @@ def test_each_dismissal_gesture_closes_and_tears_down(
     modal = open_modal(leika_server, leika_page)
     leika_page.locator('[data-slot="dialog-close"]').click()
     expect(dialog(leika_page)).to_have_count(0, timeout=5_000)
-    wait_until_closed(modal)
-    assert modal._impl.removed
+    wait_until(lambda: modal._impl.removed, timeout=5.0)
     assert modal._impl.children == {}
     assert modal.id not in leika_server.gui._handles
     # A closed modal is not a container that can still be filled.
@@ -81,14 +65,12 @@ def test_each_dismissal_gesture_closes_and_tears_down(
     modal = open_modal(leika_server, leika_page)
     leika_page.locator('[data-slot="dialog-overlay"]').click(position={"x": 5, "y": 5})
     expect(dialog(leika_page)).to_have_count(0, timeout=5_000)
-    wait_until_closed(modal)
-    assert modal._impl.removed
+    wait_until(lambda: modal._impl.removed, timeout=5.0)
 
     modal = open_modal(leika_server, leika_page)
     leika_page.keyboard.press("Escape")
     expect(dialog(leika_page)).to_have_count(0, timeout=5_000)
-    wait_until_closed(modal)
-    assert modal._impl.removed
+    wait_until(lambda: modal._impl.removed, timeout=5.0)
     assert page_errors == []
 
 
@@ -118,8 +100,7 @@ def test_a_preview_opened_from_a_modal_owns_the_top_layer(
 
     outer.locator('[data-slot="dialog-close"]').click()
     expect(outer).to_have_count(0, timeout=5_000)
-    wait_until_closed(modal)
-    assert modal._impl.removed
+    wait_until(lambda: modal._impl.removed, timeout=5.0)
     assert page_errors == []
 
 
@@ -146,7 +127,6 @@ def test_dismissing_closes_the_modal_for_every_client(
 
         expect(dialog(first)).to_have_count(0, timeout=5_000)
         expect(dialog(second)).to_have_count(0, timeout=5_000)
-        wait_until_closed(handle)
-        assert handle._impl.removed
+        wait_until(lambda: handle._impl.removed, timeout=5.0)
     finally:
         context.close()

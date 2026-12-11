@@ -48,38 +48,22 @@ def _client(server: leika.Server, client_id: int) -> tuple[leika.ClientHandle, l
 def test_default_page_preserves_the_one_page_api_and_bootstrap_order(
     server: leika.Server,
 ) -> None:
-    assert len(server.pages) == 1
     assert tuple(server.pages) == (server.pages.default,)
-    assert server.pages.default.page_id == "default"
-    assert server.pages.default.name == "Main"
     assert server.panes is server.pages.default.panes
 
     messages = _retained(server)
-    workspace_index = next(
-        index
-        for index, message in enumerate(messages)
-        if isinstance(message, _messages.WorkspaceConfigurationMessage)
-    )
-    page_index = next(
-        index
-        for index, message in enumerate(messages)
-        if isinstance(message, _messages.PageCreateMessage)
-    )
-    snapshot_index = next(
-        index
-        for index, message in enumerate(messages)
-        if isinstance(message, _messages.ViewportPaneSnapshotMessage)
-    )
-    assert workspace_index < page_index < snapshot_index
-    assert messages[page_index] == _messages.PageCreateMessage(
-        page_id="default",
-        name="Main",
-        is_default=True,
-    )
-    assert messages[snapshot_index] == _messages.ViewportPaneSnapshotMessage(
-        page_id="default",
-        pane_ids=(),
-    )
+    kinds = [type(message) for message in messages]
+    order = [
+        kinds.index(kind)
+        for kind in (
+            _messages.WorkspaceConfigurationMessage,
+            _messages.PageCreateMessage,
+            _messages.ViewportPaneSnapshotMessage,
+        )
+    ]
+    assert order == sorted(order)
+    assert messages[order[1]] == _messages.PageCreateMessage("default", "Main", is_default=True)
+    assert messages[order[2]] == _messages.ViewportPaneSnapshotMessage("default", pane_ids=())
 
 
 def test_pages_scope_pane_ids_placement_updates_and_removal(
@@ -127,32 +111,18 @@ def test_pages_scope_pane_ids_placement_updates_and_removal(
     )
 
 
-def test_page_names_are_stable_identity_updates_and_labels(
-    monkeypatch: pytest.MonkeyPatch,
+def test_label_names_the_default_page_and_renaming_keeps_its_id(
+    server: leika.Server,
 ) -> None:
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
-    for label, expected in ((None, "Main"), ("", "Main"), ("Overview", "Overview")):
-        server = leika.Server(
-            host="127.0.0.1",
-            port=0,
-            label=label,
-            verbose=False,
-        )
-        try:
-            page = server.pages.default
-            assert page.name == expected
-            stable_id = page.page_id
-            page.name = "Renamed"
-            assert page.name == "Renamed"
-            assert page.page_id == stable_id
-            updates = [
-                message
-                for message in _retained(server)
-                if isinstance(message, _messages.PageUpdateMessage)
-            ]
-            assert updates[-1] == _messages.PageUpdateMessage("default", "Renamed")
-        finally:
-            server.stop()
+    for label, expected in (("", "Main"), ("Overview", "Overview")):
+        with leika.Server(host="127.0.0.1", port=0, label=label, verbose=False) as labelled:
+            assert labelled.pages.default.name == expected
+    page = server.pages.default
+    assert page.name == "Main"
+    page.name = "Renamed"
+    assert (page.name, page.page_id) == ("Renamed", "default")
+    updates = [m for m in _retained(server) if isinstance(m, _messages.PageUpdateMessage)]
+    assert updates[-1] == _messages.PageUpdateMessage("default", "Renamed")
 
 
 @pytest.mark.parametrize(
@@ -178,6 +148,8 @@ def test_page_validation_is_transactional(
     with pytest.raises(error, match=match):
         server.pages.add(name, page_id=page_id)
     assert tuple(server.pages) == before
+    # Exactly at the limit is fine.
+    assert server.pages.add("Limit", page_id="😀" * 512).page_id == "😀" * 512
 
 
 def test_page_add_queue_failure_rolls_back_without_a_ghost(

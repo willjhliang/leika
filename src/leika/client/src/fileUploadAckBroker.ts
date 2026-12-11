@@ -20,42 +20,25 @@ export class FileUploadError extends Error {
 
 type Upload = {
   componentUuid: string;
-  /** The sender's wait for the server's next acknowledgement. */
-  waiter: {
-    resolve: () => void;
-    reject: (error: FileUploadError) => void;
-  } | null;
+  /** Settles the sender's wait for the next acknowledgement. */
+  waiter: ((error?: FileUploadError) => void) | null;
   /** Why the upload ended early; every later wait fails with it. */
   failure: FileUploadError | null;
 };
-
-/** The sending half of one upload. */
-export interface FileUploadAcknowledgements {
-  /** Wait for the server to acknowledge everything sent so far. */
-  acknowledged(timeoutMs: number): Promise<void>;
-  /** End the upload early, failing its wait. */
-  fail(error: FileUploadError): void;
-  /** Forget the upload once its sender is done. */
-  finish(): void;
-}
 
 /** Route the server's replies to the uploads in flight, by transfer ID. */
 export class FileUploadAckBroker {
   private readonly uploads = new Map<string, Upload>();
 
-  begin(
-    transferUuid: string,
-    componentUuid: string,
-  ): FileUploadAcknowledgements {
+  /** Track one upload, for its sender to wait on. */
+  begin(transferUuid: string, componentUuid: string) {
     const upload: Upload = { componentUuid, waiter: null, failure: null };
     this.uploads.set(transferUuid, upload);
     return {
-      acknowledged: (timeoutMs) =>
+      /** Wait for the server to acknowledge everything sent so far. */
+      acknowledged: (timeoutMs: number) =>
         new Promise<void>((resolve, reject) => {
-          if (upload.failure !== null) {
-            reject(upload.failure);
-            return;
-          }
+          if (upload.failure !== null) return reject(upload.failure);
           const timeout = setTimeout(
             () =>
               this.fail(
@@ -67,18 +50,13 @@ export class FileUploadAckBroker {
               ),
             timeoutMs,
           );
-          upload.waiter = {
-            resolve: () => {
-              clearTimeout(timeout);
-              resolve();
-            },
-            reject: (error) => {
-              clearTimeout(timeout);
-              reject(error);
-            },
+          upload.waiter = (error) => {
+            clearTimeout(timeout);
+            if (error === undefined) resolve();
+            else reject(error);
           };
         }),
-      fail: (error) => this.fail(upload, error),
+      fail: (error: FileUploadError) => this.fail(upload, error),
       finish: () => this.uploads.delete(transferUuid),
     };
   }
@@ -87,9 +65,7 @@ export class FileUploadAckBroker {
   acceptAck(message: FileTransferPartAck): string | null {
     const upload = this.uploads.get(message.transfer_uuid);
     if (upload === undefined) return null;
-    const waiter = upload.waiter;
-    upload.waiter = null;
-    waiter?.resolve();
+    this.settle(upload);
     return upload.componentUuid;
   }
 
@@ -117,8 +93,12 @@ export class FileUploadAckBroker {
   private fail(upload: Upload, error: FileUploadError): void {
     if (upload.failure !== null) return;
     upload.failure = error;
+    this.settle(upload, error);
+  }
+
+  private settle(upload: Upload, error?: FileUploadError): void {
     const waiter = upload.waiter;
     upload.waiter = null;
-    waiter?.reject(error);
+    waiter?.(error);
   }
 }

@@ -1,8 +1,7 @@
-/** Pointer travel (px, per axis) before a press counts as a drag. Shared by
- * every drag gesture -- the control panel's header and the viewport's pane
- * drags -- so "moved enough to be a drag" means the same thing everywhere. */
-export const MOTION_THRESHOLD_PX = 4;
+/** Pointer travel (px, per axis) before a press counts as a drag. */
+const MOTION_THRESHOLD_PX = 4;
 
+/** Whether a press has moved far enough to count as a drag. */
 export function motionExceedsThreshold(
   start: [number, number],
   end: [number, number],

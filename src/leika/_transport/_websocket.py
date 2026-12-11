@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import abc
 import asyncio
 import atexit
 import contextlib
-import dataclasses
 import errno
 import http
 import itertools
@@ -21,7 +19,6 @@ import msgspec.msgpack
 import websockets.exceptions
 import websockets.legacy.server
 import zstandard
-from typing_extensions import override
 from websockets import Headers
 from websockets.headers import parse_subprotocol
 from websockets.http11 import Request
@@ -38,16 +35,9 @@ from ._message_buffer import AsyncMessageBuffer
 from ._typescript import protocol_fingerprint
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
-
-class _WebsocketLogFilter(logging.Filter):
-    """Hide the expected rejection used to serve ordinary HTTP responses."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        return record.getMessage() != "connection rejected (200 OK)"
-
-
 _WEBSOCKET_LOGGER = logging.getLogger("leika.websockets")
-_WEBSOCKET_LOGGER.addFilter(_WebsocketLogFilter())
+# Ordinary HTTP responses are served as rejected handshakes; don't log them.
+_WEBSOCKET_LOGGER.addFilter(lambda record: record.getMessage() != "connection rejected (200 OK)")
 
 _SERVER_STOP_TIMEOUT_SECONDS = 10.0
 _INCOMING_MESSAGE_LIMIT_BYTES = 4 * 1024 * 1024
@@ -56,13 +46,6 @@ _MAX_ACTIVE_CONNECTIONS = 128
 
 ClientId = NewType("ClientId", int)
 TMessage = TypeVar("TMessage", bound=Message)
-
-
-@dataclasses.dataclass
-class _ClientHandleState:
-    # Internal state for ClientConnection objects.
-    message_buffer: AsyncMessageBuffer
-    persistent_message_buffer: AsyncMessageBuffer
 
 
 async def _run_callback(callback: Callable[..., object], *args: object) -> None:
@@ -76,9 +59,10 @@ async def _run_callback(callback: Callable[..., object], *args: object) -> None:
 
 
 class WebsockMessageHandler:
-    """Message handlers and outgoing queue of a server or one connection."""
+    """Message handlers and the outgoing queue of a server or one connection."""
 
-    def __init__(self) -> None:
+    def __init__(self, message_buffer: AsyncMessageBuffer) -> None:
+        self._message_buffer = message_buffer
         self._incoming_handlers: dict[
             type[Message], list[Callable[[ClientId, Message], None | Coroutine]]
         ] = {}
@@ -98,12 +82,12 @@ class WebsockMessageHandler:
         for callback in tuple(self._incoming_handlers.get(type(message), ())):
             await _run_callback(callback, client_id, message)
 
-    @abc.abstractmethod
-    def get_message_buffer(self) -> AsyncMessageBuffer: ...
+    def get_message_buffer(self) -> AsyncMessageBuffer:
+        return self._message_buffer
 
     def queue_message(self, message: Message) -> bool:
         """Queue a message and report whether the connection is still open."""
-        return self.get_message_buffer().push(message)
+        return self._message_buffer.push(message)
 
     def queue_message_or_raise(self, message: Message) -> None:
         """Queue a state message, or fail on a closed connection so callers
@@ -113,12 +97,17 @@ class WebsockMessageHandler:
 
     def queue_messages_or_raise(self, messages: Sequence[Message]) -> None:
         """Queue related state messages together, or fail as one operation."""
-        if not self.get_message_buffer().push_many(messages):
+        if not self._message_buffer.push_many(messages):
             raise RuntimeError("cannot queue messages on a closed connection")
 
     def queue_reserved_file_message(self, message: Message, size: int) -> bool:
         """Queue a file part tied to capacity already reserved for it."""
-        return self.get_message_buffer().push_reserved_file_message(message, size)
+        return self._message_buffer.push(message, file_bytes=size)
+
+    def flush(self) -> None:
+        """Send pending messages without waiting out the batching delay; this
+        does not wait for any browser to receive them."""
+        self._message_buffer.flush()
 
     @contextlib.contextmanager
     def atomic(self) -> Generator[None, None, None]:
@@ -127,37 +116,37 @@ class WebsockMessageHandler:
         Queued messages keep their order and are then sent in one or more
         windows. This is a timing constraint, not a browser-side transaction.
         """
-        buffer = self.get_message_buffer()
-        buffer.atomic_start()
+        self._message_buffer.atomic_start()
         try:
             yield
         finally:
-            buffer.atomic_end()
+            self._message_buffer.atomic_end()
 
 
 class WebsockClientConnection(WebsockMessageHandler):
     """Handlers and outgoing queue of one connected client."""
 
-    def __init__(self, client_id: ClientId, client_state: _ClientHandleState) -> None:
+    def __init__(
+        self,
+        client_id: ClientId,
+        message_buffer: AsyncMessageBuffer,
+        broadcast_buffer: AsyncMessageBuffer,
+    ) -> None:
+        super().__init__(message_buffer)
         self.client_id = client_id
-        self._state = client_state
-        super().__init__()
-
-    @override
-    def get_message_buffer(self) -> AsyncMessageBuffer:
-        return self._state.message_buffer
+        self._broadcast_buffer = broadcast_buffer
 
     def request_delivery_scope(
         self, scope: str, begin_message: Message, ready_message: Message
     ) -> bool:
         """Replace the retained delivery scope for this connection."""
-        return self._state.persistent_message_buffer.request_delivery_scope(
+        return self._broadcast_buffer.request_delivery_scope(
             self.client_id, scope, begin_message, ready_message
         )
 
     def delivery_scope(self) -> str | None:
         """This connection's latest requested retained scope."""
-        return self._state.persistent_message_buffer.delivery_scope_from_client(self.client_id)
+        return self._broadcast_buffer.delivery_scope_from_client(self.client_id)
 
 
 class WebsockServer(WebsockMessageHandler):
@@ -181,7 +170,13 @@ class WebsockServer(WebsockMessageHandler):
         allowed_hosts: frozenset[str] = frozenset(),
         allow_embedding: bool = False,
     ) -> None:
-        super().__init__()
+        # The loop and the retained broadcast queue exist before the server
+        # listens, so the application can queue its initial state first.
+        self._background_event_loop: asyncio.AbstractEventLoop | None = asyncio.new_event_loop()
+        self._broadcast_buffer = AsyncMessageBuffer(
+            self._background_event_loop, persistent_messages=True
+        )
+        super().__init__(self._broadcast_buffer)
         self._host = host
         self._port = port
         self._on_connect = on_connect
@@ -192,14 +187,8 @@ class WebsockServer(WebsockMessageHandler):
         self._auth_guard = HttpPasswordGuard(password) if password is not None else None
         self._viser_proxy = ViserProxy(protected=password is not None)
         self._http_asset_registry = HttpAssetRegistry()
-        self._client_state_from_id: dict[int, _ClientHandleState] = {}
-        self._client_state_lock = threading.Lock()
-        # The loop and the retained broadcast queue exist before the server
-        # listens, so the application can queue its initial state first.
-        self._background_event_loop: asyncio.AbstractEventLoop | None = asyncio.new_event_loop()
-        self._broadcast_buffer = AsyncMessageBuffer(
-            self._background_event_loop, persistent_messages=True
-        )
+        self._client_buffers: dict[int, AsyncMessageBuffer] = {}
+        self._client_buffers_lock = threading.Lock()
         self._stop_event: asyncio.Event | None = None
         self._stop_requested = threading.Event()
         self._server_thread: threading.Thread | None = None
@@ -240,11 +229,9 @@ class WebsockServer(WebsockMessageHandler):
         event_loop = self._background_event_loop
         stop_event = self._stop_event
         if event_loop is not None and stop_event is not None:
-            try:
+            # The loop may already be closed during teardown.
+            with contextlib.suppress(RuntimeError):
                 event_loop.call_soon_threadsafe(stop_event.set)
-            except RuntimeError:
-                # The event loop may already be closed during teardown.
-                pass
 
     def stop(self) -> None:
         """Request shutdown and wait for the server thread to finish."""
@@ -266,22 +253,12 @@ class WebsockServer(WebsockMessageHandler):
                 f"Leika server thread did not stop within {_SERVER_STOP_TIMEOUT_SECONDS:g} seconds."
             )
 
-    @override
-    def get_message_buffer(self) -> AsyncMessageBuffer:
-        """The retained broadcast queue, sent to every client."""
-        return self._broadcast_buffer
-
-    def flush(self) -> None:
-        """Send pending broadcast messages without waiting out the batching
-        delay; this doesn't wait for any browser to receive them."""
-        self._broadcast_buffer.flush()
-
     def flush_client(self, client_id: int) -> None:
         """Send one client's pending messages without the batching delay."""
-        with self._client_state_lock:
-            client_state = self._client_state_from_id.get(client_id)
-        if client_state is not None:
-            client_state.message_buffer.flush()
+        with self._client_buffers_lock:
+            client_buffer = self._client_buffers.get(client_id)
+        if client_buffer is not None:
+            client_buffer.flush()
 
     def register_http_asset(self, path: Path) -> HttpAsset:
         """Serve an immutable snapshot of one file under its content hash."""
@@ -300,10 +277,10 @@ class WebsockServer(WebsockMessageHandler):
             self._serve_until_stopped(startup)
         finally:
             self._broadcast_buffer.set_done()
-            with self._client_state_lock:
-                client_states = tuple(self._client_state_from_id.values())
-            for client_state in client_states:
-                client_state.message_buffer.set_done()
+            with self._client_buffers_lock:
+                client_buffers = tuple(self._client_buffers.values())
+            for client_buffer in client_buffers:
+                client_buffer.set_done()
             try:
                 event_loop.run_until_complete(self._viser_proxy.close())
                 pending = asyncio.all_tasks(event_loop)
@@ -320,6 +297,7 @@ class WebsockServer(WebsockMessageHandler):
         import rich
 
         event_loop = cast(asyncio.AbstractEventLoop, self._background_event_loop)
+        stop_event = cast(asyncio.Event, self._stop_event)
         http_handler = HttpRequestHandler(
             index_html=self._index_html,
             assets=self._http_asset_registry,
@@ -365,30 +343,27 @@ class WebsockServer(WebsockMessageHandler):
                 return next((p for p in offered if p.startswith(prefix)), None)
 
         async def serve_client(connection: WebSocketServerProtocol, client_id: ClientId) -> None:
-            # The subprotocol names the schema and package version the page
-            # was built from; a page that can't read this server's messages is
-            # turned away with the reason.
+            # The subprotocol names the schema and version the page was built
+            # from; a page that cannot read this server's messages is turned away.
             if connection.subprotocol != leika_subprotocol:
-                offered = (connection.subprotocol or "leika-unknown")[len("leika-") :]
+                offered = (connection.subprotocol or "leika-unknown").removeprefix("leika-")
                 reason = (
-                    f"Protocol mismatch: client {offered}, server {leika_subprotocol[6:]}."
+                    f"Protocol mismatch: client {offered},"
+                    f" server {leika_subprotocol.removeprefix('leika-')}."
                     " Restart the server or reload."
                 )
                 rich.print(
                     f"[bold red](leika)[/bold red] Connection rejected. {reason} The page was"
-                    " built from different code than this process is running. Restart the"
-                    " Python program if its code changed, or rebuild the client if the page is"
-                    " the stale one."
+                    " built from different code than this process runs: restart the Python"
+                    " program if its code changed, or rebuild the client if the page is stale."
                 )
                 await connection.close(1002, reason[:123])
                 return
 
-            stop_event = cast(asyncio.Event, self._stop_event)
-            client_state = _ClientHandleState(
-                AsyncMessageBuffer(event_loop, persistent_messages=False),
-                self._broadcast_buffer,
+            client_buffer = AsyncMessageBuffer(event_loop, persistent_messages=False)
+            client_connection = WebsockClientConnection(
+                client_id, client_buffer, self._broadcast_buffer
             )
-            client_connection = WebsockClientConnection(client_id, client_state)
             # Register before connection callbacks can queue removals: this
             # client needs each one until its websocket has sent past it.
             self._broadcast_buffer.register_client(client_id)
@@ -409,14 +384,14 @@ class WebsockServer(WebsockMessageHandler):
                     await client_connection._handle_incoming_message(client_id, message)
 
                 await _run_connection_tasks(
-                    _message_producer(connection, client_state.message_buffer, client_id),
+                    _message_producer(connection, client_buffer, client_id),
                     _message_producer(connection, self._broadcast_buffer, client_id),
                     _message_consumer(connection, handle_incoming),
                 )
 
             try:
-                with self._client_state_lock:
-                    self._client_state_from_id[client_id] = client_state
+                with self._client_buffers_lock:
+                    self._client_buffers[client_id] = client_buffer
                 # Peer close and server stop are siblings of the connection's
                 # work, so neither waits for an otherwise-live connection.
                 await _run_connection_tasks(
@@ -425,10 +400,10 @@ class WebsockServer(WebsockMessageHandler):
             except websockets.exceptions.ConnectionClosed:
                 pass
             finally:
-                client_state.message_buffer.set_done()
+                client_buffer.set_done()
                 self._broadcast_buffer.unregister_client(client_id)
-                with self._client_state_lock:
-                    self._client_state_from_id.pop(client_id, None)
+                with self._client_buffers_lock:
+                    self._client_buffers.pop(client_id, None)
                 await _run_until_stopped(
                     _run_callback(self._on_disconnect, client_connection), stop_event
                 )
@@ -475,7 +450,7 @@ class WebsockServer(WebsockMessageHandler):
                             )
                         self._port = ports.pop()
                         startup.set_result(None)
-                        await cast(asyncio.Event, self._stop_event).wait()
+                        await stop_event.wait()
                     break
                 except OSError as error:
                     if (
@@ -496,8 +471,7 @@ async def _run_connection_tasks(*awaitables: Awaitable[object]) -> None:
     tasks = tuple(asyncio.ensure_future(awaitable) for awaitable in awaitables)
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        # Inspect completed tasks in declaration order so simultaneous
-        # failures are reported deterministically.
+        # In declaration order, so simultaneous failures report deterministically.
         for task in tasks:
             if task in done:
                 task.result()
@@ -511,8 +485,8 @@ async def _run_until_stopped(awaitable: Awaitable[object], stop_event: asyncio.E
     """Run disconnect cleanup, cancelling it once server shutdown begins."""
     task = asyncio.ensure_future(awaitable)
     try:
-        # Give the cleanup one turn even when shutdown was already requested,
-        # so client registries are released before user code is cancelled.
+        # One turn even when shutdown has begun, so client registries are
+        # released before user code is cancelled.
         await asyncio.sleep(0)
         if not task.done():
             await _run_connection_tasks(task, stop_event.wait())
@@ -522,11 +496,9 @@ async def _run_until_stopped(awaitable: Awaitable[object], stop_event: asyncio.E
 
 
 def _frame(compressor: zstandard.ZstdCompressor, encoded: Iterable[bytes]) -> bytes:
-    """Frame already-encoded messages without decoding or re-encoding them.
-
-    Layout: the decompressed size as a little-endian uint64, then a zstd
-    frame of the MessagePack array of messages.
-    """
+    """Frame already-encoded messages without decoding or re-encoding them:
+    the decompressed size as a little-endian uint64, then a zstd frame of the
+    MessagePack array of messages."""
     payload = msgspec.msgpack.encode([msgspec.Raw(data) for data in encoded])
     return len(payload).to_bytes(8, "little") + compressor.compress(payload)
 
@@ -536,12 +508,10 @@ async def _message_producer(
 ) -> None:
     """Send one buffer's windows to one client until either closes.
 
-    Messages are encoded once when queued, so a broadcast is serialized once
-    for all clients. After each send the producer waits for the peer's pong:
-    send() may only copy into a socket buffer, and the pong proves the frame
-    arrived. Pending updates keep coalescing meanwhile, so a slow link gets
-    fewer, newer frames instead of a backlog. Each connection's two producers
-    wait independently; a slow browser holds back no other client.
+    After each send the producer waits for the peer's pong: send() may only
+    copy into a socket buffer, and the pong proves the frame arrived. Pending
+    updates keep coalescing meanwhile, so a slow link gets fewer, newer frames
+    instead of a backlog, and holds back no other client.
     """
     compressor = zstandard.ZstdCompressor(level=1)
     windows = buffer.window_generator(client_id)

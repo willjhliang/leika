@@ -14,7 +14,6 @@ import {
   warmedContents,
   warmFilePreview,
 } from "./filePreview";
-import { fileDownloadToastOptions } from "./notifications";
 import type {
   FileTransferAbort,
   FileTransferPart,
@@ -112,25 +111,25 @@ export function handleFileDownloadMessage(
       // were in flight, resolveFilePreview releases the late URL instead.
       resolveFilePreview(transferUuid, { url, blob });
       return;
-    case "link": {
-      // The link's URL lives exactly as long as the toast that offers it.
-      const options = fileDownloadToastOptions(filename, url);
+    case "link":
+      // The URL lives as long as the toast, which therefore stays until
+      // dismissed rather than revoking a link nobody has clicked yet.
       toast.add({
         id: transferUuid,
-        title: options.title,
+        title: filename,
         description: createElement(
           "a",
           {
-            ...options.link,
+            href: url,
+            download: filename,
             className: "font-medium underline underline-offset-4",
           },
           "Save file",
         ),
-        timeout: options.timeout,
-        data: options.data,
+        timeout: 0,
+        data: { closeButton: true },
         onRemove: () => URL.revokeObjectURL(url),
       });
       return;
-    }
   }
 }

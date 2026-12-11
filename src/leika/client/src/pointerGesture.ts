@@ -1,30 +1,23 @@
-/** Bind one pointer gesture's move/end/cancel listeners on `window`.
- *
- * Events from other pointers are ignored. Escape is reported as cancellation,
- * and the returned detach function removes every listener exactly once when
- * the caller's scoped gesture ends or its owner unmounts.
- */
+/** Follow one pointer on `window` until it lifts or is cancelled, by the
+ * browser or by Escape; other pointers are ignored. Returns a detach function
+ * that is safe to call twice. */
 export function bindPointerGesture(
   onMove: (event: PointerEvent) => void,
   onEnd: (event: PointerEvent, cancelled: boolean) => void,
-  pointerId?: number,
+  pointerId: number,
 ): () => void {
   const handleMove = (event: PointerEvent) => {
-    if (pointerId !== undefined && event.pointerId !== pointerId) return;
-    onMove(event);
+    if (event.pointerId === pointerId) onMove(event);
   };
   const handleEnd = (event: PointerEvent) => {
-    if (pointerId !== undefined && event.pointerId !== pointerId) return;
+    if (event.pointerId !== pointerId) return;
     onEnd(event, event.type === "pointercancel");
   };
   // Captured, so a drag takes Escape before window-level shortcuts see it.
   const handleKey = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
-    onEnd(
-      new PointerEvent("pointercancel", { pointerId: pointerId ?? undefined }),
-      true,
-    );
+    onEnd(new PointerEvent("pointercancel", { pointerId }), true);
   };
   window.addEventListener("pointermove", handleMove);
   window.addEventListener("pointerup", handleEnd);

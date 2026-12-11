@@ -3,9 +3,9 @@ Panes
 
 .. currentmodule:: leika
 
-Panes are the workspace's content surfaces. Python owns pane existence,
-content, visibility, and the initial placement hint; the browser owns the
-user's arrangement after that.
+Panes are the workspace's content surfaces. Python owns their existence,
+content, visibility and first placement; the browser owns their arrangement.
+See :doc:`../panes` for a guide.
 
 Pane API
 --------

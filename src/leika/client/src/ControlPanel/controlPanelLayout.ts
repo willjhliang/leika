@@ -1,15 +1,13 @@
-// Where the control panel sits, owned by one viewer and remembered per server
-// and workspace.
-//
-// Until the viewer moves, resizes, or collapses the panel, it follows the
-// theme's `control_layout`, including a change mid-session. After that the
-// browser keeps the viewer's arrangement for this workspace, and it wins over
-// the theme until the viewer resets it with a double-click on the header.
+// Where the control panel sits, remembered per server and workspace. Until
+// the viewer moves, resizes or collapses it, it follows the theme's
+// `control_layout`; after that the viewer's arrangement wins until a
+// double-click on the header resets it.
 
 import React from "react";
 
 import { parseBoundedPersistedJson } from "../persistenceLimits";
 import { createStore, type Store } from "../store";
+import { browserStorage } from "../utils/persisted";
 import { useViewer } from "../ViewerContext";
 import type { ThemeConfigurationMessage } from "../WebsocketMessages";
 import {
@@ -22,13 +20,11 @@ export type ControlPlacement = ThemeConfigurationMessage["control_layout"];
 
 export interface ControlPanelLayout {
   placement: ControlPlacement;
-  /** Floating position: the panel's distance from the canvas's right and top
-   * edges, so a panel left where it starts stays in that corner. */
+  /** A floating panel's distance from the canvas's right and top edges. */
   right: number;
   top: number;
   width: number;
-  /** The one collapsed state, shared by the desktop panel and the phone's
-   * bottom sheet. */
+  /** Shared by the desktop panel and the phone's bottom sheet. */
   collapsed: boolean;
 }
 
@@ -37,19 +33,10 @@ export const FLOATING_INSET_PX = 15;
 
 const STORAGE_KEY_PREFIX = "leika.control-panel:";
 
-export interface ControlPanelStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
-
-function browserStorage(): ControlPanelStorage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+export type ControlPanelStorage = Pick<
+  Storage,
+  "getItem" | "setItem" | "removeItem"
+>;
 
 function configuredLayout(placement: ControlPlacement): ControlPanelLayout {
   return {
@@ -61,9 +48,8 @@ function configuredLayout(placement: ControlPlacement): ControlPanelLayout {
   };
 }
 
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
 
 /** A saved arrangement, or null for none or for anything that is not one. */
 export function readControlPanelLayout(
@@ -108,14 +94,14 @@ export function readControlPanelLayout(
 
 export interface ControlPanelSession {
   store: Store<ControlPanelLayout>;
-  /** Point the session at the server's workspace (null until it is named)
-   * and the theme's starting placement. */
+  /** Point the session at the server's workspace (null until the server
+   * names it) and the theme's starting placement. */
   sync(
     server: string,
     workspaceId: string | null,
     configured: ControlPlacement,
   ): void;
-  /** Show a change without remembering it: a gesture still in progress. */
+  /** Show a change without remembering it, mid-gesture. */
   preview(change: Partial<ControlPanelLayout>): void;
   /** Apply a change and remember the arrangement for this workspace. */
   save(change?: Partial<ControlPanelLayout>): void;
@@ -131,6 +117,18 @@ export function createControlPanelSession(
   let configured: ControlPlacement = "left";
   let arranged = false;
 
+  // Storage failures leave the panel usable for this session.
+  const write = (
+    action: (storage: ControlPanelStorage, key: string) => void,
+  ) => {
+    if (key === null || storage === null) return;
+    try {
+      action(storage, key);
+    } catch {
+      // Full or read-only storage.
+    }
+  };
+
   return {
     store,
     sync(server, workspaceId, nextConfigured) {
@@ -141,7 +139,7 @@ export function createControlPanelSession(
       const configuredChanged = nextConfigured !== configured;
       configured = nextConfigured;
       // A reconnect clears the workspace until the server names it again;
-      // the panel stays where it is meanwhile, and nothing is saved.
+      // meanwhile the panel stays put and nothing is saved.
       if (nextKey !== null && nextKey !== key) {
         const saved = readControlPanelLayout(storage, nextKey);
         arranged = saved !== null;
@@ -155,22 +153,14 @@ export function createControlPanelSession(
     save(change = {}) {
       store.set(change);
       arranged = true;
-      if (key === null) return;
-      try {
-        storage?.setItem(key, JSON.stringify(store.get()));
-      } catch {
-        // A full or read-only store leaves the panel usable for this session.
-      }
+      write((storage, key) =>
+        storage.setItem(key, JSON.stringify(store.get())),
+      );
     },
     reset() {
       arranged = false;
       store.set(configuredLayout(configured));
-      if (key === null) return;
-      try {
-        storage?.removeItem(key);
-      } catch {
-        // As above: forgetting is best-effort.
-      }
+      write((storage, key) => storage.removeItem(key));
     },
   };
 }
@@ -200,27 +190,17 @@ export function useControlPanel(): ControlPanelSession {
   return session;
 }
 
-/** The width the desktop panel takes from the canvas at `edge`: its own width
- * while it is docked there and expanded, and nothing otherwise. */
-export function useCanvasInset(
+/** The desktop panel's width while it is docked at `edge` and collapsed or
+ * not as asked, else 0. Expanded, the canvas gives up that width; collapsed,
+ * the header keeps that much of the page tabs' row. */
+export function useDockedWidth(
   edge: "left" | "right",
+  collapsed: boolean,
   mobile: boolean,
 ): number {
   return useControlPanel().store((layout) =>
-    !mobile && layout.placement === edge && !layout.collapsed
+    !mobile && layout.placement === edge && layout.collapsed === collapsed
       ? layout.width
       : 0,
-  );
-}
-
-/** The width a collapsed desktop panel docked at `edge` covers along the top
- * of the canvas: folded, it leaves its header in that corner, in the row the
- * page tabs take. */
-export function useCollapsedHeaderInset(
-  edge: "left" | "right",
-  mobile: boolean,
-): number {
-  return useControlPanel().store((layout) =>
-    !mobile && layout.placement === edge && layout.collapsed ? layout.width : 0,
   );
 }

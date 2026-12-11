@@ -25,27 +25,16 @@ KeyModifier = Literal[
     "alt+shift",
     "cmd/ctrl+alt+shift",
 ]
-"""Modifier-key combination, hotkey bindings. A canonically ordered ``"+"``-separated string --
-``cmd/ctrl → alt → shift``. Non-canonical orderings like
-``"shift+cmd/ctrl"`` type-check-fail, though the runtime parser will
-accept them (it canonicalizes internally).
-
-``cmd/ctrl`` matches whenever either Cmd or Ctrl is held; the two
-keys are deliberately collapsed (the same gesture is "Cmd" on Mac
-and "Ctrl" elsewhere)."""
+"""Modifiers held with a hotkey, joined by ``"+"`` in the order ``cmd/ctrl``,
+``alt``, ``shift``; the runtime also accepts other orders. ``cmd/ctrl`` is Cmd
+on macOS and Ctrl elsewhere."""
 
 _KEY_MODIFIER_CANONICAL_ORDER: Tuple[str, ...] = ("cmd/ctrl", "alt", "shift")
 
 
 def _normalize_key_modifier(modifier: Optional[str]) -> Optional[KeyModifier]:
-    """Parse a :data:`KeyModifier` string into its canonical form.
-
-    ``None`` and ``""`` map to ``None``. Otherwise, split on ``"+"``,
-    validate each name, and canonicalize the order -- both
-    ``"cmd/ctrl+shift"`` and ``"shift+cmd/ctrl"`` yield
-    ``"cmd/ctrl+shift"``. Type annotations only allow the canonical
-    form; the runtime is lenient for users who don't run a type-checker.
-    """
+    """Validate a :data:`KeyModifier` in any order and return it in canonical
+    order; ``None`` and ``""`` mean no modifier."""
     if modifier is None or modifier == "":
         return None
     parts = modifier.split("+")
@@ -140,42 +129,23 @@ EntityType: TypeAlias = Literal[
 """Kinds of removable entities in the protocol."""
 
 LifecyclePhase: TypeAlias = Literal["create", "update_dict", "update_simple", "remove"]
-"""Phase of an entity message. Create and Remove share a redundancy-key
-namespace (so Remove supersedes Create). There are two update flavors, both
-purged when their entity is removed:
-
-- ``update_dict``: carries an ``updates`` dict; coalesces per prop-set
-  (``{entity}:{id}:update:{props}``), so independent prop changes don't clobber
-  each other.
-- ``update_simple``: a single-purpose update with no ``updates`` dict;
-  coalesces latest-wins per message *type*
-  (``{entity}:{id}:update:{ClassName}``)."""
+"""Phase of an entity message; :meth:`Message.redundancy_key` says how each
+coalesces. Removing an entity purges its updates."""
 
 EntityIdField: TypeAlias = Literal["uuid", "page_id", "pane_id"]
 """Dataclass field carrying all or part of an entity ID."""
 
 FileDisposition: TypeAlias = Literal["save", "link", "preview", "warm", "reload"]
-"""What the browser does with a file once every chunk of it has arrived.
-
-- ``save``: hand it straight to the browser's own download machinery.
-- ``link``: offer it in a notification, which can be right clicked to
-  "Save as...".
-- ``preview``: show it in a dialog, in whatever viewer its type calls for.
-- ``warm``: show nothing -- hold it, ready, for the ``preview`` a nearby
-  button's press is about to ask for.
-- ``reload``: the same file again, later. Swapped into the dialog already
-  showing it rather than opening one, so a preview left open follows the file
-  it came from; if that dialog has since been closed, the transfer is
-  dropped."""
+"""What the browser does with a received file: ``save`` it, offer a ``link``
+in a notification, ``preview`` it in a dialog, hold it (``warm``) for a preview
+button's coming press, or ``reload`` it into the dialog already showing it,
+dropping it if that dialog has closed."""
 
 
 @dataclasses.dataclass(frozen=True)
 class EntityLifecycle:
-    """Class-level markers that place a Message inside an entity's lifecycle.
-
-    Passed to ``Message.__init_subclass__`` as the ``entity=`` kwarg. Messages
-    that aren't part of any entity lifecycle omit the kwarg entirely.
-    """
+    """Where a message class sits in an entity's lifecycle, given as the
+    ``entity=`` class argument."""
 
     type: EntityType
     phase: LifecyclePhase
@@ -222,12 +192,10 @@ class Message:
     def redundancy_key(self) -> str | None:
         """Key under which a newer queued message replaces an older one.
 
-        Entity messages derive theirs from the lifecycle: ``create`` and
-        ``remove`` share ``{entity}:{id}:create-or-remove`` so either supersedes
-        the other; ``update_dict`` coalesces per set of updated properties, so
-        independent property changes don't clobber each other; ``update_simple``
-        coalesces per message type. Other messages are never replaced unless
-        they override this.
+        ``create`` and ``remove`` share a key, so either supersedes the other;
+        ``update_dict`` coalesces per set of updated properties, and
+        ``update_simple`` per message type. Other messages never coalesce
+        unless they override this.
         """
         entity = self.lifecycle_entity()
         if entity is None:
@@ -400,10 +368,8 @@ def _check_decoded_shape(value: object) -> None:
 def _from_wire(value: Any, annotation: Any) -> Any:
     """Validate one decoded browser value against its annotation and rebuild it.
 
-    Scalars are exact (a bool isn't an int), literals are restricted to their
-    declared values, and nested records and containers are checked
-    recursively before any handler sees them. ``Any`` stays dynamic for
-    property updates, whose handlers validate each property.
+    Scalars are exact (a bool is not an int). ``Any`` stays dynamic for property
+    updates, whose handlers validate each property.
     """
     if annotation is Any:
         return value
@@ -502,16 +468,14 @@ class GuiRemoveMessage(
 
 @dataclasses.dataclass
 class RunJavascriptMessage(Message):
-    """Message for running some arbitrary Javascript on the client.
-    We use this to set up the Plotly.js package, via the plotly.min.js source
-    code."""
+    """Run JavaScript on the client; used to load Plotly's runtime."""
 
     source: str
 
 
 @dataclasses.dataclass
 class NotificationShowMessage(Message, entity=EntityLifecycle("notification", "create", "uuid")):
-    """Server -> client message to show a new notification."""
+    """Show a notification."""
 
     uuid: str
     props: NotificationProps
@@ -521,10 +485,7 @@ class NotificationShowMessage(Message, entity=EntityLifecycle("notification", "c
 class NotificationUpdateMessage(
     Message, entity=EntityLifecycle("notification", "update_simple", "uuid")
 ):
-    """Server -> client message to update an existing notification.
-
-    Carries the full ``NotificationProps`` so the client shares a construction
-    path with ``NotificationShowMessage``."""
+    """Update a notification, with its full props."""
 
     uuid: str
     props: NotificationProps
@@ -533,16 +494,11 @@ class NotificationUpdateMessage(
 @dataclasses.dataclass
 class NotificationProps:
     title: str
-    """Title of the notification."""
     body: str
-    """Body text of the notification."""
     loading: bool
-    """Whether to show a loading indicator."""
     with_close_button: bool
-    """Whether to show a close button."""
     auto_close_seconds: Union[float, None]
-    """Time in seconds after which the notification should auto-close, or
-    None to keep it up until it is closed or removed."""
+    """Seconds until it closes itself, or None to stay until closed."""
 
 
 @dataclasses.dataclass
@@ -558,36 +514,25 @@ ButtonColor = Literal["default", "inverse"]
 
 @dataclasses.dataclass
 class GuiBaseProps:
-    """Base message type containing fields commonly used by GUI inputs."""
+    """Props shared by GUI inputs."""
 
     order: float
-    """Order value for arranging GUI elements. """
     label: Optional[str]
-    """Label for the element's row, or None for a self-describing control
-    (e.g. a button) that fills the row on its own. Most elements require one
-    at the Python API and so never send None."""
+    """Row label, or None for a control, such as a button, that fills its row."""
     hint: Optional[str]
-    """Optional hint text for the GUI element."""
     visible: bool
-    """Visibility state of the GUI element."""
     disabled: bool
-    """Disabled state of the GUI element."""
 
 
 @dataclasses.dataclass
 class GuiFolderProps:
     order: float
-    """Order value for arranging GUI elements. """
     label: Optional[str]
-    """Label text for the GUI folder. If None, the folder is rendered without
-    a header or border (useful for pure layout grouping)."""
+    """Header, or None for a folder drawn without header or border."""
     visible: bool
-    """Visibility state of the GUI folder."""
     expand_by_default: bool
-    """Whether the folder should be expanded by default."""
     popup: bool
-    """Whether the folder is one labelled row whose children open in a popout,
-    rather than a section in the panel."""
+    """Whether the folder is one row whose children open in a popout."""
 
 
 @dataclasses.dataclass
@@ -599,27 +544,18 @@ class GuiFolderMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiFormProps:
     order: float
-    """Order value for arranging GUI elements. """
     label: Optional[str]
-    """Label for the form's row, or None for a row the trigger fills on its
-    own -- the same rule a button follows. Ignored when ``mini``, which has no
-    row of its own to label."""
+    """Row label, or None for a row the trigger fills. Ignored when ``mini``."""
     visible: bool
-    """Visibility state of the GUI form."""
     mini: bool
-    """Whether this form wraps a single field rather than opening a popout.
-    Drawn as that field's own row with a send button on the end of it: one
-    field is not worth a door, and the button is small enough to sit beside
-    what it commits."""
+    """Whether the form wraps one field, drawn as that field's row with a send
+    button, instead of opening a popout."""
 
 
 @dataclasses.dataclass
 class GuiFormMessage(_CreateGuiComponentMessage):
-    """A form is a container whose children's values are committed together.
-
-    Its own props rather than a folder's: a form is drawn as one row that
-    opens a popout, so there is no header to expand and nothing for a folder's
-    ``expand_by_default`` to say."""
+    """A container whose children's values are committed together, drawn as
+    one row that opens a popout."""
 
     container_uuid: str
     props: GuiFormProps
@@ -634,15 +570,11 @@ class GuiFormResetMessage(Message):
 
 @dataclasses.dataclass
 class GuiFormSubmitMessage(Message, entity=EntityLifecycle("gui", "update_simple", "uuid")):
-    """Bidirectional form submit signal.
+    """A form submission, in both directions.
 
-    - Sent client->server when the user submits a form: its submit button, or
-      Enter in a single-line text input inside it. The server fires the form's
-      ``on_submit`` callbacks and broadcasts this message back.
-    - Sent server->client after any submit, including one from Python's
-      :meth:`GuiFormHandle.submit_form`. Clients close the form's popout on
-      receipt -- the question has been answered, whoever answered it, so the
-      one path out is the one every way of submitting takes."""
+    A browser sends it on submit; the server runs ``on_submit`` and broadcasts
+    it, as it does after :meth:`GuiFormHandle.submit_form`, and browsers then
+    close the form's popout."""
 
     uuid: str
 
@@ -650,11 +582,8 @@ class GuiFormSubmitMessage(Message, entity=EntityLifecycle("gui", "update_simple
 @dataclasses.dataclass
 class GuiHtmlProps:
     order: float
-    """Order value for arranging GUI elements. """
     content: str
-    """HTML content to be displayed."""
     visible: bool
-    """Visibility state of the element."""
 
 
 @dataclasses.dataclass
@@ -701,16 +630,14 @@ class GuiPlaybackCommandMessage(Message):
 @dataclasses.dataclass
 class GuiVideoControlsProps:
     order: float
-    """Order value for arranging GUI elements."""
     label: str | None
-    """Optional row label. Labelled controls use the compact playback layout."""
+    """Row label; labelled controls use the compact layout."""
     sync_group: str
-    """Playback group controlled in each browser independently."""
+    """Playback group driven, in each browser independently."""
     visible: bool
-    """Whether these controls are visible. Hiding them does not stop playback."""
     _timeline: bool
-    """(Private) Whether browsers report their timeline to Python, which they
-    do while the handle has a timeline callback."""
+    """(Private) Whether browsers report their timeline, as they do while the
+    handle has a timeline callback."""
 
 
 @dataclasses.dataclass
@@ -738,9 +665,7 @@ class GuiVideoTimelineMessage(Message):
 @dataclasses.dataclass
 class GuiDividerProps:
     order: float
-    """Order value for arranging GUI elements. """
     visible: bool
-    """Visibility state of the divider."""
 
 
 @dataclasses.dataclass
@@ -752,13 +677,10 @@ class GuiDividerMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiProgressBarProps:
     order: float
-    """Order value for arranging GUI elements. """
     value: float
-    """Progress as a percentage, from 0 to 100."""
+    """Percentage, from 0 to 100."""
     animated: bool
-    """Whether the progress bar should be animated."""
     visible: bool
-    """Visibility state of the progress bar."""
 
 
 @dataclasses.dataclass
@@ -770,17 +692,13 @@ class GuiProgressBarMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiPlotlyProps:
     order: float
-    """Order value for arranging GUI elements. """
     _plotly_json_str: str
-    """(Private) JSON string representation of the Plotly figure."""
+    """(Private) The figure as JSON."""
     _theme_templates: str
-    """JSON string with "light" and "dark" template definitions, applied by
-    the client when the figure does not specify a template."""
+    """JSON "light" and "dark" templates for a figure without its own."""
     aspect: float
-    """Width-to-height ratio for the plot display (width/height). 1.0 = square, >1.0 =
-    wider."""
+    """Width over height."""
     visible: bool
-    """Visibility state of the plot."""
 
 
 @dataclasses.dataclass
@@ -792,16 +710,11 @@ class GuiPlotlyMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiImageProps:
     order: float
-    """Order value for arranging GUI elements. """
     label: Optional[str]
-    """Label text for the image."""
     _data: bytes
-    """(Private) Encoded image bytes, in ``_format``. Always present: an image
-    element is created from the image it shows."""
+    """(Private) Encoded image bytes, in ``_format``."""
     _format: Literal["jpeg", "png"]
-    """Format of the provided image ('jpeg' or 'png')."""
     visible: bool
-    """Visibility state of the image."""
 
 
 @dataclasses.dataclass
@@ -813,9 +726,7 @@ class GuiImageMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiTabGroupProps:
     order: float
-    """Order value for arranging GUI elements. """
     visible: bool
-    """Visibility state of the tab group."""
 
 
 @dataclasses.dataclass
@@ -827,9 +738,8 @@ class GuiTabGroupMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiTabProps:
     label: str
-    """Label on the tab."""
     _icon_html: Optional[str]
-    """(Private) HTML string for the icon displayed on the tab."""
+    """(Private) Icon HTML."""
 
 
 @dataclasses.dataclass
@@ -837,10 +747,10 @@ class GuiTabMessage(
     Message,
     entity=EntityLifecycle("gui", "create", "uuid"),
 ):
-    """Declare one stable tab container of a group, before any of its children.
+    """Declare one tab of a group, before any of its children.
 
-    Tabs keep their own create, update and remove records, separate from the
-    group's, so every replay prefix is valid and tabs keep their order."""
+    Tabs have a lifecycle of their own, so every replay prefix is valid and
+    tabs keep their order."""
 
     uuid: str
     group_uuid: str
@@ -852,7 +762,7 @@ class GuiTabUpdateMessage(
     Message,
     entity=EntityLifecycle("gui", "update_simple", "uuid"),
 ):
-    """Update the props of an already-declared tab."""
+    """Update a declared tab's props."""
 
     uuid: str
     group_uuid: str
@@ -885,22 +795,17 @@ class GuiCloseModalMessage(
 @dataclasses.dataclass
 class GuiButtonProps(GuiBaseProps):
     text: str
-    """Text on the button's own face. Distinct from `label`, which names the
-    ROW the button sits in: a button says what it does on itself, so it is
-    labelled only when it needs a caption beside it as well."""
+    """Text on the button's face; ``label`` names its row."""
     color: ButtonColor
-    """Colorway for the button: a filled accent, or an outlined companion."""
     _icon_html: Optional[str]
-    """(Private) HTML string for the icon to be displayed on the button."""
+    """(Private) Icon HTML."""
     _hold_callback_freqs: Tuple[float, ...]
-    """(Private) Tuple of frequencies (Hz) at which hold callbacks should be triggered."""
+    """(Private) Frequencies, in Hz, of hold callbacks."""
     _prefetch: bool
-    """(Private) Whether the press's work can be begun before the press: a
-    button that shows a file asks for it when it scrolls into view
-    (``GuiPreviewWarmMessage``), so the press finds the file already here."""
+    """(Private) Whether a file button asks for its file when it scrolls into
+    view (``GuiPreviewWarmMessage``)."""
     _busy: bool
-    """(Private) Whether a file button is producing its file. Drawn as
-    disabled, separately from the caller's own ``disabled``."""
+    """(Private) Whether a file button is producing its file; drawn as disabled."""
 
 
 @dataclasses.dataclass
@@ -912,13 +817,11 @@ class GuiButtonMessage(_CreateGuiComponentMessage):
 
 @dataclasses.dataclass
 class GuiButtonHoldMessage(Message):
-    """Message sent from client->server when a button is being held.
-
-    Sent periodically at the specified frequency while the button is pressed."""
+    """Sent client -> server at a hold callback's frequency while a button is held."""
 
     uuid: str
     frequency: float
-    """The frequency (Hz) at which this hold message was triggered."""
+    """The hold callback's frequency, in Hz."""
 
 
 @dataclasses.dataclass
@@ -943,12 +846,10 @@ class GuiPreviewReadyMessage(Message):
 
 @dataclasses.dataclass
 class GuiPreviewWarmMessage(Message):
-    """Message sent from client->server when a preview button scrolls into view.
+    """Sent client -> server when a preview button scrolls into view.
 
-    Asks the server to begin the transfer the button's press would start, so
-    that by the time the press comes the file is already in the browser. The
-    server answers with an ordinary file transfer whose disposition is
-    ``warm``; a press may never come, and nothing is shown for one."""
+    The server starts the transfer a press would, with disposition ``warm``, so
+    the file is already in the browser if the press comes."""
 
     uuid: str
 
@@ -1007,46 +908,31 @@ class GuiPreviewCancelMessage(Message):
 
 @dataclasses.dataclass
 class GuiPreviewReloadMessage(Message):
-    """Message sent from client->server when a preview's reload is pressed.
+    """Sent client -> server when a preview's reload is pressed.
 
-    A press, and treated as one: the file is resolved exactly the way the
-    button's own press resolves it -- running the caller's function, if the
-    contents are a function -- and sent back with disposition ``reload``. The
-    reader asked what the file says now, and only the source knows."""
+    Resolved like a press of the button, running its content function if it
+    has one, and sent back with disposition ``reload``."""
 
     uuid: str
 
 
 @dataclasses.dataclass
 class GuiPreviewWatchMessage(Message):
-    """Message sent from client->server while a preview is open, to ask
-    whether the file behind it has changed.
+    """Sent client -> server each second while a preview is open.
 
-    The open dialog's side of following a file: it says what it is holding and
-    the server answers only if the file on disk is no longer that. Nothing is
-    sent for a preview that is still current, so a preview nobody is editing
-    under costs one small message a second and no bytes.
-
-    Watching is not a press, so it never runs a caller's function: what a
-    function would return cannot be known without running it, and running one
-    on a timer -- with whatever cost or side effects it carries -- is not
-    something a reader leaving a dialog open has asked for. Only a file on
-    disk is watched."""
+    The server resends the file only when the file on disk no longer matches
+    ``version``. Watching is not a press, so it never runs a content function."""
 
     uuid: str
     version: Optional[str]
-    """``source_version`` from the transfer the dialog is showing; the server
-    sends the file again when the source no longer matches it."""
+    """``source_version`` of the transfer the dialog shows."""
 
 
 @dataclasses.dataclass
 class GuiUploadButtonProps(GuiBaseProps):
     text: str
-    """Text on the button's own face; see `GuiButtonProps.text`."""
     color: ButtonColor
-    """Colorway for the button: a filled accent, or an outlined companion."""
     _icon_html: Optional[str]
-    """(Private) HTML string for the icon to be displayed on the upload button."""
     mime_type: str
     """MIME type of the files that can be uploaded."""
 
@@ -1060,17 +946,13 @@ class GuiUploadButtonMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiSliderProps(GuiBaseProps):
     min: float
-    """Minimum value for the slider."""
     max: float
-    """Maximum value for the slider."""
     step: float
-    """Step size for the slider."""
     precision: int
-    """Number of decimal places to display for the slider value."""
+    """Decimal places shown."""
     show_value: bool
     """Whether to show the editable number box beside the slider."""
     marks: Optional[Tuple[GuiSliderMark, ...]]
-    """Optional marks to display on the slider."""
 
 
 @dataclasses.dataclass
@@ -1083,19 +965,14 @@ class GuiSliderMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiMultiSliderProps(GuiBaseProps):
     min: float
-    """Minimum value for the multi-slider."""
     max: float
-    """Maximum value for the multi-slider."""
     step: float
-    """Step size for the multi-slider."""
     min_range: Optional[float]
-    """Minimum allowed range between slider handles."""
+    """Smallest allowed gap between handles."""
     precision: int
-    """Number of decimal places to display for the multi-slider values."""
     fixed_endpoints: bool
-    """If True, the first and last handles cannot be moved."""
+    """Whether the first and last handles are fixed."""
     marks: Optional[Tuple[GuiSliderMark, ...]]
-    """Optional marks to display on the multi-slider."""
 
 
 @dataclasses.dataclass
@@ -1108,13 +985,9 @@ class GuiMultiSliderMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiNumberProps(GuiBaseProps):
     precision: int
-    """Number of decimal places to display for the number value."""
     step: float
-    """Step size for incrementing/decrementing the number value."""
     min: Optional[float]
-    """Minimum allowed value for the number input."""
     max: Optional[float]
-    """Maximum allowed value for the number input."""
 
 
 @dataclasses.dataclass
@@ -1127,24 +1000,21 @@ class GuiNumberMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiToggleGroupProps(GuiBaseProps):
     color: Tuple[ButtonColor, ...]
-    """One colorway per toggle; see `GuiButtonGroupProps.color`."""
+    """One colorway per toggle."""
     options: Tuple[str, ...]
-    """Tuple of toggles in the group."""
     multiple: bool
-    """Whether more than one option may be on at a time. False makes the group
-    a choice between its options, where turning one on turns the rest off."""
+    """Whether several options may be on; otherwise turning one on turns the
+    rest off."""
     required: bool
-    """Whether one option must always be on. True refuses the press that would
-    empty the row, so the value is never an empty tuple."""
+    """Whether one option must stay on."""
     merge: Tuple[bool, ...]
-    """One flag per gap between toggles; see `GuiButtonGroupProps.merge`."""
+    """One flag per gap between toggles; see ``GuiButtonGroupProps.merge``."""
 
 
 @dataclasses.dataclass
 class GuiToggleGroupMessage(_CreateGuiComponentMessage):
     value: Tuple[str, ...]
-    """The options currently on, in the order they were declared. Holds at most
-    one unless the group is `multiple`."""
+    """The options on, in declaration order."""
     container_uuid: str
     props: GuiToggleGroupProps
 
@@ -1177,13 +1047,9 @@ class GuiCheckboxMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiVectorProps(GuiBaseProps):
     min: Optional[Tuple[float, ...]]
-    """Minimum allowed values for each component of the vector."""
     max: Optional[Tuple[float, ...]]
-    """Maximum allowed values for each component of the vector."""
     step: float
-    """Step size for incrementing/decrementing each component of the vector."""
     precision: int
-    """Number of decimal places to display for each component of the vector."""
 
 
 @dataclasses.dataclass
@@ -1198,20 +1064,14 @@ class GuiVectorMessage(_CreateGuiComponentMessage):
 class GuiTextProps(GuiBaseProps):
     multiline: bool
     rows: Optional[int]
-    """The box's height in lines when ``multiline`` is set: more text scrolls
-    inside it. None leaves the height to the field -- three lines editable (a
-    fixed height, so the panel does not reflow under typing), fitted to its
-    text when read-only. Ignored by a single-line field."""
+    """A multiline box's height in lines. None means three lines when
+    editable, or fitted to the text when read-only."""
     editable: bool
-    """Whether the viewer can type in it. Read-only, it is not an input at
-    all, and the value changes only when Python changes it."""
     markdown: bool
-    """Whether the value is drawn as markdown. Only for a read-only field: an
-    editable field is editing the source, so it always shows it."""
+    """Whether a read-only value is drawn as Markdown."""
     _source: str
-    """(Private) The Markdown the browser renders: the value, with relative
-    image paths pointed at server URLs -- the browser cannot read a path on the
-    server's disk. Empty unless ``markdown`` is set."""
+    """(Private) The Markdown to render, with relative image paths pointed at
+    server URLs. Empty unless ``markdown``."""
 
 
 @dataclasses.dataclass
@@ -1224,32 +1084,25 @@ class GuiTextMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiListProps(GuiBaseProps):
     mark: Optional[Literal["check", "radio"]]
-    """What each row carries beside its text: nothing, a box to tick, or one of
-    a set of radios of which at most one is selected."""
+    """What each row carries beside its text: nothing, a checkbox, or a radio."""
     frozen: bool
-    """Whether the rows' number and order are fixed. Frozen, no row can be
-    added, removed, or moved, and the controls that would do those things are
-    not drawn. A marked list's rows also keep their words, drawn as text, so
-    the viewer only marks them. Separate from ``disabled``, which stops all
-    editing."""
+    """Whether rows cannot be added, removed or moved; a marked list's rows
+    also keep their text."""
 
 
 @dataclasses.dataclass
 class GuiListMessage(_CreateGuiComponentMessage):
     value: Union[Tuple[str, ...], Tuple[Tuple[str, bool], ...]]
-    """The entries, or with a mark one (text, marked) pair per row, in the
-    order they are shown."""
+    """The entries, or with a mark, (text, marked) pairs."""
     container_uuid: str
     props: GuiListProps
 
 
 @dataclasses.dataclass
 class GuiDropdownProps(GuiBaseProps):
-    # This will actually be manually overridden for better types.
     options: Tuple[str, ...]
-    """Tuple of options for the dropdown."""
     searchable: bool
-    """Whether the open dropdown offers a search box to filter the options."""
+    """Whether the open dropdown has a search box."""
 
 
 @dataclasses.dataclass
@@ -1262,16 +1115,10 @@ class GuiDropdownMessage(_CreateGuiComponentMessage):
 @dataclasses.dataclass
 class GuiButtonGroupProps(GuiBaseProps):
     color: Tuple[ButtonColor, ...]
-    """One colorway per option: filled with the accent, or outlined. The same
-    two roles a single button takes -- these are buttons, so none of them is
-    ever the selected one -- but taken per button, so a row can put its accent
-    behind one action and leave the rest quiet. Always as long as
-    ``options``; the Python API fills a single role across the row."""
+    """One colorway per button, so a row can put its accent on one action."""
     options: Tuple[str, ...]
-    """Tuple of buttons for the button group."""
     merge: Tuple[bool, ...]
-    """One flag per gap between buttons: True joins that pair into one block,
-    False parts them. Always ``len(options) - 1`` long."""
+    """One flag per gap between buttons: True joins the pair into one block."""
 
 
 @dataclasses.dataclass
@@ -1286,11 +1133,10 @@ class GuiUpdateMessage(
     Message,
     entity=EntityLifecycle("gui", "update_dict", "uuid"),
 ):
-    """Sent client<->server when any property of a GUI component is changed."""
+    """Sent client <-> server when properties of a GUI component change."""
 
     uuid: str
     updates: Dict[str, Any]
-    """Mapping from property name to new value."""
 
 
 @dataclasses.dataclass
@@ -1302,7 +1148,7 @@ class GuiDropdownOpenMessage(Message):
 
 @dataclasses.dataclass
 class GuiRefreshMessage(Message):
-    """GUI input whose dependent panes have already been hidden locally."""
+    """A GUI input edit whose dependent panes the browser has already hidden."""
 
     uuid: str
     updates: Dict[str, Any]
@@ -1311,18 +1157,16 @@ class GuiRefreshMessage(Message):
 
 @dataclasses.dataclass
 class ViewportImageProps:
-    """Properties for a native image pane."""
+    """An image pane's props."""
 
     _data: bytes
     _format: Literal["jpeg", "png"]
     title: str
     visible: bool
     loading: bool | str
-    """False hides the loading overlay, True shows its default treatment, and
-    a string shows that text with the loading indicator."""
+    """False hides the overlay, True shows it, and a string adds that text."""
     fit: Optional[Literal["fit", "fill", "stretch"]]
-    """How the image is sized in its pane. None defers to the viewer's own
-    "Image fit" setting, which is where an app that has no opinion leaves it."""
+    """How the image is sized; None follows the viewer's "Image fit" setting."""
 
 
 class _PageScopedMessage(Message):
@@ -1363,37 +1207,33 @@ class ViewportPaneMessage(
     _ViewportPaneCreateMessage,
     entity=EntityLifecycle("viewport", "create", ("page_id", "pane_id")),
 ):
-    """Stable placement declaration, retained in initial layout order.
-
-    Renderer declarations have a separate lifecycle so replacing content never
-    changes placement order for a newly connected browser.
-    """
+    """A pane's placement, retained in creation order. Content messages have
+    their own lifecycle, so replacing content never reorders placement."""
 
     props: ViewportEmptyProps
 
 
 @dataclasses.dataclass
 class ViewportEmptyMessage(_ViewportPaneCreateMessage):
-    """Declare an empty pane, or clear an existing pane without changing its ID."""
+    """An empty pane's content, which also clears a pane."""
 
     props: ViewportEmptyProps
 
 
 @dataclasses.dataclass
 class ViewportImageMessage(_ViewportPaneCreateMessage):
-    """Create a native image pane in the pane workspace."""
+    """An image pane's content."""
 
     props: ViewportImageProps
 
 
 @dataclasses.dataclass
 class ViewportPlotlyProps:
-    """Properties for a native Plotly pane."""
+    """A Plotly pane's props."""
 
     _plotly_json_str: str
     _theme_templates: str
-    """JSON string with "light" and "dark" template definitions, applied by
-    the client when the figure does not specify a template."""
+    """JSON "light" and "dark" templates for a figure without its own."""
     title: str
     visible: bool
     loading: bool | str
@@ -1401,11 +1241,10 @@ class ViewportPlotlyProps:
 
 @dataclasses.dataclass
 class ViewportMatplotlibProps:
-    """Properties for a native matplotlib pane."""
+    """A Matplotlib pane's props."""
 
     _svg: str
-    """The figure serialized as SVG source, rendered as-is. Vector, so the
-    pane scales it without asking Python to redraw."""
+    """The figure as SVG source, rendered as is."""
     title: str
     visible: bool
     loading: bool | str
@@ -1413,21 +1252,21 @@ class ViewportMatplotlibProps:
 
 @dataclasses.dataclass
 class ViewportMatplotlibMessage(_ViewportPaneCreateMessage):
-    """Create a native matplotlib pane in the pane workspace."""
+    """A Matplotlib pane's content."""
 
     props: ViewportMatplotlibProps
 
 
 @dataclasses.dataclass
 class ViewportPlotlyMessage(_ViewportPaneCreateMessage):
-    """Create a native Plotly pane in the pane workspace."""
+    """A Plotly pane's content."""
 
     props: ViewportPlotlyProps
 
 
 @dataclasses.dataclass
 class ViewportVideoProps:
-    """Native media URL and presentation; video bytes travel over HTTP."""
+    """A video pane's props; the media itself travels over HTTP."""
 
     _url: str
     autoplay: bool
@@ -1443,18 +1282,17 @@ class ViewportVideoProps:
 
 @dataclasses.dataclass
 class ViewportVideoMessage(_ViewportPaneCreateMessage):
-    """Create a native video pane."""
+    """A video pane's content."""
 
     props: ViewportVideoProps
 
 
 @dataclasses.dataclass
 class ViewportViserProps:
-    """Properties for an embedded viser pane."""
+    """A Viser pane's props."""
 
     _url: str
-    """Embed URL: Leika's same-origin proxy path for a local Viser server, or
-    the caller's absolute URL, rendered near-verbatim."""
+    """Leika's same-origin proxy path for a Viser server, or the caller's URL."""
     title: str
     visible: bool
     loading: bool | str
@@ -1462,7 +1300,7 @@ class ViewportViserProps:
 
 @dataclasses.dataclass
 class ViewportViserMessage(_ViewportPaneCreateMessage):
-    """Create an embedded viser pane in the pane workspace."""
+    """A Viser pane's content."""
 
     props: ViewportViserProps
 
@@ -1472,7 +1310,7 @@ class ViewportPaneUpdateMessage(
     _PageScopedMessage,
     entity=EntityLifecycle("viewport-content", "update_dict", ("page_id", "pane_id")),
 ):
-    """Update one or more properties of a pane."""
+    """Update properties of a pane."""
 
     page_id: str
     pane_id: str
@@ -1497,15 +1335,13 @@ class ViewportPaneRemoveMessage(
 
 @dataclasses.dataclass
 class ViewportPaneSnapshotMessage(_PageScopedMessage):
-    """Authoritative pane IDs used to reconcile browser-persisted layouts."""
+    """A page's authoritative pane IDs, which browsers reconcile saved layouts with."""
 
     page_id: str
     pane_ids: Tuple[str, ...]
 
     @override
     def redundancy_key(self) -> str:
-        """Keep one authoritative snapshot for each independent page."""
-
         return f"{type(self).__name__}:{self.page_id}"
 
 
@@ -1576,15 +1412,12 @@ class PageUpdateMessage(
 
 @dataclasses.dataclass
 class ThemeConfigurationMessage(Message):
-    """Message from server->client to configure parts of the GUI."""
+    """Configure where the control panel starts and the initial theme."""
 
     control_layout: Literal["floating", "left", "right"]
-    """Where the control panel starts on desktop: floating over the canvas, or
-    docked to an edge. The viewer may rearrange it afterwards."""
-
+    """Where the control panel starts on desktop; the viewer may move it."""
     theme: Literal["auto", "light", "dark"]
-    """Select the viewer's Theme setting, which remains editable in Settings.
-    ``"auto"`` follows the browser's ``prefers-color-scheme``."""
+    """The viewer's initial Theme setting; ``"auto"`` follows the browser."""
 
     @override
     def redundancy_key(self) -> str:
@@ -1593,10 +1426,7 @@ class ThemeConfigurationMessage(Message):
 
 @dataclasses.dataclass
 class FileTransferStartUpload(Message):
-    """Signal that a file is about to be sent.
-
-    This message is used to upload files from clients to the server.
-    """
+    """Start an upload from a client."""
 
     source_component_uuid: str
     transfer_uuid: str
@@ -1608,10 +1438,7 @@ class FileTransferStartUpload(Message):
 
 @dataclasses.dataclass
 class FileTransferStartDownload(Message):
-    """Signal that a file is about to be sent.
-
-    This message is used to send files to clients from the server.
-    """
+    """Start a file transfer to a client."""
 
     disposition: FileDisposition
     transfer_uuid: str
@@ -1620,20 +1447,16 @@ class FileTransferStartDownload(Message):
     part_count: int
     size_bytes: int
     source_uuid: Optional[str]
-    """Component this file came out of, when one did: the preview button whose
-    press sent it. What lets the browser ask for the same file again --
-    ``GuiPreviewReloadMessage`` and ``GuiPreviewWatchMessage`` both name it.
-    A file sent by a script rather than by a press has no source to ask, and
-    the dialog offers no reload."""
+    """The preview button that sent the file, which the browser can ask for it
+    again; None for a file a script sent, whose dialog offers no reload."""
     source_version: Optional[str]
-    """What the source was when this went out, as an opaque stamp to compare
-    later; ``None`` when the source is not something that can change under the
-    reader (bytes in hand, or a function that has to be run to find out)."""
+    """Opaque stamp of the source when sent; None when it cannot change under
+    the reader."""
 
 
 @dataclasses.dataclass
 class FileTransferPart(Message):
-    """Send a file for clients to download or upload files from client."""
+    """One part of a file transfer, in either direction."""
 
     source_component_uuid: Optional[str]
     transfer_uuid: str
@@ -1651,7 +1474,7 @@ class FileTransferAbort(Message):
 
 @dataclasses.dataclass
 class FileTransferPartAck(Message):
-    """Send a file for clients to download or upload files from client."""
+    """Acknowledge the bytes of an upload the server has received."""
 
     source_component_uuid: Optional[str]
     transfer_uuid: str
@@ -1661,47 +1484,37 @@ class FileTransferPartAck(Message):
 
 @dataclasses.dataclass
 class ClientPingMessage(Message):
-    """Message from client->server asking to be answered as soon as possible.
-
-    The client is timing the round trip, so the server's only job is to hand
-    the stamp straight back."""
+    """Sent client -> server to time a round trip; answered at once."""
 
     sent_ms: float
-    """The client's own clock when it sent this. Meaningless to the server --
-    it is echoed rather than read, so the two never have to agree on a clock."""
+    """The client's clock when sent, echoed rather than read."""
 
 
 @dataclasses.dataclass
 class ServerPongMessage(Message):
-    """Message from server->client answering one ping."""
+    """The answer to one ping."""
 
     sent_ms: float
-    """The stamp that arrived on the ping, returned untouched."""
 
     @override
     def redundancy_key(self) -> str:
-        # When a peer is slower than a ping flood, only the latest pending
-        # latency sample is useful; keeping every stamp would be unbounded.
+        # Only the latest pending sample is useful, and keeping every one
+        # would be unbounded under a ping flood.
         return type(self).__name__
 
 
 @dataclasses.dataclass
 class CommandProps:
-    """Properties for a command in the command palette."""
+    """A command palette entry's props."""
 
     label: str
-    """Label displayed in the command palette."""
     description: Optional[str]
-    """Description displayed below the label."""
     hotkey: Optional[HotkeyKey]
-    """Hotkey key, e.g. ``"K"`` or ``"R"``."""
     modifier: Optional[KeyModifier]
-    """Modifier-combo held with the hotkey, e.g. ``"cmd/ctrl"`` or
-    ``"cmd/ctrl+shift"``. ``None`` matches "no modifiers held"."""
+    """Modifiers held with the hotkey; None means none."""
     _icon_html: Optional[str]
-    """(Private) HTML string for the icon to be displayed on the command."""
     disabled: bool
-    """Whether the command is disabled (visible but not triggerable)."""
+    """Whether the command shows but cannot run."""
 
 
 @dataclasses.dataclass
@@ -1709,11 +1522,11 @@ class RegisterCommandMessage(
     Message,
     entity=EntityLifecycle("command", "create", "uuid"),
 ):
-    """Message from server->client to register a command in the command palette."""
+    """Add a command to the command palette."""
 
     uuid: str
     container_uuid: str
-    """Root container of the page whose palette and hotkeys offer the command."""
+    """Root container of the page whose palette and hotkeys offer it."""
     props: CommandProps
 
 
@@ -1722,7 +1535,7 @@ class CommandUpdateMessage(
     Message,
     entity=EntityLifecycle("command", "update_dict", "uuid"),
 ):
-    """Message from server->client to update properties of an existing command."""
+    """Update a command's props."""
 
     uuid: str
     updates: Dict[str, Any]
@@ -1733,14 +1546,14 @@ class RemoveCommandMessage(
     Message,
     entity=EntityLifecycle("command", "remove", "uuid"),
 ):
-    """Message from server->client to remove a command from the command palette."""
+    """Remove a command from the command palette."""
 
     uuid: str
 
 
 @dataclasses.dataclass
 class CommandTriggerMessage(Message):
-    """Message from client->server when a command is triggered from the command palette."""
+    """Sent client -> server when a command is triggered."""
 
     uuid: str
 

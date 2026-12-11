@@ -99,12 +99,9 @@ export function renderPlotly(
   };
 }
 
-/** Own one imperative Plotly host.
- *
- * Both inline plots and viewport panes use this lifecycle: a missing runtime
- * becomes visible, synchronous and async render failures are contained,
- * superseded promises cannot overwrite newer state, and unmount always purges
- * Plotly listeners/WebGL resources. */
+/** Own one imperative Plotly host, for inline plots and viewport panes. A
+ * failed render or missing runtime surfaces as `message`, a superseded render
+ * cannot overwrite a newer one, and unmount purges Plotly's resources. */
 export function usePlotlyRenderer({
   request,
   ready,
@@ -116,9 +113,8 @@ export function usePlotlyRenderer({
   plotRef: React.RefObject<HTMLDivElement | null>;
   message: string | null;
 } {
-  // React owns this stable root; Plotly owns exactly one child. Keeping that
-  // boundary lets a superseded pending render be detached without asking
-  // React to reconcile DOM Plotly may still mutate.
+  // React owns the root and Plotly its one child, so a superseded render can
+  // be detached without React reconciling DOM that Plotly still mutates.
   const plotRef = React.useRef<HTMLDivElement>(null);
   const host = React.useRef<PlotlyHost | null>(null);
   const [failure, setFailure] = React.useState<PlotlyFailure | null>(null);

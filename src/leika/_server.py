@@ -1,4 +1,4 @@
-"""Workspace composition, shared resources, and server lifecycle."""
+"""The server: workspace, connected clients and lifecycle."""
 
 from __future__ import annotations
 
@@ -29,48 +29,40 @@ from ._transport._http_security import (
     _is_loopback_host,
 )
 from ._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
-from ._validation import validate_layout_id
-from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
-from ._validation import validate_positive_integer as _validate_positive_integer
+from ._validation import (
+    validate_layout_id,
+    validate_nonnegative_integer,
+    validate_positive_integer,
+)
 
 NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
 
-_PAGE_SUBSCRIPTION_GENERATION_MAX = (1 << 53) - 1
-
 
 class Server:
-    """Run a Leika workspace and synchronize it with browser clients.
+    """A Leika workspace, served to browsers over HTTP and a websocket.
 
-    Start at ``port`` (8080 by default), trying successive ports if occupied.
-    ``port=0`` lets the OS choose. ``port`` and :attr:`url` report the bound port.
+    Each connection waits for the browser's receipt of one batch before sending
+    the next, so pending updates coalesce: a slow connection gets fewer, newer
+    frames.
 
-    Set ``password`` to gate the dashboard behind a login page: both the web
-    client and the underlying websocket refuse unauthenticated requests.
-
-    Set ``share=True`` to also open a Cloudflare quick tunnel and print a
-    public ``https://....trycloudflare.com`` URL that reaches this server
-    from any machine, with no port forwarding. Sharing requires the
-    ``cloudflared`` binary on the PATH, a loopback ``host`` (so no
-    unencrypted network path exists beside the tunnel), and always requires
-    a password: if none is given, one is generated and printed alongside
-    the URL.
-
-    Wildcard binds accept localhost and IP-literal request hosts by default.
-    Add intentional DNS, mDNS, or tailnet names with ``allowed_hosts``;
-    entries are hostnames without ports.
-    With ``allowed_hosts=None``, load the JSON array in
-    ``$XDG_CONFIG_HOME/leika/allowed_hosts.json`` (default
-    ``~/.config/leika/allowed_hosts.json``). A missing file adds no names.
-    An explicit sequence replaces user configuration; ``[]`` disables it.
-    Configuration is read once per server construction, before allocating resources.
-    Invalid names raise ``ValueError`` during construction. Browser ``Origin``
-    must still match the accepted request origin. Pages deny framing by default; set
-    ``allow_embedding=True`` only for an intentional iframe or notebook
-    :meth:`show` use.
-
-    Each connection's queues wait for the browser's receipt of a batch before
-    sending it the next, so pending updates coalesce instead of queuing old
-    frames in the network. A high-latency connection gets fewer, newer frames.
+    Args:
+        host: Interface to bind. Wildcard binds accept localhost and IP-literal
+            request hosts; add other names with ``allowed_hosts``.
+        port: First port to try; occupied ports are skipped, and 0 lets the OS
+            choose. ``port`` and :attr:`url` report the bound port.
+        workspace_id: Identity under which browsers save their layouts.
+        label: Name of the default page; "Main" when None or empty.
+        password: Password for a login page guarding the client and websocket.
+        allowed_hosts: Extra request host names, without ports, to accept. None
+            reads the JSON array in ``$XDG_CONFIG_HOME/leika/allowed_hosts.json``
+            (``~/.config`` by default), if present; a sequence replaces it, so
+            ``[]`` disables it.
+        allow_embedding: Allow the page in frames, such as :meth:`show` in a
+            notebook. Pages deny framing by default.
+        share: Also open a Cloudflare quick tunnel and print its public URL.
+            Needs ``cloudflared`` on the PATH and a loopback ``host``, and always
+            uses a password, generating and printing one if none is given.
+        verbose: Print the URLs, and a generated password.
     """
 
     def __init__(
@@ -86,7 +78,8 @@ class Server:
         share: bool = False,
         verbose: bool = True,
     ) -> None:
-        if type(host) is not str or _canonical_hostname(host) is None:
+        canonical_host = _canonical_hostname(host) if type(host) is str else None
+        if canonical_host is None:
             raise ValueError("host must be a valid DNS name or IP address.")
         if type(port) is not int or not 0 <= port <= 65535:
             raise ValueError("port must be an integer from 0 to 65535.")
@@ -95,35 +88,29 @@ class Server:
         if password is not None:
             if type(password) is not str:
                 raise TypeError("password must be a string or None.")
-            # Validate before building the client or allocating executors.
             HttpPasswordGuard(password)
-        if not isinstance(allow_embedding, bool):
-            raise TypeError("allow_embedding must be a bool.")
-        if not isinstance(share, bool):
-            raise TypeError("share must be a bool.")
-        if not isinstance(verbose, bool):
-            raise TypeError("verbose must be a bool.")
+        for name, flag in (
+            ("allow_embedding", allow_embedding),
+            ("share", share),
+            ("verbose", verbose),
+        ):
+            if type(flag) is not bool:
+                raise TypeError(f"{name} must be a bool.")
         normalized_allowed_hosts = _configured_allowed_hosts(allowed_hosts)
-        # Sharing means the dashboard carries data worth protecting, and a
-        # non-loopback bind would serve that same data as unencrypted HTTP to
-        # the local network -- where the password itself travels in the clear.
-        # With the tunnel open there is no reason for a second, weaker door.
-        canonical_host = _canonical_hostname(host)
-        if share and (canonical_host is None or not _is_loopback_host(canonical_host)):
+        # A shared dashboard holds data worth a password, which a non-loopback
+        # bind would send in the clear beside the encrypted tunnel.
+        if share and not _is_loopback_host(canonical_host):
             raise ValueError(
                 f"share=True reaches the dashboard through an encrypted tunnel, but"
                 f" host={host!r} would also serve unencrypted HTTP to the local network."
                 ' Bind host="127.0.0.1" so localhost and the tunnel are the only ways in.'
             )
-        # A public tunnel without a password would hand the dashboard to
-        # anyone who sees the URL, so sharing always gets one.
-        if share and password is None:
+        password_generated = share and password is None
+        if password_generated:
             password = secrets.token_urlsafe(9)
-            self._password_generated = True
-        else:
-            self._password_generated = False
 
-        # Building can fail, but owns no runtime resources.
+        # Validation is done; building the client can still fail, before
+        # anything that needs releasing exists.
         _client_autobuild.ensure_client_is_built()
         self.host = host
         self.password = password
@@ -134,8 +121,8 @@ class Server:
         self._share_tunnel: CloudflaredTunnel | None = None
         self._connected_clients: dict[int, ClientHandle] = {}
         self._client_lock = threading.RLock()
-        self._client_connect_cb: list[Callable[[ClientHandle], None | Coroutine]] = []
-        self._client_disconnect_cb: list[Callable[[ClientHandle], None | Coroutine]] = []
+        self._client_connect_cb: list[Callable[[ClientHandle], Any]] = []
+        self._client_disconnect_cb: list[Callable[[ClientHandle], Any]] = []
         self._gui_order_counter = 0
         self._gui_order_lock = threading.Lock()
         self._plotly_lock = threading.Lock()
@@ -171,8 +158,8 @@ class Server:
             server.start()
             self.port = server._port
 
-            # A tunnel failure is reported but not fatal: the dashboard itself
-            # still works locally.
+            # A tunnel failure is reported but not fatal: the dashboard still
+            # works locally.
             if share:
                 tunnel = CloudflaredTunnel(self.port)
                 try:
@@ -187,13 +174,17 @@ class Server:
                 print(f"Leika listening at {self.url}")
                 if self.share_url is not None:
                     print(f"Leika share URL: {self.share_url}")
-                if self._password_generated:
+                if password_generated:
                     print(f"Leika password (auto-generated): {password}")
         except BaseException:
             # Release what construction started; its failure is the one reported.
             with contextlib.suppress(Exception):
                 self._shut_down()
             raise
+
+    def _client(self, client_id: int) -> ClientHandle | None:
+        with self._client_lock:
+            return self._connected_clients.get(client_id)
 
     async def _on_connect(self, conn: WebsockClientConnection) -> None:
         client = ClientHandle(conn, self)
@@ -217,26 +208,23 @@ class Server:
 
     @property
     def share_url(self) -> str | None:
-        """Current public tunnel URL, or ``None`` when no tunnel is live."""
+        """Public tunnel URL, or None when no tunnel is live."""
         tunnel = self._share_tunnel
         return None if tunnel is None else tunnel.url
 
     @property
     def url(self) -> str:
-        """Browser URL for the server, rendering wildcard binds as ``localhost``."""
-
-        canonical_host = _canonical_hostname(self.host)
-        if canonical_host is None:
-            raise RuntimeError("server host became invalid after construction")
+        """Browser URL for the server, showing a wildcard bind as ``localhost``."""
+        host = cast(str, _canonical_hostname(self.host))
         try:
-            wildcard = ipaddress.ip_address(canonical_host).is_unspecified
+            wildcard = ipaddress.ip_address(host).is_unspecified
         except ValueError:
             wildcard = False
-        display_host = "localhost" if wildcard else canonical_host
-        if ":" in display_host and not display_host.startswith("["):
-            escaped_host = display_host.replace("%", "%25")
-            display_host = f"[{escaped_host}]"
-        return f"http://{display_host}:{self.port}"
+        if wildcard:
+            host = "localhost"
+        elif ":" in host and not host.startswith("["):
+            host = f"[{host.replace('%', '%25')}]"
+        return f"http://{host}:{self.port}"
 
     def _next_gui_order(self) -> float:
         """Allocate one deterministic implicit order across this server's GUIs."""
@@ -264,29 +252,20 @@ class Server:
     def _handle_file_transfer_abort(
         self, client_id: ClientId, message: _messages.FileTransferAbort
     ) -> None:
-        """Cancel a server-to-browser transfer, if this UUID names one."""
-        with self._client_lock:
-            client = self._connected_clients.get(client_id)
+        client = self._client(client_id)
         if client is not None:
             client._cancel_outgoing_file_transfer(message.transfer_uuid)
 
     def _handle_page_subscribe(
         self, client_id: ClientId, message: _messages.PageSubscribeMessage
     ) -> None:
-        """Replace one browser's private active-page transport stream."""
-
-        if (
-            type(message.generation) is not int
-            or not 0 <= message.generation <= _PAGE_SUBSCRIPTION_GENERATION_MAX
-        ):
+        """Replace one browser's private active-page stream."""
+        if message.generation < 0:
             return
         with self.pages._lock:
             page = self.pages._page_from_page_id.get(message.page_id)
-        if page is None:
-            return
-        with self._client_lock:
-            client = self._connected_clients.get(client_id)
-        if client is None:
+        client = self._client(client_id)
+        if page is None or client is None:
             return
         with page.panes._lock:
             client._websock_connection.request_delivery_scope(
@@ -302,17 +281,12 @@ class Server:
     def _handle_client_ping(
         self, client_id: ClientId, message: _messages.ClientPingMessage
     ) -> None:
-        """Answer one client's ping, and get out of the way.
+        """Answer one client's ping at once.
 
-        Flushed rather than left to the outgoing window, which holds messages
-        for a frame before sending them: waiting would add that frame to every
-        reading and hide the very delays the client is measuring for.
+        Flushed, because the outgoing window would add a frame to every reading.
         """
-        if type(message.sent_ms) not in (int, float) or not math.isfinite(float(message.sent_ms)):
-            return
-        with self._client_lock:
-            client = self._connected_clients.get(client_id)
-        if client is None:
+        client = self._client(client_id)
+        if client is None or not math.isfinite(message.sent_ms):
             return
         client._websock_connection.queue_message(
             _messages.ServerPongMessage(sent_ms=message.sent_ms)
@@ -321,11 +295,7 @@ class Server:
 
     @property
     def clients(self) -> dict[int, ClientHandle]:
-        """Snapshot of the connected clients, keyed by client ID.
-
-        A copy: mutating it does not affect the server, and iterating it is
-        safe while clients connect or disconnect.
-        """
+        """A copy of the connected clients, keyed by client ID."""
         with self._client_lock:
             return self._connected_clients.copy()
 
@@ -336,8 +306,17 @@ class Server:
         self.stop()
 
     def show(self, height: int = 600) -> Any:
-        """Display inline in IPython, otherwise open the default browser."""
-        _validate_positive_integer(height, "height")
+        """Display inline in IPython, or else open the default browser.
+
+        Inline display needs ``Server(allow_embedding=True)``.
+
+        Args:
+            height: Height in pixels of the inline frame.
+
+        Returns:
+            The IPython frame, or None when a browser was opened.
+        """
+        validate_positive_integer(height, "height")
         try:
             from IPython import get_ipython  # type: ignore[import-not-found]
 
@@ -380,11 +359,10 @@ class Server:
             self._websock_server.stop()
 
     def stop(self) -> None:
-        """Stop the Leika server and cancel callbacks that have not started.
+        """Stop the server, retire every GUI, and cancel callbacks not yet started.
 
-        Callbacks already running finish on their own threads. Stopping from
-        inside a callback or on the server's event loop is safe, and repeat
-        calls are harmless.
+        Running callbacks finish on their own threads. Safe to call from a
+        callback, from the event loop, and more than once.
         """
         with self._client_lock:
             self._stopped = True
@@ -395,121 +373,94 @@ class Server:
             page.gui._retire_scope()
         self._shut_down()
 
-    async def _await_connect_callback_if_current(
-        self,
-        callback: Callable[[ClientHandle], Any],
-        client: ClientHandle,
-    ) -> None:
-        """Dispatch an immediate connect callback only to the same live client."""
+    def _add_client_callback(
+        self, callbacks: list[Callable[[ClientHandle], Any]], cb: Callable[[ClientHandle], Any]
+    ) -> tuple[ClientHandle, ...]:
+        """Register a callback; return the clients connected at that moment."""
+        if not callable(cb):
+            raise TypeError("client callback must be callable")
         with self._client_lock:
-            if self._connected_clients.get(client.client_id) is not client:
-                return
-        await self._await_user_callback(callback, client)
+            if self._stopped:
+                raise RuntimeError("Cannot register callbacks after Server.stop().")
+            callbacks.append(cb)
+            return tuple(self._connected_clients.values())
 
     def on_client_connect(
         self, cb: Callable[[ClientHandle], NoneOrCoroutine]
     ) -> Callable[[ClientHandle], NoneOrCoroutine]:
-        """Attach a callback to run for newly connected clients.
+        """Register a callback for each client that connects, including those
+        already connected.
 
-        The callback can be either a standard function or an async function:
-        - Standard functions (def) will be executed in a threadpool.
-        - Async functions (async def) will be executed in the event loop.
+        Plain functions run in a thread pool; async functions run on the event
+        loop, which avoids races between callbacks.
 
-        Using async functions can be useful for reducing race conditions.
+        Args:
+            cb: Callback taking the :class:`ClientHandle`.
+
+        Returns:
+            ``cb``, so this works as a decorator.
         """
-        if not callable(cb):
-            raise TypeError("client connection callback must be callable")
-        with self._client_lock:
-            if self._stopped:
-                raise RuntimeError("Cannot register callbacks after Server.stop().")
-            clients = tuple(self._connected_clients.values())
-            self._client_connect_cb.append(cb)
+        clients = self._add_client_callback(self._client_connect_cb, cb)
 
-        # Trigger callback on any already-connected clients.
-        # If we have:
-        #
-        #     server = Server()
-        #     server.on_client_connect(...)
-        #
-        # This makes sure that the callback is applied to any clients that
-        # connect between the two lines. The common dispatcher invokes ordinary
-        # callables off-loop and awaits any result they return.
+        async def call_if_connected(client: ClientHandle) -> None:
+            if self._client(client.client_id) is client:
+                await self._await_user_callback(cb, client)
+
         for client in clients:
             asyncio.run_coroutine_threadsafe(
-                self._await_connect_callback_if_current(cb, client), self._event_loop
+                call_if_connected(client), self._event_loop
             ).add_done_callback(print_async_errors)
-
-        return cast(Callable[[ClientHandle], NoneOrCoroutine], cb)
+        return cb
 
     def on_client_disconnect(
         self, cb: Callable[[ClientHandle], NoneOrCoroutine]
     ) -> Callable[[ClientHandle], NoneOrCoroutine]:
-        """Attach a callback to run when clients disconnect.
+        """Register a callback for each client that disconnects.
 
-        The callback can be either a standard function or an async function:
-        - Standard functions (def) will be executed in a threadpool.
-        - Async functions (async def) will be executed in the event loop.
+        Plain functions run in a thread pool; async functions run on the event
+        loop.
 
-        Using async functions can be useful for reducing race conditions.
+        Args:
+            cb: Callback taking the :class:`ClientHandle`.
+
+        Returns:
+            ``cb``, so this works as a decorator.
         """
-        if not callable(cb):
-            raise TypeError("client disconnection callback must be callable")
-        with self._client_lock:
-            if self._stopped:
-                raise RuntimeError("Cannot register callbacks after Server.stop().")
-            self._client_disconnect_cb.append(cb)
+        self._add_client_callback(self._client_disconnect_cb, cb)
         return cb
 
     def flush(self) -> None:
-        """Request immediate windowing of pending broadcast messages.
-
-        This skips the normal batching delay but doesn't wait for socket
-        delivery or for any browser to apply the batch.
-        """
+        """Send pending broadcast messages now, without waiting for delivery."""
         self._websock_server.flush()
 
     def atomic(self) -> ContextManager[None]:
-        """Hold outgoing delivery until the outermost context exits.
+        """Hold outgoing messages until the outermost ``with`` block exits.
 
-        Queued messages keep their order and are then emitted in one or more
-        transport-bounded windows. This is a soft timing constraint, not a
-        browser-side transactional or all-or-nothing commit.
-
-        Returns:
-            Context manager.
+        Messages keep their order and then go out together, in as few windows as
+        the transport allows. Browsers do not apply them as one transaction.
         """
         return self._websock_server.atomic()
 
     def register_http_asset(self, path: Path) -> str:
-        """Serve one file over plain HTTP, returning the URL path it lives at.
+        """Serve a file over HTTP, behind the server's password.
 
-        The heavy constituents of an otherwise small payload -- the images a
-        previewed document refers to, say -- are better fetched by the browser
-        than carried inside a message: the message arrives at once, and the
-        browser loads the heavy parts in parallel, progressively, the way it
-        loads any page. The URL is the content's hash, so it caches forever
-        and names nothing about the machine; it is served behind the same
-        password gate as everything else.
+        Browsers fetch heavy content, such as a document's images, faster this
+        way than inside a message. The file is read once: later changes to it
+        do not change the URL's content. Assets share a 128 MiB cache.
 
         Args:
-            path: Regular file to snapshot at registration. The immutable
-                content-addressed bytes are shared by responses and retained in
-                the server's bounded 128 MiB runtime-asset cache; later changes
-                to the source path do not change an existing URL.
+            path: Regular file to serve.
 
         Returns:
-            Root-relative URL path (``/leika-assets/<hash><suffix>``).
+            Its root-relative URL, ``/leika-assets/<hash><suffix>``, which
+            browsers may cache forever.
         """
         if not isinstance(path, Path):
             raise TypeError("path must be a pathlib.Path")
         return self._websock_server.register_http_asset(path).url
 
     def _register_http_image(self, path: Path) -> HttpAsset:
-        """:meth:`register_http_asset`, keeping the picture's size as well.
-
-        The size is what a document needs in order to leave the right room for
-        a figure before the figure has arrived.
-        """
+        """:meth:`register_http_asset`, also returning the picture's size."""
         return self._websock_server.register_http_asset(path)
 
     def send_file_download(
@@ -522,15 +473,12 @@ class Server:
         """Send a file for every connected client to download.
 
         Args:
-            filename: Name of the file to send. Used to infer MIME type.
-            content: Contents of the file, or a path to read them from; see
-                :meth:`ClientHandle.send_file_download`. A path is read once
-                per client, so a file rewritten mid-fan-out can reach two
-                clients differently.
+            filename: Name of the file, which also gives its MIME type.
+            content: The bytes, or a path read once per client; see
+                :meth:`ClientHandle.send_file_download`.
             chunk_size: Positive part size, at most 8 MiB.
-            save_immediately: Whether to save the file immediately. If `False`,
-                a link to the file will be shown as a notification. Being able to
-                right click the link and choose "Save as..." can be useful.
+            save_immediately: Save the file at once, rather than offer a link in
+                a notification.
         """
         filename, content = validate_file_send(filename, content, chunk_size)
         if type(save_immediately) is not bool:
@@ -549,29 +497,23 @@ class Server:
         """Open a file in a dialog on every connected client.
 
         Args:
-            filename: Name of the file to send. Its type decides which viewer
-                the browser reaches for.
-            content: Contents of the file, or a path to read them from; see
+            filename: Name of the file, whose type picks the viewer.
+            content: The bytes, or a path read once per client; see
                 :meth:`ClientHandle.send_file_download`.
             chunk_size: Positive part size, at most 8 MiB.
-            max_bytes: Size past which the file is not sent, and the clients
-                are told why; see :meth:`ClientHandle.send_file_preview`.
+            max_bytes: Size above which the file is not sent; see
+                :meth:`ClientHandle.send_file_preview`.
         """
         filename, content = validate_file_send(filename, content, chunk_size)
-        _validate_nonnegative_integer(max_bytes, "max_bytes")
+        validate_nonnegative_integer(max_bytes, "max_bytes")
         for client in self.clients.values():
             client._send_preview(filename, content, chunk_size=chunk_size, max_bytes=max_bytes)
 
     def get_event_loop(self) -> asyncio.AbstractEventLoop:
-        """Get the asyncio event loop used by the Leika background thread. This
-        can be useful for safe concurrent operations."""
+        """The asyncio event loop of Leika's background thread."""
         return self._event_loop
 
     def sleep_forever(self) -> None:
-        """Equivalent to:
-
-        while True:
-            time.sleep(3600)
-        """
+        """Block the calling thread forever, keeping the server running."""
         while True:
             time.sleep(3600)

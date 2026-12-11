@@ -12,12 +12,8 @@ import { shallowArrayEqual } from "./utils/shallowArrayEqual";
 export function LeikaModal() {
   const viewer = useViewer();
 
-  const modalList = viewer.useGui((state) => state.modals, shallowArrayEqual);
-  const modals = modalList.map((conf) => {
-    return <GeneratedModal key={conf.uuid} conf={conf} />;
-  });
-
-  return modals;
+  const modals = viewer.useGui((state) => state.modals, shallowArrayEqual);
+  return modals.map((conf) => <GeneratedModal key={conf.uuid} conf={conf} />);
 }
 
 function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
@@ -27,10 +23,8 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
       open
       onOpenChange={(open) => {
         if (open) return;
-        // Dismissing asks the server to close; it is the server that owns the
-        // contained components and that takes the modal off screen, by echoing
-        // this message back to every client. Removing it here too would leave
-        // the components behind and hide the modal from this client alone.
+        // Dismissing asks the server to close the modal; its echo removes the
+        // modal and its components from every client.
         viewer.mutable.current.sendMessage({
           type: "GuiCloseModalMessage",
           uuid: conf.uuid,
@@ -38,12 +32,10 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
         });
       }}
     >
-      {/* Dialogs and their nested portals share one z-layer and stack by
-          portal order. Raising only this popup would strand its own backdrop,
-          previews, selects, and tooltips underneath it. */}
+      {/* No z-index of its own: dialogs and their nested portals stack by
+          portal order, and raising this popup would strand its backdrop and
+          popups under it. */}
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-        {/* Titled the way a pane is: the panel's own size at medium weight,
-            beside the muted close. */}
         <DialogHeader>
           <DialogTitle className="text-sm">{conf.title}</DialogTitle>
         </DialogHeader>

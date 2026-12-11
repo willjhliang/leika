@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import gzip
-import http.client
 import subprocess
 import sys
 import threading
@@ -18,6 +17,8 @@ from websockets.sync.server import serve
 
 import leika
 from leika._transport._viser_proxy import VISER_PROXY_PREFIX, _rebase_assets
+
+from .serving import http_get
 
 
 @contextlib.contextmanager
@@ -74,13 +75,7 @@ def backend(response=None):
 
 
 def get(server, path, headers=None):
-    client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
-    try:
-        client.request("GET", path, headers=headers or {})
-        response = client.getresponse()
-        return response.status, dict(response.getheaders()), response.read()
-    finally:
-        client.close()
+    return http_get(server.port, path, headers)
 
 
 @pytest.fixture
@@ -93,8 +88,8 @@ def protected(monkeypatch):
 def login(server):
     status, headers, _ = get(server, "/auth/session", {"x-leika-password": "secret"})
     assert status == 204
-    assert "HttpOnly" in headers["Set-Cookie"]
-    return {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+    assert "HttpOnly" in headers["set-cookie"]
+    return {"Cookie": headers["set-cookie"].split(";", 1)[0]}
 
 
 def websocket_url(server, pane):
@@ -115,10 +110,10 @@ def test_password_protects_proxy_assets_and_both_websocket_routes(protected):
         cookie = login(protected)
         status, headers, body = get(protected, pane.url + "assets/client.js?x=1", cookie)
         assert (status, body) == (200, b"viser:/assets/client.js?x=1")
-        assert headers["Content-Security-Policy"] == "frame-ancestors 'self'"
-        assert headers["Cache-Control"] == "no-store"
-        assert headers["CDN-Cache-Control"] == "no-store"
-        assert "Set-Cookie" not in headers
+        assert headers["content-security-policy"] == "frame-ancestors 'self'"
+        assert headers["cache-control"] == "no-store"
+        assert headers["cdn-cache-control"] == "no-store"
+        assert "set-cookie" not in headers
         assert get(protected, pane.url + "assets/second.js", cookie)[0] == 200
         with connect(
             websocket_url(protected, pane), additional_headers=cookie, subprotocols=["viser-vtest"]
@@ -238,9 +233,9 @@ def test_proxy_preserves_encoded_binary_representations_and_ranges(protected):
             dict(login(protected), **{"Range": "bytes=0-3", "Accept-Encoding": "gzip"}),
         )
         assert status == 206 and body == payload
-        assert headers["Content-Encoding"] == "gzip"
-        assert headers["Content-Range"] == "bytes 0-3/10"
-        assert headers["ETag"] == '"asset"'
+        assert headers["content-encoding"] == "gzip"
+        assert headers["content-range"] == "bytes 0-3/10"
+        assert headers["etag"] == '"asset"'
         assert requests[0].headers["Range"] == "bytes=0-3"
         assert requests[0].headers["Accept-Encoding"] == "gzip"
 
@@ -255,7 +250,7 @@ def test_proxy_never_follows_http_or_websocket_redirects(protected):
             cookie = login(protected)
             status, headers, _ = get(protected, pane.url, cookie)
             assert status == 302
-            assert "Location" not in headers
+            assert "location" not in headers
             with connect(websocket_url(protected, pane), additional_headers=cookie) as ws:
                 with pytest.raises(ConnectionClosed) as error:
                     ws.recv(timeout=5)

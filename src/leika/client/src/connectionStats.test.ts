@@ -16,39 +16,23 @@ function counters(overrides: Partial<ConnectionCounters>): ConnectionCounters {
   return { ...emptyCounters(0), ...overrides };
 }
 
-describe("median", () => {
-  it("takes the middle of an odd window and the mean of an even one", () => {
+describe("median and quality", () => {
+  it("takes the middle of the window, unmoved by one stalled reply", () => {
     expect(median([5, 1, 3])).toBe(3);
     expect(median([1, 2, 3, 4])).toBe(2.5);
-    expect(median([])).toBeNull();
-  });
-
-  it("is unmoved by one stalled reply", () => {
-    // The reason it is not an average: a single 4-second round trip in a
-    // window of fast ones must not make the link look broken.
     expect(median([10, 12, 11, 4000, 13])).toBe(12);
-  });
-
-  it("leaves the samples it was given alone", () => {
+    expect(median([])).toBeNull();
     const samples = [3, 1, 2];
     median(samples);
     expect(samples).toEqual([3, 1, 2]);
   });
-});
 
-describe("qualityOf", () => {
   it("reads a round trip against the usual interaction limits", () => {
-    // 100ms is where a response stops reading as instantaneous, and 300ms is
-    // a round trip of the 150ms one-way limit interactive traffic is held to.
-    expect(qualityOf(5)).toBe("good");
     expect(qualityOf(100)).toBe("good");
     expect(qualityOf(101)).toBe("fair");
     expect(qualityOf(300)).toBe("fair");
     expect(qualityOf(301)).toBe("poor");
-  });
-
-  it("says nothing at all when nothing has been measured", () => {
-    // Not "good": an unmeasured link is not a fast one.
+    // An unmeasured link is not a fast one.
     expect(qualityOf(null)).toBe("unknown");
   });
 });
@@ -82,14 +66,9 @@ describe("readConnection", () => {
     expect(reading.upBytesPerSec).toBe(100);
   });
 
-  it("refuses a rate it cannot divide, rather than reporting infinity", () => {
+  it("refuses a rate over no time or from counters that restarted", () => {
     const sameInstant = counters({ atMs: 1000, bytesReceived: 900 });
     expect(readConnection(sameInstant, first).downBytesPerSec).toBeNull();
-  });
-
-  it("refuses a rate from counters that went backwards", () => {
-    // A connection restarted under a page that kept its last snapshot: the totals
-    // begin again, and the difference is negative rather than slow.
     const restarted = counters({ atMs: 3000, bytesReceived: 20 });
     expect(readConnection(restarted, first).downBytesPerSec).toBeNull();
   });

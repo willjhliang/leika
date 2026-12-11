@@ -5,12 +5,13 @@ from pathlib import Path
 from scripts import check_docs
 
 
-def test_markdown_scanner_handles_balanced_escaped_titled_and_reference_links() -> None:
+def test_markdown_scanner_finds_links_includes_and_python_blocks() -> None:
     text = r"""
 [nested](guide_(draft).md "Guide")
 [angle](<name with spaces.md> "Title")
 [escaped](close\).md)
-![image](image.png)
+![image](image.png) <img src="logo&amp;mark.svg">
+
 [reference]: reference.md "Reference title"
 
 ```text
@@ -18,15 +19,28 @@ def test_markdown_scanner_handles_balanced_escaped_titled_and_reference_links() 
 ```
 ```{include} included.md
 ```
+- item
+
+  ```python
+  with open("example") as stream:
+      stream.read()
+  ```
+```bash
+if then
+```
 """
-    assert list(check_docs._markdown_targets(text)) == [
-        "reference.md",
-        "included.md",
-        "guide_(draft).md",
-        "name with spaces.md",
+    targets, snippets = check_docs._markdown_blocks(text)
+
+    assert sorted(targets) == [
         "close).md",
+        "guide_(draft).md",
         "image.png",
+        "included.md",
+        "logo&mark.svg",
+        "name with spaces.md",
+        "reference.md",
     ]
+    assert snippets == ['with open("example") as stream:\n    stream.read()\n']
 
 
 def test_recursive_markdown_and_rst_links_are_checked_and_contained(tmp_path: Path) -> None:
@@ -48,7 +62,7 @@ def test_recursive_markdown_and_rst_links_are_checked_and_contained(tmp_path: Pa
         encoding="utf-8",
     )
 
-    sources, errors = check_docs._link_errors(root)
+    sources, errors = check_docs._documentation_errors(root)
 
     assert {path.relative_to(root).as_posix() for path in sources} == {
         "README.md",
@@ -58,7 +72,7 @@ def test_recursive_markdown_and_rst_links_are_checked_and_contained(tmp_path: Pa
     assert errors == []
 
 
-def test_link_check_rejects_root_escape_directory_and_nonportable_target(
+def test_check_rejects_escapes_directories_nonportable_targets_and_bad_python(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "repo"
@@ -70,28 +84,15 @@ def test_link_check_rejects_root_escape_directory_and_nonportable_target(
         "[escape](../../outside.md)\n"
         "[directory](directory)\n"
         "[backslash](sub\\file.md)\n"
-        "[windows](C:\\temp\\file.md)\n",
+        "[windows](C:\\temp\\file.md)\n"
+        "```python\nif then\n```\n",
         encoding="utf-8",
     )
 
-    _, errors = check_docs._link_errors(root)
+    _, errors = check_docs._documentation_errors(root)
 
     assert any("escapes repository" in error for error in errors)
     assert any("missing regular file: directory" in error for error in errors)
     assert any("non-portable local target sub\\file.md" in error for error in errors)
     assert any("absolute local target C:\\temp\\file.md" in error for error in errors)
-
-
-def test_python_fences_ignore_other_languages_and_compile_quickstart() -> None:
-    text = """
-```bash
-if then
-```
-```python
-with open("example") as stream:
-    stream.read()
-```
-"""
-    snippets = list(check_docs._python_fences(text))
-    assert len(snippets) == 1
-    compile(snippets[0], "<documentation>", "exec")
+    assert any("bad.md Python block 1" in error for error in errors)

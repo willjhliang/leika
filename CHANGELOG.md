@@ -5,6 +5,8 @@ versioning.
 
 ## Unreleased
 
+- Commands: a `hotkey="space"` command fires on the space bar; it never
+  matched before.
 - Commands (breaking): `add_command` rejects the browser's own shortcuts as
   hotkeys -- Cmd/Ctrl+K and Cmd/Ctrl+Shift+P open the palette, Cmd/Ctrl+E and
   Escape zoom panes -- since one key press would have done both. Page hotkeys

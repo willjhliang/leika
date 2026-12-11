@@ -10,17 +10,12 @@ function measure(element: HTMLElement): ElementSize {
   return { width, height };
 }
 
-/** Share resize delivery across plot hosts. Their horizontal border boxes have
- * already been measured by the browser, so reading their DOM rectangles again
- * would add a synchronous layout read for every plot on every resize frame. */
+/** Share one ResizeObserver across elements, and report each element's border
+ * box from its entries, so a resize frame costs no layout read per plot. */
 export function observeElementSize(
   element: HTMLElement,
   onSize: SizeListener,
 ): () => void {
-  if (typeof ResizeObserver === "undefined") {
-    onSize(measure(element));
-    return () => undefined;
-  }
   if (observer === null) {
     const instance = new ResizeObserver((entries) => {
       // Ignore a delivery queued by an observer whose last owner unmounted.
@@ -29,11 +24,8 @@ export function observeElementSize(
         const target = entry.target as HTMLElement;
         const record = observed.get(target);
         if (record === undefined) continue;
-        const box = entry.borderBoxSize?.[0];
-        const size =
-          box === undefined || entry.borderBoxSize.length !== 1
-            ? measure(target)
-            : { width: box.inlineSize, height: box.blockSize };
+        const box = entry.borderBoxSize[0];
+        const size = { width: box.inlineSize, height: box.blockSize };
         if (
           size.width === record.size.width &&
           size.height === record.size.height

@@ -75,11 +75,10 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
       return;
     case "ThemeConfigurationMessage":
       viewer.guiActions.setTheme(message);
-      // Python selects the same preference as Settings. It is a setter,
-      // so a later GUI selection (including Auto) takes effect normally.
-      viewer.settingsActions.setDarkMode(
-        message.theme === "auto" ? null : message.theme === "dark",
-      );
+      // The same preference Settings sets: the latest choice wins.
+      viewer.useSettings.set({
+        darkMode: message.theme === "auto" ? null : message.theme === "dark",
+      });
       return;
     case "RunJavascriptMessage":
       runPlotlyBootstrap(message.source);

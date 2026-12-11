@@ -1,7 +1,4 @@
-/**
- * Shallow array equality function for store selectors.
- * Prevents re-renders when array contents haven't changed.
- */
+/** Shallow array equality, for store selectors that return arrays. */
 export function shallowArrayEqual<T>(
   a: T[] | undefined,
   b: T[] | undefined,

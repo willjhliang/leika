@@ -76,8 +76,8 @@ and validated against the schema before any handler sees it.
 | Store subscriptions and React selectors | `store.ts` |
 | WebSocket connection, frame decoding, and dispatch | `WebsocketInterface.tsx`, `hybridMessageDecode.ts`, `MessageHandler.tsx` |
 | Workspace placement and pointer gestures | `viewport/ViewportWorkspace.tsx`, `viewport/layoutModel.ts`, `viewport/gridLayout.ts` |
-| Pane chrome, loading state, and renderer selection | `viewport/ViewportPaneHost.tsx`, `viewport/ViewportPaneLoadingOverlay.tsx`, `viewport/ViewportPaneRenderer.tsx` |
-| Image, Matplotlib, Plotly, and Viser rendering | The corresponding `viewport/Viewport*Renderer.tsx` modules |
+| Pane chrome, loading state, and renderer selection | `viewport/ViewportPaneHost.tsx` |
+| Image, Matplotlib, Plotly, and Viser rendering | The corresponding `viewport/Viewport*Renderer.tsx` modules; Matplotlib's SVG draws through `ViewportImageRenderer.tsx` |
 | Browser-local video clocks, groups and media lifecycle | `viewport/videoPlayback.ts`; control-panel and fullscreen controls subscribe to the same controller, and `viewport/videoTimeline.ts` reports a group's presented frames to Python |
 | Control-panel placement and presentation | `ControlPanel/` |
 

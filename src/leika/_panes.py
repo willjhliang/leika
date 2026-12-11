@@ -1,4 +1,4 @@
-"""Native image, video, matplotlib, Plotly, and viser panes for a Leika workspace."""
+"""Image, video, Matplotlib, Plotly and Viser panes on a Leika page."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from ._validation import (
     validate_layout_id,
     validate_positive_integer,
     validate_positive_number,
-    validate_renderer_string,
+    validate_unicode_string,
 )
 
 if TYPE_CHECKING:
@@ -32,20 +32,31 @@ if TYPE_CHECKING:
     from ._server import Server
 
 
-# Named the way this control usually is, rather than after the CSS keywords the
-# browser ends up applying: "fill" here means filling the pane (CSS `cover`),
-# and stretching is spelled out.
 ImageFit: TypeAlias = Literal["fit", "fill", "stretch"]
+"""How an image is sized in its pane: "fit" shows all of it, "fill" covers the
+pane and crops (CSS ``cover``), and "stretch" distorts it to the pane's shape."""
 Placement: TypeAlias = Literal["left", "right", "top", "bottom"]
 PaneLoading: TypeAlias = bool | str
+"""A pane's loading overlay: False hides it, True shows the loading indicator,
+and a string shows that text beside the indicator."""
 PaneId = NewType("PaneId", str)
+
+
+def _validate_title(value: object) -> str:
+    return validate_unicode_string(value, "pane title")
+
+
+def _validate_visible(value: object) -> bool:
+    if type(value) is not bool:
+        raise TypeError("visible must be a bool")
+    return value
 
 
 def _validate_loading(value: object) -> PaneLoading:
     if type(value) is bool:
         return cast(bool, value)
     if type(value) is str:
-        return cast(str, validate_renderer_string(value, "pane loading message"))
+        return validate_unicode_string(value, "pane loading message")
     raise TypeError("loading must be a bool or string")
 
 
@@ -88,15 +99,10 @@ def _video_url(panes: Panes, source: Path | str) -> str:
 
 
 def _viser_embed_target(target: str | Any) -> str | tuple[str, int]:
-    """Normalize a viser target into an embed URL or a ``(host, port)`` address.
-
-    Accepts an absolute http(s) URL, used near-verbatim, or a viser
-    ``ViserServer``-like object, duck-typed on callable ``get_port()`` and
-    ``get_host()``, whose address Leika proxies through its own origin.
-    """
-
+    """Normalize a Viser target: an http(s) URL to embed, or a duck-typed
+    ``ViserServer``'s ``(host, port)``, which Leika proxies."""
     if isinstance(target, str):
-        target = cast(str, validate_renderer_string(target, "Viser target URL"))
+        target = validate_unicode_string(target, "Viser target URL")
         if target != target.strip() or any(
             ord(character) <= 32 or ord(character) == 127 for character in target
         ):
@@ -133,10 +139,9 @@ def _viser_embed_target(target: str | Any) -> str | tuple[str, int]:
             raise TypeError(f"Viser server reported a non-integer port: {port!r}.")
         if port == 0:
             raise ValueError(
-                "Viser server reported port 0: released viser versions do not "
-                "report the bound port for ViserServer(port=0). Construct the "
-                "server with a concrete port instead; viser probes upward if "
-                "it is taken and get_port() then reports the real one."
+                "Viser server reported port 0: released viser versions do not report "
+                "the bound port for ViserServer(port=0). Pass a concrete port; viser "
+                "probes upward if it is taken."
             )
         if not 1 <= port <= 65535:
             raise ValueError(f"Viser server reported an invalid port: {port!r}.")
@@ -149,16 +154,11 @@ def _viser_embed_target(target: str | Any) -> str | tuple[str, int]:
 
 
 def _minimize_viser_gui(target: Any) -> None:
-    """Best-effort: dock viser's control panel to the right viewport edge and
-    minimize it to a vertical rail, so Leika's own GUI is the one in charge.
+    """Dock Viser's control panel right and minimize it, so Leika's GUI leads.
 
-    Uses viser's ``gui.main_panel`` placement API, duck-typed so Leika never
-    imports viser. The commands are imperative and replayed to clients that
-    connect later, so calling this before the pane's iframe loads still
-    applies. Released viser (<= 1.0.30) predates ``main_panel``; there this
-    is a no-op and viser's panel stays visible.
+    Viser replays these commands to later clients. Viser through 1.0.30 has no
+    ``gui.main_panel``, and there this does nothing.
     """
-
     main_panel = getattr(getattr(target, "gui", None), "main_panel", None)
     dock_right = getattr(main_panel, "dock_right", None)
     minimize = getattr(main_panel, "minimize", None)
@@ -188,19 +188,17 @@ def _release(panes: Panes, source: object) -> None:
 
 
 class PaneHandle:
-    """A stable workspace pane whose content can be replaced or cleared.
+    """A pane whose content can be replaced or cleared, keeping its ID and layout.
 
-    ``set_*`` methods select a renderer and its settings. ``clear()`` releases
-    its content while retaining layout, title, visibility and refresh bindings.
-    Handles returned by ``add_video``, ``add_image``, etc. also provide their
-    typed ``update`` and properties. After clearing, ``update`` restores that
-    renderer with its previous settings. After selecting a different kind,
-    use ``set_*`` to switch back explicitly.
+    ``set_*`` methods show a kind of content with its settings, and ``clear()``
+    releases the content but keeps the title, visibility and refresh bindings.
+    Handles returned by ``add_image``, ``add_video`` and the like also have that
+    kind's ``update`` and properties; after ``clear()``, ``update`` restores the
+    renderer with its previous settings.
     """
 
-    # Each handle class also describes one renderer: this class the empty
-    # pane, and each typed subclass its kind of content.
-    _kind: ClassVar[str] = "empty"
+    # Each handle class also describes one renderer: this class the empty pane,
+    # and each subclass its kind of content.
     _props_type: ClassVar[type[Any]] = _messages.ViewportEmptyProps
     _message_type: ClassVar[type[Any]] = _messages.ViewportEmptyMessage
     _update_fields: ClassVar[tuple[str, ...]] = ()
@@ -222,8 +220,8 @@ class PaneHandle:
         self._props = props
         """Current props, replaced rather than mutated once published."""
         self._settings = settings
-        """Settings of the last non-empty renderer, kept through ``clear()``."""
-        self._settings_kind = None if renderer is PaneHandle else renderer._kind
+        self._settings_renderer = renderer
+        """The last renderer other than the empty one, with its settings."""
         self._source: Any = source
         """Renderer state: an image copy, a weak figure reference, or a Viser route."""
         self._generation = 0
@@ -237,10 +235,9 @@ class PaneHandle:
     def _prepare(
         panes: Panes, value: Any, settings: dict[str, Any], previous: Any
     ) -> tuple[dict[str, Any], Any]:
-        """Return this renderer's content props and source for ``value``.
+        """Return content props and source for ``value``, outside the lock.
 
-        Runs outside the registry lock. ``previous`` is the pane's current
-        source, which a renderer may reuse.
+        ``previous`` is the pane's current source, which a renderer may reuse.
         """
         return {}, None
 
@@ -255,7 +252,7 @@ class PaneHandle:
     def _require_kind(self) -> None:
         """Check that this typed handle's kind of content is shown. Lock held."""
         self._check_not_removed()
-        if self._renderer._kind != self._kind:
+        if self._renderer is not type(self):
             raise RuntimeError(
                 "This pane has different or empty content; use set_* to select its renderer."
             )
@@ -301,10 +298,10 @@ class PaneHandle:
     ) -> None:
         """Prepare content outside the lock, then publish it unless the pane changed.
 
-        ``settings`` None means ``update()``: new content for the renderer
-        shown, or the cleared renderer restored with its settings. Otherwise
-        the renderer is replaced. ``frame`` overrides settings for this content
-        only; ``loading`` None keeps the overlay.
+        ``settings`` None means ``update()``: new content for the renderer shown,
+        or the cleared renderer restored with its settings. Otherwise the renderer
+        is replaced. ``frame`` overrides settings for this content only, and
+        ``loading`` None keeps the overlay.
         """
         panes = self._panes
         if loading is not None:
@@ -315,7 +312,7 @@ class PaneHandle:
             if settings is None:
                 if self._renderer is renderer:
                     settings = self._settings
-                elif self._renderer is PaneHandle and self._settings_kind == renderer._kind:
+                elif self._renderer is PaneHandle and self._settings_renderer is renderer:
                     replace, settings = True, self._settings
                 else:
                     raise RuntimeError(
@@ -357,7 +354,7 @@ class PaneHandle:
                     self._generation += 1
                     self._renderer = renderer
                     if renderer is not PaneHandle:
-                        self._settings, self._settings_kind = settings, renderer._kind
+                        self._settings, self._settings_renderer = settings, renderer
                 else:
                     # A setting such as fit may have changed during preparation.
                     fields.update((k, v) for k, v in self._settings.items() if k in fields)
@@ -379,44 +376,32 @@ class PaneHandle:
 
     @property
     def pane_id(self) -> PaneId:
-        """Stable identifier used to restore browser-managed layouts."""
-
+        """Stable identifier that keeps the pane's place in browser-saved layouts."""
         return PaneId(self._pane_id)
 
     @property
     def title(self) -> str:
-        """Title rendered in the pane's corner label."""
-
+        """Title in the pane's header."""
         self._check_not_removed()
         return self._props.title
 
     @title.setter
     def title(self, value: str) -> None:
-        self._set_prop("title", validate_renderer_string(value, "pane title"))
+        self._set_prop("title", _validate_title(value))
 
     @property
     def visible(self) -> bool:
-        """Whether this pane is visible."""
-
+        """Whether the pane is in its page's layout. A hidden pane keeps its renderer."""
         self._check_not_removed()
         return self._props.visible
 
     @visible.setter
     def visible(self, value: bool) -> None:
-        if type(value) is not bool:
-            raise TypeError("visible must be a bool")
-        self._set_prop("visible", value)
+        self._set_prop("visible", _validate_visible(value))
 
     @property
     def loading(self) -> PaneLoading:
-        """Pane loading overlay state.
-
-        False hides the overlay, True shows the default loading indicator,
-        and a string shows that text alongside the indicator. Loading covers
-        the pane's content without changing its layout or unmounting its
-        renderer.
-        """
-
+        """Loading overlay, which covers the content without unmounting it."""
         self._check_not_removed()
         return self._props.loading
 
@@ -426,10 +411,10 @@ class PaneHandle:
 
     @property
     def has_viewers(self) -> bool:
-        """Whether this pane is visible and a connected browser shows its page.
+        """Whether the pane is visible and a connected browser shows its page.
 
-        Applications can skip expensive routine work when False; explicit
-        selection/loading updates should still publish their new content.
+        Producers can skip routine work when False; content a viewer asked for
+        should still be published.
         """
         page_id = self._panes._page_id
         return self.visible and any(
@@ -438,13 +423,15 @@ class PaneHandle:
         )
 
     def invalidate_on(self, *controls: Any) -> None:
-        """Hide this pane immediately when a bound GUI input changes.
+        """Hide this pane in the browser as soon as a bound GUI input changes.
 
-        Bind shared inputs owned by this server. The input callback must clear
-        stale content synchronously and reject obsolete background results.
-        Once callbacks finish, the browser receives a versioned snapshot;
-        late frames from earlier selections cannot reveal the previous image.
-        Repeated calls add bindings and prune removed controls.
+        The pane shows content again only once an update carries the receipt for
+        the latest edit, so late results from an earlier selection never appear.
+        The input's callback must clear stale content synchronously, and background
+        work must drop obsolete results. Repeated calls add bindings.
+
+        Args:
+            controls: Live inputs of this server's shared GUI.
         """
         from ._gui_handles import GuiInputHandle
 
@@ -486,8 +473,7 @@ class PaneHandle:
             self._queue_update(dataclasses.asdict(self._props))
 
     def remove(self) -> None:
-        """Permanently remove this pane from the workspace."""
-
+        """Remove this pane for good. Later reads and updates raise ``RuntimeError``."""
         panes = self._panes
         with panes._lock:
             if self._removed:
@@ -513,13 +499,13 @@ class PaneHandle:
             self._source = None
 
     def clear(self, *, loading: PaneLoading | None = None) -> None:
-        """Release content and show an empty pane, keeping its ID and layout.
+        """Release the content and show an empty pane.
 
-        None preserves the loading overlay; False hides it. Renderer settings
-        are retained for a typed handle's next ``update``; source data, media,
-        figures and Viser proxy routes are released. Clearing does not stop a
-        caller-owned Viser server. Work preparing the previous content cannot
-        publish after this call succeeds.
+        Releases image data, figures and Viser proxy routes, but not a Viser
+        server you own. Preparation of earlier content can no longer publish.
+
+        Args:
+            loading: Loading overlay for the empty pane; None keeps the current one.
         """
         self._publish(PaneHandle, None, {}, loading)
 
@@ -532,7 +518,15 @@ class PaneHandle:
         fit: ImageFit | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Display an image using :meth:`Panes.add_image` settings, keeping layout."""
+        """Show an image, replacing the pane's content.
+
+        Args:
+            image: RGB or RGBA array, as for :meth:`Panes.add_image`.
+            format: Transport encoding, as for :meth:`Panes.add_image`.
+            jpeg_quality: JPEG quality from 0 to 100; 85 by default.
+            fit: How the image is sized; None follows the viewer's setting.
+            loading: Loading overlay to show with it; None keeps the current one.
+        """
         settings = ImagePaneHandle._validate(format, jpeg_quality, fit)
         self._publish(ImagePaneHandle, image, settings, loading)
 
@@ -548,12 +542,28 @@ class PaneHandle:
         fps: float | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Display a video using :meth:`Panes.add_video` settings, keeping layout."""
+        """Show a video, replacing the pane's content.
+
+        Args:
+            source: Local path or URL, as for :meth:`Panes.add_video`.
+            autoplay: Start playing once loaded.
+            loop: Restart at the end.
+            muted: Mute the audio.
+            controls: Show the playback bar.
+            sync_group: Shared playback group, or None to play alone.
+            fps: Source frame rate, which enables frame stepping.
+            loading: Loading overlay to show with it; None keeps the current one.
+        """
         settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps)
         self._publish(VideoPaneHandle, source, settings, loading)
 
     def set_matplotlib(self, figure: Any, *, loading: PaneLoading | None = None) -> None:
-        """Display a Matplotlib figure as SVG, keeping the pane's layout."""
+        """Show a Matplotlib figure, replacing the pane's content.
+
+        Args:
+            figure: Figure, as for :meth:`Panes.add_matplotlib`.
+            loading: Loading overlay to show with it; None keeps the current one.
+        """
         self._publish(MatplotlibPaneHandle, figure, {}, loading)
 
     def set_plotly(
@@ -563,7 +573,13 @@ class PaneHandle:
         config: Mapping[str, Any] | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Display an interactive Plotly figure, keeping the pane's layout."""
+        """Show a Plotly figure, replacing the pane's content.
+
+        Args:
+            figure: Figure, as for :meth:`Panes.add_plotly`.
+            config: Plotly config, as for :meth:`Panes.add_plotly`.
+            loading: Loading overlay to show with it; None keeps the current one.
+        """
         self._publish(PlotlyPaneHandle, figure, PlotlyPaneHandle._validate(config), loading)
 
     def set_viser(
@@ -573,14 +589,19 @@ class PaneHandle:
         minimize_gui: bool = True,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Embed Viser using :meth:`Panes.add_viser` settings, keeping layout."""
+        """Embed a Viser scene, replacing the pane's content.
+
+        Args:
+            target: Viser server or URL, as for :meth:`Panes.add_viser`.
+            minimize_gui: Minimize a Viser server's own control panel.
+            loading: Loading overlay to show with it; None keeps the current one.
+        """
         self._publish(ViserPaneHandle, target, ViserPaneHandle._validate(minimize_gui), loading)
 
 
 class ImagePaneHandle(PaneHandle):
-    """An image pane with frame updates and image properties."""
+    """An image pane."""
 
-    _kind = "image"
     _props_type = _messages.ViewportImageProps
     _message_type = _messages.ViewportImageMessage
     _update_fields = ("_data", "_format", "fit")
@@ -601,7 +622,7 @@ class ImagePaneHandle(PaneHandle):
 
     @property
     def image(self) -> np.ndarray:
-        """Independent copy of the current image. Assign to update."""
+        """A copy of the current image. Assigning calls :meth:`update`."""
         with self._panes._lock:
             self._require_kind()
             return self._source.copy()
@@ -619,8 +640,8 @@ class ImagePaneHandle(PaneHandle):
 
     @property
     def fit(self) -> ImageFit | None:
-        """How the image is sized within its pane, or None to follow the
-        viewer's own "Image fit" setting."""
+        """How the image is sized in its pane; None follows the viewer's own
+        "Image fit" setting."""
         with self._panes._lock:
             self._require_kind()
             return self._props.fit
@@ -636,27 +657,24 @@ class ImagePaneHandle(PaneHandle):
         loading: PaneLoading | None = None,
         jpeg_quality: int | None = None,
     ) -> None:
-        """Replace the image, optionally changing loading in the same update.
+        """Replace the image, keeping the pane's settings.
 
-        None leaves the loading state unchanged; pass False to reveal the new
-        image as part of the same update. ``jpeg_quality`` (0 to 100)
-        overrides the creation quality for this frame only. After
-        ``clear()``, restores the image renderer with its previous settings.
+        After :meth:`clear`, restores the image renderer with its previous settings.
+
+        Args:
+            image: RGB or RGBA array, as for :meth:`Panes.add_image`.
+            loading: Loading overlay to show with the image; None keeps the
+                current one, and False reveals the image in the same update.
+            jpeg_quality: JPEG quality from 0 to 100 for this image only.
         """
-        _validate_image_encoding_options("auto", jpeg_quality)  # Only quality varies per frame.
+        _validate_image_encoding_options("auto", jpeg_quality)
         frame = {} if jpeg_quality is None else {"jpeg_quality": jpeg_quality}
         self._publish(ImagePaneHandle, image, None, loading, frame)
 
 
 class VideoPaneHandle(PaneHandle):
-    """One browser-native video player.
+    """A browser-native video player. Media travels over HTTP, not the websocket."""
 
-    Updating with the same media URL preserves playback position and pause
-    state. Local files use the server's immutable HTTP asset registry; no
-    frames are decoded in Python or streamed through the GUI websocket.
-    """
-
-    _kind = "video"
     _props_type = _messages.ViewportVideoProps
     _message_type = _messages.ViewportVideoMessage
     _update_fields = ("_url",)
@@ -689,7 +707,7 @@ class VideoPaneHandle(PaneHandle):
 
     @property
     def sync_group(self) -> str | None:
-        """Named browser-local playback group, or None for independent playback."""
+        """Shared playback group, or None for independent playback."""
         with self._panes._lock:
             self._require_kind()
             return self._props.sync_group
@@ -710,27 +728,25 @@ class VideoPaneHandle(PaneHandle):
         self._set_prop("fps", _validate_video_fps(value), setting=True)
 
     def update(self, source: Path | str, *, loading: PaneLoading | None = None) -> None:
-        """Replace the source, preserving settings; the same URL preserves playback.
+        """Replace the source, keeping the pane's settings.
 
-        Paths are snapshotted using :meth:`Server.register_http_asset`; strings
-        are HTTP(S) or root-relative URLs. A different source starts a new
-        player. None leaves the loading state unchanged; False reveals the new
-        video. After ``clear()``, restores the previous video settings and
-        playback group.
+        The same URL keeps the playback position; a different one starts a new
+        player. After :meth:`clear`, restores the previous video settings.
+
+        Args:
+            source: Local path or URL, as for :meth:`Panes.add_video`.
+            loading: Loading overlay to show with the video; None keeps the current one.
         """
         self._publish(VideoPaneHandle, source, None, loading)
 
 
 class MatplotlibPaneHandle(PaneHandle):
-    """A Matplotlib figure relayed as SVG.
+    """A Matplotlib figure shown as SVG, exactly as ``savefig`` writes it.
 
-    SVG rather than pixels, so a resized pane rescales the figure crisply
-    without a Python redraw. The figure is written exactly as composed -- no
-    tight bounding box, no recoloring -- so the pane shows what ``savefig``
-    would have written. Leika holds the figure only weakly.
+    SVG rescales with the pane without a Python redraw. Leika holds the figure
+    only weakly.
     """
 
-    _kind = "matplotlib"
     _props_type = _messages.ViewportMatplotlibProps
     _message_type = _messages.ViewportMatplotlibMessage
     _update_fields = ("_svg",)
@@ -752,7 +768,7 @@ class MatplotlibPaneHandle(PaneHandle):
 
     @property
     def figure(self) -> Any:
-        """Caller-owned figure, if still alive. Assign to update."""
+        """The caller's figure, while it is alive. Assigning calls :meth:`update`."""
         with self._panes._lock:
             self._require_kind()
             figure = self._source()
@@ -768,18 +784,18 @@ class MatplotlibPaneHandle(PaneHandle):
         self.update(figure)
 
     def update(self, figure: Any, *, loading: PaneLoading | None = None) -> None:
-        """Publish a figure after redrawing it; None preserves loading.
+        """Redraw the pane from a figure; passing the same, changed figure is normal.
 
-        Matplotlib mutates figures in place, so passing the same figure again
-        is normal.
+        Args:
+            figure: Figure, as for :meth:`Panes.add_matplotlib`.
+            loading: Loading overlay to show with it; None keeps the current one.
         """
         self._publish(MatplotlibPaneHandle, figure, None, loading)
 
 
 class PlotlyPaneHandle(PaneHandle):
-    """A Plotly pane backed by serialized JSON, never by the caller's Figure."""
+    """An interactive Plotly pane, which keeps the figure's JSON, not the figure."""
 
-    _kind = "plotly"
     _props_type = _messages.ViewportPlotlyProps
     _message_type = _messages.ViewportPlotlyMessage
     _update_fields = ("_plotly_json_str",)
@@ -798,7 +814,7 @@ class PlotlyPaneHandle(PaneHandle):
 
     @property
     def figure(self) -> go.Figure:
-        """Independent snapshot of the displayed figure. Assign it to publish edits."""
+        """A new figure rebuilt from the one shown. Assigning calls :meth:`update`."""
         with self._panes._lock:
             self._require_kind()
             source = self._props._plotly_json_str
@@ -809,14 +825,18 @@ class PlotlyPaneHandle(PaneHandle):
         self.update(figure)
 
     def update(self, figure: go.Figure, *, loading: PaneLoading | None = None) -> None:
-        """Replace the figure, preserving config; None preserves loading."""
+        """Replace the figure, keeping the pane's config.
+
+        Args:
+            figure: Figure, as for :meth:`Panes.add_plotly`.
+            loading: Loading overlay to show with it; None keeps the current one.
+        """
         self._publish(PlotlyPaneHandle, figure, None, loading)
 
 
 class ViserPaneHandle(PaneHandle):
-    """An embedded Viser pane."""
+    """A pane embedding a Viser client."""
 
-    _kind = "viser"
     _props_type = _messages.ViewportViserProps
     _message_type = _messages.ViewportViserMessage
     _update_fields = ("_url",)
@@ -848,27 +868,28 @@ class ViserPaneHandle(PaneHandle):
 
     @property
     def url(self) -> str:
-        """Embed URL shown in the pane; a same-origin path for local servers,
-        or the explicit URL supplied by the caller."""
+        """Same-origin proxy path for a Viser server, or the caller's URL, shown in the pane."""
         with self._panes._lock:
             self._require_kind()
             return self._props._url
 
     @property
     def port(self) -> int | None:
-        """Viser server port, or None for explicit URL targets."""
+        """The Viser server's port, or None for a URL target."""
         with self._panes._lock:
             self._require_kind()
             source = self._source
         return source.address[1] if isinstance(source, _ViserRoute) else None
 
     def update(self, target: str | Any, *, loading: PaneLoading | None = None) -> None:
-        """Re-point the pane at another viser server or URL.
+        """Point the pane at a Viser server or URL.
 
-        Accepts the same targets as :meth:`Panes.add_viser`, and re-applies
-        the pane's ``minimize_gui`` choice to server targets -- including the
-        current one, so calling with the same server re-minimizes a panel the
-        viewer expanded. None leaves the loading state unchanged.
+        Re-applies ``minimize_gui`` to a server, so passing the same server again
+        minimizes a panel the viewer expanded.
+
+        Args:
+            target: Viser server or URL, as for :meth:`Panes.add_viser`.
+            loading: Loading overlay to show with it; None keeps the current one.
         """
         self._publish(ViserPaneHandle, target, None, loading)
 
@@ -890,16 +911,14 @@ class _PaneAdder:
         handle_type: type[PaneHandle],
         value: Any,
         settings: dict[str, Any],
-        *,
         pane_id: str | None,
         title: str,
         visible: bool,
         loading: PaneLoading,
     ) -> Any:
         panes = self._panes
-        title = cast(str, validate_renderer_string(title, "pane title"))
-        if type(visible) is not bool:
-            raise TypeError("visible must be a bool")
+        title = _validate_title(title)
+        visible = _validate_visible(visible)
         loading = _validate_loading(loading)
         pane_id = str(uuid.uuid4()) if pane_id is None else validate_layout_id(pane_id, "Pane ID")
         fields, source = handle_type._prepare(panes, value, settings, None)
@@ -918,13 +937,13 @@ class _PaneAdder:
                     relative_to=anchor,
                     equalize_group=equalize_group,
                 )
+                # Placement and content have separate lifecycles, so replacing
+                # content never changes a new browser's placement order.
                 panes._websock_interface.queue_messages_or_raise(
                     (
                         _messages.ViewportPaneMessage(
                             **declaration,
-                            props=_messages.ViewportEmptyProps(
-                                title=title, visible=visible, loading=loading
-                            ),
+                            props=_messages.ViewportEmptyProps(title, visible, loading),
                         ),
                         handle_type._message_type(**declaration, props=props),
                         panes._snapshot_message((*panes._handle_from_pane_id, pane_id)),
@@ -947,22 +966,18 @@ class _PaneAdder:
         visible: bool = True,
         loading: PaneLoading = False,
     ) -> PaneHandle:
-        """Add an empty pane, ready for any of the handle's ``set_*`` methods.
+        """Add an empty pane, to fill later with the handle's ``set_*`` methods.
 
-        The pane keeps its ID and browser arrangement when its content changes.
-        Empty panes render only the workspace background and optional title/loading
-        overlay; they do not create a player, image, plot, or embedded server.
-        Placement and persistence work just like :meth:`add_image`.
+        Args:
+            pane_id: Stable layout ID; a UUID by default.
+            title: Header title.
+            visible: Initial visibility.
+            loading: Initial loading overlay.
+
+        Returns:
+            The pane's handle.
         """
-        return self._add(
-            PaneHandle,
-            None,
-            {},
-            pane_id=pane_id,
-            title=title,
-            visible=visible,
-            loading=loading,
-        )
+        return self._add(PaneHandle, None, {}, pane_id, title, visible, loading)
 
     def add_image(
         self,
@@ -976,41 +991,25 @@ class _PaneAdder:
         visible: bool = True,
         loading: PaneLoading = False,
     ) -> ImagePaneHandle:
-        """Add a native image pane to the workspace.
-
-        The browser owns pane arrangement and persists it locally. A new pane
-        splits off the latest visible pane, or takes its place in the row,
-        column, or grid that added it; this applies only while the browser has
-        no saved arrangement for the pane.
+        """Add an image pane.
 
         Args:
-            image: RGB or RGBA image with shape (height, width, 3|4). Floats
-                are read as 0 to 1 and integers as 0 to 255.
-            pane_id: Stable identifier for browser layout persistence. By
-                default a UUID is generated. Set this explicitly to restore a
-                pane's position after a server restart.
-            title: Pane corner-label title.
-            format: Transport encoding. "auto" chooses PNG for RGBA and JPEG
-                for RGB.
-            jpeg_quality: JPEG encoder quality from 0 to 100; 85 by default.
-            fit: Image sizing policy within the pane. By default the viewer's
-                own "Image fit" setting decides; pass a value to override it.
+            image: RGB or RGBA array of shape (height, width, 3|4). Floats are read
+                as 0 to 1 and integers as 0 to 255. The pane keeps a copy.
+            pane_id: Stable layout ID; a UUID by default.
+            title: Header title.
+            format: Transport encoding; "auto" sends RGB as JPEG and RGBA as PNG.
+            jpeg_quality: JPEG quality from 0 to 100; 85 by default.
+            fit: How the image is sized in its pane; None follows the viewer's own
+                "Image fit" setting.
             visible: Initial visibility.
-            loading: Initial loading overlay. True shows the default indicator;
-                a string shows that text alongside it.
+            loading: Initial loading overlay.
 
         Returns:
-            Handle for updating or removing the image pane.
+            The pane's handle.
         """
-        return self._add(
-            ImagePaneHandle,
-            image,
-            ImagePaneHandle._validate(format, jpeg_quality, fit),
-            pane_id=pane_id,
-            title=title,
-            visible=visible,
-            loading=loading,
-        )
+        settings = ImagePaneHandle._validate(format, jpeg_quality, fit)
+        return self._add(ImagePaneHandle, image, settings, pane_id, title, visible, loading)
 
     def add_matplotlib(
         self,
@@ -1021,46 +1020,24 @@ class _PaneAdder:
         visible: bool = True,
         loading: PaneLoading = False,
     ) -> MatplotlibPaneHandle:
-        """Add a native matplotlib pane to the workspace.
+        """Add a Matplotlib figure, shown as SVG.
 
-        The figure is relayed as SVG, so a resized pane rescales it crisply
-        without redrawing in Python. It is a picture of a figure: there is no
-        hover, zoom, or pan, and the axes do not reflow to the pane's shape.
-        Use :meth:`add_plotly` for a chart the viewer can interact with.
-
-        SVG suits the line and scatter plots figures usually hold. A figure
-        with very many marks -- a scatter of 100k points, a fine-grained
-        heatmap -- serializes one element per mark and is better sent as an
-        interactive Plotly figure, or rasterized and sent with
-        :meth:`add_image`.
+        The SVG rescales crisply with the pane but has no hover, zoom or pan; use
+        :meth:`add_plotly` for those. A figure with very many marks is better sent
+        to :meth:`add_plotly` or rasterized into :meth:`add_image`.
 
         Args:
-            figure: matplotlib figure to display, e.g. from
-                ``plt.subplots()``. Duck-typed on ``savefig``, so matplotlib
-                is not a Leika dependency. Leika keeps the SVG and only a weak
-                reference to the figure; keep your own reference if you want
-                to read it back, mutate it, and assign it to the handle again
-                to update the pane.
-            pane_id: Stable identifier for browser layout persistence. By
-                default a UUID is generated. Set this explicitly to restore a
-                pane's position after a server restart.
-            title: Pane corner-label title.
+            figure: Figure to show, or any object with ``savefig``. Leika keeps only
+                a weak reference, so keep your own to update it.
+            pane_id: Stable layout ID; a UUID by default.
+            title: Header title.
             visible: Initial visibility.
-            loading: Initial loading overlay. True shows the default indicator;
-                a string shows that text alongside it.
+            loading: Initial loading overlay.
 
         Returns:
-            Handle for updating or removing the matplotlib pane.
+            The pane's handle.
         """
-        return self._add(
-            MatplotlibPaneHandle,
-            figure,
-            {},
-            pane_id=pane_id,
-            title=title,
-            visible=visible,
-            loading=loading,
-        )
+        return self._add(MatplotlibPaneHandle, figure, {}, pane_id, title, visible, loading)
 
     def add_plotly(
         self,
@@ -1072,50 +1049,26 @@ class _PaneAdder:
         visible: bool = True,
         loading: PaneLoading = False,
     ) -> PlotlyPaneHandle:
-        """Add a native interactive Plotly pane to the workspace.
-        Requires the `plotly` package to be installed.
+        """Add an interactive Plotly figure that fills its pane. Requires ``plotly``.
 
-        The plot is dynamically sized: it always fills its pane, including
-        when panes are resized in the browser.
-
-        Figures that carry plotly's stock default template are rendered with
-        a template matched to each viewer's theme: "plotly_white" when Leika
-        is in light mode and "plotly_dark" in dark mode, tracking the
-        browser's current setting live (including automatically chosen
-        themes). Set any other template explicitly on the figure (or change
-        ``plotly.io.templates.default``) to override this; assigning the
-        stock "plotly" template itself is indistinguishable from the default
-        and stays theme-aware.
+        A figure without a template, or with Plotly's stock default, follows each
+        viewer's light or dark theme; any other template is kept.
 
         Args:
-            figure: Plotly figure to snapshot and display. The pane does
-                not retain this mutable object; its ``figure`` getter rebuilds
-                an independent copy from the serialized JSON. Assign that copy
-                back to publish edits.
-            config: Plotly config dict merged into the figure JSON. Controls
-                display options like ``{"displayModeBar": False}``. Values
-                must be JSON-serializable. See
-                https://plotly.com/javascript/configuration-options/
-            pane_id: Stable identifier for browser layout persistence. By
-                default a UUID is generated. Set this explicitly to restore a
-                pane's position after a server restart.
-            title: Pane corner-label title.
+            figure: Figure to show. The pane keeps its JSON, not the figure, so
+                later edits need another :meth:`PlotlyPaneHandle.update`.
+            config: Plotly config, such as ``{"displayModeBar": False}``; must be
+                JSON-serializable.
+            pane_id: Stable layout ID; a UUID by default.
+            title: Header title.
             visible: Initial visibility.
-            loading: Initial loading overlay. True shows the default indicator;
-                a string shows that text alongside it.
+            loading: Initial loading overlay.
 
         Returns:
-            Handle for updating or removing the Plotly pane.
+            The pane's handle.
         """
-        return self._add(
-            PlotlyPaneHandle,
-            figure,
-            PlotlyPaneHandle._validate(config),
-            pane_id=pane_id,
-            title=title,
-            visible=visible,
-            loading=loading,
-        )
+        settings = PlotlyPaneHandle._validate(config)
+        return self._add(PlotlyPaneHandle, figure, settings, pane_id, title, visible, loading)
 
     def add_video(
         self,
@@ -1132,36 +1085,34 @@ class _PaneAdder:
         visible: bool = True,
         loading: PaneLoading = False,
     ) -> VideoPaneHandle:
-        """Add one native video player to the workspace.
+        """Add a browser-native video player.
 
-        ``source`` is a local ``Path`` or an HTTP(S)/root-relative URL. Paths
-        use :meth:`Server.register_http_asset` and its retention limits
-        (64 MiB per file, 128 MiB total). Use external URLs for larger media.
-        Browser codec support applies. Autoplay normally requires muted audio.
-        Offscreen players pause automatically and preserve manual pause state.
+        Autoplay needs muted audio, and offscreen players pause. Videos sharing a
+        ``sync_group`` on the shown page play on one timeline per browser, which
+        :meth:`GuiApi.add_video_controls` controls: the first member sets autoplay
+        and looping, and the longest clip sets the duration.
 
-        A shared ``sync_group`` gives videos on the displayed page one local
-        timeline per browser. Add :meth:`GuiApi.add_video_controls` to control it
-        from the dock. Grouped panes show fullscreen controls; in fullscreen
-        they also show the shared timeline. The first pane sets initial autoplay
-        and looping. The longest clip sets duration; shorter clips hold their
-        last frame. Supply the same positive ``fps`` on every member to enable
-        frame stepping. None leaves the rate unknown. Replacing a grouped source
-        restarts the timeline while retaining the viewer's pause and speed.
+        Args:
+            source: Local ``Path``, served through :meth:`Server.register_http_asset`
+                (64 MiB per file, 128 MiB in all), or an absolute HTTP(S) or
+                root-relative URL.
+            autoplay: Start playing once loaded.
+            loop: Restart at the end.
+            muted: Mute the audio.
+            controls: Show the playback bar.
+            sync_group: Shared playback group, or None to play alone.
+            fps: Source frame rate, which enables frame stepping; give every member
+                of a group the same rate.
+            pane_id: Stable layout ID; a UUID by default.
+            title: Header title.
+            visible: Initial visibility.
+            loading: Initial loading overlay.
 
-        Compose multiple videos with :meth:`Panes.add_grid`, :meth:`Panes.add_row`,
-        or :meth:`Panes.add_column`. Each video is an independently arranged
-        pane. Placement works as in :meth:`add_image`.
+        Returns:
+            The pane's handle.
         """
-        return self._add(
-            VideoPaneHandle,
-            source,
-            VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps),
-            pane_id=pane_id,
-            title=title,
-            visible=visible,
-            loading=loading,
-        )
+        settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps)
+        return self._add(VideoPaneHandle, source, settings, pane_id, title, visible, loading)
 
     def add_viser(
         self,
@@ -1173,82 +1124,41 @@ class _PaneAdder:
         loading: PaneLoading = False,
         minimize_gui: bool = True,
     ) -> ViserPaneHandle:
-        """Add a pane embedding a live viser 3D scene.
+        """Add a pane embedding a live Viser scene, which follows Leika's theme.
 
-        The pane shows viser's own interactive client — orbit controls and
-        gizmos — for a viser server you create and own. Leika does not
-        require ``viser`` to be installed; the target is duck-typed. By
-        default viser's own control panel is docked to the pane's right
-        edge and minimized to a vertical rail (``minimize_gui``), leaving
-        Leika's GUI in charge; viewers can still expand it from the rail.
-        This uses viser's ``gui.main_panel`` API — on older viser without
-        it (through 1.0.30), the panel just stays visible.
-
-        The intended pattern is to build controls with Leika's
-        ``server.gui.add_*`` and mutate ``viser_server.scene`` in their
-        callbacks, so the Leika dock drives the 3D scene::
+        Leika proxies a Viser server through its own origin and password, so a
+        tunnel or SSH forward needs only Leika's port; bind Viser to
+        ``127.0.0.1``, since password-protected workspaces refuse one listening
+        elsewhere. Viser's own share requests are blocked, and you still own and
+        stop the Viser server. A URL target is embedded directly, under its own
+        access policy; browsers block ``http://`` embeds in an ``https://`` page.
+        Build controls with ``server.gui`` and change the scene in their callbacks::
 
             viser_server = viser.ViserServer(host="127.0.0.1")
             server.panes.add_viser(viser_server)
-            slider = server.gui.add_slider("Size", min=1, max=10, step=1, initial_value=3)
-
-            @slider.on_update
-            def _(_) -> None:
-                viser_server.scene.add_icosphere("/ball", radius=slider.value)
-
-        Server-object targets are proxied through Leika on the same origin.
-        The login protects their assets and websocket, and a share tunnel or
-        SSH forward needs only Leika's port. Bind Viser to ``127.0.0.1``;
-        password-protected workspaces reject separately exposed listeners.
-        Viser's independent share requests are blocked on this route.
-        Leika owns the proxy route, while you still own and stop Viser itself.
-
-        Explicit URL targets remain direct embeds with their own access
-        policy. An ``http://`` URL cannot be embedded into an ``https://``
-        Leika page because browsers block mixed content.
-
-        The embedded client follows Leika's light/dark theme.
 
         Args:
-            target: What to embed: a ``viser.ViserServer`` (any object with
-                ``get_port()`` and ``get_host()`` methods), or an absolute
-                http(s) URL of a viser client.
-            pane_id: Stable identifier for browser layout persistence. By
-                default a UUID is generated. Set this explicitly to restore a
-                pane's position after a server restart.
-            title: Pane corner-label title.
+            target: A ``viser.ViserServer``, or any object with ``get_port()`` and
+                ``get_host()``, or an absolute http(s) URL of a Viser client.
+            pane_id: Stable layout ID; a UUID by default.
+            title: Header title.
             visible: Initial visibility.
-            loading: Initial loading overlay. True shows the default indicator;
-                a string shows that text alongside it.
-            minimize_gui: Dock viser's own control panel to the right edge
-                and minimize it to a rail. Applies to server-object targets
-                on viser versions with ``gui.main_panel``; ignored for URL
-                targets, which Python cannot reach into.
+            loading: Initial loading overlay.
+            minimize_gui: Dock a Viser server's own control panel to the right edge
+                and minimize it, on Viser versions with ``gui.main_panel``.
 
         Returns:
-            Handle for re-pointing or removing the viser pane.
+            The pane's handle.
         """
-        return self._add(
-            ViserPaneHandle,
-            target,
-            ViserPaneHandle._validate(minimize_gui),
-            pane_id=pane_id,
-            title=title,
-            visible=visible,
-            loading=loading,
-        )
+        settings = ViserPaneHandle._validate(minimize_gui)
+        return self._add(ViserPaneHandle, target, settings, pane_id, title, visible, loading)
 
 
 class PaneGroup(_PaneAdder):
-    """Adds panes to an equally divided row or column.
+    """Adds panes along a row or column that it divides equally.
 
-    Returned by :meth:`Panes.add_row` and :meth:`Panes.add_column`.
-    Each pane added through the group is placed along the group's axis and the
-    group re-divides its combined space equally, without disturbing panes
-    outside the group. The group only shapes creation-time placement: creating
-    it sends nothing to clients, panes it creates are ordinary panes
-    afterwards, and browser-saved arrangements still take precedence on
-    reload.
+    Returned by :meth:`Panes.add_row` and :meth:`Panes.add_column`. It shapes
+    only where its panes first appear: a browser's saved layout still wins.
     """
 
     def __init__(
@@ -1265,14 +1175,8 @@ class PaneGroup(_PaneAdder):
         self._members: list[weakref.ReferenceType[PaneHandle]] = []
 
     def _place(self) -> tuple[Placement, str | None, tuple[str, ...]]:
-        """Attach to the group's last visible member and equalize with the visible ones.
-
-        Hidden and removed members cannot anchor placement, so with none
-        visible the next pane falls back to the group's own placement, like a
-        first pane. Membership is checked by handle identity, so an unrelated
-        pane reusing a removed member's ID is not adopted.
-        """
         panes = self._panes
+        # By identity, so a new pane reusing a removed member's ID is not adopted.
         members = [
             handle
             for reference in self._members
@@ -1281,26 +1185,23 @@ class PaneGroup(_PaneAdder):
         ]
         self._members = [weakref.ref(handle) for handle in members]
         visible = [handle.pane_id for handle in members if handle._props.visible]
-        if not visible:
-            # The group's own anchor may be hidden or removed as well (notably
-            # a grid column whose top-row seed disappeared).
-            if self._relative_to in panes._visible_pane_ids():
-                return self._placement, self._relative_to, ()
-            return self._placement, panes._latest_visible_pane_id(), ()
-        return ("right" if self._axis == "row" else "bottom"), visible[-1], tuple(visible)
+        if visible:
+            return ("right" if self._axis == "row" else "bottom"), visible[-1], tuple(visible)
+        # With no visible member, place like a first pane. The group's own anchor
+        # may be gone too, such as a grid column's top pane.
+        if panes._is_visible(self._relative_to):
+            return self._placement, self._relative_to, ()
+        return self._placement, panes._latest_visible_pane_id(), ()
 
     def _placed(self, handle: PaneHandle) -> None:
         self._members.append(weakref.ref(handle))
 
 
 class PaneGrid(_PaneAdder):
-    """Adds panes to an equally divided grid.
+    """Adds panes left to right and top to bottom into an equally divided grid.
 
-    Returned by :meth:`Panes.add_grid`. Panes fill left to right, top
-    to bottom: the first ``columns`` panes form the top row, and later panes
-    wrap onto new rows beneath it, re-dividing their row and column equally
-    on each addition. Like :class:`PaneGroup`, the grid only shapes
-    creation-time placement; see it for details.
+    Returned by :meth:`Panes.add_grid`. Like :class:`PaneGroup`, it shapes only
+    where its panes first appear.
     """
 
     def __init__(self, panes: Panes, columns: int, relative_to: str | None) -> None:
@@ -1311,8 +1212,7 @@ class PaneGrid(_PaneAdder):
         self._count = 0
 
     def _next_group(self) -> PaneGroup:
-        """The shared top row while it is still filling, then the column the
-        next pane wraps onto."""
+        """The top row while it fills, then the column the next pane wraps onto."""
         if self._count < self._columns:
             return self._row
         return self._column_groups[self._count % self._columns]
@@ -1324,8 +1224,8 @@ class PaneGrid(_PaneAdder):
         group = self._next_group()
         group._placed(handle)
         if group is self._row:
-            # A top-row pane seeds its column, so panes beneath it equalize
-            # together with it into exact equal parts.
+            # A top-row pane seeds its column, so panes beneath it divide the
+            # column equally with it.
             column = PaneGroup(self._panes, "column", "bottom", handle.pane_id)
             column._placed(handle)
             self._column_groups.append(column)
@@ -1335,7 +1235,14 @@ class PaneGrid(_PaneAdder):
 
 
 class Panes(_PaneAdder):
-    """Declare image, matplotlib, Plotly, video, and viser panes on one page."""
+    """Adds image, Matplotlib, Plotly, video and Viser panes to one page.
+
+    Each new pane splits off the right of the latest visible one, unless the
+    browser has a saved layout for it. :meth:`add_row`, :meth:`add_column` and
+    :meth:`add_grid` divide space equally instead. ``pane_id`` gives a pane a
+    stable place in the browser's saved layout across restarts, and ``loading``
+    an overlay: True shows the indicator, and a string adds status text.
+    """
 
     def __init__(self, owner: Server, page_id: str) -> None:
         self._owner = owner
@@ -1348,12 +1255,9 @@ class Panes(_PaneAdder):
     def _place(self) -> tuple[Placement, str | None, tuple[str, ...]]:
         return "right", self._latest_visible_pane_id(), ()
 
-    def _visible_pane_ids(self) -> set[str]:
-        return {
-            pane_id
-            for pane_id, handle in self._handle_from_pane_id.items()
-            if handle._props.visible
-        }
+    def _is_visible(self, pane_id: str | None) -> bool:
+        handle = None if pane_id is None else self._handle_from_pane_id.get(pane_id)
+        return handle is not None and handle._props.visible
 
     def _anchor(self, relative_to: str | None) -> str | None:
         """A group's anchor: None, or a visible pane on this page."""
@@ -1361,7 +1265,7 @@ class Panes(_PaneAdder):
             return None
         relative_to = validate_layout_id(relative_to, "relative_to")
         with self._lock:
-            if relative_to not in self._visible_pane_ids():
+            if not self._is_visible(relative_to):
                 raise ValueError(f"Unknown or hidden relative pane ID: {relative_to!r}.")
         return relative_to
 
@@ -1381,7 +1285,7 @@ class Panes(_PaneAdder):
     def _snapshot_message(
         self, pane_ids: tuple[str, ...] | None = None
     ) -> _messages.ViewportPaneSnapshotMessage:
-        """Build the authoritative pane-registry reconciliation message."""
+        """The page's authoritative pane IDs, which browsers reconcile layouts with."""
         return _messages.ViewportPaneSnapshotMessage(
             page_id=self._page_id,
             pane_ids=tuple(self._handle_from_pane_id) if pane_ids is None else pane_ids,
@@ -1390,71 +1294,44 @@ class Panes(_PaneAdder):
     def add_row(
         self, *, relative_to: str | None = None, placement: Placement = "right"
     ) -> PaneGroup:
-        """Create a group that lays out added panes side by side with equal
-        widths.
-
-        Panes added through the returned group's ``add_*`` methods are placed
-        along a shared row and re-divided equally on each addition, so three
-        panes yield exact thirds. (Divisions
-        snap to the workspace grid; in workspaces small enough that minimum
-        pane sizes dominate, they are as equal as the grid allows.) The first
-        pane splits off ``relative_to`` at its ``placement`` edge, so
-        ``placement="bottom"`` builds a row of equal panes beneath it. Like
-        all placement, this applies only while the browser has no saved
-        arrangement for these panes.
+        """Return a group that places its panes side by side with equal widths.
 
         Args:
-            relative_to: Visible pane on this page that the first pane splits
-                off; the latest visible pane by default.
-            placement: Edge of ``relative_to`` the first pane takes: ``"left"``,
-                ``"right"``, ``"top"`` or ``"bottom"``.
+            relative_to: Visible pane on this page that the group's first pane
+                splits off; the latest visible pane by default.
+            placement: Edge of ``relative_to`` that the first pane takes, so
+                ``"bottom"`` builds the row beneath it.
 
         Returns:
-            Group for adding equally sized panes.
+            The group, whose ``add_*`` methods add its panes.
         """
-
         return PaneGroup(self, "row", _validate_placement(placement), self._anchor(relative_to))
 
     def add_column(
         self, *, relative_to: str | None = None, placement: Placement = "bottom"
     ) -> PaneGroup:
-        """Create a group that lays out added panes stacked with equal
-        heights.
-
-        The column counterpart of :meth:`add_row`: by default the first pane
-        splits off below ``relative_to``.
+        """Return a group that stacks its panes with equal heights.
 
         Args:
-            relative_to: Visible pane on this page that the first pane splits
-                off; the latest visible pane by default.
-            placement: Edge of ``relative_to`` the first pane takes: ``"left"``,
-                ``"right"``, ``"top"`` or ``"bottom"``.
+            relative_to: Visible pane on this page that the group's first pane
+                splits off; the latest visible pane by default.
+            placement: Edge of ``relative_to`` that the first pane takes.
 
         Returns:
-            Group for adding equally sized panes.
+            The group, whose ``add_*`` methods add its panes.
         """
-
         return PaneGroup(self, "column", _validate_placement(placement), self._anchor(relative_to))
 
     def add_grid(self, *, columns: int = 2, relative_to: str | None = None) -> PaneGrid:
-        """Create a group that lays out added panes in an equally divided
-        grid.
-
-        Panes added through the returned grid's ``add_*`` methods fill left to
-        right, top to bottom, wrapping to a new row after every ``columns``
-        panes. Rows and columns are
-        re-divided equally on each addition, so a filled grid has equal
-        cells. The grid counterpart of :meth:`add_row`; see it for placement
-        semantics.
+        """Return a grid that fills rows of ``columns`` equal panes, top to bottom.
 
         Args:
-            columns: Number of panes per row.
-            relative_to: Visible pane on this page that the first pane splits
-                off to the right of; the latest visible pane by default.
+            columns: Panes per row.
+            relative_to: Visible pane on this page that the grid's first pane
+                splits off to the right of; the latest visible pane by default.
 
         Returns:
-            Grid for adding equally sized panes.
+            The grid, whose ``add_*`` methods add its panes.
         """
-
         validate_positive_integer(columns, "columns")
         return PaneGrid(self, columns, self._anchor(relative_to))

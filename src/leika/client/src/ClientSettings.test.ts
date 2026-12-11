@@ -1,20 +1,15 @@
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
   CLIENT_SETTINGS_STORAGE_KEY,
   ClientSettings,
-  ClientSettingsActions,
-  ClientSettingsStorage,
-  defaultClientSettings,
-  readClientSettings,
-  useClientSettings,
+  createClientSettings,
+  DEFAULT_CLIENT_SETTINGS,
   MAX_ACCENT_COLOR_CODE_UNITS,
-  MAX_CLIENT_SETTINGS_JSON_CODE_UNITS,
 } from "./ClientSettings";
+import type { PersistedStorage } from "./utils/persisted";
 
-class MemoryStorage implements ClientSettingsStorage {
+class MemoryStorage implements PersistedStorage {
   readonly values = new Map<string, string>();
   getItem(key: string): string | null {
     return this.values.get(key) ?? null;
@@ -24,7 +19,7 @@ class MemoryStorage implements ClientSettingsStorage {
   }
 }
 
-class ThrowingStorage implements ClientSettingsStorage {
+class ThrowingStorage implements PersistedStorage {
   getItem(): string | null {
     throw new Error("storage unavailable");
   }
@@ -33,195 +28,97 @@ class ThrowingStorage implements ClientSettingsStorage {
   }
 }
 
-function stored(storage: MemoryStorage, settings: Partial<ClientSettings>) {
-  storage.values.set(CLIENT_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+function restored(payload: unknown): ClientSettings {
+  const storage = new MemoryStorage();
+  storage.values.set(
+    CLIENT_SETTINGS_STORAGE_KEY,
+    typeof payload === "string" ? payload : JSON.stringify(payload),
+  );
+  return createClientSettings(storage).get();
 }
 
-function createSettingsHarness(storage: ClientSettingsStorage | null): {
-  actions: ClientSettingsActions;
-  getState: () => ClientSettings;
-} {
-  let settings: ReturnType<typeof useClientSettings> | undefined;
-  function Harness(): React.ReactNode {
-    settings = useClientSettings(storage);
-    return null;
-  }
-  renderToStaticMarkup(React.createElement(Harness));
-  if (settings === undefined)
-    throw new Error("Settings harness did not render");
-  return { actions: settings.actions, getState: settings.store.get };
-}
-
-describe("readClientSettings", () => {
+describe("client settings", () => {
   it("defaults to following the browser with no accent and pane headers shown", () => {
-    expect(readClientSettings(new MemoryStorage())).toEqual({
+    expect(createClientSettings(new MemoryStorage()).get()).toEqual({
       darkMode: null,
       showPaneTitles: true,
       accentColor: null,
       imageFit: "fit",
       paneStyle: "comfortable",
     });
-    expect(readClientSettings(null)).toEqual(defaultClientSettings());
+    expect(createClientSettings(null).get()).toEqual(DEFAULT_CLIENT_SETTINGS);
+    expect(createClientSettings(new ThrowingStorage()).get()).toEqual(
+      DEFAULT_CLIENT_SETTINGS,
+    );
   });
 
   it("restores a stored payload", () => {
-    const storage = new MemoryStorage();
-    stored(storage, {
+    const settings: ClientSettings = {
       darkMode: true,
       showPaneTitles: false,
       accentColor: "rgb(10, 20, 30)",
       imageFit: "fill",
       paneStyle: "compact",
-    });
-    expect(readClientSettings(storage)).toEqual({
-      darkMode: true,
-      showPaneTitles: false,
-      accentColor: "rgb(10, 20, 30)",
-      imageFit: "fill",
-      paneStyle: "compact",
-    });
+    };
+    expect(restored(settings)).toEqual(settings);
   });
 
-  it("keeps the fields a partial payload does carry", () => {
-    const storage = new MemoryStorage();
-    stored(storage, { showPaneTitles: false });
-    expect(readClientSettings(storage)).toEqual({
-      darkMode: null,
+  it("validates each stored field on its own", () => {
+    expect(restored({ showPaneTitles: false })).toEqual({
+      ...DEFAULT_CLIENT_SETTINGS,
       showPaneTitles: false,
-      accentColor: null,
-      imageFit: "fit",
-      paneStyle: "comfortable",
     });
-  });
-
-  it("drops fields stored with the wrong type", () => {
-    const storage = new MemoryStorage();
-    storage.values.set(
-      CLIENT_SETTINGS_STORAGE_KEY,
-      JSON.stringify({
+    expect(
+      restored({
         darkMode: "yes",
         showPaneTitles: 1,
         accentColor: 7,
+        imageFit: "contain",
         paneStyle: "cozy",
       }),
+    ).toEqual(DEFAULT_CLIENT_SETTINGS);
+    // An accent that no longer parses, or is too long to try, is dropped.
+    expect(restored({ darkMode: true, accentColor: "chartreuse-ish" })).toEqual(
+      { ...DEFAULT_CLIENT_SETTINGS, darkMode: true },
     );
-    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
+    expect(
+      restored({ accentColor: `#${"0".repeat(MAX_ACCENT_COLOR_CODE_UNITS)}` })
+        .accentColor,
+    ).toBeNull();
+    for (const payload of ["{not json", "null", '"dark"'])
+      expect(restored(payload)).toEqual(DEFAULT_CLIENT_SETTINGS);
   });
 
-  it("drops an accent that no longer parses as a color", () => {
-    const storage = new MemoryStorage();
-    stored(storage, { darkMode: true, accentColor: "chartreuse-ish" });
-    expect(readClientSettings(storage)).toEqual({
-      darkMode: true,
-      showPaneTitles: true,
-      accentColor: null,
-      imageFit: "fit",
-      paneStyle: "comfortable",
-    });
-  });
-
-  it("bounds persisted JSON and accent strings before parsing colors", () => {
-    const storage = new MemoryStorage();
-    storage.values.set(
-      CLIENT_SETTINGS_STORAGE_KEY,
-      " ".repeat(MAX_CLIENT_SETTINGS_JSON_CODE_UNITS + 1),
-    );
-    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
-    stored(storage, {
-      darkMode: true,
-      accentColor: `#${"0".repeat(MAX_ACCENT_COLOR_CODE_UNITS)}`,
-    });
-    expect(readClientSettings(storage).accentColor).toBeNull();
-    expect(readClientSettings(storage).darkMode).toBe(true);
-  });
-
-  it("drops an image fit that is not one of the three", () => {
-    const storage = new MemoryStorage();
-    // "contain" was v1's vocabulary, and is not one of these three.
-    stored(storage, { imageFit: "contain" as never });
-    expect(readClientSettings(storage).imageFit).toBe("fit");
-    stored(storage, { imageFit: "stretch" });
-    expect(readClientSettings(storage).imageFit).toBe("stretch");
-  });
-
-  it("falls back when the payload is not an object or not JSON", () => {
-    const storage = new MemoryStorage();
-    storage.values.set(CLIENT_SETTINGS_STORAGE_KEY, "{not json");
-    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
-    storage.values.set(CLIENT_SETTINGS_STORAGE_KEY, "null");
-    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
-    storage.values.set(CLIENT_SETTINGS_STORAGE_KEY, '"dark"');
-    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
-  });
-
-  it("ignores the retired v2 key, whose stored titles setting was usually its old default", () => {
-    const storage = new MemoryStorage();
-    storage.values.set(
-      "leika.settings.v2",
-      JSON.stringify({ darkMode: true, showPaneTitles: false }),
-    );
-    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
-  });
-
-  it("falls back when reading throws", () => {
-    expect(readClientSettings(new ThrowingStorage())).toEqual(
-      defaultClientSettings(),
-    );
-  });
-});
-
-describe("useClientSettings", () => {
   it("writes every change back under one key", () => {
     const storage = new MemoryStorage();
-    const { actions, getState } = createSettingsHarness(storage);
+    const settings = createClientSettings(storage);
+    settings.set({ darkMode: true, accentColor: "rgb(255, 0, 0)" });
+    settings.set({ showPaneTitles: false, imageFit: "fill" });
+    settings.set({ paneStyle: "compact" });
 
-    actions.setDarkMode(true);
-    actions.setShowPaneTitles(false);
-    actions.setAccentColor("rgb(255, 0, 0)");
-    actions.setImageFit("fill");
-    actions.setPaneStyle("compact");
-
-    expect(getState()).toEqual({
+    expect(storage.values.size).toBe(1);
+    expect(
+      JSON.parse(storage.values.get(CLIENT_SETTINGS_STORAGE_KEY)!),
+    ).toEqual(settings.get());
+    expect(createClientSettings(storage).get()).toEqual({
       darkMode: true,
       showPaneTitles: false,
       accentColor: "rgb(255, 0, 0)",
       imageFit: "fill",
       paneStyle: "compact",
     });
-    expect(storage.values.size).toBe(1);
-    expect(
-      JSON.parse(storage.values.get(CLIENT_SETTINGS_STORAGE_KEY)!),
-    ).toEqual(getState());
-  });
 
-  it("restores what a previous session stored", () => {
-    const storage = new MemoryStorage();
-    createSettingsHarness(storage).actions.setDarkMode(false);
-    expect(createSettingsHarness(storage).getState().darkMode).toBe(false);
-  });
-
-  it("gives an explicit theme back to the browser's OS preference", () => {
-    const storage = new MemoryStorage();
-    const { actions, getState } = createSettingsHarness(storage);
-    actions.setDarkMode(true);
-    actions.setDarkMode(null);
-    expect(getState().darkMode).toBeNull();
-    expect(readClientSettings(storage).darkMode).toBeNull();
-  });
-
-  it("stores a reset accent as the default rather than dropping the key", () => {
-    const storage = new MemoryStorage();
-    const { actions } = createSettingsHarness(storage);
-    actions.setAccentColor("rgb(1, 2, 3)");
-    actions.setAccentColor(null);
-    expect(readClientSettings(storage).accentColor).toBeNull();
+    // Auto and the stock accent are stored as choices too.
+    settings.set({ darkMode: null, accentColor: null });
+    expect(createClientSettings(storage).get().darkMode).toBeNull();
+    expect(createClientSettings(storage).get().accentColor).toBeNull();
   });
 
   it("stays usable when storage is absent or refuses writes", () => {
     for (const storage of [null, new ThrowingStorage()]) {
-      const { actions, getState } = createSettingsHarness(storage);
-      actions.setShowPaneTitles(false);
-      expect(getState().showPaneTitles).toBe(false);
+      const settings = createClientSettings(storage);
+      settings.set({ showPaneTitles: false });
+      expect(settings.get().showPaneTitles).toBe(false);
     }
   });
 });

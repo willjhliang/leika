@@ -32,18 +32,30 @@ import { Switch } from "../components/ui/switch";
 import { cn } from "@/lib/utils";
 import { POPOUT_WIDTH_CLASS } from "./controlWidth";
 
-/** Names the popout the gear opens, for assistive technology. */
-const SETTINGS_SECTION_ID = "leika-settings";
-
-/** The accent a viewer lands on when they first open the picker: the theme's
- * own near-black, so the square opens where the app already is rather than
- * jumping to an arbitrary color. */
+/** The accent the picker opens on while none is chosen: the theme's own. */
 const DEFAULT_ACCENT = "rgb(38, 38, 38)";
 
-/** One labelled row, on the same fixed label column as the generated GUI rows
- * below it, so the panel reads as one grid from its first row to its last.
- * Kept alongside `GuiInputRow` rather than reusing it: that one marks itself as
- * a row of the server's GUI, which these are not. */
+type Theme = "auto" | "light" | "dark";
+
+const THEME_ITEMS: { value: Theme; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+const PANE_STYLE_ITEMS: { value: PaneStyle; label: string }[] = [
+  { value: "comfortable", label: "Comfortable" },
+  { value: "compact", label: "Compact" },
+];
+
+const IMAGE_FIT_ITEMS: { value: ImageFit; label: string }[] = [
+  { value: "fit", label: "Fit" },
+  { value: "fill", label: "Fill" },
+  { value: "stretch", label: "Stretch" },
+];
+
+/** A labelled row on the generated GUI's label column. Not `GuiInputRow`,
+ * which marks itself as a row of the server's GUI. */
 function SettingsRow({
   htmlFor,
   label,
@@ -54,7 +66,7 @@ function SettingsRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn(guiRowGridClassName, "gap-2")} data-leika-settings-row>
+    <div className={cn(guiRowGridClassName, "gap-2")}>
       <Label
         htmlFor={htmlFor}
         className={cn("w-full min-w-0", guiLabelClassName)}
@@ -67,48 +79,18 @@ function SettingsRow({
   );
 }
 
-/** The accent swatch, opening the same picker every other color in the app
- * uses, and the reset that puts the theme's own accent back. */
-function AccentColorRow() {
-  const viewer = useViewer();
-  const accentColor = viewer.useSettings((state) => state.accentColor);
-  const { setAccentColor } = viewer.settingsActions;
-  return (
-    <SettingsRow htmlFor="leika-settings-accent" label="Accent color">
-      <ColorRow
-        id="leika-settings-accent"
-        label="Accent color"
-        format="rgb"
-        // Unset, the swatch shows the accent the theme is already using and
-        // says so, rather than naming a color nobody chose.
-        value={accentColor ?? DEFAULT_ACCENT}
-        text={accentColor ?? "Default"}
-        className="gui-row-controls"
-        // Undo means no accent at all, which is what puts the theme's back.
-        onReset={accentColor === null ? null : () => setAccentColor(null)}
-        onValueChange={setAccentColor}
-      />
-    </SettingsRow>
-  );
-}
-
-/** One labelled row holding a dropdown, for the preferences with more than two
- * states. Written once because there are two of them and they differ only in
- * their names and their values. */
 function SettingsSelectRow<T extends string>({
   id,
   label,
   items,
   value,
   onValueChange,
-  attrs,
 }: {
   id: string;
   label: string;
   items: { value: T; label: string }[];
   value: T;
   onValueChange: (value: T) => void;
-  attrs: Record<string, string>;
 }) {
   return (
     <SettingsRow htmlFor={id} label={label}>
@@ -118,7 +100,7 @@ function SettingsSelectRow<T extends string>({
           value={value}
           onValueChange={(next) => next !== null && onValueChange(next)}
         >
-          <SelectTrigger id={id} className="w-full" {...attrs}>
+          <SelectTrigger id={id} className="w-full">
             <SelectValue className="min-w-0">
               <HoverScrollText>
                 {items.find((item) => item.value === value)?.label ?? value}
@@ -140,107 +122,10 @@ function SettingsSelectRow<T extends string>({
   );
 }
 
-/** Auto follows the OS; Light and Dark select an explicit theme. */
-type Theme = "auto" | "light" | "dark";
-
-const THEME_ITEMS: { value: Theme; label: string }[] = [
-  { value: "auto", label: "Auto" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
-
-function ThemeRow() {
-  const viewer = useViewer();
-  const darkMode = viewer.useSettings((state) => state.darkMode);
-  const { setDarkMode } = viewer.settingsActions;
-
-  return (
-    <SettingsSelectRow
-      id="leika-settings-theme"
-      label="Theme"
-      items={THEME_ITEMS}
-      value={darkMode === null ? "auto" : darkMode ? "dark" : "light"}
-      onValueChange={(next) =>
-        setDarkMode(next === "auto" ? null : next === "dark")
-      }
-      attrs={{ "data-leika-settings-theme": "true" }}
-    />
-  );
-}
-
-/** Rex's two pane styles: separate rounded cards on the window chrome, or one
- * shared surface divided by hairlines, with shorter headers and page tabs. */
-const PANE_STYLE_ITEMS: { value: PaneStyle; label: string }[] = [
-  { value: "comfortable", label: "Comfortable" },
-  { value: "compact", label: "Compact" },
-];
-
-function PaneStyleRow() {
-  const viewer = useViewer();
-  const paneStyle = viewer.useSettings((state) => state.paneStyle);
-  const { setPaneStyle } = viewer.settingsActions;
-
-  return (
-    <SettingsSelectRow
-      id="leika-settings-pane-style"
-      label="Pane style"
-      items={PANE_STYLE_ITEMS}
-      value={paneStyle}
-      onValueChange={setPaneStyle}
-      attrs={{ "data-leika-settings-pane-style": "true" }}
-    />
-  );
-}
-
-/** How an image pane sizes itself, for panes whose app left it open. The same
- * three names Python's `fit` takes, capitalized. */
-const IMAGE_FIT_LABELS: Record<ImageFit, string> = {
-  fit: "Fit",
-  fill: "Fill",
-  stretch: "Stretch",
-};
-
-const IMAGE_FIT_ITEMS = (Object.keys(IMAGE_FIT_LABELS) as ImageFit[]).map(
-  (value) => ({ value, label: IMAGE_FIT_LABELS[value] }),
-);
-
-function ImageFitRow() {
-  const viewer = useViewer();
-  const imageFit = viewer.useSettings((state) => state.imageFit);
-  const { setImageFit } = viewer.settingsActions;
-
-  return (
-    <SettingsSelectRow
-      id="leika-settings-image-fit"
-      label="Image fit"
-      items={IMAGE_FIT_ITEMS}
-      value={imageFit}
-      onValueChange={setImageFit}
-      attrs={{ "data-leika-settings-image-fit": "true" }}
-    />
-  );
-}
-
-const REPOSITORY_URL = "https://github.com/willjhliang/leika";
-const DOCUMENTATION_URL = "https://willjhliang.github.io/leika/";
-const EXAMPLES_URL = "https://github.com/willjhliang/leika/tree/main/examples";
-
-/** One word of the footer sentence that goes somewhere.
- *
- * External destinations out of an app holding live state, so they open beside
- * the workspace rather than navigating away from it and losing the session. */
-function FooterLink({
-  href,
-  attrs,
-  children,
-}: {
-  href: string;
-  attrs: Record<string, string>;
-  children: React.ReactNode;
-}) {
+/** Opens beside the workspace rather than navigating away from its session. */
+function FooterLink({ href, children }: { href: string; children: string }) {
   return (
     <a
-      {...attrs}
       href={href}
       target="_blank"
       rel="noreferrer"
@@ -251,97 +136,94 @@ function FooterLink({
   );
 }
 
-/** The footer of the browser's own controls: what a viewer would be asked to
- * quote in a bug report, and the three places to go next.
- *
- * The version is the client's, baked in at build time, which is the one worth
- * printing: the server refuses a client whose version differs from its own, so
- * a client that is connected at all agrees with Python.
- *
- * Selectable, so it can be copied into a report rather than retyped. */
-function AboutRow() {
-  return (
-    // A sentence rather than a row of parts, so it stays on one line by being
-    // short enough to need no arranging.
-    <div
-      className="pt-0.5 text-center text-xs text-muted-foreground select-text"
-      data-leika-settings-about
-    >
-      <span data-leika-settings-version>Leika v{LEIKA_VERSION}</span>.{" "}
-      <FooterLink
-        href={REPOSITORY_URL}
-        attrs={{ "data-leika-settings-source": "true" }}
-      >
-        Source
-      </FooterLink>
-      ,{" "}
-      <FooterLink
-        href={DOCUMENTATION_URL}
-        attrs={{ "data-leika-settings-docs": "true" }}
-      >
-        docs
-      </FooterLink>
-      , and{" "}
-      <FooterLink
-        href={EXAMPLES_URL}
-        attrs={{ "data-leika-settings-examples": "true" }}
-      >
-        examples
-      </FooterLink>
-      .
-    </div>
-  );
-}
-
-/** Display preferences, in the popout the gear opens.
-
- * A popout rather than a section of the panel: these are the browser's
- * settings, not the app's controls, and a band of them wedged in above the
- * app's own rows read as more of the panel -- the one thing it is not. Off to
- * the side it is plainly a thing apart, the way a color picker or a form is,
- * and the panel underneath is left whole.
- */
 function SettingsRows() {
-  const viewer = useViewer();
-  const showPaneTitles = viewer.useSettings((state) => state.showPaneTitles);
-  const { setShowPaneTitles } = viewer.settingsActions;
+  const { useSettings } = useViewer();
+  const settings = useSettings();
+  const set = useSettings.set;
+  const { darkMode, accentColor } = settings;
 
   return (
     <div className="flex flex-col gap-2" data-leika-settings-pane>
-      <ThemeRow />
+      <SettingsSelectRow
+        id="leika-settings-theme"
+        label="Theme"
+        items={THEME_ITEMS}
+        value={darkMode === null ? "auto" : darkMode ? "dark" : "light"}
+        onValueChange={(theme) =>
+          set({ darkMode: theme === "auto" ? null : theme === "dark" })
+        }
+      />
       <SettingsRow htmlFor="leika-settings-pane-titles" label="Pane titles">
         <Switch
           id="leika-settings-pane-titles"
           className="justify-self-start"
-          checked={showPaneTitles}
-          onCheckedChange={setShowPaneTitles}
+          checked={settings.showPaneTitles}
+          onCheckedChange={(showPaneTitles) => set({ showPaneTitles })}
         />
       </SettingsRow>
-      <PaneStyleRow />
-      <AccentColorRow />
-      <ImageFitRow />
-      <AboutRow />
+      <SettingsSelectRow
+        id="leika-settings-pane-style"
+        label="Pane style"
+        items={PANE_STYLE_ITEMS}
+        value={settings.paneStyle}
+        onValueChange={(paneStyle) => set({ paneStyle })}
+      />
+      <SettingsRow htmlFor="leika-settings-accent" label="Accent color">
+        <ColorRow
+          id="leika-settings-accent"
+          label="Accent color"
+          format="rgb"
+          value={accentColor ?? DEFAULT_ACCENT}
+          text={accentColor ?? "Default"}
+          className="gui-row-controls"
+          onReset={
+            accentColor === null ? null : () => set({ accentColor: null })
+          }
+          onValueChange={(accentColor) => set({ accentColor })}
+        />
+      </SettingsRow>
+      <SettingsSelectRow
+        id="leika-settings-image-fit"
+        label="Image fit"
+        items={IMAGE_FIT_ITEMS}
+        value={settings.imageFit}
+        onValueChange={(imageFit) => set({ imageFit })}
+      />
+      {/* What a bug report needs, selectable to copy. The client's version
+          is the server's: the server refuses any other. */}
+      <div className="pt-0.5 text-center text-xs text-muted-foreground select-text">
+        Leika v{LEIKA_VERSION}.{" "}
+        <FooterLink href="https://github.com/willjhliang/leika">
+          Source
+        </FooterLink>
+        ,{" "}
+        <FooterLink href="https://willjhliang.github.io/leika/">
+          docs
+        </FooterLink>
+        , and{" "}
+        <FooterLink href="https://github.com/willjhliang/leika/tree/main/examples">
+          examples
+        </FooterLink>
+        .
+      </div>
     </div>
   );
 }
 
+/** The gear, and the popout of this browser's display preferences. */
 export function SettingsButton() {
   const { useGui } = useViewer();
   const connected = useGui((state) => state.websocketState === "connected");
   const [opened, setOpened] = React.useState(false);
-
   const gear = React.useRef<HTMLSpanElement>(null);
 
-  // Closed on the way down, not merely locked: leaving the popout open behind
-  // a disabled gear would strand it, with nothing left that could close it.
+  // A popout left open behind the disabled gear would have nothing to close it.
   React.useEffect(() => {
     if (!connected) setOpened(false);
   }, [connected]);
 
   return (
-    // The panel header is the panel's drag handle and its click-to-collapse
-    // target, both driven from `pointerdown`, so the gesture that opens the
-    // popout must not also reach it.
+    // The header drags and folds the panel from `pointerdown`.
     <span
       ref={gear}
       className="inline-flex"
@@ -351,13 +233,9 @@ export function SettingsButton() {
         <PopoverTrigger
           render={
             <Button
-              // One of the header's quiet icon buttons: muted until hovered,
-              // and filled like a hover while its popout is up.
               variant="ghost"
               size="icon-xs"
               aria-label="Settings"
-              // Nothing in here is worth reading off a page that has stopped
-              // tracking its server, so it goes with the connection.
               disabled={!connected}
               data-leika-settings-trigger
             />
@@ -366,23 +244,18 @@ export function SettingsButton() {
           <SettingsIcon className="size-3.5" />
         </PopoverTrigger>
         <PopoverContent
-          id={SETTINGS_SECTION_ID}
+          id="leika-settings"
           align="end"
-          // Aligned to the HEADER, not to the gear: every other popout in the
-          // panel hangs off a row and lines up with that row's end, which is
-          // the panel's own edge. The header row ends where the rows below it
-          // do.
+          // Aligned to the header, whose end is the panel's edge, like every
+          // other popout in the panel.
           anchor={() =>
             gear.current?.closest("[data-leika-panel-header]") ?? gear.current
           }
           className={POPOUT_WIDTH_CLASS}
           data-leika-settings-popover
         >
-          {/* Named out loud. A popout that arrives beside the panel rather
-              than in it has nothing around it to say what it is, and the gear
-              that opened it is a small icon the pointer has already left. */}
           <PopoverHeader>
-            <PopoverTitle data-leika-settings-title>Settings</PopoverTitle>
+            <PopoverTitle>Settings</PopoverTitle>
             <PopoverDescription className="sr-only">
               Display preferences for this browser.
             </PopoverDescription>

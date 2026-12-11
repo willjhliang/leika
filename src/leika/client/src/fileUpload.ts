@@ -7,23 +7,20 @@ import {
 
 export const FILE_UPLOAD_CHUNK_SIZE_BYTES = 512 * 1024;
 
-export interface FileUploadOptions {
-  signal?: AbortSignal;
-  ackTimeoutMs?: number;
-}
-
-/** Send one file through the connection whose sender is passed in.
- *
- * The server first authorizes the advertised size with ACK 0. Thereafter one
- * part is read and sent per acknowledgement, so at most one part is ever
- * queued between the browser and the server. */
+/** Send one file through the connection whose sender is passed in. The
+ * server authorizes the size with a first acknowledgement, then each part is
+ * read and sent only once the one before it is acknowledged, so at most one
+ * part is ever in flight. */
 export async function sendFileUpload(
   file: File,
   componentUuid: string,
   transferUuid: string,
   sendMessage: (message: Message) => void,
   acknowledgements: FileUploadAckBroker,
-  { signal, ackTimeoutMs = FILE_UPLOAD_ACK_TIMEOUT_MS }: FileUploadOptions = {},
+  {
+    signal,
+    ackTimeoutMs = FILE_UPLOAD_ACK_TIMEOUT_MS,
+  }: { signal?: AbortSignal; ackTimeoutMs?: number } = {},
 ): Promise<void> {
   const partCount = Math.ceil(file.size / FILE_UPLOAD_CHUNK_SIZE_BYTES);
   const upload = acknowledgements.begin(transferUuid, componentUuid);

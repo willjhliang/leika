@@ -1,144 +1,133 @@
+"""Panes: content, replacement, layout, validation and failure handling."""
+
 from __future__ import annotations
 
 import gc
 import json
+import threading
 import weakref
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Callable
 
 import numpy as np
 import pytest
 
 import leika
-import leika._messages as messages
+from leika import _messages, _panes
 from leika._panes import _viser_embed_target
 
 from .utils import queued_messages
 
-
-def test_image_fit_defers_to_the_viewer_until_python_names_one(
-    server: leika.Server,
-) -> None:
-    """`fit` is the app's override, not its obligation: left alone it stays
-    None and the browser applies whatever the viewer chose."""
-    frame = np.zeros((4, 6, 3), dtype=np.uint8)
-
-    deferred = server.panes.add_image(frame, pane_id="deferred")
-    assert deferred.fit is None
-
-    explicit = server.panes.add_image(frame, pane_id="explicit", fit="fill")
-    assert explicit.fit == "fill"
-
-    # And it can be handed back after the fact.
-    explicit.fit = None
-    assert explicit.fit is None
-    deferred.fit = "stretch"
-    assert deferred.fit == "stretch"
-
-    with pytest.raises(ValueError, match="fit must be"):
-        server.panes.add_image(frame, pane_id="bad", fit="cover")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="fit must be"):
-        deferred.fit = "cover"  # type: ignore[assignment]
+FRAME = np.zeros((2, 3, 3), dtype=np.uint8)
 
 
-@pytest.mark.parametrize(
-    ("name", "replacement"),
-    [("title", "Updated title"), ("visible", False), ("loading", "Preparing"), ("fit", "stretch")],
-)
-def test_pane_property_publication_failure_preserves_state(
-    server: leika.Server,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    replacement: object,
-) -> None:
-    pane = server.panes.add_image(np.zeros((2, 3, 3), dtype=np.uint8), title="Original")
-    before_value = getattr(pane, name)
-
-    def reject(_: object) -> None:
-        raise RuntimeError("publication failed")
-
-    monkeypatch.setattr(server.panes._websock_interface, "queue_message_or_raise", reject)
-    with pytest.raises(RuntimeError, match="publication failed"):
-        setattr(pane, name, replacement)
-
-    assert getattr(pane, name) == before_value
+def retained(server: leika.Server) -> tuple[_messages.Message, ...]:
+    return tuple(queued_messages(server._websock_server.get_message_buffer()).values())
 
 
-def test_image_lifecycle_and_validation(server: leika.Server) -> None:
+def declarations(server: leika.Server) -> dict[str, tuple[Any, ...]]:
+    return {
+        m.pane_id: (m.placement, m.relative_to, m.equalize_group)
+        for m in retained(server)
+        if isinstance(m, _messages.ViewportPaneMessage)
+    }
+
+
+class Figure:
+    """A Matplotlib stand-in: anything with ``savefig``."""
+
+    def savefig(self, output: Any, *, format: str) -> None:
+        assert format == "svg"
+        output.write(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+
+
+class NonWeakFigure:
+    __slots__ = ()
+
+    def savefig(self, output: Any, *, format: str) -> None:
+        raise AssertionError("a figure without weak references was drawn")
+
+
+def fake_viser(port: int = 8123) -> SimpleNamespace:
+    """A Viser server stand-in that records the panel calls add_viser makes."""
+    calls: list[str] = []
+    panel = SimpleNamespace(
+        dock_right=lambda: calls.append("dock_right"), minimize=lambda: calls.append("minimize")
+    )
+    return SimpleNamespace(
+        get_port=lambda: port,
+        get_host=lambda: "127.0.0.1",
+        gui=SimpleNamespace(main_panel=panel),
+        calls=calls,
+    )
+
+
+def test_image_pane_lifecycle(server: leika.Server) -> None:
     original = np.zeros((8, 12, 4), dtype=np.uint8)
     pane = server.panes.add_image(
-        original,
-        pane_id="camera",
-        title="Camera",
-        fit="fill",
-        format="png",
-        loading="Loading camera",
+        original, pane_id="camera", title="Camera", fit="fill", format="png", loading="Loading"
     )
-    assert pane.pane_id == "camera"
-    assert pane.title == "Camera"
-    assert pane.visible is True
-    assert pane.loading == "Loading camera"
-    assert pane.fit == "fill"
-    np.testing.assert_array_equal(pane.image, original)
+    assert (pane.pane_id, pane.title, pane.visible) == ("camera", "Camera", True)
+    assert (pane.loading, pane.fit, pane.format) == ("Loading", "fill", "png")
+    # The pane keeps a copy, and hands out copies.
     original[:] = 255
+    pane.image[:] = 255
     assert np.all(pane.image == 0)
-    returned = pane.image
-    returned[:] = 255
-    assert np.all(pane.image == 0)
-    pane.loading = True
-    assert pane.loading is True
 
-    next_frame = np.full((4, 6, 3), 127, dtype=np.uint8)
     pane.title = "Updated"
     pane.visible = False
     pane.fit = "fit"
-    pane.update(next_frame, loading=False)
-    assert pane.title == "Updated"
-    assert pane.visible is False
-    assert pane.fit == "fit"
-    assert pane.loading is False
-    np.testing.assert_array_equal(pane.image, next_frame)
+    pane.update(FRAME + 127, loading=False)
+    assert (pane.title, pane.visible, pane.fit, pane.loading) == ("Updated", False, "fit", False)
+    np.testing.assert_array_equal(pane.image, FRAME + 127)
 
     pane.remove()
-    for read in (
-        lambda: pane.image,
-        lambda: pane.title,
-        lambda: pane.visible,
-        lambda: pane.loading,
-        lambda: pane.fit,
-    ):
+    for use in (lambda: pane.image, lambda: pane.title, lambda: pane.update(FRAME)):
         with pytest.raises(RuntimeError, match="removed"):
-            read()
+            use()
+    with pytest.warns(UserWarning, match="already removed"):
+        pane.remove()
     assert pane._source is None
-    with pytest.raises(RuntimeError, match="removed"):
-        pane.update(original)
-    replacement = server.panes.add_image(original, pane_id="camera")
-    assert replacement.pane_id == "camera"
+    assert server.panes.add_image(FRAME, pane_id="camera").pane_id == "camera"
 
-    with pytest.raises(ValueError):
-        server.panes.add_image(np.zeros((3, 3), dtype=np.uint8))
-    with pytest.raises(ValueError, match="positive height and width"):
-        server.panes.add_image(np.zeros((0, 3, 3), dtype=np.uint8))
-    with pytest.raises(ValueError, match="positive height and width"):
-        server.panes.add_image(np.zeros((3, 0, 4), dtype=np.uint8))
-    with pytest.raises((TypeError, ValueError)):
-        server.panes.add_image(np.zeros((3, 3, 3), dtype=np.bool_))
-    with pytest.raises(ValueError):
-        server.panes.add_image(original, pane_id="camera")
-    with pytest.raises((TypeError, ValueError)):
-        server.panes.add_image(original, pane_id=cast(Any, 4))
+
+def test_image_fit_follows_the_viewer_until_python_names_one(server: leika.Server) -> None:
+    deferred = server.panes.add_image(FRAME)
+    explicit = server.panes.add_image(FRAME, fit="fill")
+    assert deferred.fit is None and explicit.fit == "fill"
+    explicit.fit = None
+    deferred.fit = "stretch"
+    assert explicit.fit is None and deferred.fit == "stretch"
+
+
+def test_image_update_sends_its_loading_state_in_one_message(server: leika.Server) -> None:
+    pane = server.panes.add_image(FRAME, loading=True)
+    before = set(queued_messages(server._websock_server.get_message_buffer()))
+    pane.update(FRAME + 1, loading=False)
+    (message,) = (
+        message
+        for message_id, message in queued_messages(
+            server._websock_server.get_message_buffer()
+        ).items()
+        if message_id not in before
+    )
+    assert isinstance(message, _messages.ViewportPaneUpdateMessage)
+    assert message.updates.keys() == {"_data", "_format", "loading", "fit"}
+    assert message.updates["loading"] is False and message.updates["fit"] is None
 
 
 def test_has_viewers_follows_visibility_and_page_subscriptions(server: leika.Server) -> None:
-    pane = server.panes.add_image(np.zeros((2, 2, 3), dtype=np.uint8))
+    pane = server.panes.add_image(FRAME)
     scope: list[str | None] = [None]
     connection = SimpleNamespace(delivery_scope=lambda: scope[0])
-    server._connected_clients[1] = cast(Any, SimpleNamespace(_websock_connection=connection))
+    server._connected_clients[1] = SimpleNamespace(_websock_connection=connection)  # type: ignore[assignment]
     try:
         assert not pane.has_viewers
         scope[0] = "another-page"
         assert not pane.has_viewers
-        scope[0] = pane._panes._page_id
+        scope[0] = "default"
         assert pane.has_viewers
         pane.visible = False
         assert not pane.has_viewers
@@ -146,129 +135,493 @@ def test_has_viewers_follows_visibility_and_page_subscriptions(server: leika.Ser
         del server._connected_clients[1]
 
 
-def test_row_column_and_grid_helpers(server: leika.Server) -> None:
-    frame = np.zeros((2, 2, 3), dtype=np.uint8)
-    row = server.panes.add_row()
-    first = row.add_image(frame, pane_id="row-a")
-    second = row.add_image(frame, pane_id="row-b")
-    column = server.panes.add_column(relative_to=second.pane_id)
-    third = column.add_image(frame, pane_id="column-a")
-    grid = server.panes.add_grid(columns=2, relative_to=third.pane_id)
-    fourth = grid.add_image(frame, pane_id="grid-a")
-    fifth = grid.add_image(frame, pane_id="grid-b")
-    assert [item.pane_id for item in (first, second, third, fourth, fifth)] == [
-        "row-a",
-        "row-b",
-        "column-a",
-        "grid-a",
-        "grid-b",
-    ]
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda pane: setattr(pane, "title", "Updated"), id="title"),
+        pytest.param(lambda pane: setattr(pane, "visible", False), id="visible"),
+        pytest.param(lambda pane: setattr(pane, "loading", "Preparing"), id="loading"),
+        pytest.param(lambda pane: setattr(pane, "fit", "stretch"), id="fit"),
+        pytest.param(lambda pane: pane.update(FRAME + 1, loading=False), id="update"),
+        pytest.param(lambda pane: pane.clear(), id="clear"),
+        pytest.param(lambda pane: pane.set_viser("https://example.com/scene"), id="replace"),
+        pytest.param(lambda pane: pane.remove(), id="remove"),
+    ],
+)
+def test_a_failed_publication_changes_nothing(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch, change: Callable[[Any], None]
+) -> None:
+    pane = server.panes.add_image(FRAME, title="Original", loading="Waiting")
+    renderer, source, props, messages = pane._renderer, pane._source, pane._props, retained(server)
 
-    declared = {
-        message.pane_id: (message.placement, message.relative_to, message.equalize_group)
-        for message in queued_messages(server._websock_server.get_message_buffer()).values()
-        if isinstance(message, messages.ViewportPaneMessage)
-    }
-    assert declared == {
+    def reject(*_: object) -> None:
+        raise RuntimeError("publication failed")
+
+    monkeypatch.setattr(server.panes._websock_interface, "queue_message_or_raise", reject)
+    monkeypatch.setattr(server.panes._websock_interface, "queue_messages_or_raise", reject)
+    with pytest.raises(RuntimeError, match="publication failed"):
+        change(pane)
+    assert pane._renderer is renderer and pane._source is source and pane._props == props
+    assert server.panes._handle_from_pane_id[pane.pane_id] is pane and not pane._removed
+    assert retained(server) == messages
+
+
+def test_a_failed_creation_leaves_no_pane_or_route(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reject(*_: object) -> None:
+        raise RuntimeError("batch failed")
+
+    monkeypatch.setattr(server.panes._websock_interface, "queue_messages_or_raise", reject)
+    target = fake_viser()
+    for add in (
+        lambda: server.panes.add_image(FRAME),
+        lambda: server.panes.add_video("/a.mp4"),
+        lambda: server.panes.add_viser(target),
+    ):
+        with pytest.raises(RuntimeError, match="batch failed"):
+            add()
+    assert server.panes._handle_from_pane_id == {}
+    assert server._websock_server._viser_proxy._endpoints == {}
+    assert target.calls == []
+
+
+class _Str(str):
+    pass
+
+
+class _Int(int):
+    pass
+
+
+def _invalid(call: Callable[[leika.Server, Any], object], error: Any, match: str, id: str) -> Any:
+    return pytest.param(call, error, match, id=id)
+
+
+_UNSAFE_VIDEO_URLS = ("javascript:alert(1)", "//example.org/a.mp4", "/\\example.org/a", "/a\nb")
+_BAD_GROUPS: tuple[Any, ...] = ("", "__proto__", "a" * 1025, 3)
+_BAD_FPS: tuple[Any, ...] = (0, -1, float("inf"), float("nan"), True, "30")
+
+
+@pytest.mark.parametrize(
+    ("call", "error", "match"),
+    [
+        _invalid(
+            lambda s, h: s.panes.add_image(FRAME, title=1), TypeError, "title must be", "title"
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_row().add_image(FRAME, visible="no"),
+            TypeError,
+            "visible must be",
+            "visible",
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_grid(columns=1).add_image(FRAME, loading=1),
+            TypeError,
+            "loading must be",
+            "loading",
+        ),
+        _invalid(lambda s, h: setattr(h.image, "title", 1), TypeError, "title must", "set-title"),
+        _invalid(
+            lambda s, h: setattr(h.image, "visible", "no"), TypeError, "visible", "set-visible"
+        ),
+        _invalid(lambda s, h: setattr(h.image, "loading", 1), TypeError, "loading", "set-loading"),
+        _invalid(lambda s, h: h.image.update(FRAME, loading=1), TypeError, "loading", "update"),
+        _invalid(
+            lambda s, h: s.panes.add_image(FRAME, format=_Str("png")),
+            ValueError,
+            "format",
+            "format",
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_image(FRAME, jpeg_quality=_Int(85)),
+            ValueError,
+            "jpeg_quality",
+            "quality",
+        ),
+        _invalid(lambda s, h: s.panes.add_image(FRAME, fit="cover"), ValueError, "fit must", "fit"),
+        _invalid(
+            lambda s, h: setattr(h.image, "fit", _Str("fit")), ValueError, "fit must", "set-fit"
+        ),
+        _invalid(lambda s, h: s.panes.add_image(FRAME[..., 0]), ValueError, "shape", "shape"),
+        _invalid(lambda s, h: s.panes.add_image(FRAME, pane_id=4), TypeError, "Pane ID", "id-type"),
+        _invalid(
+            lambda s, h: s.panes.add_image(FRAME, pane_id="image"), ValueError, "exists", "id-taken"
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_image(FRAME, pane_id="constructor"),
+            ValueError,
+            "reserved browser",
+            "id-reserved",
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_row(relative_to=_Str("image")),
+            TypeError,
+            "relative_to must be a string",
+            "relative-type",
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_column(relative_to="missing"),
+            ValueError,
+            "Unknown or hidden relative",
+            "relative-missing",
+        ),
+        _invalid(lambda s, h: s.panes.add_row(placement="below"), ValueError, "placement", "row"),
+        _invalid(
+            lambda s, h: s.panes.add_column(placement="below"), ValueError, "placement", "column"
+        ),
+        _invalid(lambda s, h: s.panes.add_grid(columns=_Int(2)), ValueError, "positive", "columns"),
+        _invalid(lambda s, h: s.panes.add_grid(columns=0), ValueError, "positive", "columns-zero"),
+        _invalid(lambda s, h: s.panes.add_matplotlib(object()), TypeError, "savefig", "figure"),
+        _invalid(
+            lambda s, h: s.panes.add_matplotlib(NonWeakFigure()),
+            TypeError,
+            "weak reference",
+            "figure-weak",
+        ),
+        _invalid(
+            lambda s, h: setattr(h.figure, "figure", NonWeakFigure()),
+            TypeError,
+            "weak reference",
+            "set-figure-weak",
+        ),
+        _invalid(lambda s, h: s.panes.add_viser(object()), TypeError, "ViserServer", "viser"),
+        _invalid(
+            lambda s, h: s.panes.add_viser("http://127.0.0.1:8080", minimize_gui="no"),
+            TypeError,
+            "minimize_gui",
+            "minimize-gui",
+        ),
+        _invalid(lambda s, h: s.panes.add_video({"a": "/a.mp4"}), TypeError, "source", "video"),
+        _invalid(
+            lambda s, h: s.panes.add_video("/a.mp4", loop=1), TypeError, "bools", "video-loop"
+        ),
+        *(
+            _invalid(lambda s, h, url=url: s.panes.add_video(url), ValueError, "URLs", f"url-{i}")
+            for i, url in enumerate(_UNSAFE_VIDEO_URLS)
+        ),
+        *(
+            _invalid(
+                lambda s, h, group=group: s.panes.add_video("/a.mp4", sync_group=group),
+                (TypeError, ValueError),
+                "sync_group",
+                f"group-{i}",
+            )
+            for i, group in enumerate(_BAD_GROUPS)
+        ),
+        *(
+            _invalid(
+                lambda s, h, group=group: setattr(h.clip, "sync_group", group),
+                (TypeError, ValueError),
+                "sync_group",
+                f"set-group-{i}",
+            )
+            for i, group in enumerate(_BAD_GROUPS)
+        ),
+        *(
+            _invalid(
+                lambda s, h, fps=fps: s.panes.add_video("/a.mp4", fps=fps),
+                ValueError,
+                "fps",
+                f"fps-{i}",
+            )
+            for i, fps in enumerate(_BAD_FPS)
+        ),
+        *(
+            _invalid(
+                lambda s, h, fps=fps: setattr(h.clip, "fps", fps), ValueError, "fps", f"set-fps-{i}"
+            )
+            for i, fps in enumerate(_BAD_FPS)
+        ),
+    ],
+)
+def test_invalid_arguments_change_nothing(
+    server: leika.Server, call: Callable[[leika.Server, Any], object], error: Any, match: str
+) -> None:
+    figure = Figure()
+    handles = SimpleNamespace(
+        image=server.panes.add_image(FRAME, pane_id="image", fit="fill"),
+        clip=server.panes.add_video("/clip.mp4", sync_group="valid", fps=30),
+        figure=server.panes.add_matplotlib(figure),
+    )
+    panes = dict(server.panes._handle_from_pane_id)
+    props = [handle._props for handle in vars(handles).values()]
+    messages = retained(server)
+    with pytest.raises(error, match=match):
+        call(server, handles)
+    assert server.panes._handle_from_pane_id == panes
+    assert [handle._props for handle in vars(handles).values()] == props
+    assert retained(server) == messages
+    assert handles.figure.figure is figure
+
+
+def test_layout_helpers_divide_space_equally(server: leika.Server) -> None:
+    row = server.panes.add_row()
+    row.add_pane(pane_id="row-a")
+    row.add_pane(pane_id="row-b")
+    server.panes.add_column(relative_to="row-b").add_pane(pane_id="column-a")
+    grid = server.panes.add_grid(columns=2, relative_to="column-a")
+    for pane_id in ("grid-a", "grid-b", "grid-c"):
+        grid.add_pane(pane_id=pane_id)
+    below = server.panes.add_row(relative_to="row-a", placement="bottom")
+    for pane_id in ("a", "b", "c"):
+        below.add_pane(pane_id=pane_id)
+    left = server.panes.add_column(relative_to="row-a", placement="left")
+    for pane_id in ("d", "e"):
+        left.add_pane(pane_id=pane_id)
+    assert declarations(server) == {
         "row-a": ("right", None, ()),
         "row-b": ("right", "row-a", ("row-a",)),
         "column-a": ("bottom", "row-b", ()),
         "grid-a": ("right", "column-a", ()),
         "grid-b": ("right", "grid-a", ("grid-a",)),
-    }
-
-    with pytest.raises(ValueError):
-        server.panes.add_grid(columns=0)
-    for columns in (True, 1.5):
-        with pytest.raises(ValueError, match="positive integer"):
-            server.panes.add_grid(columns=cast(Any, columns))
-    with pytest.raises(ValueError, match="Unknown or hidden relative"):
-        server.panes.add_row(relative_to="missing")
-
-
-def test_row_and_column_take_their_first_panes_edge(server: leika.Server) -> None:
-    server.panes.add_pane(pane_id="scene")
-    row = server.panes.add_row(relative_to="scene", placement="bottom")
-    for pane_id in ("a", "b", "c"):
-        row.add_pane(pane_id=pane_id)
-    column = server.panes.add_column(relative_to="scene", placement="left")
-    for pane_id in ("d", "e"):
-        column.add_pane(pane_id=pane_id)
-    declared = {
-        message.pane_id: (message.placement, message.relative_to, message.equalize_group)
-        for message in queued_messages(server._websock_server.get_message_buffer()).values()
-        if isinstance(message, messages.ViewportPaneMessage) and message.pane_id != "scene"
-    }
-    assert declared == {
-        "a": ("bottom", "scene", ()),
+        "grid-c": ("bottom", "grid-a", ("grid-a",)),
+        "a": ("bottom", "row-a", ()),
         "b": ("right", "a", ("a",)),
         "c": ("right", "b", ("a", "b")),
-        "d": ("left", "scene", ()),
+        "d": ("left", "row-a", ()),
         "e": ("bottom", "d", ("d",)),
     }
-    for adder in (server.panes.add_row, server.panes.add_column):
-        with pytest.raises(ValueError, match="placement"):
-            adder(placement=cast(Any, "below"))
-
-
-def test_image_update_can_change_loading_in_one_message(server: leika.Server) -> None:
-    original = np.zeros((2, 3, 3), dtype=np.uint8)
-    pane = server.panes.add_image(original, pane_id="coupled", loading=True)
-    buffer = server._websock_server.get_message_buffer()
-    before_ids = set(queued_messages(buffer))
-
-    replacement = np.full((3, 4, 3), 127, dtype=np.uint8)
-    pane.update(replacement, loading=False)
-
-    queued = [
-        message
-        for message_id, message in queued_messages(buffer).items()
-        if message_id not in before_ids
-    ]
-    assert len(queued) == 1
-    assert isinstance(queued[0], messages.ViewportPaneUpdateMessage)
-    assert set(queued[0].updates) == {"_data", "_format", "loading", "fit"}
-    assert queued[0].updates["fit"] is None
-    assert queued[0].updates["loading"] is False
-    assert pane.loading is False
-    np.testing.assert_array_equal(pane.image, replacement)
-
-
-def test_coupled_image_loading_update_rolls_back_on_queue_failure(
-    server: leika.Server,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    original = np.zeros((2, 3, 3), dtype=np.uint8)
-    pane = server.panes.add_image(original, pane_id="rollback", loading="Preparing")
-
-    def fail(_: object) -> None:
-        raise RuntimeError("update failed")
-
-    monkeypatch.setattr(server.panes._websock_interface, "queue_message_or_raise", fail)
-    with pytest.raises(RuntimeError, match="update failed"):
-        pane.update(np.ones((4, 5, 3), dtype=np.uint8), loading=False)
-
-    assert pane.loading == "Preparing"
-    np.testing.assert_array_equal(pane.image, original)
 
 
 @pytest.mark.parametrize("retire", ["hide", "remove"])
-def test_grid_wrap_falls_back_when_top_column_anchor_is_not_visible(
+def test_grid_wrap_falls_back_when_its_column_top_is_gone(
     server: leika.Server, retire: str
 ) -> None:
-    frame = np.zeros((2, 2, 3), dtype=np.uint8)
-    fallback = server.panes.add_image(frame, pane_id=f"fallback-{retire}")
-    grid = server.panes.add_grid(columns=1, relative_to=fallback.pane_id)
-    top = grid.add_image(frame, pane_id=f"top-{retire}")
-
+    server.panes.add_pane(pane_id="fallback")
+    grid = server.panes.add_grid(columns=1, relative_to="fallback")
+    top = grid.add_pane(pane_id="top")
     if retire == "hide":
         top.visible = False
     else:
         top.remove()
+    grid.add_pane(pane_id="wrapped")
+    assert declarations(server)["wrapped"] == ("bottom", "fallback", ())
 
-    wrapped = grid.add_image(frame, pane_id=f"wrapped-{retire}")
-    assert wrapped.pane_id == f"wrapped-{retire}"
-    assert server.panes._handle_from_pane_id[wrapped.pane_id] is wrapped
+
+def test_a_pane_replaces_content_without_changing_identity(server: leika.Server) -> None:
+    grid = server.panes.add_grid(columns=2)
+    panes = [grid.add_pane(pane_id=f"slot-{i}", title=f"Slot {i}") for i in range(4)]
+    pane = panes[0]
+    pane.set_image(FRAME)
+    assert pane._source.shape == FRAME.shape
+    pane.set_video("/camera.mp4", sync_group="episode", fps=10)
+    assert pane._source is None and pane._renderer is _panes.VideoPaneHandle
+    figure = Figure()
+    pane.set_matplotlib(figure)
+    assert pane._source() is figure
+    pane.clear(loading="Waiting")
+    assert (pane.title, pane.loading) == ("Slot 0", "Waiting")
+    assert server.panes._handle_from_pane_id["slot-0"] is pane
+
+    messages = retained(server)
+    placed = [m.pane_id for m in messages if isinstance(m, _messages.ViewportPaneMessage)]
+    assert placed == [p.pane_id for p in panes]
+    content = (
+        _messages.ViewportImageMessage,
+        _messages.ViewportVideoMessage,
+        _messages.ViewportMatplotlibMessage,
+    )
+    assert not any(isinstance(m, content) for m in messages)
+    pane.remove()
+    assert not any(getattr(m, "pane_id", None) == pane.pane_id for m in retained(server))
+
+
+def test_typed_update_restores_its_settings_after_clear(server: leika.Server) -> None:
+    pane = server.panes.add_video("/a.mp4", sync_group="episode", fps=30, loop=False)
+    pane.clear()
+    pane.update("/b.mp4", loading=False)
+    assert (pane.sync_group, pane.fps, pane._props._url, pane._props.loop) == (
+        "episode",
+        30,
+        "/b.mp4",
+        False,
+    )
+    pane.set_image(FRAME)
+    for use in (lambda: pane.update("/c.mp4"), lambda: pane.sync_group):
+        with pytest.raises(RuntimeError, match="different"):
+            use()
+    pane.clear()
+    with pytest.raises(RuntimeError, match="different"):
+        pane.update("/c.mp4")
+    pane.set_video("/d.mp4")
+    pane.update("/e.mp4")
+    assert pane._props._url == "/e.mp4"
+
+
+def test_a_cleared_image_keeps_its_quality_after_a_one_frame_override(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pane = server.panes.add_image(FRAME, format="jpeg", jpeg_quality=70, fit="fill")
+    pane.clear()
+    qualities = []
+    prepare = _panes.prepare_image
+
+    def record(image: Any, format: Any, jpeg_quality: Any) -> Any:
+        qualities.append(jpeg_quality)
+        return prepare(image, format, jpeg_quality)
+
+    monkeypatch.setattr(_panes, "prepare_image", record)
+    pane.update(FRAME, jpeg_quality=20)
+    pane.update(FRAME)
+    assert qualities == [20, 70]
+    assert pane.format == "jpeg" and pane.fit == "fill"
+
+
+def _block_preparation(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, threading.Event]:
+    started, release = threading.Event(), threading.Event()
+    prepare = _panes.prepare_image
+
+    def blocked(*args: Any) -> Any:
+        started.set()
+        assert release.wait(5)
+        return prepare(*args)
+
+    monkeypatch.setattr(_panes, "prepare_image", blocked)
+    return started, release
+
+
+@pytest.mark.parametrize("operation", ["update", "set_image"])
+def test_clear_rejects_inflight_image_work(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    pane = server.panes.add_image(FRAME)
+    started, release = _block_preparation(monkeypatch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(getattr(pane, operation), FRAME + 1)
+        assert started.wait(5)
+        try:
+            pane.clear()
+        finally:
+            release.set()
+        with pytest.raises(RuntimeError, match="changed"):
+            result.result(timeout=5)
+    assert pane._source is None
+    assert not any(isinstance(m, _messages.ViewportImageMessage) for m in retained(server))
+
+
+def test_inflight_update_keeps_a_setting_changed_meanwhile(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pane = server.panes.add_image(FRAME, fit="fit")
+    started, release = _block_preparation(monkeypatch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(pane.update, FRAME + 1)
+        assert started.wait(5)
+        pane.fit = "fill"
+        release.set()
+        result.result(timeout=5)
+    assert pane.fit == "fill" and pane._settings["fit"] == "fill"
+    updates = [m for m in retained(server) if isinstance(m, _messages.ViewportPaneUpdateMessage)]
+    assert updates[-1].updates["fit"] == "fill"
+
+
+def test_replacement_keeps_refresh_bindings_and_the_latest_metadata(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control = server.gui.add_checkbox("Selection", initial_value=False)
+    pane = server.panes.add_pane(title="Original")
+    pane.invalidate_on(control)
+    video_url = _panes._video_url
+
+    def rename_during_preparation(*args: Any) -> str:
+        pane.title = "Latest"
+        pane.visible = False
+        pane.loading = "Preparing"
+        return video_url(*args)
+
+    monkeypatch.setattr(_panes, "_video_url", rename_during_preparation)
+    pane.set_video("/movie.mp4")
+    assert (pane.title, pane.visible, pane.loading) == ("Latest", False, "Preparing")
+    updates = [m for m in retained(server) if isinstance(m, _messages.ViewportPaneUpdateMessage)]
+    assert updates[-1].updates["_refresh_controls"] == [control._impl.uuid]
+    pane.clear(loading=False)
+    assert pane.loading is False and pane.title == "Latest"
+
+
+def test_video_sources_and_group_settings(server: leika.Server, tmp_path: Path) -> None:
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"immutable media")
+    pane = server.panes.add_video(clip, sync_group="episode", fps=30)
+    assert pane._props._url.startswith("/leika-assets/")
+    pane.update("/media/other.mp4")
+    assert (pane._props._url, pane.sync_group, pane.fps) == ("/media/other.mp4", "episode", 30)
+    pane.sync_group = None
+    pane.fps = 7.5
+    assert (pane.sync_group, pane.fps) == (None, 7.5)
+    pane.fps = None
+    assert pane.fps is None
+
+
+def test_video_controls_labels_groups_and_removal(server: leika.Server) -> None:
+    controls = server.gui.add_video_controls(sync_group="episode")
+    with server.gui.add_folder("Nested") as folder:
+        nested = server.gui.add_video_controls("Other", sync_group="episode")
+    assert controls.label is None
+    controls.label = "Timeline"
+    assert controls.label == "Timeline"
+    controls.label = None
+    assert controls.label is None
+    nested.sync_group = "other"
+    for group in _BAD_GROUPS:
+        with pytest.raises((TypeError, ValueError)):
+            server.gui.add_video_controls("Playback", sync_group=group)
+        with pytest.raises((TypeError, ValueError)):
+            controls.sync_group = group
+    assert controls.sync_group == "episode"
+    creates = [m for m in retained(server) if isinstance(m, _messages.GuiVideoControlsMessage)]
+    assert {m.props.sync_group for m in creates} == {"episode"}  # Updates replay separately.
+    folder.remove()
+    controls.remove()
+    assert controls._impl.removed and nested._impl.removed
+
+
+@pytest.mark.matplotlib
+def test_matplotlib_pane_shows_the_figure_as_svg(server: leika.Server) -> None:
+    plt = pytest.importorskip("matplotlib.pyplot")
+    figure, axes = plt.subplots()
+    axes.plot([0, 1, 2], [1, 3, 2])
+    try:
+        pane = server.panes.add_matplotlib(figure, loading=True)
+        assert pane.figure is figure
+        assert "<svg" in pane._props._svg
+        axes.set_title("Updated")
+        pane.update(figure, loading="Drawing figure")
+        assert "Updated" in pane._props._svg and pane.loading == "Drawing figure"
+    finally:
+        plt.close(figure)
+
+
+def test_matplotlib_pane_holds_the_figure_weakly(server: leika.Server) -> None:
+    figure = Figure()
+    reference = weakref.ref(figure)
+    pane = server.panes.add_matplotlib(figure)
+    assert pane.figure is figure
+    del figure
+    gc.collect()
+    assert reference() is None
+    with pytest.raises(RuntimeError, match="no longer available"):
+        _ = pane.figure
+    assert pane._props._svg
+
+
+@pytest.mark.plotly
+def test_plotly_pane_keeps_json_and_config(server: leika.Server) -> None:
+    go = pytest.importorskip("plotly.graph_objects")
+    figure = go.Figure(go.Scatter(y=[1, 2, 1]))
+    pane = server.panes.add_plotly(figure, config={"displayModeBar": False}, loading=True)
+    assert pane.figure is not figure and tuple(pane.figure.data[0].y) == (1, 2, 1)
+    pane.update(go.Figure(go.Bar(y=[3, 1])), loading="Drawing chart")
+    assert tuple(pane.figure.data[0].y) == (3, 1) and pane.loading == "Drawing chart"
+    pane.clear(loading=False)
+    assert pane._props == _messages.ViewportEmptyProps(title="Plotly", visible=True, loading=False)
+    pane.update(go.Figure(go.Scatter(y=[3, 4])))
+    assert json.loads(pane._props._plotly_json_str)["config"] == {"displayModeBar": False}
+    assert list(pane.figure.data[0].y) == [3, 4]
+
+    general = server.panes.add_pane()
+    general.set_plotly(figure)
+    assert general._renderer is _panes.PlotlyPaneHandle
 
 
 @pytest.mark.plotly
@@ -294,456 +647,75 @@ def test_gui_plots_and_panes_share_theme_template_handling(server: leika.Server)
     assert gui_themed._plotly_json_str == pane_themed._plotly_json_str
 
 
-@pytest.mark.plotly
-def test_plotly_lifecycle(server: leika.Server) -> None:
-    go = pytest.importorskip("plotly.graph_objects")
-    figure = go.Figure(go.Scatter(y=[1, 2, 1]))
-    pane = server.panes.add_plotly(
-        figure,
-        pane_id="metrics",
-        title="Metrics",
-        config={"displayModeBar": False},
-        loading=True,
-    )
-    assert pane.pane_id == "metrics"
-    assert pane.figure is not figure
-    assert tuple(pane.figure.data[0].y) == (1, 2, 1)
-    replacement = go.Figure(go.Bar(y=[3, 1]))
-    pane.update(replacement, loading="Drawing chart")
-    assert pane.figure is not replacement
-    assert tuple(pane.figure.data[0].y) == (3, 1)
-    assert pane.loading == "Drawing chart"
-    pane.visible = False
-    assert pane.visible is False
-    pane.remove()
-    for read in (
-        lambda: pane.figure,
-        lambda: pane.title,
-        lambda: pane.visible,
-        lambda: pane.loading,
-    ):
-        with pytest.raises(RuntimeError, match="removed"):
-            read()
-    with pytest.raises(RuntimeError, match="removed"):
-        pane.figure = go.Figure()
-
-
-@pytest.mark.matplotlib
-def test_matplotlib_lifecycle(server: leika.Server) -> None:
-    plt = pytest.importorskip("matplotlib.pyplot")
-    figure, axes = plt.subplots()
-    axes.plot([0, 1, 2], [1, 3, 2], label="signal")
-    try:
-        pane = server.panes.add_matplotlib(figure, pane_id="figure", title="Signal", loading=True)
-        assert pane.pane_id == "figure"
-        assert pane.title == "Signal"
-        assert pane.figure is figure
-        # Relayed as SVG source, so the pane can rescale it without a redraw.
-        assert pane._props._svg.lstrip().startswith(("<?xml", "<svg"))
-        assert "<svg" in pane._props._svg
-
-        # matplotlib mutates figures in place, so re-passing one is normal.
-        axes.set_title("Updated")
-        pane.update(figure, loading="Drawing figure")
-        assert "Updated" in pane._props._svg
-        assert pane.loading == "Drawing figure"
-
-        pane.visible = False
-        assert pane.visible is False
-        pane.remove()
-        for read in (
-            lambda: pane.figure,
-            lambda: pane.title,
-            lambda: pane.visible,
-            lambda: pane.loading,
-        ):
-            with pytest.raises(RuntimeError, match="removed"):
-                read()
-        assert pane._source is None
-        with pytest.raises(RuntimeError, match="removed"):
-            pane.update(figure)
-    finally:
-        plt.close(figure)
-
-    with pytest.raises(TypeError, match="savefig"):
-        server.panes.add_matplotlib(object())
-
-
-def test_matplotlib_sources_must_support_weak_references_transactionally(
-    server: leika.Server,
-) -> None:
-    class NonWeakFigure:
-        __slots__ = ()
-
-        def savefig(self, output: Any, *, format: str) -> None:
-            raise AssertionError("non-weak source reached renderer")
-
-    buffer = server._websock_server.get_message_buffer()
-    before_messages = queued_messages(buffer)
-    with pytest.raises(TypeError, match="weak reference"):
-        server.panes.add_matplotlib(NonWeakFigure(), pane_id="non-weak")
-    assert "non-weak" not in server.panes._handle_from_pane_id
-    assert queued_messages(buffer) == before_messages
-
-    class Figure:
-        def savefig(self, output: Any, *, format: str) -> None:
-            assert format == "svg"
-            output.write(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
-
-    source = Figure()
-    pane = server.panes.add_matplotlib(source, pane_id="weak-source")
-    before_messages = queued_messages(buffer)
-    before_svg = pane._props._svg
-    with pytest.raises(TypeError, match="weak reference"):
-        pane.figure = NonWeakFigure()
-    assert pane.figure is source
-    assert pane._props._svg == before_svg
-    assert queued_messages(buffer) == before_messages
-
-
-def test_matplotlib_pane_does_not_retain_the_caller_figure(
-    server: leika.Server,
-) -> None:
-    class Figure:
-        def savefig(self, output: Any, *, format: str) -> None:
-            assert format == "svg"
-            output.write(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
-
-    figure = Figure()
-    reference = weakref.ref(figure)
-    pane = server.panes.add_matplotlib(figure, pane_id="weak-matplotlib")
-    assert pane.figure is figure
-    assert pane._props._svg
-
-    del figure
-    gc.collect()
-    assert reference() is None
-    with pytest.raises(RuntimeError, match="no longer available"):
-        _ = pane.figure
-    assert pane._props._svg
-
-
 def test_viser_target_normalization() -> None:
     assert _viser_embed_target("http://viser.example.com:8080") == "http://viser.example.com:8080"
-    assert (
-        _viser_embed_target("https://tunnel.example.com/scene")
-        == "https://tunnel.example.com/scene"
-    )
+    assert _viser_embed_target("HTTPS://Tunnel.example.com/s") == "https://tunnel.example.com/s"
+    assert _viser_embed_target(fake_viser(8080)) == ("127.0.0.1", 8080)
 
-    # ViserServer duck type: its address, which Leika proxies.
-    fake = SimpleNamespace(get_port=lambda: 8080, get_host=lambda: "0.0.0.0")
-    assert _viser_embed_target(fake) == ("0.0.0.0", 8080)
-
-    with pytest.raises(ValueError, match="absolute http"):
-        _viser_embed_target("localhost:8080")
-    with pytest.raises(ValueError, match="absolute http"):
-        _viser_embed_target("ftp://viser.example.com")
-    with pytest.raises(ValueError, match="absolute http"):
-        _viser_embed_target("")
-    for malformed in (
-        "http://viser.example.com/a b",
-        "http://viser.example.com/a\tb",
-        "http://viser.example.com/a\x7fb",
-    ):
+    for url in ("localhost:8080", "ftp://viser.example.com", ""):
+        with pytest.raises(ValueError, match="absolute http"):
+            _viser_embed_target(url)
+    for url in ("http://v.example.com/a b", "http://v.example.com/a\tb", "http://v.example/\x7f"):
         with pytest.raises(ValueError, match="malformed"):
-            _viser_embed_target(malformed)
+            _viser_embed_target(url)
     # Released viser reports 0 for ViserServer(port=0); the error explains it.
-    with pytest.raises(ValueError, match="port 0"):
-        _viser_embed_target(SimpleNamespace(get_port=lambda: 0, get_host=lambda: "0.0.0.0"))
-    with pytest.raises(ValueError, match="invalid port"):
-        _viser_embed_target(SimpleNamespace(get_port=lambda: 70_000, get_host=lambda: "0.0.0.0"))
-    with pytest.raises(TypeError, match="ViserServer"):
-        _viser_embed_target(object())
-    with pytest.raises(TypeError, match="ViserServer"):
-        _viser_embed_target(SimpleNamespace(get_port=8080, get_host=lambda: "0.0.0.0"))
+    for port, error, match in (
+        (0, ValueError, "port 0"),
+        (70_000, ValueError, "invalid port"),
+        ("8080", TypeError, "non-integer port"),
+    ):
+        with pytest.raises(error, match=match):
+            _viser_embed_target(SimpleNamespace(get_port=lambda port=port: port, get_host=str))
+    for target in (object(), SimpleNamespace(get_port=8080, get_host=str)):
+        with pytest.raises(TypeError, match="ViserServer"):
+            _viser_embed_target(target)
 
 
-def _fake_viser_server(port: int = 8123) -> SimpleNamespace:
-    """Duck-typed stand-in for a viser server with the main_panel API,
-    recording the placement calls add_viser makes."""
-
-    calls: list[str] = []
-    main_panel = SimpleNamespace(
-        dock_right=lambda: calls.append("dock_right"),
-        minimize=lambda: calls.append("minimize"),
+def test_viser_pane_owns_its_proxy_route(server: leika.Server) -> None:
+    proxy = server._websock_server._viser_proxy
+    target = fake_viser(9876)
+    pane = server.panes.add_viser(target, minimize_gui=False, loading=True)
+    route = pane.url
+    assert route.startswith("/_leika/viser/") and route in proxy._endpoints
+    assert pane.port == 9876
+    pane.update(target)  # The same server keeps its route, so its client stays loaded.
+    assert pane.url == route
+    pane.update("http://viser.example.com:9000", loading="Connecting")
+    assert (pane.url, pane.port, pane.loading) == (
+        "http://viser.example.com:9000",
+        None,
+        "Connecting",
     )
-    return SimpleNamespace(
-        get_port=lambda: port,
-        get_host=lambda: "0.0.0.0",
-        gui=SimpleNamespace(main_panel=main_panel),
-        calls=calls,
-    )
+    assert proxy._endpoints == {}
+    pane.update(target)
+    pane.clear()
+    assert proxy._endpoints == {}
+    pane.update(target)
+    assert pane.port == 9876 and pane._settings == {"minimize_gui": False}
+    assert target.calls == []
+    pane.remove()
+    assert proxy._endpoints == {}
 
 
-def test_viser_gui_is_minimized_by_default(server: leika.Server) -> None:
-    fake = _fake_viser_server()
-    pane = server.panes.add_viser(fake, pane_id="minimized")
-    assert fake.calls == ["dock_right", "minimize"]
+def test_viser_panel_is_minimized_unless_opted_out(server: leika.Server) -> None:
+    target = fake_viser()
+    pane = server.panes.add_viser(target)
+    assert target.calls == ["dock_right", "minimize"]
+    pane.update(target)  # Re-minimizes a panel the viewer expanded.
+    pane.update("http://viser.example.com:9000")  # A URL is out of Python's reach.
+    assert target.calls == ["dock_right", "minimize"] * 2
 
-    # Re-applying with the same server re-minimizes a viewer-expanded panel.
-    pane.update(fake)
-    assert fake.calls == ["dock_right", "minimize", "dock_right", "minimize"]
-
-    # URL targets are unreachable from Python, so nothing more is queued.
-    pane.update("http://viser.example.com:9000")
-    assert len(fake.calls) == 4
-
-    # Opting out leaves the viser server untouched, on add and on update.
-    untouched = _fake_viser_server(port=8200)
-    hands_off = server.panes.add_viser(untouched, pane_id="expanded", minimize_gui=False)
-    hands_off.update(untouched)
+    untouched = fake_viser(8200)
+    server.panes.add_viser(untouched, minimize_gui=False).update(untouched)
     assert untouched.calls == []
+    # Viser through 1.0.30 has no panel API.
+    server.panes.add_viser(SimpleNamespace(get_port=lambda: 8300, get_host=lambda: "127.0.0.1"))
 
-    # Servers without the main_panel API (viser <= 1.0.30) are a silent no-op.
-    old = SimpleNamespace(get_port=lambda: 8300, get_host=lambda: "0.0.0.0")
-    server.panes.add_viser(old, pane_id="old-viser")
-
-    # A failed add leaves the user's viser server untouched.
-    rejected = _fake_viser_server(port=8400)
-    with pytest.raises(ValueError, match="already exists"):
-        server.panes.add_viser(rejected, pane_id="minimized")
-    assert rejected.calls == []
-
-
-def test_viser_minimize_hook_failures_are_nonfatal(
-    server: leika.Server,
-) -> None:
     def fail() -> None:
         raise RuntimeError("viser panel unavailable")
 
-    target = SimpleNamespace(
-        get_port=lambda: 8500,
-        get_host=lambda: "0.0.0.0",
-        gui=SimpleNamespace(main_panel=SimpleNamespace(dock_right=fail, minimize=lambda: None)),
-    )
+    broken = fake_viser(8500)
+    broken.gui.main_panel.dock_right = fail
     with pytest.warns(RuntimeWarning, match="viser panel unavailable"):
-        pane = server.panes.add_viser(target, pane_id="hook-failure")
-    assert pane.pane_id == "hook-failure"
-    assert server.panes._handle_from_pane_id["hook-failure"] is pane
-
-    with pytest.warns(RuntimeWarning, match="viser panel unavailable"):
-        pane.update(target)
+        pane = server.panes.add_viser(broken)
     assert pane.port == 8500
-
-
-def test_viser_lifecycle(server: leika.Server) -> None:
-    fake = SimpleNamespace(get_port=lambda: 8123, get_host=lambda: "0.0.0.0")
-    pane = server.panes.add_viser(fake, pane_id="viser", title="Scene", loading=True)
-    assert pane.pane_id == "viser"
-    assert pane.title == "Scene"
-    assert pane.url is not None and pane.url.startswith("/_leika/viser/")
-    assert pane.port == 8123
-
-    pane.update("http://viser.example.com:9000", loading="Connecting")
-    assert pane.url == "http://viser.example.com:9000"
-    assert pane.port is None
-    assert pane.loading == "Connecting"
-    pane.update(SimpleNamespace(get_port=lambda: 8124, get_host=lambda: "0.0.0.0"))
-    assert pane.url is not None and pane.url.startswith("/_leika/viser/")
-    assert pane.port == 8124
-
-    pane.visible = False
-    assert pane.visible is False
-    pane.remove()
-    with pytest.raises(RuntimeError, match="removed"):
-        pane.update(fake)
-
-    with pytest.raises(TypeError, match="ViserServer"):
-        server.panes.add_viser(object())
-
-    row = server.panes.add_row()
-    first = row.add_viser(fake, pane_id="row-viser")
-    grid = server.panes.add_grid(columns=1, relative_to=first.pane_id)
-    second = grid.add_viser("http://viser.example.com:9000", pane_id="grid-viser")
-    assert [item.pane_id for item in (first, second)] == ["row-viser", "grid-viser"]
-    with pytest.raises(ValueError):
-        server.panes.add_viser(fake, pane_id="row-viser")
-
-
-@pytest.mark.parametrize("factory", ["direct", "group", "grid"])
-@pytest.mark.parametrize(
-    ("keyword", "value", "message"),
-    [
-        ("title", 123, "title must be a string"),
-        ("visible", "false", "visible must be a bool"),
-        ("loading", 1, "loading must be a bool or string"),
-    ],
-)
-def test_pane_creation_rejects_primitive_coercion(
-    server: leika.Server,
-    factory: str,
-    keyword: str,
-    value: object,
-    message: str,
-) -> None:
-    frame = np.zeros((2, 2, 3), dtype=np.uint8)
-    if factory == "direct":
-        add = server.panes.add_image
-    elif factory == "group":
-        add = server.panes.add_row().add_image
-    else:
-        add = server.panes.add_grid(columns=1).add_image
-    with pytest.raises(TypeError, match=message):
-        add(frame, **{keyword: value})
-
-
-def test_pane_setters_reject_primitive_coercion(server: leika.Server) -> None:
-    pane = server.panes.add_image(np.zeros((2, 2, 3), dtype=np.uint8))
-    with pytest.raises(TypeError, match="title must be a string"):
-        pane.title = 123  # type: ignore[assignment]
-    with pytest.raises(TypeError, match="visible must be a bool"):
-        pane.visible = "false"  # type: ignore[assignment]
-    with pytest.raises(TypeError, match="loading must be a bool or string"):
-        pane.loading = 1  # type: ignore[assignment]
-    assert pane.title == "Image"
-    assert pane.visible is True
-    assert pane.loading is False
-
-
-def test_pane_encoding_and_layout_options_reject_builtin_subclasses_transactionally(
-    server: leika.Server,
-) -> None:
-    class String(str):
-        pass
-
-    class Integer(int):
-        pass
-
-    frame = np.zeros((2, 2, 3), dtype=np.uint8)
-    anchor = server.panes.add_image(frame, pane_id="boundary-anchor", fit="fill")
-    buffer = server._websock_server.get_message_buffer()
-    before_handles = server.panes._handle_from_pane_id.copy()
-    before_messages = queued_messages(buffer)
-
-    with pytest.raises(ValueError, match="format must be"):
-        server.panes.add_image(frame, pane_id="subclass-format", format=cast(Any, String("png")))
-    with pytest.raises(ValueError, match="jpeg_quality must be"):
-        server.panes.add_image(
-            frame, pane_id="subclass-quality", jpeg_quality=cast(Any, Integer(85))
-        )
-    with pytest.raises(ValueError, match="fit must be"):
-        server.panes.add_image(frame, pane_id="subclass-fit", fit=cast(Any, String("fit")))
-    with pytest.raises(TypeError, match="relative_to must be a string"):
-        server.panes.add_row(relative_to=cast(Any, String(anchor.pane_id)))
-    with pytest.raises(ValueError, match="columns must be a positive integer"):
-        server.panes.add_grid(columns=cast(Any, Integer(2)))
-    with pytest.raises(ValueError, match="fit must be"):
-        anchor.fit = cast(Any, String("stretch"))
-
-    assert anchor.fit == "fill"
-    assert server.panes._handle_from_pane_id == before_handles
-    assert queued_messages(buffer) == before_messages
-
-
-def test_viser_minimize_and_reported_port_are_strict(server: leika.Server) -> None:
-    with pytest.raises(TypeError, match="minimize_gui must be a bool"):
-        server.panes.add_viser(
-            "http://127.0.0.1:8080",
-            minimize_gui="false",  # type: ignore[arg-type]
-        )
-
-    class Target:
-        def get_port(self) -> str:
-            return "8080"
-
-        def get_host(self) -> str:
-            return "127.0.0.1"
-
-    with pytest.raises(TypeError, match="non-integer port"):
-        _viser_embed_target(Target())
-
-
-def test_pane_lifecycle_batch_failure_leaves_no_ghost_or_partial_removal(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    frame = np.zeros((1, 1, 3), dtype=np.uint8)
-
-    def fail(_: object) -> None:
-        raise RuntimeError("batch failed")
-
-    monkeypatch.setattr(server.panes._websock_interface, "queue_messages_or_raise", fail)
-    with pytest.raises(RuntimeError, match="batch failed"):
-        server.panes.add_image(frame, pane_id="rejected")
-    assert "rejected" not in server.panes._handle_from_pane_id
-
-    monkeypatch.undo()
-    pane = server.panes.add_image(frame, pane_id="live")
-    monkeypatch.setattr(server.panes._websock_interface, "queue_messages_or_raise", fail)
-    with pytest.raises(RuntimeError, match="batch failed"):
-        pane.remove()
-    assert not pane._removed
-    assert server.panes._handle_from_pane_id["live"] is pane
-    np.testing.assert_array_equal(pane.image, frame)
-    assert pane.title == "Image"
-    assert pane._props._data
-
-
-@pytest.mark.plotly
-def test_failed_plotly_pane_removal_preserves_figure_and_props(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    go = pytest.importorskip("plotly.graph_objects")
-    figure = go.Figure(go.Scatter(y=[1, 3, 2]))
-    pane = server.panes.add_plotly(
-        figure,
-        pane_id="failed-plotly-remove",
-        title="Metrics",
-        config={"displayModeBar": False},
-    )
-    json_before = pane._props._plotly_json_str
-
-    def reject(_: object) -> None:
-        raise RuntimeError("batch failed")
-
-    monkeypatch.setattr(server.panes._websock_interface, "queue_messages_or_raise", reject)
-    with pytest.raises(RuntimeError, match="batch failed"):
-        pane.remove()
-
-    assert pane.figure is not figure
-    assert tuple(pane.figure.data[0].y) == (1, 3, 2)
-    assert pane.title == "Metrics"
-    assert json.loads(pane._props._plotly_json_str)["config"] == {"displayModeBar": False}
-    assert pane._props._plotly_json_str == json_before
-
-
-def test_failed_matplotlib_pane_removal_preserves_figure_and_svg(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class Figure:
-        def savefig(self, output: Any, *, format: str) -> None:
-            assert format == "svg"
-            output.write(b'<svg xmlns="http://www.w3.org/2000/svg"><text>large</text></svg>')
-
-    figure = Figure()
-    pane = server.panes.add_matplotlib(
-        figure,
-        pane_id="failed-matplotlib-remove",
-        title="Signal",
-    )
-    svg_before = pane._props._svg
-
-    def reject(_: object) -> None:
-        raise RuntimeError("batch failed")
-
-    monkeypatch.setattr(server.panes._websock_interface, "queue_messages_or_raise", reject)
-    with pytest.raises(RuntimeError, match="batch failed"):
-        pane.remove()
-
-    assert pane.figure is figure
-    assert pane.title == "Signal"
-    assert pane._props._svg == svg_before
-
-
-def test_pane_id_obeys_browser_utf16_layout_limit(server: leika.Server) -> None:
-    frame = np.zeros((1, 1, 3), dtype=np.uint8)
-    exact = "😀" * 512
-    pane = server.panes.add_image(frame, pane_id=exact)
-    assert pane.pane_id == exact
-
-    with pytest.raises(ValueError, match="1024 UTF-16"):
-        server.panes.add_image(frame, pane_id=exact + "x")
-    with pytest.raises(ValueError, match="surrogate"):
-        server.panes.add_image(frame, pane_id="bad\ud800")
-    for reserved in ("__proto__", "prototype", "constructor"):
-        with pytest.raises(ValueError, match="reserved browser"):
-            server.panes.add_image(frame, pane_id=reserved)

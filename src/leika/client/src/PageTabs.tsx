@@ -1,7 +1,3 @@
-// The title bar across the top of the canvas: one pill tab per page, the
-// active one raised, as in Rex. A workspace with one page has nowhere to
-// switch, so it has no bar at all.
-
 import { Tabs } from "@base-ui/react/tabs";
 import React from "react";
 
@@ -27,10 +23,9 @@ function samePageTabs(
   );
 }
 
-/** The pages, in the server's order, as tabs. Arrow keys move between tabs
- * and Enter or Space opens one: a page switch replays the page from the
- * server, so focus alone does not start one. The Compact pane style makes the
- * bar and its tabs shorter, along with the panes below. */
+/** The pages as tabs across the top of the canvas, shown only when there is
+ * more than one. Focus alone does not switch pages, since a switch replays
+ * the page from the server; Enter or Space does. */
 export function PageTabs({
   startInset,
   endInset,
@@ -53,8 +48,7 @@ export function PageTabs({
   const compact = viewer.useSettings((state) => state.paneStyle === "compact");
   const listRef = React.useRef<HTMLDivElement>(null);
 
-  // A page chosen elsewhere -- restored on reload, or picked from a bar
-  // scrolled away from it -- comes into view.
+  // A page chosen elsewhere, such as restored on reload, comes into view.
   React.useEffect(() => {
     listRef.current
       ?.querySelector("[data-active]")
@@ -74,8 +68,7 @@ export function PageTabs({
         ref={listRef}
         aria-label="Pages"
         data-leika-page-tabs
-        // The tabs start where the pane cards below do, and the bar scrolls
-        // sideways without a bar of its own once they no longer fit.
+        // The tabs start where the pane cards below do.
         className={cn(
           "no-scrollbar flex items-center gap-1 overflow-x-auto",
           compact ? "h-8" : "h-10",
@@ -95,9 +88,8 @@ export function PageTabs({
               compact ? "h-6 rounded-md px-2" : "h-7 rounded-lg px-3",
             )}
           >
-            {/* The label also sizes itself at the active weight, in an empty
-                line drawn from `data-label`, so a tab keeps its width when it
-                is chosen and its neighbors stay put. */}
+            {/* An invisible copy at the active weight keeps the tab's width
+                when it is chosen. */}
             <span
               data-label={tab.name}
               className="grid min-w-0 after:invisible after:col-start-1 after:row-start-1 after:h-0 after:truncate after:font-medium after:content-[attr(data-label)]"

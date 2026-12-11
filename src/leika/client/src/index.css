@@ -1,12 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-/* shadcn/typeset, vendored verbatim from the upstream file so it can be
-   diffed against it and replaced by a newer copy without a merge. It is not
-   in the registry the pinned `shadcn` resolves against, which is why it is a
-   file here rather than a dependency. Everything a markdown document is drawn
-   with comes from it; what Leika adds is below, and only where typeset takes
-   no position -- how wide a document is being the whole of it. */
+/* shadcn/typeset, vendored verbatim so a newer copy can replace it: the
+   pinned `shadcn` registry does not carry it. */
 @import "./typeset.css";
 @import "@fontsource-variable/geist";
 
@@ -14,12 +10,10 @@
 
 @theme inline {
   --font-heading: var(--font-sans);
-  /* The platform's interface face first, as Rex draws its chrome in it: SF
-     on Apple devices. Everywhere else the bundled Geist stands in, so other
-     platforms get one consistent face rather than whatever `system-ui` is. */
+  /* SF on Apple devices, as Rex; elsewhere the bundled Geist, so other
+     platforms get one face rather than whatever `system-ui` is. */
   --font-sans: -apple-system, BlinkMacSystemFont, "Geist Variable", sans-serif;
-  /* The two sizes the UI actually uses, each a pixel down from stock. Their
-     line heights are unitless ratios, so they follow without being restated. */
+  /* The two sizes the UI uses, each a pixel down from stock. */
   --text-xs: 0.6875rem; /* 11px */
   --text-sm: 0.8125rem; /* 13px */
   --leading-tight: 1;
@@ -50,12 +44,10 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* shadcn's neutral palette, shifted to Rex's surfaces: the window chrome
-   (`background`) is a light grey that the canvas and the docked sidebar sit
-   on, and panes, raised tabs, menus and the floating panel are cards above
-   it. A token that carries the same value as another in BOTH themes points at
-   it instead of repeating it, which is what leaves `.dark` restating anchors
-   alone. */
+/* shadcn's neutral palette on Rex's surfaces: the chrome (`background`) is
+   what the canvas and docked sidebar sit on; panes, menus and the floating
+   panel are cards above it. A token equal to another in both themes points at
+   it, so `.dark` restates only the anchors. */
 :root {
   --background: #f8f8f8;
   --foreground: oklch(0.145 0 0);
@@ -76,29 +68,23 @@
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
   --radius: 0.5rem;
-  /* Whatever the control panel is painted on, for the things inside it that
-     have to hide what is behind them -- a list entry lifted off its list,
-     say. The panel sets it for itself, since docked it is the chrome and
-     floating it is a card; this is the docked default. */
+  /* What the control panel is painted on, for things inside it that must
+     hide what is behind them. The panel sets it; this is the docked default. */
   --leika-panel-surface: var(--background);
   /* Image and video letterboxing matches the pane card they sit in. */
   --leika-media-background: var(--card);
-  /* Rex's pane cards: rounded, separated by a strip of chrome, and outlined
-     by a hairline that reads on either surface because it is translucent. */
+  /* The hairline is translucent so it reads on either surface. */
   --leika-pane-radius: 10px;
   --leika-pane-gap: 8px;
   --leika-hairline: oklch(0 0 0 / 7%);
-  /* Two elevations. Raised: an active tab, a selected entry, a control that
-     sits proud of the chrome. Floating: whatever hovers over the canvas --
-     the floating panel, menus, popovers, the command palette, a dragged pane. */
+  /* Raised: active tabs, selected entries. Floating: whatever hovers over
+     the canvas, such as menus, popovers and a dragged pane. */
   --leika-shadow-raised:
     0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 6%);
   --leika-shadow-floating:
     0 0 0 1px var(--leika-hairline), 0 12px 32px -8px oklch(0 0 0 / 18%),
     0 2px 6px oklch(0 0 0 / 6%);
-  /* How far an open dropdown menu may widen to fit its longest option. The
-     menu's own minimum (its trigger's width) wins over this, so it caps only
-     the growth; an option longer still keeps its ellipsis and hover scroll. */
+  /* How far an open dropdown may widen to fit its longest option. */
   --leika-menu-max-width: min(32rem, calc(100vw - 1rem));
 }
 
@@ -128,8 +114,7 @@
     @apply border-border outline-ring/50;
   }
 
-  /* The app fills the window and never scrolls as a page: panels and panes
-     each scroll inside their own bounds. */
+  /* The app never scrolls as a page; panels and panes scroll themselves. */
   html,
   body,
   #root {
@@ -139,12 +124,10 @@
 
   body {
     @apply overflow-hidden overscroll-y-none bg-background font-normal text-foreground antialiased;
-    /* Readouts that change in place keep their width: a slider value or a
-       frame counter does not shuffle its neighbours as its digits change. */
+    /* Readouts that change in place keep their width. */
     font-variant-numeric: tabular-nums;
   }
 
-  /* Thin, quiet scrollbars, in the manner of an overlay bar. */
   * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent)
@@ -155,11 +138,8 @@
     @apply overflow-hidden;
   }
 
-  /* Native number spinners appear on hover and focus, which in a panel this
-     dense reads as the field flickering as the pointer crosses it. Arrow keys
-     still step the value.
-     Firefox hides them from the field itself; Chrome and Safari only honor the
-     prefixed property on the spin button, and ignore the unprefixed one. */
+  /* Hover-only spinners read as flicker in a dense panel; arrow keys still
+     step. Chrome and Safari honor only the prefixed spin-button property. */
   input[type="number"] {
     appearance: textfield;
   }
@@ -171,11 +151,10 @@
   }
 }
 
-/* A collapsed desktop panel leaves its badge as the way back in. The rest
-   becomes click-through; native pointer events on the card own the delay.
-   Focus-visible preserves keyboard access without letting focus restored by
-   a pointer dismissal keep the panel open. Header popouts keep their anchor
-   visible while open. Touch layouts retain the whole header. */
+/* An idle collapsed desktop panel fades to its connection badge and becomes
+   click-through. Focus-visible, not focus, keeps it shown: focus restored by a
+   pointer dismissal must not keep it open. Open header popouts keep their
+   anchor. Touch layouts keep the whole header. */
 .leika-control-panel[data-leika-collapsed] {
   @media (prefers-reduced-motion: no-preference) {
     transition:
@@ -211,9 +190,8 @@
   }
 }
 
-/* A clipped label keeps its ellipsis until the shared hover-scroll cycle is
-   active. The component supplies the measured transform; this rule only lets
-   the full line occupy its natural width while it travels. */
+/* A clipped label keeps its ellipsis until hover scrolling starts; then the
+   full line takes its natural width while the component moves it. */
 [data-leika-hover-scroll] {
   overflow: hidden;
 }
@@ -222,8 +200,7 @@
   flex: 1 1 auto;
 }
 
-/* Native inputs keep their idle ellipsis, but it must not be painted over the
-   value while its text viewport is travelling. */
+/* An input's ellipsis must not paint over its value while it scrolls. */
 [data-leika-hover-scroll-input][data-leika-hover-scroll-active] {
   text-overflow: clip;
 }
@@ -237,29 +214,21 @@
   text-overflow: clip;
 }
 
-/* Generated GUI rows pack many controls into a narrow panel, so the controls
-   they hold run one step tighter than the default form sizing. Defined as a
-   utility (not a component class) so it outranks each control's own height,
-   and it covers the row itself as well as its controls so callers do not have
-   to restate the typography. */
+/* GUI rows run their controls one step tighter than default form sizing. A
+   utility, not a component class, so it outranks each control's own height. */
 @utility gui-row-controls {
   &,
   & [data-slot] {
     @apply font-normal leading-tight;
   }
 
-  /* Except the one control whose lines are READ rather than fitted into a
-     row. Leading 1 is what packs a control into the row's 24px, and it sets
-     the descenders of one line of a note against the tops of the next. Later
-     than the rule above and no more specific, so it wins on order alone --
-     and it decides the height of the box, `rows` being a count of lines. */
+  /* A textarea's lines are read, so it keeps readable leading; it wins over
+     the rule above on order, and sets the box height (`rows` counts lines). */
   & [data-slot="textarea"] {
     @apply leading-snug;
   }
 
-  /* One height for every control that shares a row with a label: 24px, the
-     row's own minimum. A button left at its standalone 32px was the odd one
-     out, and made the row it sat in taller than the rest of the panel. */
+  /* Every control in a labeled row is the row's 24px minimum. */
   &
     :is(
       [data-slot="input"],
@@ -272,10 +241,7 @@
     @apply h-6;
   }
 
-  /* The select trigger picks its height through a `data-size` variant, which
-     ties with the rule above on specificity and wins on order. Matching the
-     attribute settles it, so a plain dropdown is the same height as every
-     other control in the row. */
+  /* The select trigger's `data-size` variant would win on order otherwise. */
   & [data-slot="select-trigger"][data-size] {
     @apply h-6;
   }
@@ -284,8 +250,7 @@
     @apply py-0;
   }
 
-  /* A segment sits inside its track's 2px inset, so the track is what takes
-     the row's 24px. More specific than the rule above, which it overrides. */
+  /* A segment sits inside its track's 2px inset; the track takes the 24px. */
   &
     [data-leika-group-run]
     > :is([data-slot="button"], [data-slot="toggle-group-item"]) {
@@ -293,25 +258,9 @@
   }
 }
 
-/* How wide a document is, which is the one thing typeset leaves to whoever
-   shows one: it sets the size, the leading and the space between blocks, and
-   says nothing about the room a block gets.
-
-   Every block keeps to the measure and is centred in what it was given, since
-   writing is read a line at a time and a line the eye cannot track back to the
-   start of is harder to read however much room the window has.
-
-   A table is the exception, and gets the whole width to lay its columns out
-   in: it is read by the column a cell is under and the row it is in, so the
-   measure buys it nothing and costs its columns the room they needed. What is
-   lifted is the limit, not the size -- typeset sets a table to `max-content`
-   inside its scroll box, so three short columns stay three short columns, and
-   the table is centred in the width rather than started at the edge of it, so
-   the widths a document takes read as one column of it widening and narrowing
-   rather than as blocks that begin in two places.
-
-   Only the document's top-level blocks take the width limit. Nested media is
-   centred inside its own block, together with its expand control. */
+/* A document's top-level blocks keep to the measure, centred. Tables take
+   the whole width, since they are read by column, but stay centred at their
+   `max-content` size. Nested media centres inside its own block. */
 @utility reading-measure {
   & > * {
     margin-inline: auto;
@@ -328,16 +277,10 @@
   }
 }
 
-/* A file preview keeps the complete document in the DOM: links, browser find,
-   selection and assistive technology can therefore still reach its tail.
-   The expensive style/layout/paint work for distant blocks is left until the
-   browser's proximity window reaches them, however, so the beginning gets the
-   first useful paint. `auto` remembers the real block size after it has been
-   visited; the non-zero fallback keeps a stable scroll runway beforehand.
-
-   Headings stay active because the optional contents rail measures them.
-   Table wrappers stay active to preserve their horizontal scroll geometry.
-   Media keeps its existing measured geometry and native lazy-loading path. */
+/* A file preview keeps the whole document in the DOM for find, selection
+   and assistive technology, but defers rendering distant blocks so the start
+   paints first. Headings stay rendered for the contents rail to measure,
+   table wrappers for their scroll geometry, and media for lazy loading. */
 [data-slot="file-preview-reading-frame"]
   .typeset
   > :not(
@@ -388,46 +331,26 @@
   }
 }
 
-/* Where a heading comes to rest when a link in the document is followed to it.
-   Scrolled flush, a heading arrives touching the top edge of the frame and
-   reads as the end of what came before it rather than the start of what
-   follows; the gap is the same one it would have had on the page. */
+/* A heading followed by a link keeps a gap above it. */
 .typeset :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-block-start: 1rem;
 }
 
-/* A block that scrolls sideways keeps the scroll and not the bar: a document
-   sits in a panel row as well as in a dialog, and a fence long enough to
-   scroll would hang a bar of furniture under the prose on every one of them,
-   whether or not the reader ever needs it. The block still scrolls by wheel
-   and by touch. typeset gives the overflow; what to do about the bar is a
-   question it leaves open. */
+/* Sideways-scrolling blocks scroll by wheel and touch without a bar. */
 .typeset :is(pre, .typeset-scroll) {
   @apply no-scrollbar;
 }
 
-/* The measure a document's writing is set to: how wide a line of it may run,
-   named by the surface showing the document and read by every block in it.
-
-   Registered rather than left as a plain custom property, so that it is a
-   *length* -- resolved once, where it is set, against the size the document is
-   read at. Unregistered, a custom property is a piece of text substituted into
-   whoever asks for it, and `ch` would be re-resolved against each block's own
-   size: a 2em heading would take twice the measure of the paragraph under it,
-   and a 0.9em fence nine tenths of it, which is the opposite of a measure.
-
-   The initial value is the whole width, so a surface that names no measure
-   limits nothing and a document lays out as it did before there was one. */
+/* The line length a surface sets for its document. Registered as a length so
+   `ch` resolves once where it is set, not against each block's font size. */
 @property --measure {
   syntax: "<length-percentage>";
   inherits: true;
   initial-value: 100%;
 }
 
-/* While a list entry is being carried, the whole document keeps the closed
-   hand. The pointer leaves the grip the moment the row starts moving, and a
-   cursor that turned into a text beam over the boxes it passes -- or an arrow
-   over the canvas -- would read as having let go of it. */
+/* A carried list entry keeps the closed hand everywhere, since the pointer
+   leaves the grip as soon as the row moves. */
 .leika-carrying,
 .leika-carrying * {
   cursor: grabbing !important;

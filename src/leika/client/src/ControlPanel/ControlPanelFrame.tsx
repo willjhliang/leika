@@ -1,10 +1,8 @@
-// The desktop control panel, a Rex sidebar. Docked to the left or right edge
-// it is painted on the window chrome, full height, and the canvas gives up its
-// width; dragged out by its header it floats over the canvas as a window. A
-// click on the header collapses it to the header and back; a double-click
-// sends it home. Away from the pointer, a collapsed header fades to its status
-// badge. Its side edges resize its width. Its header row is as tall as the
-// page tabs beside it, which the Compact pane style shortens.
+// The desktop control panel. Docked to an edge it is part of the window
+// chrome and the canvas gives up its width; dragged out by its header it
+// floats over the canvas. A header click collapses it, a double-click sends it
+// home, and its side edges resize it. A collapsed header away from the pointer
+// fades to its status badge.
 
 import React from "react";
 
@@ -41,8 +39,7 @@ export function ControlPanelFrame() {
   const panel = useControlPanel();
   const layout = panel.store();
   const viewer = useViewer();
-  // Without any GUI on the selected page -- connecting, inactive, or a page
-  // the server added no controls to -- the panel is its header alone.
+  // Without GUI on the selected page, the panel is its header alone.
   const root = useSelectedPageGuiRoot();
   const hasGenerated = viewer.useGui(
     (state) =>
@@ -66,13 +63,13 @@ export function ControlPanelFrame() {
       timer = window.setTimeout(() => setIdle(true), AUTOHIDE_DELAY_MS);
     };
     // Native events follow the physical card, so moving into a portaled menu
-    // counts as leaving. Movement and presses also reveal a card dragged
-    // under the pointer without an enter event. CSS keeps open popouts and
-    // keyboard-focused controls visible even once this timer has elapsed.
+    // counts as leaving; moves and presses reveal a card dragged under the
+    // pointer without an enter event. CSS keeps open popouts and keyboard
+    // focus visible after the timer.
     const revealEvents = ["pointerenter", "pointermove", "pointerdown"];
     for (const type of revealEvents) card.addEventListener(type, reveal);
     card.addEventListener("pointerleave", leave);
-    // A saved collapsed panel also hides when restored away from the pointer.
+    // A collapsed panel restored away from the pointer also hides.
     if (!card.matches(":hover")) leave();
     return () => {
       window.clearTimeout(timer);
@@ -89,13 +86,13 @@ export function ControlPanelFrame() {
   const compact = viewer.useSettings((state) => state.paneStyle === "compact");
   const hasPageTabs = viewer.useViewport((state) => state.pageOrder.length > 1);
   const docked = layout.placement !== "floating";
-  // Collapsed in its docked corner, the header stays on the chrome when it
-  // has the page tabs' row to sit in; with no tabs it is over the panes.
+  // Collapsed in its docked corner, the header stays on the chrome when the
+  // page tabs' row is there to hold it; otherwise it is over the panes.
   const raised = !docked || (layout.collapsed && !hasPageTabs);
   const showBody = hasGenerated && !layout.collapsed;
 
-  /** Follow one pointer until it lifts. Escape, or losing the pointer, puts
-   * back the layout the gesture started from. */
+  /** Follow one pointer until it lifts. Escape or a lost pointer restores the
+   * layout the gesture started from. */
   const follow = (
     event: React.PointerEvent<HTMLElement>,
     onMove: (move: PointerEvent) => void,
@@ -127,17 +124,14 @@ export function ControlPanelFrame() {
 
   const onHeaderPointerDown = (event: React.PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
-    // React portals bubble through the header, but their popups and backdrops
-    // are outside its drag/collapse surface.
+    // Events from portaled popups bubble through React to the header.
     if (!event.currentTarget.contains(event.target as Node)) return;
-    // The header is a handle: no text selection, and focus stays put.
+    // A handle: no text selection, and focus stays put.
     event.preventDefault();
     const start: [number, number] = [event.clientX, event.clientY];
     const before = panel.store.get();
     const canvas = canvasRect();
     const card = cardRef.current!.getBoundingClientRect();
-    // Floating offsets that keep the header under the pointer, wherever the
-    // panel starts.
     const startRight = canvas.right - card.right;
     const startTop = card.top - canvas.top;
     let dragging = false;
@@ -210,8 +204,7 @@ export function ControlPanelFrame() {
             maxWidth,
           );
           const change: Partial<ControlPanelLayout> = { width };
-          // A floating panel is placed by its right edge, which only a
-          // right-side resize moves.
+          // A floating panel is placed by its right edge.
           if (side === "right" && !docked) {
             change.right = Math.max(
               0,
@@ -227,8 +220,7 @@ export function ControlPanelFrame() {
   return (
     <>
       {dropEdge !== null && (
-        // Where the panel will dock if released here: a slot the size of the
-        // docked panel, set in from the window's edges like the pane cards.
+        // Where the panel docks if released here.
         <div
           aria-hidden="true"
           data-leika-dock-preview={dropEdge}
@@ -246,14 +238,11 @@ export function ControlPanelFrame() {
         data-leika-collapsed={layout.collapsed || undefined}
         data-leika-idle={(layout.collapsed && idle) || undefined}
         className={cn(
-          // A grid: the body row then scrolls inside whatever height the
-          // panel is given or capped at. The column must also shrink below
-          // its contents' natural width so long labels truncate within it.
+          // The body row scrolls within the panel's height, and the column
+          // shrinks below its contents so long labels truncate.
           "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] text-sm text-foreground",
-          // Docked, the panel is part of the window chrome, and the pane
-          // cards' own edges are what set it apart. Floating, or folded to
-          // its header over the panes, it is a window raised off them, and
-          // whatever inside it has to hide what is behind it paints the card.
+          // Floating, or folded over the panes, it is a raised card; docked,
+          // it is window chrome.
           raised
             ? "rounded-xl bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]"
             : "bg-background",
@@ -267,7 +256,7 @@ export function ControlPanelFrame() {
                 width: layout.width,
               }
             : {
-                // A shrinking window pulls a saved position back into view.
+                // A shrinking window pulls a saved position into view.
                 right: `clamp(0px, ${layout.right}px, calc(100% - ${layout.width}px))`,
                 top: `clamp(0px, ${layout.top}px, calc(100% - ${KEEP_HEADER_PX}px))`,
                 width: layout.width,
@@ -286,9 +275,7 @@ export function ControlPanelFrame() {
           <PanelHeader />
         </div>
         {/* Hidden rather than unmounted, so half-typed values survive a
-            collapse. The top padding gives first-row ink that rises above
-            its box room inside the scroll clip, and the clip keeps to a
-            floating window's rounded corners. */}
+            collapse. */}
         <div
           hidden={!showBody}
           className="min-h-0 overflow-y-auto rounded-[inherit] px-3 pt-1 pb-3"

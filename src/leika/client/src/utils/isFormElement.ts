@@ -1,7 +1,5 @@
-/** Returns true if the element is a text-entry control (INPUT, TEXTAREA,
- * SELECT, or contentEditable). Used to suppress global keyboard handlers --
- * command shortcuts and playback controls -- while the user is
- * typing into a form field. */
+/** Whether the target is a text-entry control, where global shortcuts must
+ * not fire. */
 export function isFormElement(target: EventTarget | Element | null): boolean {
   const el = target as HTMLElement | null;
   if (el === null) return false;

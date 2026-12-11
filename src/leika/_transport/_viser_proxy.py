@@ -23,7 +23,7 @@ from websockets.http11 import Request, Response
 from websockets.legacy.client import connect
 from websockets.legacy.server import WebSocketServerProtocol
 
-from ._http_security import _canonical_hostname, _is_loopback_host
+from ._http_security import _canonical_hostname, _is_loopback_host, response
 
 if TYPE_CHECKING:
     import httpcore
@@ -33,6 +33,26 @@ VISER_PROXY_PREFIX = "/_leika/viser/"
 _ROOT_ASSET_URL = re.compile(
     rb"""(?<=["'])/(?=assets/|logo\.svg|manifest\.json)|(?<=url\()/(?!/)"""
 )
+
+
+_TEXT_TYPES = ("text/html", "text/css", "application/javascript", "text/javascript")
+_REPRESENTATION_HEADERS = (
+    "Content-Type",
+    "Content-Encoding",
+    "ETag",
+    "Content-Range",
+    "Accept-Ranges",
+)
+
+
+def _sent_once(headers: Headers, names: tuple[str, ...]) -> dict[str, str]:
+    """Those of ``names`` that ``headers`` carries exactly once."""
+    copied = {}
+    for name in names:
+        values = headers.get_all(name)
+        if len(values) == 1:
+            copied[name] = values[0]
+    return copied
 
 
 def _rebase_assets(payload: bytes, prefix: str) -> bytes:
@@ -134,73 +154,46 @@ class ViserProxy:
         host = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
         return f"http://{host}:{endpoint.port}{path}"
 
-    async def http_response(self, request: Request) -> Response:
+    async def http_response(self, request: Request, endpoint: ViserEndpoint, path: str) -> Response:
+        """Fetch ``path`` from a matched endpoint for ``request``."""
         import httpcore
 
-        matched = self.match(request.path)
-        if matched is None:
-            return Response(http.HTTPStatus.NOT_FOUND, "NOT FOUND", Headers())
-        endpoint, path = matched
-        headers = {}
-        # Text assets may need their root URLs rebased. Fetch raw identity
-        # representations so neither compressed data nor partial ranges are
-        # accidentally treated as editable source.
+        # Text assets may need their root URLs rebased: fetch them whole and
+        # unencoded, never as compressed data or partial ranges.
         asset_path = path.partition("?")[0]
         rebase = asset_path == "/" or asset_path.endswith((".html", ".js", ".css"))
-        forwarded = (
-            ("Accept",) if rebase else ("Accept", "Accept-Encoding", "If-None-Match", "Range")
-        )
-        for name in forwarded:
-            values = request.headers.get_all(name)
-            if len(values) == 1:
-                headers[name] = values[0]
         if rebase:
-            headers["Accept-Encoding"] = "identity"
+            headers = {**_sent_once(request.headers, ("Accept",)), "Accept-Encoding": "identity"}
+        else:
+            headers = _sent_once(
+                request.headers, ("Accept", "Accept-Encoding", "If-None-Match", "Range")
+            )
         try:
             async with self._client().stream(
                 "GET",
                 self._url(endpoint, path),
-                headers=headers,
+                headers=list(headers.items()),
                 extensions={"timeout": {"connect": 5, "read": 15, "write": 15, "pool": 5}},
             ) as upstream:
-                # Only representation headers cross the boundary. Never cookies,
-                # redirects, CORS grants or backend connection/security policies.
-                outgoing = Headers()
                 upstream_headers = Headers(
                     (name.decode("ascii"), value.decode("latin-1"))
                     for name, value in upstream.headers
                 )
-                for name in (
-                    "Content-Type",
-                    "Content-Encoding",
-                    "ETag",
-                    "Content-Range",
-                    "Accept-Ranges",
-                ):
-                    values = upstream_headers.get_all(name)
-                    if len(values) == 1:
-                        outgoing[name] = values[0]
+                # Only representation headers cross the boundary: never cookies,
+                # redirects, CORS grants or the backend's security policies.
+                outgoing = _sent_once(upstream_headers, _REPRESENTATION_HEADERS)
                 outgoing["Content-Security-Policy"] = "frame-ancestors 'self'"
                 outgoing["Cache-Control"] = "no-store"
                 payload = b"".join([chunk async for chunk in upstream.aiter_stream()])
                 content_type = outgoing.get("Content-Type", "").partition(";")[0]
-                if rebase and content_type in (
-                    "text/html",
-                    "text/css",
-                    "application/javascript",
-                    "text/javascript",
-                ):
+                if rebase and content_type in _TEXT_TYPES:
                     if outgoing.get("Content-Encoding", "identity") != "identity":
-                        return Response(
-                            http.HTTPStatus.BAD_GATEWAY, "ENCODED VISER ASSET", Headers()
-                        )
+                        return response(http.HTTPStatus.BAD_GATEWAY)
                     payload = _rebase_assets(payload, endpoint.path)
-                    if "ETag" in outgoing:
-                        del outgoing["ETag"]
-                reason = upstream.extensions.get("reason_phrase", b"").decode("ascii", "replace")
-                return Response(upstream.status, reason, outgoing, payload)
+                    outgoing.pop("ETag", None)
+                return Response(upstream.status, "", Headers(outgoing), payload)
         except (httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException):
-            return Response(http.HTTPStatus.BAD_GATEWAY, "VISER UNAVAILABLE", Headers())
+            return response(http.HTTPStatus.BAD_GATEWAY)
 
     async def websocket(self, connection: WebSocketServerProtocol) -> None:
         matched = self.match(connection.path)

@@ -1,22 +1,14 @@
-"""Share tunnels: reach a local leika server from anywhere, no port forwarding.
+"""Share tunnels: a Cloudflare quick tunnel (``cloudflared``) to the local server.
 
-Built on Cloudflare quick tunnels (the ``cloudflared`` binary): the process
-opens an *outbound* connection to Cloudflare's edge and receives a random
-public ``https://....trycloudflare.com`` URL that proxies back to the local
-port. Outbound-only means it works from behind NATs, firewalls, and VPNs.
-Because leika serves its client and websocket on one port, the single tunnel
-covers the whole app, and the HTTPS termination at the edge upgrades the
-client's websocket to ``wss://`` for free.
-
-The tunnel makes the dashboard publicly reachable, so the server refuses to
-share without a password; see ``leika.Server(share=True)``.
+The tunnel is an outbound connection, so it works behind NATs and firewalls,
+and its TLS edge upgrades the client's websocket to ``wss://``. The server
+refuses to share without a password; see ``leika.Server(share=True)``.
 """
 
 from __future__ import annotations
 
 import atexit
 import contextlib
-import math
 import re
 import shutil
 import subprocess
@@ -30,6 +22,7 @@ _SHARE_URL_PATTERN = re.compile(
 )
 
 _PROCESS_STOP_TIMEOUT_SECONDS = 5.0
+# A cloudflared that exits this soon after printing its URL never served it.
 _STARTUP_STABILITY_SECONDS = 0.05
 
 _INSTALL_HINT = (
@@ -50,36 +43,25 @@ def find_share_url(line: str) -> str | None:
         return None
     url = match.group(0).lower()
     # cloudflared's own registration endpoint, not a tunnel.
-    if url == "https://api.trycloudflare.com":
-        return None
-    return url
+    return None if url == "https://api.trycloudflare.com" else url
 
 
 class CloudflaredTunnel:
-    """Run ``cloudflared`` as a subprocess and report the public URL.
+    """A ``cloudflared`` quick tunnel to ``local_port``, started once."""
 
-    Args:
-        local_port: Local port the tunnel forwards to.
-        binary: Path to the cloudflared binary; looked up on the PATH when
-            omitted.
-    """
-
-    def __init__(self, local_port: int, binary: str | None = None) -> None:
+    def __init__(self, local_port: int) -> None:
         self._local_port = local_port
-        self._binary = binary
         self._process: subprocess.Popen | None = None
-        self._started = False
         self._closed = False
         self._state_lock = threading.Lock()
         self._url: str | None = None
         self._url_event = threading.Event()
-        # Kept for error messages: when cloudflared dies or stalls, its own
-        # output is the only useful diagnostic.
+        # cloudflared's own output is the only useful diagnostic of a failure.
         self._recent_lines: deque[str] = deque(maxlen=20)
 
     @property
     def url(self) -> str | None:
-        """Public URL, or None until the tunnel is established."""
+        """Public URL, or None before the tunnel is established and after it ends."""
         with self._state_lock:
             return self._url
 
@@ -89,23 +71,9 @@ class CloudflaredTunnel:
         Raises :class:`ShareTunnelError` if cloudflared is missing, exits
         early, or produces no URL within ``timeout`` seconds.
         """
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or not math.isfinite(timeout)
-            or timeout <= 0
-        ):
-            raise ValueError("timeout must be a positive finite number.")
-        with self._state_lock:
-            if self._started:
-                raise RuntimeError(
-                    "CloudflaredTunnel instances are one-shot and cannot be restarted."
-                )
-            self._started = True
-        binary = self._binary if self._binary is not None else shutil.which("cloudflared")
+        binary = shutil.which("cloudflared")
         if binary is None:
             raise ShareTunnelError(_INSTALL_HINT)
-
         try:
             process = subprocess.Popen(
                 [
@@ -116,48 +84,24 @@ class CloudflaredTunnel:
                     "--no-autoupdate",
                 ],
                 stdout=subprocess.PIPE,
-                # cloudflared logs (URL included) go to stderr; fold the streams
-                # so one reader sees everything.
+                # cloudflared logs its URL to stderr; one reader sees both streams.
                 stderr=subprocess.STDOUT,
                 text=True,
                 errors="replace",
             )
         except OSError as error:
             raise ShareTunnelError(f"Failed to start cloudflared: {error}") from error
-        with self._state_lock:
-            closed_during_startup = self._closed
-            if not closed_during_startup:
-                self._process = process
-        if closed_during_startup:
-            self._terminate_process(process)
-            raise ShareTunnelError("cloudflared tunnel was closed during startup")
-
-        # The child is not in our process group's care: without this it would
-        # outlive a program that never calls stop().
+        self._process = process
+        # The child would otherwise outlive a program that never calls close().
         atexit.register(self.close)
+        threading.Thread(target=self._read_output, args=(process,), daemon=True).start()
 
-        try:
-            threading.Thread(target=self._read_output, daemon=True).start()
-        except BaseException as error:
-            self.close()
-            raise ShareTunnelError(f"Failed to start cloudflared output reader: {error}") from error
-
-        if not self._url_event.wait(timeout):
-            self.close()
+        if self._url_event.wait(timeout):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=_STARTUP_STABILITY_SECONDS)
         with self._state_lock:
-            process = self._process
-            url = self._url
-        if process is not None and url is not None:
-            try:
-                process.wait(timeout=min(float(timeout), _STARTUP_STABILITY_SECONDS))
-            except subprocess.TimeoutExpired:
-                pass
-        with self._state_lock:
-            process = self._process
-            url = self._url
+            url = self._url if process.poll() is None else None
             output = "".join(self._recent_lines).strip()
-        if process is None or process.poll() is not None:
-            url = None
         if url is None:
             self.close()
             raise ShareTunnelError(
@@ -165,11 +109,8 @@ class CloudflaredTunnel:
             )
         return url
 
-    def _read_output(self) -> None:
-        with self._state_lock:
-            process = self._process
-        if process is None or process.stdout is None:
-            return
+    def _read_output(self, process: subprocess.Popen) -> None:
+        assert process.stdout is not None
         for line in process.stdout:
             url = find_share_url(line)
             with self._state_lock:
@@ -177,9 +118,7 @@ class CloudflaredTunnel:
                 if not self._closed and self._url is None and url is not None:
                     self._url = url
                     self._url_event.set()
-        # EOF means the advertised URL is no longer live. Clear it only if
-        # this reader still owns the same process; close() may already have
-        # taken ownership for bounded termination.
+        # EOF means the URL is dead. close() may already own the termination.
         with self._state_lock:
             owns_process = self._process is process
             if owns_process:
@@ -187,37 +126,30 @@ class CloudflaredTunnel:
                 self._url = None
             self._url_event.set()
         if owns_process:
-            self._terminate_process(process)
-
-    @staticmethod
-    def _terminate_process(process: subprocess.Popen) -> None:
-        """Terminate one child without an unbounded wait."""
-        if process.poll() is not None:
-            return
-        with contextlib.suppress(OSError):
-            process.terminate()
-        try:
-            process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)
-            return
-        except subprocess.TimeoutExpired:
-            pass
-        with contextlib.suppress(OSError):
-            process.kill()
-        try:
-            process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            # A killed child should always become waitable, but close() must
-            # remain bounded even for a broken Popen stand-in or OS edge case.
-            pass
+            _terminate(process)
 
     def close(self) -> None:
         """Tear the tunnel down. The public URL stops working immediately."""
         atexit.unregister(self.close)
         with self._state_lock:
             self._closed = True
-            process = self._process
-            self._process = None
+            process, self._process = self._process, None
             self._url = None
             self._url_event.set()
         if process is not None:
-            self._terminate_process(process)
+            _terminate(process)
+
+
+def _terminate(process: subprocess.Popen) -> None:
+    """Terminate one child, killing it if that times out; every wait is bounded."""
+    if process.poll() is not None:
+        return
+    with contextlib.suppress(OSError):
+        process.terminate()
+    try:
+        process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            process.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)

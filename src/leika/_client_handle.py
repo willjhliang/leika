@@ -22,14 +22,11 @@ if TYPE_CHECKING:
 
 
 class ClientHandle:
-    """A connected browser with its own client-local GUI."""
+    """A connected browser, with its own GUI."""
 
     def __init__(self, conn: WebsockClientConnection, server: Server) -> None:
-        # Private attributes.
         self._websock_connection = conn
         self._server = server
-
-        # Public attributes.
         self.gui: GuiApi = GuiApi(
             self,
             thread_executor=server._thread_executor,
@@ -38,7 +35,7 @@ class ClientHandle:
         )
         """This client's own GUI, which adds to its view of the default page."""
         self.client_id: int = conn.client_id
-        """Unique ID for this client."""
+        """Unique ID of this connection."""
         self._transfer_lock = threading.Lock()
         self._transfer_cancel_from_uuid: dict[str, threading.Event] = {}
 
@@ -50,23 +47,12 @@ class ClientHandle:
             cancelled.set()
 
     def flush(self) -> None:
-        """Request immediate windowing of this client's pending messages.
-
-        This skips the normal batching delay but doesn't wait for socket
-        delivery or for the browser to apply the batch.
-        """
+        """Send this client's pending messages now, without waiting for delivery."""
         self._server._websock_server.flush_client(self.client_id)
 
     def atomic(self) -> ContextManager[None]:
-        """Hold outgoing delivery until the outermost context exits.
-
-        Queued messages keep their order and are then emitted in one or more
-        transport-bounded windows. This is a soft timing constraint, not a
-        browser-side transactional or all-or-nothing commit.
-
-        Returns:
-            Context manager.
-        """
+        """Hold this client's outgoing messages until the outermost ``with``
+        block exits; see :meth:`Server.atomic`."""
         return self._websock_connection.atomic()
 
     def send_file_download(
@@ -79,21 +65,14 @@ class ClientHandle:
         """Send a file for this client to download.
 
         Args:
-            filename: Name of the file to send. Used to infer MIME type.
-            content: Contents of the file, or a path to read them from. Text
-                has to be encoded: a `str` names no file and holds no bytes,
-                so it is refused rather than guessed at. A path is opened when
-                the transfer starts and streamed from that open file, so
-                replacing the path mid-send does not alter the transfer, while
-                writing into the same file can. Calls from the server event
-                loop or inside an atomic block start the transfer on a worker
-                thread, so their read errors are reported asynchronously. At
-                most 8 MiB of file payload is queued per client; the browser
-                assembles the whole file before saving it.
+            filename: Name of the file, which also gives its MIME type.
+            content: The bytes (a ``str`` is refused), or a path, streamed from
+                the file opened when the transfer starts. Calls on the event
+                loop or inside :meth:`atomic` send from a worker thread, which
+                reports read errors.
             chunk_size: Positive part size, at most 8 MiB.
-            save_immediately: Whether to save the file immediately. If `False`,
-                a link to the file will be shown as a notification. Being able to
-                right click the link and choose "Save as..." can be useful.
+            save_immediately: Save the file at once, rather than offer a link in
+                a notification.
         """
         filename, content = validate_file_send(filename, content, chunk_size)
         if type(save_immediately) is not bool:
@@ -107,26 +86,19 @@ class ClientHandle:
         chunk_size: int = 1024 * 1024,
         max_bytes: int = PREVIEW_MAX_BYTES,
     ) -> None:
-        """Send a file for this client to look at in a dialog.
+        """Open a file in a dialog on this client.
 
-        The same transfer as :meth:`send_file_download`, shown rather than
-        saved: text and markdown as themselves, images, audio and video in
-        players, PDFs in a frame, and anything with no viewer of its own as a
-        card naming it and offering to download it instead.
+        Text and Markdown show as such, media in players, PDFs in a frame, and
+        other files as a card offering a download.
 
         Args:
-            filename: Name of the file to send. Its type decides which viewer
-                the browser reaches for, so an extension is worth having.
-            content: Contents of the file, or a path to read them from; see
-                :meth:`send_file_download`.
+            filename: Name of the file, whose type picks the viewer.
+            content: The bytes, or a path; see :meth:`send_file_download`.
             chunk_size: Positive part size, at most 8 MiB.
-            max_bytes: Size past which the file is not sent at all, and the
-                client is told why. A preview is held whole in the browser, so
-                an arbitrarily large file would be an arbitrarily large tab.
-                Defaults to 64 MiB. The bundled browser renders plain-text
-                sources only through 16 MiB and Markdown through 1 MiB;
-                larger files remain available to download rather than render
-                inline.
+            max_bytes: Size above which the file is not sent and the client is
+                told why; 64 MiB by default. The browser renders text only up
+                to 16 MiB and Markdown up to 1 MiB, offering larger files as
+                downloads.
         """
         filename, content = validate_file_send(filename, content, chunk_size)
         _validate_nonnegative_integer(max_bytes, "max_bytes")
@@ -153,14 +125,8 @@ class ClientHandle:
         source_uuid: str | None = None,
         source_version: str | None = None,
     ) -> None:
-        """Send a checked preview, plus what only a preview button knows.
-
-        A button's file can be asked for again -- reloaded by hand, or resent
-        when the file it was read from changes -- and the browser does the
-        asking, so it has to be told which component to ask and what it is
-        already holding. A script calling the public method has no component
-        behind it and passes neither.
-        """
+        """Send a checked preview; a preview button also names itself and its
+        file's version, so the browser can ask it for the file again."""
 
         def send() -> None:
             rejected_size = self._send_file(
@@ -177,8 +143,6 @@ class ClientHandle:
                     self._websock_connection.queue_message(
                         _messages.GuiPreviewCancelMessage(source_uuid)
                     )
-                # Said rather than sent: the alternative is a tab that stops
-                # responding with nothing on screen to explain why.
                 self.gui.add_notification(
                     "Too large to preview",
                     f"{filename} is {format_bytes(rejected_size)}, over the"
@@ -188,12 +152,8 @@ class ClientHandle:
         self._run_file_transfer(send)
 
     def _run_file_transfer(self, send: Callable[[], object]) -> None:
-        """Send now, or on a worker when waiting here would block delivery.
-
-        On the event loop, or inside an atomic block holding this connection's
-        messages, waiting for transfer capacity would block the very delivery
-        that frees it.
-        """
+        """Send now, or on a worker where waiting for transfer capacity would
+        block the delivery that frees it: on the event loop, or in an atomic block."""
         buffer = self._websock_connection.get_message_buffer()
         try:
             on_event_loop = asyncio.get_running_loop() is buffer.event_loop

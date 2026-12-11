@@ -11,16 +11,11 @@ import {
   RegisterCommandMessage,
   GuiTabGroupMessage,
   GuiTabMessage,
-  GuiTabUpdateMessage,
 } from "../WebsocketMessages";
-import { applyGuiConfigUpdate, createGuiState } from "./GuiState";
+import { createGuiState } from "./GuiState";
 import { pageGuiRoot } from "./pageGui";
 
 const ROOT = pageGuiRoot("default");
-
-function createGuiStateHarness(): ReturnType<typeof createGuiState> {
-  return createGuiState();
-}
 
 function modal(uuid: string, order: number): GuiModalMessage {
   return { type: "GuiModalMessage", uuid, order, title: uuid };
@@ -77,20 +72,6 @@ function tab(
   };
 }
 
-function tabUpdate(
-  uuid: string,
-  groupUuid: string,
-  label: string,
-  iconHtml: string | null = null,
-): GuiTabUpdateMessage {
-  return {
-    type: "GuiTabUpdateMessage",
-    uuid,
-    group_uuid: groupUuid,
-    props: { label, _icon_html: iconHtml },
-  };
-}
-
 function command(
   uuid: string,
   label: string,
@@ -123,7 +104,7 @@ function tabsOf(gui: ReturnType<typeof createGuiState>, uuid: string) {
 
 describe("createGuiState", () => {
   it("keeps modals in protocol order and replaces a redeclared modal", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       modal("last", 20),
       modal("first", 5),
@@ -140,7 +121,7 @@ describe("createGuiState", () => {
   });
 
   it("moves a redeclared component out of its previous container", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       component("left", ROOT, 0),
       component("right", ROOT, 1),
@@ -156,7 +137,7 @@ describe("createGuiState", () => {
   });
 
   it("applies a create followed by updates in one frame", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       component("folder", ROOT, 0),
       { type: "GuiUpdateMessage", uuid: "folder", updates: { label: "A" } },
@@ -169,21 +150,22 @@ describe("createGuiState", () => {
     expect(gui.store.get().guiOrderFromUuid.folder).toBe(7);
   });
 
-  it("leaves tree and order snapshots alone for property updates", () => {
-    const gui = createGuiStateHarness();
+  it("leaves snapshots alone for property updates that change nothing else", () => {
+    const gui = createGuiState();
     gui.actions.applyMessages([component("folder", ROOT, 0)]);
     const before = gui.store.get();
 
     gui.actions.updateGuiProps("folder", { label: "renamed" });
-
+    const renamed = gui.configStore.get("folder") as GuiFolderMessage;
+    expect(renamed.props.label).toBe("renamed");
     expect(gui.store.get()).toBe(before);
-    expect(
-      (gui.configStore.get("folder") as GuiFolderMessage).props.label,
-    ).toBe("renamed");
+
+    gui.actions.updateGuiProps("folder", { label: "renamed" });
+    expect(gui.configStore.get("folder")).toBe(renamed);
   });
 
   it("clears the connection-owned workspace namespace on reset", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.store.set({ workspaceId: "previous-workspace" });
 
     gui.actions.resetGui();
@@ -192,13 +174,13 @@ describe("createGuiState", () => {
   });
 
   it("treats removal of an unknown component as idempotent", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     expect(() => gui.actions.applyMessages([removal("missing")])).not.toThrow();
     expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({});
   });
 
   it("purges the descendants the server lists in one subtree removal", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       component("folder", ROOT, 0),
       form("form", "folder"),
@@ -228,7 +210,7 @@ describe("createGuiState", () => {
   });
 
   it("purges a modal's nested component subtree when the modal closes", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       modal("modal", 0),
       component("folder", "modal", 0),
@@ -250,13 +232,13 @@ describe("createGuiState", () => {
   });
 
   it("derives tab descriptors from the flat tab lifecycle", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       tabs("group", ROOT),
       tab("first", "group", "First"),
       tab("second", "group", "Second"),
       component("child", "second", 0),
-      tabUpdate("first", "group", "Renamed"),
+      { ...tab("first", "group", "Renamed"), type: "GuiTabUpdateMessage" },
     ]);
     expect(tabsOf(gui, "group")).toEqual(["Renamed", "Second"]);
 
@@ -269,7 +251,7 @@ describe("createGuiState", () => {
   });
 
   it("removes a tab, nested tab descriptors, containers, and GUI subtree together", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       tabs("outer-group", ROOT),
       tab("outer-tab", "outer-group", "Outer"),
@@ -291,7 +273,7 @@ describe("createGuiState", () => {
   });
 
   it("registers, updates and removes commands", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       command("save", "Save"),
       {
@@ -307,7 +289,7 @@ describe("createGuiState", () => {
   });
 
   it("counts form submits so a form's popout can close on each", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.applyMessages([
       { type: "GuiFormSubmitMessage", uuid: "form" },
       { type: "GuiFormSubmitMessage", uuid: "form" },
@@ -316,7 +298,7 @@ describe("createGuiState", () => {
   });
 
   it("detaches retained image bytes from a much larger websocket frame", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     const frame = new ArrayBuffer(1024 * 1024);
     const oneByte = new Uint8Array(frame, 512, 1) as Uint8Array<ArrayBuffer>;
     const image: GuiImageMessage = {
@@ -352,7 +334,7 @@ describe("createGuiState", () => {
   });
 
   it("keeps upload progress scoped to the transfer that owns the control", () => {
-    const gui = createGuiStateHarness();
+    const gui = createGuiState();
     gui.actions.updateUploadState({
       componentId: "upload",
       transferUuid: "old",
@@ -407,44 +389,39 @@ describe("createGuiState", () => {
     });
     expect(gui.store.get().uploadsInProgress.upload).toBeUndefined();
   });
-});
-
-describe("applyGuiConfigUpdate", () => {
-  it("returns the same config when nothing changed", () => {
-    const config = component("field", ROOT, 1);
-    expect(applyGuiConfigUpdate(config, { label: "field", order: 1 })).toBe(
-      config,
-    );
-    const updated = applyGuiConfigUpdate(config, { label: "updated" });
-    expect((updated as GuiFolderMessage).props.label).toBe("updated");
-  });
 
   it("keeps an input's value top-level and a display element's in its props", () => {
-    const progress: GuiProgressBarMessage = {
-      type: "GuiProgressBarMessage",
-      uuid: "progress",
-      container_uuid: ROOT,
-      props: { order: 1, value: 10, animated: false, visible: true },
-    };
-    const moved = applyGuiConfigUpdate(progress, { value: 40 });
-    expect((moved as GuiProgressBarMessage).props.value).toBe(40);
-    expect("value" in moved).toBe(false);
-
-    const checkbox: GuiCheckboxMessage = {
-      type: "GuiCheckboxMessage",
-      uuid: "checkbox",
-      value: false,
-      container_uuid: ROOT,
-      props: {
-        order: 1,
-        label: "Check",
-        hint: null,
-        visible: true,
-        disabled: false,
+    const gui = createGuiState();
+    gui.actions.applyMessages([
+      {
+        type: "GuiProgressBarMessage",
+        uuid: "progress",
+        container_uuid: ROOT,
+        props: { order: 1, value: 10, animated: false, visible: true },
       },
-    };
-    const checked = applyGuiConfigUpdate(checkbox, { value: true });
-    expect((checked as GuiCheckboxMessage).value).toBe(true);
+      {
+        type: "GuiCheckboxMessage",
+        uuid: "checkbox",
+        value: false,
+        container_uuid: ROOT,
+        props: {
+          order: 2,
+          label: "Check",
+          hint: null,
+          visible: true,
+          disabled: false,
+        },
+      },
+    ]);
+
+    gui.actions.updateGuiProps("progress", { value: 40 });
+    gui.actions.updateGuiProps("checkbox", { value: true });
+
+    const moved = gui.configStore.get("progress") as GuiProgressBarMessage;
+    expect(moved.props.value).toBe(40);
+    expect("value" in moved).toBe(false);
+    const checked = gui.configStore.get("checkbox") as GuiCheckboxMessage;
+    expect(checked.value).toBe(true);
     expect("value" in checked.props).toBe(false);
   });
 });

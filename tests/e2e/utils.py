@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import socket
 import time
-from typing import Tuple
 
 from playwright.sync_api import Locator, Page
 
@@ -14,11 +13,7 @@ def find_free_port() -> int:
 
 
 def wait_until(predicate, timeout: float = 2.0) -> None:
-    """Poll a server-side predicate until it holds, then assert that it does.
-
-    The browser-side equivalents are Playwright's own `expect` timeouts; this
-    is for Python state, which has no locator to wait on.
-    """
+    """Poll a Python-side predicate until it holds, then assert that it does."""
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -54,7 +49,7 @@ def assert_dialog_on_top(dialog: Locator) -> None:
 
 
 # Mouse coordinates, in CSS pixels relative to the viewport.
-Point = Tuple[float, float]
+Point = tuple[float, float]
 
 
 def center(locator: Locator) -> Point:
@@ -71,13 +66,8 @@ def drag(
     cancel: bool = False,
     steps: int = 6,
 ) -> None:
-    """Press at `start`, move through `waypoints`, and release.
-
-    Every waypoint is interpolated so the gesture crosses the drag threshold and
-    rAF-throttled handlers see intermediate positions, as a real pointer would.
-    With `cancel=True` the drag is abandoned with Escape (the gesture's cancel
-    path) instead of committing at the last waypoint.
-    """
+    """Press at `start`, move through `waypoints` in interpolated steps, and
+    release; with `cancel=True`, press Escape before releasing."""
     page.mouse.move(*start)
     page.mouse.down()
     try:
@@ -87,6 +77,5 @@ def drag(
         if cancel:
             page.keyboard.press("Escape")
     finally:
-        # Always lift the button: a stuck press would leak into the next
-        # gesture, including when an assertion above fails mid-drag.
+        # A stuck press would leak into the next gesture.
         page.mouse.up()

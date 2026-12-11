@@ -8,50 +8,43 @@ import leika
 
 
 @pytest.mark.parametrize("width", [320, 960])
-@pytest.mark.parametrize(
-    "kind", ["button", "button-group", "toggle-group", "folder", "tabs", "image"]
-)
 def test_oversized_labels_stay_inside_the_panel_and_ellipsize(
     width: int,
-    kind: str,
     leika_server: leika.Server,
     page: Page,
     page_errors: list[str],
 ) -> None:
-    value = "A_very_long_option_or_label_" * 6
-    if kind == "button":
-        leika_server.gui.add_button(value)
-    elif kind == "button-group":
-        leika_server.gui.add_button((value, "Short"), label="Buttons")
-    elif kind == "toggle-group":
-        leika_server.gui.add_toggle((value, "Short"), label="Toggles")
-    elif kind == "folder":
-        with leika_server.gui.add_folder(value):
-            leika_server.gui.add_text("Child", "OK")
-    elif kind == "tabs":
-        tabs = leika_server.gui.add_tab_group()
-        with tabs.add_tab(value):
-            leika_server.gui.add_text("Child", "OK")
-        with tabs.add_tab("Short"):
-            leika_server.gui.add_text("Other", "OK")
-    else:
-        leika_server.gui.add_image(np.zeros((8, 8, 3), dtype=np.uint8), label=value)
+    kinds = ("button", "button-group", "toggle-group", "folder", "tabs", "image")
+    labels = {kind: f"{kind}_" + "A_very_long_option_or_label_" * 6 for kind in kinds}
+    gui = leika_server.gui
+    gui.add_button(labels["button"])
+    gui.add_button((labels["button-group"], "Short"), label="Buttons")
+    gui.add_toggle((labels["toggle-group"], "Short"), label="Toggles")
+    with gui.add_folder(labels["folder"]):
+        gui.add_text("Child", "OK")
+    tabs = gui.add_tab_group()
+    with tabs.add_tab(labels["tabs"]):
+        gui.add_text("Child", "OK")
+    with tabs.add_tab("Short"):
+        gui.add_text("Other", "OK")
+    gui.add_image(np.zeros((8, 8, 3), dtype=np.uint8), label=labels["image"])
 
     page.set_viewport_size({"width": width, "height": 700})
     page.goto(leika_server.url)
-    label = page.get_by_text(value, exact=True)
-    expect(label).to_have_css("text-overflow", "ellipsis")
-    expect(label).to_have_css("white-space", "nowrap")
-    assert label.evaluate("element => element.scrollWidth > element.clientWidth")
-    assert label.evaluate(
-        """element => {
-          const bounds = element.getBoundingClientRect();
-          const panel = document.querySelector('[data-testid="control-panel"]');
-          const left = panel?.getBoundingClientRect().left ?? 0;
-          const right = panel?.getBoundingClientRect().right ?? window.innerWidth;
-          return bounds.left >= left && bounds.right <= right;
-        }"""
-    )
+    for value in labels.values():
+        label = page.get_by_text(value, exact=True)
+        expect(label).to_have_css("text-overflow", "ellipsis")
+        expect(label).to_have_css("white-space", "nowrap")
+        assert label.evaluate("element => element.scrollWidth > element.clientWidth")
+        assert label.evaluate(
+            """element => {
+              const bounds = element.getBoundingClientRect();
+              const panel = document.querySelector('[data-testid="control-panel"]');
+              const left = panel?.getBoundingClientRect().left ?? 0;
+              const right = panel?.getBoundingClientRect().right ?? window.innerWidth;
+              return bounds.left >= left && bounds.right <= right;
+            }"""
+        ), value
     assert page_errors == []
 
 
@@ -106,30 +99,7 @@ def test_mobile_control_sheet_expansion_survives_refresh(
     assert page_errors == []
 
 
-def test_nested_gui_tab_content_stays_live(
-    leika_server: leika.Server,
-    page: Page,
-    page_errors: list[str],
-) -> None:
-    leika_server.gui.configure_theme(control_layout="floating", theme="dark")
-    tabs = leika_server.gui.add_tab_group()
-    with tabs.add_tab("Nested tab"):
-        field = leika_server.gui.add_text("Nested content", initial_value="ready")
-
-    page.goto(leika_server.url)
-    page.wait_for_function(
-        "() => !document.body.innerText.includes('Connecting...')", timeout=15_000
-    )
-    nested_content = page.get_by_text("Nested content", exact=True)
-    expect(nested_content).to_be_visible(timeout=5_000)
-    panel = page.get_by_test_id("control-panel")
-    expect(panel.get_by_role("textbox")).to_have_value("ready")
-    field.value = "updated"
-    expect(panel.get_by_role("textbox")).to_have_value("updated")
-    assert page_errors == []
-
-
-def test_gui_tabs_keep_inactive_panel_dom_mounted(
+def test_gui_tabs_keep_inactive_content_mounted_and_live(
     leika_server: leika.Server,
     page: Page,
     page_errors: list[str],
@@ -138,6 +108,7 @@ def test_gui_tabs_keep_inactive_panel_dom_mounted(
     tabs = leika_server.gui.add_tab_group()
     with tabs.add_tab("First mount"):
         leika_server.gui.add_html("<span data-tab-mount-sentinel>original</span>")
+        field = leika_server.gui.add_text("Nested content", initial_value="ready")
     with tabs.add_tab("Second mount"):
         leika_server.gui.add_text(
             None, "Second panel", editable=False, markdown=True, multiline=True
@@ -152,15 +123,19 @@ def test_gui_tabs_keep_inactive_panel_dom_mounted(
     sentinel = page.locator("[data-tab-mount-sentinel]")
     expect(first_tab).to_have_attribute("aria-selected", "true", timeout=5_000)
     expect(sentinel).to_be_visible()
+    textbox = page.get_by_test_id("control-panel").get_by_role("textbox")
+    expect(textbox).to_have_value("ready")
     sentinel.evaluate('element => { element.textContent = "preserved"; }')
 
     second_tab.click()
     expect(second_tab).to_have_attribute("aria-selected", "true")
     expect(sentinel).to_be_attached()
     expect(sentinel).to_have_text("preserved")
+    field.value = "updated"
     first_tab.click()
     expect(sentinel).to_be_visible()
     expect(sentinel).to_have_text("preserved")
+    expect(textbox).to_have_value("updated")
     assert page_errors == []
 
 

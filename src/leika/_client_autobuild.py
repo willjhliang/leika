@@ -1,12 +1,8 @@
-"""Build the browser client the server serves.
+"""Build the browser client when its sources no longer match the last build.
 
-A source checkout rebuilds `client/build` whenever the client sources no
-longer match the hash stamped by the last build. What a build *is* lives in
-the client's `package.json`; this module only decides when to run it. An
-installed wheel ships the build without its sources, so it never builds.
-
-Imports nothing outside the standard library and nothing from `leika`, so the
-Hatch build hook can load it from a bare source tree.
+An installed wheel ships the build without sources, so it never builds. This
+imports only the standard library, so the Hatch build hook can load it from a
+bare source tree.
 """
 
 from __future__ import annotations

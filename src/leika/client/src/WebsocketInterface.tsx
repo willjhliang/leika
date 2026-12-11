@@ -2,8 +2,7 @@ import { encode } from "@msgpack/msgpack";
 import React from "react";
 import { ZSTDDecoder } from "zstddec";
 
-import { connectionStats } from "./ConnectionStatsController";
-import { emptyCounters } from "./connectionStats";
+import { connectionStats, emptyCounters } from "./connectionStats";
 import { resetMarkdownDocumentCache } from "./components/markdownDocument";
 import { resetFilePreviewState } from "./filePreview";
 import { decodeHybridMessage } from "./hybridMessageDecode";
@@ -14,11 +13,11 @@ import { LEIKA_PROTOCOL, type Message } from "./WebsocketMessages";
 
 /** How often a watched connection is pinged and reported on. */
 const STATS_INTERVAL_MS = 1000;
-/** Round trips kept for the median: half a minute of them at that rate. */
+/** Round trips kept for the median: half a minute's worth. */
 const ROUND_TRIP_WINDOW = 30;
 
-// Ready before the first socket opens, so every frame decodes synchronously
-// in arrival order.
+// Ready before the first socket opens, so frames decode synchronously, in
+// arrival order.
 const zstd = new ZSTDDecoder();
 const zstdReady = zstd.init();
 
@@ -38,14 +37,13 @@ export function WebsocketMessageProducer() {
     let requestedPageId: string | null = null;
     let pageGeneration = 0;
 
-    // Counted where the socket is, for the life of the page across
-    // reconnects; rates and verdicts are derived from snapshots.
+    // Counted for the life of the page, across reconnects.
     const counters = emptyCounters(performance.now());
     let connectionsOpened = 0;
     let statsTimer: ReturnType<typeof setInterval> | null = null;
 
-    // A burst of frames applies once, on the next animation frame. Hidden
-    // tabs get no animation frames, so a timer drains them as well.
+    // A burst of frames applies once, on the next animation frame; a timer
+    // drains hidden tabs, which get no animation frames.
     let queue: Message[] = [];
     let drainFrame: number | null = null;
     let drainTimer: ReturnType<typeof setTimeout> | null = null;
@@ -67,8 +65,8 @@ export function WebsocketMessageProducer() {
       drainTimer = setTimeout(drain, 100);
     };
 
-    /** A sender belongs to one socket, so work still holding it after a
-     * reconnect drops its sends instead of reaching the new connection. */
+    /** A sender belongs to one socket: work still holding it after a
+     * reconnect drops its sends rather than reaching the new connection. */
     const senderFor =
       (target: WebSocket) =>
       (message: Message): void => {
@@ -130,8 +128,8 @@ export function WebsocketMessageProducer() {
     /** Open a socket unless one is already connecting or open. */
     function connect() {
       if (socket !== null && socket.readyState <= WebSocket.OPEN) return;
-      // One subprotocol string identifies the package version and schema this
-      // bundle was built against; the server turns away anything else.
+      // Names the protocol this bundle was built against; the server refuses
+      // any other.
       const ws = new WebSocket(server, [`leika-${LEIKA_PROTOCOL}`]);
       ws.binaryType = "arraybuffer";
       socket = ws;
@@ -143,7 +141,6 @@ export function WebsocketMessageProducer() {
         if (ws !== socket) return;
         connectionsOpened += 1;
         counters.connectedSinceMs = performance.now();
-        // Every connection after the first is one the page lost and got back.
         counters.reconnects = connectionsOpened - 1;
         connected = true;
         retryAllowed = true;
@@ -178,7 +175,7 @@ export function WebsocketMessageProducer() {
         if (ws !== socket) return;
         socket = null;
         counters.connectedSinceMs = null;
-        // The server closes with 1002 a page built from other code.
+        // 1002: the server refused this bundle's protocol.
         if (event.code === 1002) {
           console.warn(
             `Connection rejected: ${event.reason}. Client protocol: ${LEIKA_PROTOCOL}`,
@@ -210,10 +207,9 @@ export function WebsocketMessageProducer() {
     const unsubscribePageSubscription =
       viewer.useViewport.subscribe(syncPageSubscription);
 
-    // The connection is pinged only while something is watching it.
+    // The connection is pinged only while something is watching it. Each
+    // tick reports the round trip the previous tick's ping measured.
     const reportStats = () => {
-      // Ping first: the reply lands before the next tick, so this reports the
-      // round trip the last tick asked for.
       if (connected) {
         viewer.mutable.current.sendMessage({
           type: "ClientPingMessage",
@@ -230,14 +226,13 @@ export function WebsocketMessageProducer() {
       const watching = connectionStats.store.get().watchers > 0;
       if (watching === (statsTimer !== null)) return;
       if (watching) {
-        // The timer first: a report notifies this same store.
+        // The timer first: a report notifies the store this listens to.
         statsTimer = setInterval(reportStats, STATS_INTERVAL_MS);
         reportStats();
         return;
       }
       clearInterval(statsTimer!);
       statsTimer = null;
-      // Round trips from the last look say nothing about the link now.
       counters.roundTripsMs.length = 0;
     };
     const unsubscribeWatchers = connectionStats.store.subscribe(updateWatching);
@@ -257,7 +252,6 @@ export function WebsocketMessageProducer() {
       const closing = socket;
       socket = null;
       closing?.close();
-      // The counters belong to this connection, not the one that follows.
       connectionStats.forget();
       markDisconnected(false, null);
     };

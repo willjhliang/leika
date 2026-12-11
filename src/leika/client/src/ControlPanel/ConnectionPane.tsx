@@ -1,17 +1,15 @@
 import * as React from "react";
 
-import {
-  connectionStats,
-  useConnectionReading,
-} from "../ConnectionStatsController";
 import { LEIKA_PROTOCOL } from "../WebsocketMessages";
 import { useViewer } from "../ViewerContext";
 import {
   QUALITY_LABELS,
+  connectionStats,
   formatBytes,
   formatDuration,
   formatLatency,
   formatRate,
+  useConnectionReading,
 } from "../connectionStats";
 import { HoverScrollText } from "../components/HoverScrollText";
 import {
@@ -32,21 +30,14 @@ import { isViewportPageReady } from "../viewport/ViewportState";
 import { cn } from "@/lib/utils";
 import { POPOUT_WIDTH_CLASS } from "./controlWidth";
 
-/** Websocket states, as the Status component's vocabulary. Leika has nothing
- * that maps to "maintenance", which the server would have to be up to report.
- * These are connection-only labels; page readiness is represented separately
- * by the viewport's busy state. */
+/** Each websocket state in the Status component's vocabulary. */
 const CONNECTION_STATUS = {
   connected: { status: "online", text: "Connected" },
   reconnecting: { status: "degraded", text: "Connecting..." },
   inactive: { status: "offline", text: "Inactive" },
 } as const;
-const LOADING_TEXT = "Loading";
 
-/** One measurement: what it is on the left, what it reads on the right.
- *
- * On the panel's own label column, so the popout lines up with the rows it
- * hangs beside rather than inventing a second grid. */
+/** One measurement, on the panel's own label column. */
 function StatRow({
   label,
   value,
@@ -64,10 +55,6 @@ function StatRow({
       >
         {label}
       </HoverScrollText>
-      {/* Typed like the value in a text field, which is what these are: the
-          same size and color a row's own control would read at. Lining the
-          figures up is the one addition -- a rate that reflows its digits
-          every second is harder to read than one that does not. */}
       <HoverScrollText className="gui-row-controls text-sm tabular-nums">
         {value}
         {detail !== undefined && (
@@ -78,11 +65,7 @@ function StatRow({
   );
 }
 
-/** What the connection is doing, measured in this browser.
- *
- * Everything here is the page's own view of the link: the server is asked for
- * nothing but an echo, so a reading that looks bad is bad from where the
- * reader is sitting, which is the only place it matters. */
+/** What this browser measures of its link; the server only echoes pings. */
 function ConnectionRows() {
   const { useGui, server } = useViewer();
   const connectionError = useGui((state) => state.connectionError);
@@ -90,13 +73,9 @@ function ConnectionRows() {
   const reading = useConnectionReading();
 
   return (
-    <div className="flex flex-col gap-2" data-leika-connection-pane>
+    <div className="flex flex-col gap-2">
       {connectionError !== null && (
-        <p
-          className="text-xs text-destructive"
-          data-leika-connection-error
-          role="alert"
-        >
+        <p className="text-xs text-destructive" role="alert">
           {connectionError}
         </p>
       )}
@@ -108,9 +87,8 @@ function ConnectionRows() {
             : CONNECTION_STATUS[websocketState].text
         }
       />
-      {/* The last round trip, with the middle of the window beside it: the
-          verdict is the median's to give, and this is the number that moves
-          the moment a link goes bad, before the window catches up. */}
+      {/* The last round trip moves first when a link goes bad; the verdict
+          is the median's. */}
       <StatRow
         label="Latency"
         value={formatLatency(reading?.latencyMs ?? null)}
@@ -155,42 +133,29 @@ function ConnectionRows() {
             : undefined
         }
       />
-      {/* Only when there is something to say: a row of zeroes reads as a
-          problem measured, and there is no problem until one of these moves. */}
       {reading !== null && reading.droppedSends > 0 && (
         <StatRow
           label="Dropped"
           value={`${reading.droppedSends} sent while down`}
         />
       )}
-      {/* What a bug report would be asked for, next to the numbers that
-          prompted it. The address says nothing about whether the page is
-          reaching it -- the rows above are what answer that -- so it is stated
-          rather than narrated. Selectable, so it can be copied rather than
-          retyped. */}
-      <div
-        className="pt-0.5 text-center text-xs break-all text-muted-foreground select-text"
-        data-leika-connection-about
-      >
+      {/* What a bug report needs, selectable to copy. */}
+      <div className="pt-0.5 text-center text-xs break-all text-muted-foreground select-text">
         {server} (Protocol {LEIKA_PROTOCOL}).
       </div>
     </div>
   );
 }
 
-/** The connection badge, and what it opens.
- *
- * Measuring costs a ping a second, so it happens only while this is open --
- * `watch` is what starts the pings, and dropping it is what stops them.
- */
+/** The connection badge, and the popout it opens. Measuring costs a ping a
+ * second, so it runs only while the popout is open. */
 export function ConnectionBadge() {
   const { useGui, useViewport } = useViewer();
   const websocketState = useGui((state) => state.websocketState);
   const pageReady = useViewport(isViewportPageReady);
+  // A page replay borrows the badge only while the connection is healthy.
   const refreshing = websocketState === "connected" && !pageReady;
   const { status, text } = CONNECTION_STATUS[websocketState];
-  const badgeText = refreshing ? LOADING_TEXT : text;
-  const accessibleBadgeText = refreshing ? "Loading page" : text;
   const [open, setOpen] = React.useState(false);
   const badge = React.useRef<HTMLButtonElement>(null);
 
@@ -199,31 +164,21 @@ export function ConnectionBadge() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        // The pill IS the button rather than sitting inside one. A wrapper
-        // would take the focus, leaving the pill to style itself off an
-        // ancestor's state -- and Tailwind writes that ancestor into a
-        // zero-specificity `:where()`, which the pill's own transparent border
-        // then outranks. Rendered as one element, focus lands on the thing
-        // that shows it, exactly as it does on the gear.
+        // The pill is the button itself, so its focus ring is its own.
         render={
           <Status
             status={status}
             variant="secondary"
-            // A grey status pill, as Rex labels what a session is doing. It
-            // darkens on hover and while its popout is up, the way the icon
-            // buttons beside it fill. The Badge base scopes its own hovers to
-            // anchors: a badge is not usually something to press, and this
-            // one is.
+            // A grey pill that darkens on hover and while open, like the icon
+            // buttons beside it; the Badge base scopes hovers to anchors.
             className="gap-1.5 pr-2 pl-1 font-normal text-muted-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] hover:text-foreground aria-expanded:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] aria-expanded:text-foreground"
             render={
               <button
                 ref={badge}
                 type="button"
-                // The panel header is the panel's drag handle and its
-                // click-to-collapse target, both driven from `pointerdown`,
-                // so the gesture that opens this must not also reach it.
+                // The header drags and folds the panel from `pointerdown`.
                 onPointerDown={(event) => event.stopPropagation()}
-                aria-label={`${accessibleBadgeText}; connection details`}
+                aria-label={`${refreshing ? "Loading page" : text}; connection details`}
                 data-leika-connection-trigger
                 data-leika-page-refreshing={refreshing ? "true" : undefined}
               />
@@ -231,22 +186,14 @@ export function ConnectionBadge() {
           />
         }
       >
-        {/* Page replay borrows this one persistent status surface only while
-            the connection itself is healthy; link failures keep their colored
-            connection indicator and wording. The decorative mark retains its
-            intrinsic width, so each state sizes the pill from its contents. */}
-        <span
-          aria-hidden="true"
-          className="flex shrink-0"
-          data-leika-connection-indicator
-        >
+        <span aria-hidden="true" className="flex shrink-0">
           {refreshing ? <Spinner className="size-3" /> : <StatusIndicator />}
         </span>
         <StatusLabel className="text-current" data-leika-connection-label>
-          {badgeText}
+          {refreshing ? "Loading" : text}
         </StatusLabel>
       </PopoverTrigger>
-      {/* Live regions announce changes most reliably when already mounted. */}
+      {/* Live regions announce most reliably when already mounted. */}
       <span
         className="sr-only"
         role="status"
@@ -257,9 +204,7 @@ export function ConnectionBadge() {
       </span>
       <PopoverContent
         align="end"
-        // Aligned to the header rather than to the badge, for the reason the
-        // settings popout is: the row's end is the panel's edge, and the badge
-        // sits wherever the title's length leaves it.
+        // Aligned to the header, whose end is the panel's edge.
         anchor={() =>
           badge.current?.closest("[data-leika-panel-header]") ?? badge.current
         }
@@ -267,7 +212,7 @@ export function ConnectionBadge() {
         data-leika-connection-popover
       >
         <PopoverHeader>
-          <PopoverTitle data-leika-connection-title>Connection</PopoverTitle>
+          <PopoverTitle>Connection</PopoverTitle>
           <PopoverDescription className="sr-only">
             What this browser is measuring on its link to the server.
           </PopoverDescription>

@@ -14,7 +14,7 @@ from websockets.http11 import Request, Response
 
 from ._auth import HttpPasswordGuard
 from ._http_assets import _HTTP_ASSET_URL_PREFIX, HttpAssetRegistry
-from ._http_security import HttpRequestPolicy
+from ._http_security import HttpRequestPolicy, is_websocket_upgrade, response
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
 
@@ -41,16 +41,9 @@ def _single_byte_range(value: str, size: int) -> tuple[int, int] | None | Litera
     return start, min(size, last + 1)
 
 
-def _not_found() -> Response:
-    return Response(http.HTTPStatus.NOT_FOUND, "NOT FOUND", Headers())
-
-
 class _IndexPage:
-    """The single-file client, held in memory with a precomputed gzip copy.
-
-    The file is reread when its modification time or size changes, so a
-    rebuilt client is served without restarting Python.
-    """
+    """The client page in memory with a gzip copy, reread when the file changes
+    so a rebuilt client is served without restarting Python."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -92,7 +85,7 @@ class HttpRequestHandler:
 
     def prepare_headers(self, status: http.HTTPStatus, headers: Headers) -> None:
         if self._auth_guard is not None:
-            # A shared cache must never hand one authenticated response to a
+            # A shared cache must never hand an authenticated response to a
             # later anonymous client.
             for name in ("Cache-Control", "CDN-Cache-Control"):
                 if name in headers:
@@ -101,51 +94,45 @@ class HttpRequestHandler:
         self._policy.secure_headers(status, headers)
 
     async def response_for(self, request: Request) -> Response | None:
-        """The response to one request, or None to accept a websocket upgrade."""
-        # Host and Origin are validated on every request: this is the
-        # DNS-rebinding boundary.
-        address = self._policy.address(request)
-        if address is None:
-            return Response(http.HTTPStatus.FORBIDDEN, "FORBIDDEN", Headers(), b"FORBIDDEN")
-        # Credentials are evaluated only for a trusted browser endpoint.
+        """The response to one request, or None to accept its websocket upgrade."""
+        origin = self._policy.origin(request)
+        if origin is None:
+            return response(http.HTTPStatus.FORBIDDEN, b"FORBIDDEN")
+        # Credentials are evaluated only for an accepted browser endpoint.
         if self._auth_guard is not None:
-            guard_response = self._auth_guard.process(request, secure=address.secure)
-            if guard_response is not None:
-                return guard_response
+            refusal = self._auth_guard.process(request, secure=origin[0] == "https")
+            if refusal is not None:
+                return refusal
 
-        upgrades = request.headers.get_all("Upgrade")
-        is_websocket_upgrade = len(upgrades) == 1 and upgrades[0].lower() == "websocket"
+        upgrade = is_websocket_upgrade(request)
         url_path = request.path.partition("?")[0]
         if url_path.startswith(VISER_PROXY_PREFIX):
-            if self._viser_proxy.match(request.path) is None:
-                return _not_found()
-            if is_websocket_upgrade:
-                return None
-            return await self._viser_proxy.http_response(request)
-        if is_websocket_upgrade:
+            matched = self._viser_proxy.match(request.path)
+            if matched is None:
+                return response(http.HTTPStatus.NOT_FOUND)
+            return None if upgrade else await self._viser_proxy.http_response(request, *matched)
+        if upgrade:
             return None
         if url_path.startswith(_HTTP_ASSET_URL_PREFIX):
             return self._asset_response(request, url_path)
         if url_path in ("/", "/index.html") and self._index is not None:
             return self._index_response(request)
-        return _not_found()
+        return response(http.HTTPStatus.NOT_FOUND)
 
     def _asset_response(self, request: Request, url_path: str) -> Response:
         """Serve an immutable asset, including single byte ranges for media."""
         payload = self._assets.get(url_path[len(_HTTP_ASSET_URL_PREFIX) :])
         if payload is None:
-            return _not_found()
+            return response(http.HTTPStatus.NOT_FOUND)
         size = len(payload)
         etag = '"' + url_path.rsplit("/", 1)[-1] + '"'
-        headers = Headers(
-            {
-                "Content-Type": mimetypes.guess_type(url_path)[0] or "application/octet-stream",
-                "Cache-Control": "private, max-age=31536000, immutable",
-                "Content-Security-Policy": "sandbox; frame-ancestors 'none'",
-                "Accept-Ranges": "bytes",
-                "ETag": etag,
-            }
-        )
+        headers = {
+            "Content-Type": mimetypes.guess_type(url_path)[0] or "application/octet-stream",
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "Content-Security-Policy": "sandbox; frame-ancestors 'none'",
+            "Accept-Ranges": "bytes",
+            "ETag": etag,
+        }
         status = http.HTTPStatus.OK
         start, end = 0, size
         ranges = request.headers.get_all("Range")
@@ -155,18 +142,13 @@ class HttpRequestHandler:
             if selected is False:
                 headers["Content-Range"] = f"bytes */{size}"
                 headers["Content-Length"] = "0"
-                return Response(
-                    http.HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
-                    "Range Not Satisfiable",
-                    headers,
-                    b"",
-                )
+                return response(http.HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, b"", headers)
             if selected is not None:
                 start, end = selected
                 status = http.HTTPStatus.PARTIAL_CONTENT
                 headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
         headers["Content-Length"] = str(end - start)
-        return Response(status, status.phrase, headers, payload[start:end])
+        return response(status, payload[start:end], headers)
 
     def _index_response(self, request: Request) -> Response:
         assert self._index is not None
@@ -174,17 +156,17 @@ class HttpRequestHandler:
         try:
             body, etag = self._index.representation(use_gzip)
         except OSError:
-            return _not_found()
-        headers = Headers({"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"})
+            return response(http.HTTPStatus.NOT_FOUND)
+        headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
         matches = (
             candidate.strip().removeprefix("W/")
             for value in request.headers.get_all("If-None-Match")
             for candidate in value.split(",")
         )
         if any(candidate in ("*", etag) for candidate in matches):
-            return Response(http.HTTPStatus.NOT_MODIFIED, "NOT MODIFIED", headers)
+            return response(http.HTTPStatus.NOT_MODIFIED, b"", headers)
         headers["Content-Type"] = "text/html; charset=utf-8"
         headers["Content-Length"] = str(len(body))
         if use_gzip:
             headers["Content-Encoding"] = "gzip"
-        return Response(http.HTTPStatus.OK, "OK", headers, body)
+        return response(http.HTTPStatus.OK, body, headers)

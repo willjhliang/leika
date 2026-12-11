@@ -1,19 +1,17 @@
 from __future__ import annotations
 
-import http.client
 import os
 import socket
 from pathlib import Path
 
 import pytest
 from websockets.exceptions import InvalidStatus
-from websockets.sync.client import connect
-from websockets.typing import Subprotocol
 
 import leika
 import leika._client_autobuild
 from leika._transport._http_security import _configured_allowed_hosts
-from leika._transport._typescript import protocol_fingerprint
+
+from .serving import http_get, ws_connect
 
 
 def _write_config(payload: str) -> Path:
@@ -75,19 +73,17 @@ def test_explicit_hosts_override_even_invalid_configuration() -> None:
     assert _configured_allowed_hosts(["explicit.example"]) == frozenset({"explicit.example"})
 
 
-def test_unreadable_config_reports_path(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unreadable_or_non_utf8_config_reports_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _write_config("[]")
+    path.write_bytes(b"\xff")
+    with pytest.raises(ValueError, match="allowed_hosts.json"):
+        _configured_allowed_hosts(None)
+
     def denied(*args, **kwargs):
         raise PermissionError("denied")
 
     monkeypatch.setattr(Path, "read_text", denied)
     with pytest.raises(ValueError, match="allowed_hosts.json.*denied"):
-        _configured_allowed_hosts(None)
-
-
-def test_non_utf8_config_reports_path() -> None:
-    path = _write_config("[]")
-    path.write_bytes(b"\xff")
-    with pytest.raises(ValueError, match="allowed_hosts.json"):
         _configured_allowed_hosts(None)
 
 
@@ -100,39 +96,22 @@ def test_relative_config_home_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_persistent_names_work_for_http_and_websockets_without_daemon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # No discovery subprocess or DNS lookup: this also models VPN startup after
-    # the server. Route the socket locally while using the real browser identity.
+    # No discovery subprocess or DNS lookup, as when a VPN starts after the
+    # server: the socket goes to localhost under the browser's host name.
     _write_config('["dashboard", "dashboard.tailnet.ts.net"]')
     monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    protocol = Subprotocol(f"leika-{protocol_fingerprint()}")
-    try:
+    with leika.Server(host="127.0.0.1", port=0, verbose=False) as server:
         for host in ["localhost", "dashboard", "dashboard.tailnet.ts.net", "unlisted.example"]:
-            connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
-            try:
-                connection.request("GET", "/", headers={"Host": f"{host}:{server.port}"})
-                response = connection.getresponse()
-                assert response.status == (403 if host == "unlisted.example" else 200)
-                response.read()
-            finally:
-                connection.close()
+            status = http_get(server.port, "/", {"Host": f"{host}:{server.port}"})[0]
+            assert status == (403 if host == "unlisted.example" else 200)
 
-        url = f"ws://dashboard:{server.port}"
         for origin in [f"http://dashboard:{server.port}", "http://unlisted.example"]:
-            sock = socket.create_connection(("127.0.0.1", server.port), timeout=5)
-            try:
+            with socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock:
+                url = f"ws://dashboard:{server.port}"
                 if origin == "http://unlisted.example":
                     with pytest.raises(InvalidStatus) as rejected:
-                        connect(
-                            url, sock=sock, origin=origin, subprotocols=[protocol], open_timeout=3
-                        )
+                        ws_connect(url, sock=sock, origin=origin)
                     assert rejected.value.response.status_code == 403
                 else:
-                    with connect(
-                        url, sock=sock, origin=origin, subprotocols=[protocol], open_timeout=3
-                    ):
+                    with ws_connect(url, sock=sock, origin=origin):
                         pass
-            finally:
-                sock.close()
-    finally:
-        server.stop()

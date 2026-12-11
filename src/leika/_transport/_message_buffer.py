@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import threading
 from bisect import bisect_right
@@ -126,17 +127,16 @@ class AsyncMessageBuffer:
         with self._lock:
             return len(self._queued)
 
-    def push(self, message: Message) -> bool:
-        """Queue one message, returning whether the buffer is still open."""
-        return self._insert((QueuedMessage.prepare(message),))
+    def push(self, message: Message, *, file_bytes: int = 0) -> bool:
+        """Queue one message, returning whether the buffer is still open.
+
+        ``file_bytes`` is file capacity its producer already reserved for it.
+        """
+        return self._insert((QueuedMessage.prepare(message, file_bytes),))
 
     def push_many(self, messages: Sequence[Message]) -> bool:
         """Queue related messages together, or none of them on a closed buffer."""
         return self._insert(tuple(QueuedMessage.prepare(message) for message in messages))
-
-    def push_reserved_file_message(self, message: Message, size: int) -> bool:
-        """Queue a file part whose capacity its producer already reserved."""
-        return self._insert((QueuedMessage.prepare(message, file_bytes=size),))
 
     def _insert(self, records: tuple[QueuedMessage, ...]) -> bool:
         with self._lock:
@@ -189,11 +189,8 @@ class AsyncMessageBuffer:
         return record
 
     def _prune_tombstones_locked(self) -> None:
-        """Drop removals every connected client has been sent.
-
-        A later client needs only the surviving state; a connected client
-        needs each removal until a send containing it succeeds.
-        """
+        """Drop removals every connected client has been sent; a later client
+        needs only the surviving state."""
         if not self._tombstones:
             return
         delivered = min(self._sent_through.values(), default=self._next_id - 1)
@@ -325,12 +322,10 @@ class AsyncMessageBuffer:
             self._tombstones.clear()
             self._scope_requests.clear()
             self._file_condition.notify_all()
-        try:
+        # The loop may already be closed during teardown.
+        with contextlib.suppress(RuntimeError):
             self.event_loop.call_soon_threadsafe(self.message_event.set)
             self.event_loop.call_soon_threadsafe(self.flush_event.set)
-        except RuntimeError:
-            # The event loop may already be closed during teardown.
-            pass
 
     def _ids_after_locked(self, cursor: int, through: int) -> Iterator[int]:
         # Removals may compact ``_ids`` during iteration; keep this generation.
@@ -450,7 +445,5 @@ class AsyncMessageBuffer:
         finally:
             self.unregister_client(client_id)
             flush_wait.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await flush_wait
-            except asyncio.CancelledError:
-                pass

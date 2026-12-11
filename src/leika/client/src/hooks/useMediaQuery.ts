@@ -2,13 +2,10 @@ import * as React from "react";
 
 /** Subscribe to a CSS media query. */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = React.useState(() =>
-    typeof window.matchMedia === "function"
-      ? window.matchMedia(query).matches
-      : false,
+  const [matches, setMatches] = React.useState(
+    () => window.matchMedia(query).matches,
   );
   React.useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia(query);
     const update = () => setMatches(media.matches);
     update();

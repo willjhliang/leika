@@ -1,48 +1,29 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { commandPaletteHotkeys, hotkeyMatches } from "./commandHotkeys";
+import { commandHotkey, hotkeyMatches } from "./commandHotkeys";
 
-describe("commandPaletteHotkeys", () => {
-  it("returns no bindings when there are no commands", () => {
-    expect(commandPaletteHotkeys(false, vi.fn(), [])).toEqual([]);
-  });
-
-  it("prepends palette shortcuts when commands are available", () => {
-    const open = vi.fn();
-    const trigger = vi.fn();
-    const bindings = commandPaletteHotkeys(true, open, [["shift+x", trigger]]);
-
-    expect(bindings.map(([definition]) => definition)).toEqual([
-      "mod+k",
-      "mod+shift+p",
-      "shift+x",
-    ]);
-    expect(bindings[0][1]).toBe(open);
-    expect(bindings[2][1]).toBe(trigger);
-  });
+const event = (
+  overrides: Partial<{
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+  }> = {},
+) => ({
+  key: "k",
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  altKey: false,
+  ...overrides,
 });
 
 describe("hotkeyMatches", () => {
-  const event = (
-    overrides: Partial<{
-      key: string;
-      ctrlKey: boolean;
-      metaKey: boolean;
-      shiftKey: boolean;
-      altKey: boolean;
-    }> = {},
-  ) => ({
-    key: "k",
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    altKey: false,
-    ...overrides,
-  });
-
   it("accepts either platform modifier for mod shortcuts", () => {
     expect(hotkeyMatches(event({ ctrlKey: true }), "mod+k")).toBe(true);
     expect(hotkeyMatches(event({ metaKey: true }), "mod+k")).toBe(true);
+    expect(hotkeyMatches(event(), "mod+k")).toBe(false);
   });
 
   it("requires the exact non-modifier key set", () => {
@@ -55,5 +36,30 @@ describe("hotkeyMatches", () => {
         "shift+x",
       ),
     ).toBe(false);
+    expect(
+      hotkeyMatches(
+        event({ key: "x", shiftKey: true, ctrlKey: true }),
+        "shift+x",
+      ),
+    ).toBe(false);
+  });
+
+  it("reads a command's Cmd/Ctrl hotkey as either modifier", () => {
+    const definition = commandHotkey("R", "cmd/ctrl+shift");
+    expect(definition).toBe("mod+shift+R");
+    expect(
+      hotkeyMatches(
+        event({ key: "R", metaKey: true, shiftKey: true }),
+        definition,
+      ),
+    ).toBe(true);
+    expect(commandHotkey("escape", null)).toBe("escape");
+  });
+
+  it("names the space bar the way Python's hotkeys do", () => {
+    expect(hotkeyMatches(event({ key: " " }), "space")).toBe(true);
+    expect(hotkeyMatches(event({ key: " ", altKey: true }), "alt+space")).toBe(
+      true,
+    );
   });
 });
