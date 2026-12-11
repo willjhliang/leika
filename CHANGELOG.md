@@ -5,6 +5,14 @@ versioning.
 
 ## Unreleased
 
+- GUI (breaking): each page has its own control panel. A page's `gui`
+  (`page.gui`) adds controls and commands that show, and whose hotkeys work,
+  only while a viewer has that page selected, so switching pages switches both
+  the panes and the controls. `server.gui` is the default page's
+  (`server.pages.default.gui`): its controls and commands no longer show on
+  other pages, so move those that belong to another page to that page's `gui`.
+  `client.gui` adds to that client's view of the default page. Modals,
+  notifications and `configure_theme` stay workspace-wide.
 - Video: frame steps and frame-sized seeks show every frame. A paused group or
   player with `fps` seeks each video to the middle of the frame at its time,
   since Chromium showed the previous frame for some seeks to a frame's exact

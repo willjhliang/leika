@@ -6,6 +6,8 @@ from playwright.sync_api import Locator, Page, expect
 
 import leika
 
+from .utils import find_gui_input, find_gui_row, wait_until
+
 
 def _open(page: Page, server: leika.Server) -> None:
     page.goto(server.url)
@@ -109,6 +111,98 @@ def test_page_tabs_switch_scoped_panes_and_restore_the_active_page(
     # A renamed page renames its tab.
     analysis.name = "Results"
     expect(_tab(page, "Results")).to_be_visible(timeout=5_000)
+    assert page_errors == []
+
+
+def _blur(page: Page) -> None:
+    page.evaluate("() => document.activeElement?.blur()")
+
+
+def _palette_commands(page: Page) -> list[str]:
+    """Open the command palette, read the labels it offers, and close it again."""
+    page.get_by_test_id("control-panel").locator("[data-leika-command-palette-trigger]").click()
+    palette = page.locator("[data-leika-command-palette]")
+    expect(palette).to_be_visible(timeout=5_000)
+    labels = palette.locator("[data-leika-command-action]").all_inner_texts()
+    page.keyboard.press("Escape")
+    expect(palette).to_have_count(0)
+    # Each row reads its label, then its hotkey.
+    return [label.splitlines()[0].strip() for label in labels]
+
+
+def test_each_page_has_its_own_controls_and_commands(
+    leika_server: leika.Server,
+    page: Page,
+    page_errors: list[str],
+) -> None:
+    """The control panel belongs to the selected page: a tab switches its
+    controls and the commands its palette and hotkeys offer. A page's
+    controls keep their values and folders across switches, and a page
+    without controls has a bare header, as an empty GUI does."""
+
+    analysis = leika_server.pages.add("Analysis", page_id="analysis")
+    leika_server.pages.add("Notes", page_id="notes")
+    triggered: list[str] = []
+    leika_server.gui.add_text("Main note", initial_value="")
+    leika_server.gui.add_command("Save run", lambda: triggered.append("save"), hotkey="S")
+    with analysis.gui.add_folder("Fit"):
+        rate = analysis.gui.add_text("Optimizer", initial_value="adam")
+        analysis.gui.add_slider("Momentum", min=0.0, max=1.0, step=0.1, initial_value=0.9)
+    analysis.gui.add_command("Refit", lambda: triggered.append("refit"), hotkey="R")
+    updates: list[str] = []
+    rate.on_update(lambda event: updates.append(event.value))
+
+    _open(page, leika_server)
+    panel = page.get_by_test_id("control-panel")
+    body = panel.locator("[data-leika-panel-body]")
+    trigger = panel.locator("[data-leika-command-palette-trigger]")
+    main_note = find_gui_input(page, "Main note")
+    expect(main_note).to_be_visible(timeout=5_000)
+    expect(find_gui_row(page, "Optimizer")).to_be_hidden()
+    main_note.fill("typed here")
+    assert _palette_commands(page) == ["Save run"]
+
+    _tab(page, "Analysis").click()
+    optimizer = find_gui_input(page, "Optimizer")
+    expect(optimizer).to_be_visible(timeout=5_000)
+    expect(panel.get_by_text("Fit", exact=True)).to_be_visible()
+    expect(find_gui_row(page, "Main note")).to_be_hidden()
+    # Laid out while its page was hidden, the slider still places its thumb.
+    thumb = find_gui_row(page, "Momentum").locator('[data-slot="slider-thumb"]')
+    expect(thumb).to_be_visible()
+    # The second page's controls report to Python like the first page's.
+    optimizer.fill("sgd")
+    wait_until(lambda: rate.value == "sgd" and updates[-1:] == ["sgd"])
+    assert _palette_commands(page) == ["Refit"]
+    # Only this page's hotkeys fire.
+    _blur(page)
+    page.keyboard.press("s")
+    page.keyboard.press("r")
+    wait_until(lambda: triggered == ["refit"])
+    # Folded here, the folder stays folded across a page switch.
+    panel.get_by_text("Fit", exact=True).click()
+    expect(optimizer).to_be_hidden()
+
+    _tab(page, "Notes").click()
+    expect(_tab(page, "Notes")).to_have_attribute("aria-selected", "true")
+    expect(body).to_be_hidden()
+    expect(trigger).to_have_count(0)
+    _blur(page)
+    page.keyboard.press("r")
+    page.keyboard.press("Control+K")
+    expect(page.locator("[data-leika-command-palette]")).to_have_count(0)
+
+    _tab(page, "Main").click()
+    expect(main_note).to_have_value("typed here")
+    _blur(page)
+    page.keyboard.press("s")
+    wait_until(lambda: triggered == ["refit", "save"])
+
+    _tab(page, "Analysis").click()
+    expect(panel.get_by_text("Fit", exact=True)).to_be_visible()
+    expect(optimizer).to_be_hidden()
+    panel.get_by_text("Fit", exact=True).click()
+    expect(optimizer).to_have_value("sgd")
     assert page_errors == []
 
 

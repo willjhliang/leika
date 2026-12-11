@@ -558,6 +558,38 @@ def test_multislider_track_click_and_keyboard_are_accessible(
     assert page_errors == []
 
 
+def test_a_slider_laid_out_while_hidden_places_its_thumb_when_shown(
+    leika_server: leika.Server,
+    leika_page: Page,
+    page_errors: list[str],
+) -> None:
+    """A slider first laid out out of sight -- here in a tab that is not
+    selected -- places its thumb and fill once it is shown, without waiting
+    for its value to change."""
+    tabs = leika_server.gui.add_tab_group()
+    with tabs.add_tab("Alpha"):
+        leika_server.gui.add_text(None, "Alpha body", editable=False, markdown=True)
+    with tabs.add_tab("Beta"):
+        leika_server.gui.add_slider(
+            "Hidden slider", min=0.0, max=1.0, step=0.01, initial_value=0.75
+        )
+    expect(leika_page.get_by_text("Alpha body", exact=True)).to_be_visible(timeout=5_000)
+
+    leika_page.get_by_role("tab", name="Beta", exact=True).click()
+    row = find_gui_row(leika_page, "Hidden slider")
+    thumb = row.locator('[data-slot="slider-thumb"]')
+    expect(thumb).to_be_visible(timeout=5_000)
+    track = row.locator('[data-slot="slider-track"]').bounding_box()
+    knob = thumb.bounding_box()
+    fill = row.locator('[data-slot="slider-range"]').bounding_box()
+    assert track is not None and knob is not None and fill is not None
+    # Edge-aligned: the knob travels the track less its own width.
+    expected = track["x"] + knob["width"] / 2 + 0.75 * (track["width"] - knob["width"])
+    assert abs(knob["x"] + knob["width"] / 2 - expected) < 2
+    assert abs(fill["x"] + fill["width"] - expected) < 2
+    assert page_errors == []
+
+
 def test_command_palette_keyboard_fuzzy_search_and_close(
     leika_server: leika.Server,
     leika_page: Page,

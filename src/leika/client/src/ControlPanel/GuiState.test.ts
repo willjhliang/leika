@@ -14,6 +14,9 @@ import {
   GuiTabUpdateMessage,
 } from "../WebsocketMessages";
 import { applyGuiConfigUpdate, createGuiState } from "./GuiState";
+import { pageGuiRoot } from "./pageGui";
+
+const ROOT = pageGuiRoot("default");
 
 function createGuiStateHarness(): ReturnType<typeof createGuiState> {
   return createGuiState();
@@ -96,6 +99,7 @@ function command(
   return {
     type: "RegisterCommandMessage",
     uuid,
+    container_uuid: ROOT,
     props: {
       label,
       description,
@@ -138,8 +142,8 @@ describe("createGuiState", () => {
   it("moves a redeclared component out of its previous container", () => {
     const gui = createGuiStateHarness();
     gui.actions.applyMessages([
-      component("left", "root", 0),
-      component("right", "root", 1),
+      component("left", ROOT, 0),
+      component("right", ROOT, 1),
       component("shared", "left", 1),
     ]);
     gui.actions.applyMessages([component("shared", "right", 2)]);
@@ -154,7 +158,7 @@ describe("createGuiState", () => {
   it("applies a create followed by updates in one frame", () => {
     const gui = createGuiStateHarness();
     gui.actions.applyMessages([
-      component("folder", "root", 0),
+      component("folder", ROOT, 0),
       { type: "GuiUpdateMessage", uuid: "folder", updates: { label: "A" } },
       { type: "GuiUpdateMessage", uuid: "folder", updates: { order: 7 } },
     ]);
@@ -167,7 +171,7 @@ describe("createGuiState", () => {
 
   it("leaves tree and order snapshots alone for property updates", () => {
     const gui = createGuiStateHarness();
-    gui.actions.applyMessages([component("folder", "root", 0)]);
+    gui.actions.applyMessages([component("folder", ROOT, 0)]);
     const before = gui.store.get();
 
     gui.actions.updateGuiProps("folder", { label: "renamed" });
@@ -190,13 +194,13 @@ describe("createGuiState", () => {
   it("treats removal of an unknown component as idempotent", () => {
     const gui = createGuiStateHarness();
     expect(() => gui.actions.applyMessages([removal("missing")])).not.toThrow();
-    expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({ root: {} });
+    expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({});
   });
 
   it("purges the descendants the server lists in one subtree removal", () => {
     const gui = createGuiStateHarness();
     gui.actions.applyMessages([
-      component("folder", "root", 0),
+      component("folder", ROOT, 0),
       form("form", "folder"),
       tabs("tabs", "form"),
       tab("individual-tab", "tabs", "Individual"),
@@ -217,7 +221,7 @@ describe("createGuiState", () => {
 
     for (const uuid of ["folder", "form", "tabs", "nested", "leaf"])
       expect(gui.configStore.get(uuid)).toBeUndefined();
-    expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({ root: {} });
+    expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({});
     expect(gui.store.get().guiOrderFromUuid).toEqual({});
     expect(gui.store.get().uploadsInProgress).toEqual({});
     expect(gui.store.get().tabsFromGroupUuid).toEqual({});
@@ -242,13 +246,13 @@ describe("createGuiState", () => {
     expect(gui.store.get().modals).toEqual([]);
     expect(gui.configStore.get("folder")).toBeUndefined();
     expect(gui.configStore.get("leaf")).toBeUndefined();
-    expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({ root: {} });
+    expect(gui.store.get().guiUuidSetFromContainerUuid).toEqual({});
   });
 
   it("derives tab descriptors from the flat tab lifecycle", () => {
     const gui = createGuiStateHarness();
     gui.actions.applyMessages([
-      tabs("group", "root"),
+      tabs("group", ROOT),
       tab("first", "group", "First"),
       tab("second", "group", "Second"),
       component("child", "second", 0),
@@ -257,7 +261,7 @@ describe("createGuiState", () => {
     expect(tabsOf(gui, "group")).toEqual(["Renamed", "Second"]);
 
     // A redeclared group keeps the tabs, which have their own lifecycle.
-    gui.actions.applyMessages([tabs("group", "root")]);
+    gui.actions.applyMessages([tabs("group", ROOT)]);
     expect(tabsOf(gui, "group")).toEqual(["Renamed", "Second"]);
     expect(gui.store.get().guiUuidSetFromContainerUuid.second).toEqual({
       child: true,
@@ -267,7 +271,7 @@ describe("createGuiState", () => {
   it("removes a tab, nested tab descriptors, containers, and GUI subtree together", () => {
     const gui = createGuiStateHarness();
     gui.actions.applyMessages([
-      tabs("outer-group", "root"),
+      tabs("outer-group", ROOT),
       tab("outer-tab", "outer-group", "Outer"),
       tabs("inner-group", "outer-tab"),
       tab("inner-tab", "inner-group", "Inner"),
@@ -318,7 +322,7 @@ describe("createGuiState", () => {
     const image: GuiImageMessage = {
       type: "GuiImageMessage",
       uuid: "image",
-      container_uuid: "root",
+      container_uuid: ROOT,
       props: {
         order: 0,
         label: null,
@@ -407,7 +411,7 @@ describe("createGuiState", () => {
 
 describe("applyGuiConfigUpdate", () => {
   it("returns the same config when nothing changed", () => {
-    const config = component("field", "root", 1);
+    const config = component("field", ROOT, 1);
     expect(applyGuiConfigUpdate(config, { label: "field", order: 1 })).toBe(
       config,
     );
@@ -419,7 +423,7 @@ describe("applyGuiConfigUpdate", () => {
     const progress: GuiProgressBarMessage = {
       type: "GuiProgressBarMessage",
       uuid: "progress",
-      container_uuid: "root",
+      container_uuid: ROOT,
       props: { order: 1, value: 10, animated: false, visible: true },
     };
     const moved = applyGuiConfigUpdate(progress, { value: 40 });
@@ -430,7 +434,7 @@ describe("applyGuiConfigUpdate", () => {
       type: "GuiCheckboxMessage",
       uuid: "checkbox",
       value: false,
-      container_uuid: "root",
+      container_uuid: ROOT,
       props: {
         order: 1,
         label: "Check",

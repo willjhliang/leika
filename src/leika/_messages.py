@@ -1712,6 +1712,8 @@ class RegisterCommandMessage(
     """Message from server->client to register a command in the command palette."""
 
     uuid: str
+    container_uuid: str
+    """Root container of the page whose palette and hotkeys offer the command."""
     props: CommandProps
 
 

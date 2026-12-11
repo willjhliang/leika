@@ -17,7 +17,6 @@ import {
   ThemeConfigurationMessage,
   isGuiComponentMessage,
 } from "../WebsocketMessages";
-import { ROOT_GUI_CONTAINER_ID } from "./guiConstants";
 
 export interface GuiState {
   theme: ThemeConfigurationMessage;
@@ -27,6 +26,7 @@ export interface GuiState {
   /** A terminal connection error, shown in place of the connection status.
    * Routine socket losses do not set one. */
   connectionError: string | null;
+  /** Each nonempty container's members, page roots included. */
   guiUuidSetFromContainerUuid: {
     [containerUuid: string]: { [uuid: string]: true } | undefined;
   };
@@ -47,7 +47,7 @@ export interface GuiState {
       filename: string;
     };
   };
-  /** Registered command palette actions, keyed by UUID. */
+  /** Registered command palette actions of every page, keyed by UUID. */
   commands: { [uuid: string]: RegisterCommandMessage };
   /** Video controls whose timeline Python asked for: UUID to sync group. */
   videoTimelines: { [uuid: string]: string };
@@ -119,7 +119,7 @@ const cleanGuiState: GuiState = {
   workspaceId: null,
   websocketState: "inactive",
   connectionError: null,
-  guiUuidSetFromContainerUuid: { [ROOT_GUI_CONTAINER_ID]: {} },
+  guiUuidSetFromContainerUuid: {},
   modals: [],
   tabsFromGroupUuid: {},
   guiOrderFromUuid: {},
@@ -334,10 +334,7 @@ export function createGuiState() {
     }
     for (const containerUuid of copiedContainers) {
       const containers = draft.guiUuidSetFromContainerUuid!;
-      if (
-        containerUuid !== ROOT_GUI_CONTAINER_ID &&
-        Object.keys(containers[containerUuid]!).length === 0
-      )
+      if (Object.keys(containers[containerUuid]!).length === 0)
         delete containers[containerUuid];
     }
     if (modals !== undefined)

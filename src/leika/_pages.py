@@ -1,4 +1,4 @@
-"""Named pages, each with an independent pane registry and saved layout."""
+"""Named pages, each with its own panes, saved layout, and control panel."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, NewType, cast
 
 from . import _messages
+from ._gui_api import GuiApi
 from ._panes import Panes
 from ._validation import validate_layout_id, validate_renderer_string
 
@@ -37,14 +38,18 @@ def _page_name_from_label(value: object) -> str:
 
 
 class Page:
-    """One named page and the panes whose layout its viewers arrange."""
+    """One named page: the panes whose layout its viewers arrange, and the
+    controls its control panel shows."""
 
-    def __init__(self, owner: Pages, page_id: str, name: str, panes: Panes) -> None:
+    def __init__(self, owner: Pages, page_id: str, name: str, panes: Panes, gui: GuiApi) -> None:
         self._owner = owner
         self._page_id = page_id
         self._name = name
         self.panes = panes
         """Pane API scoped to this page."""
+        self.gui = gui
+        """GUI API scoped to this page. Its controls and commands show while a
+        viewer has this page selected."""
 
     @property
     def page_id(self) -> PageId:
@@ -68,7 +73,8 @@ class Pages:
     """Declare the named pages in a Leika workspace.
 
     Every server starts with :attr:`default`. Use :meth:`add` for additional
-    pages. Pane IDs are local to their page.
+    pages. Each page has its own panes and control panel; pane IDs are local to
+    their page.
     """
 
     def __init__(self, owner: Server, default_name: str) -> None:
@@ -76,7 +82,8 @@ class Pages:
         self._lock = threading.RLock()
         self._page_from_page_id: dict[str, Page] = {}
         self.default = self._add(default_name, _DEFAULT_PAGE_ID, is_default=True)
-        """The default page, whose panes are also ``server.panes``."""
+        """The default page, whose panes and GUI are also ``server.panes`` and
+        ``server.gui``."""
 
     def _check_name_available(self, name: str, *, excluding: Page | None = None) -> None:
         with self._lock:
@@ -105,12 +112,19 @@ class Pages:
                     ),
                 )
             )
-            page = Page(self, page_id, name, panes)
+            server = self._owner
+            gui = GuiApi(
+                server,
+                thread_executor=server._thread_executor,
+                event_loop=server._event_loop,
+                page_id=page_id,
+            )
+            page = Page(self, page_id, name, panes, gui)
             self._page_from_page_id[page_id] = page
             return page
 
     def add(self, name: str, *, page_id: str | None = None) -> Page:
-        """Add a page and return its page-scoped pane API.
+        """Add a page and return it, with its own panes and GUI.
 
         Args:
             name: Unique name displayed in the page selector.

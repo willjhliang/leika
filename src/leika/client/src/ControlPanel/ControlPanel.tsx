@@ -9,7 +9,11 @@ import { useViewer } from "../ViewerContext";
 import BottomPanel from "./BottomPanel";
 import { ConnectionBadge } from "./ConnectionPane";
 import GeneratedGuiContainer from "./Generated";
-import { ROOT_GUI_CONTAINER_ID } from "./guiConstants";
+import {
+  pageGuiRoot,
+  useSelectedPageCommands,
+  useSelectedPageGuiRoot,
+} from "./pageGui";
 import { SettingsButton } from "./SettingsPane";
 
 const MemoizedGeneratedGuiContainer = React.memo(GeneratedGuiContainer);
@@ -33,11 +37,9 @@ function PageTitle() {
   );
 }
 
-/** Opens the command palette, while there are commands for it to show. */
+/** Opens the command palette, while the page has commands for it to show. */
 function CommandPaletteButton() {
-  const hasCommands = useViewer().useGui(
-    (state) => Object.keys(state.commands).length > 0,
-  );
+  const hasCommands = Object.keys(useSelectedPageCommands()).length > 0;
   if (!hasCommands) return null;
   return (
     <Button
@@ -56,14 +58,25 @@ function CommandPaletteButton() {
   );
 }
 
-/** The control panel's body: the app's generated GUI. Shared by both panel
- * chromes (the phone's bottom sheet and the desktop ControlPanelFrame), which
- * each hide it while collapsed. The browser's own settings are not in here:
- * they open in a popout off the header. */
+/** The control panel's body: every page's generated GUI, with only the
+ * selected page's shown. The others stay mounted out of sight, so a page
+ * switch keeps folders, tabs and half-typed fields as they were. Shared by
+ * both panel chromes (the phone's bottom sheet and the desktop
+ * ControlPanelFrame), which each hide it while collapsed. The browser's own
+ * settings are not in here: they open in a popout off the header. */
 export function ControlPanelContents() {
+  const pageOrder = useViewer().useViewport((state) => state.pageOrder);
+  const selected = useSelectedPageGuiRoot();
   return (
     <div data-leika-generated-gui>
-      <MemoizedGeneratedGuiContainer containerUuid={ROOT_GUI_CONTAINER_ID} />
+      {pageOrder.map((pageId) => {
+        const root = pageGuiRoot(pageId);
+        return (
+          <div key={pageId} hidden={root !== selected}>
+            <MemoizedGeneratedGuiContainer containerUuid={root} />
+          </div>
+        );
+      })}
     </div>
   );
 }

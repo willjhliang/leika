@@ -230,6 +230,7 @@ def test_client_handle_gui_uses_the_connection_loop() -> None:
     server = SimpleNamespace(
         _thread_executor=executor,
         _next_gui_order=lambda: 1.0,
+        pages=SimpleNamespace(default=SimpleNamespace(page_id="default")),
     )
 
     async def make_buffer(persistent: bool) -> AsyncMessageBuffer:

@@ -7,7 +7,7 @@ The runnable sources live in the repository's
   base install.
 - `python examples/showcase.py`: three named pages -- **Live signals** for a
   NumPy image and Plotly, **Analysis** for matplotlib, and **3D scene** for a
-  viser scene -- driven by one shared GUI. It also demonstrates grouping,
+  viser scene, whose controls are on its own page. It also demonstrates grouping,
   synchronized controls, callbacks, editable and frozen checked and radio
   lists, tabs, a popup folder, modal, upload, command palette, notifications,
   GUI image/Plotly, and

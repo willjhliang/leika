@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import time
+from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -7,12 +10,39 @@ import pytest
 
 import leika
 from leika import _messages
+from leika._transport._websocket import ClientId
 
 from .utils import queued_messages
 
 
 def _retained(server: leika.Server) -> tuple[_messages.Message, ...]:
     return tuple(queued_messages(server._websock_server.get_message_buffer()).values())
+
+
+def _containers(server: leika.Server) -> dict[str, str]:
+    """Each retained GUI component's or command's container, by UUID."""
+    return {
+        cast(str, getattr(message, "uuid")): cast(str, getattr(message, "container_uuid"))
+        for message in _retained(server)
+        if hasattr(message, "container_uuid") and hasattr(message, "uuid")
+    }
+
+
+def _client(server: leika.Server, client_id: int) -> tuple[leika.ClientHandle, list[Any]]:
+    """A connected client whose own messages are recorded instead of sent."""
+    queued: list[Any] = []
+    connection = SimpleNamespace(
+        client_id=ClientId(client_id),
+        register_handler=lambda *_: None,
+        queue_message=queued.append,
+        queue_message_or_raise=queued.append,
+        queue_messages_or_raise=queued.extend,
+        get_message_buffer=lambda: SimpleNamespace(event_loop=server._event_loop),
+    )
+    client = leika.ClientHandle(connection, server)  # type: ignore[arg-type]
+    with server._client_lock:
+        server._connected_clients[client.client_id] = client
+    return client, queued
 
 
 def test_default_page_preserves_the_one_page_api_and_bootstrap_order(
@@ -166,6 +196,9 @@ def test_page_add_queue_failure_rolls_back_without_a_ghost(
     assert len(server.pages) == 1
     assert "rejected" not in server.pages._page_from_page_id
     assert _retained(server) == before_messages
+    # Nor does a GUI for it listen to browsers.
+    handlers = server._websock_server._incoming_handlers[_messages.GuiUpdateMessage]
+    assert len(handlers) == 1
 
 
 def test_page_names_are_unique_and_failed_changes_are_transactional(
@@ -181,3 +214,90 @@ def test_page_names_are_unique_and_failed_changes_are_transactional(
 
     assert tuple(page.name for page in server.pages) == ("Main", "Analysis")
     assert _retained(server) == before_messages
+
+
+def test_each_page_has_its_own_gui_and_server_gui_is_the_default_pages(
+    server: leika.Server,
+) -> None:
+    analysis = server.pages.add("Analysis", page_id="analysis")
+
+    assert server.gui is server.pages.default.gui
+    assert isinstance(analysis.gui, leika.GuiApi)
+    assert analysis.gui is analysis.gui
+    assert analysis.gui is not server.gui
+
+    gain = server.gui.add_slider("Gain", min=0.0, max=1.0, step=0.1, initial_value=0.5)
+    save = server.gui.add_command("Save")
+    with analysis.gui.add_folder("Fit") as fit:
+        rate = analysis.gui.add_number("Rate", initial_value=0.1)
+        # A container directs only its own page's GUI.
+        elsewhere = server.gui.add_checkbox("Elsewhere", initial_value=False)
+    refit = analysis.gui.add_command("Refit")
+
+    containers = _containers(server)
+    # Each page's top-level controls and commands name that page's root,
+    # derived from its stable ID; the browser shows the selected page's.
+    assert containers[gain.id] == containers[save.id] == "page:default"
+    assert containers[elsewhere.id] == "page:default"
+    assert containers[fit.id] == containers[refit.id] == "page:analysis"
+    assert containers[rate.id] == fit.id
+
+    # Renaming a page keeps its controls.
+    analysis.name = "Results"
+    rate.value = 0.2
+    assert not rate._impl.removed
+    assert _containers(server)[fit.id] == "page:analysis"
+
+
+def test_a_page_gui_resets_and_retires_only_its_own_controls(server: leika.Server) -> None:
+    analysis = server.pages.add("Analysis", page_id="analysis")
+    gain = server.gui.add_checkbox("Gain", initial_value=True)
+    rate = analysis.gui.add_number("Rate", initial_value=0.1)
+    refit = analysis.gui.add_command("Refit")
+
+    analysis.gui.reset()
+    assert rate._impl.removed and refit._impl.removed
+    assert not gain._impl.removed
+    # Later browsers receive none of the reset page's controls.
+    assert _containers(server).keys() == {gain.id}
+
+    # Stopping the server retires every page's GUI.
+    analysis.gui.add_number("Rate", initial_value=0.1)
+    server.stop()
+    for page in server.pages:
+        with pytest.raises(RuntimeError, match="no longer active"):
+            page.gui.add_checkbox("Late", initial_value=False)
+
+
+def test_browser_input_reaches_a_control_on_another_page(server: leika.Server) -> None:
+    analysis = server.pages.add("Analysis", page_id="analysis")
+    rate = analysis.gui.add_number("Rate", initial_value=0.1)
+    refit = analysis.gui.add_command("Refit")
+    seen: list[object] = []
+    rate.on_update(lambda event: seen.append(event.value))
+    refit.on_trigger(lambda event: seen.append(event.target.label))
+    client, _ = _client(server, 3)
+
+    incoming = server._websock_server._handle_incoming_message
+    asyncio.run(incoming(ClientId(3), _messages.GuiUpdateMessage(rate.id, {"value": 0.5})))
+    asyncio.run(incoming(ClientId(3), _messages.CommandTriggerMessage(refit.id)))
+
+    deadline = time.monotonic() + 2.0
+    while len(seen) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert seen == [0.5, "Refit"]
+    assert rate.value == 0.5
+    assert client.gui._resolve_client(ClientId(3)) is client
+
+
+def test_a_client_gui_adds_to_its_view_of_the_default_page(server: leika.Server) -> None:
+    server.pages.add("Analysis", page_id="analysis")
+    client, queued = _client(server, 5)
+
+    mine = client.gui.add_checkbox("Mine", initial_value=True)
+    shortcut = client.gui.add_command("Shortcut")
+
+    containers = {message.uuid: message.container_uuid for message in queued}
+    assert containers == {mine.id: "page:default", shortcut.id: "page:default"}
+    # Nothing of it reaches other browsers.
+    assert mine.id not in _containers(server)

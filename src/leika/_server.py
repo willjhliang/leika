@@ -19,7 +19,6 @@ from . import _client_autobuild, _messages
 from ._async_errors import await_user_callback, print_async_errors
 from ._client_handle import ClientHandle
 from ._file_transfer import PREVIEW_MAX_BYTES, validate_file_send
-from ._gui_api import GuiApi
 from ._pages import Pages, _page_name_from_label
 from ._share import CloudflaredTunnel, ShareTunnelError
 from ._transport._auth import HttpPasswordGuard
@@ -163,16 +162,12 @@ class Server:
         try:
             # The workspace is complete before the server listens, so no
             # browser ever sees part of it.
-            self.gui = GuiApi(
-                self,
-                thread_executor=self._thread_executor,
-                event_loop=self._event_loop,
-            )
             server.queue_message_or_raise(
                 _messages.WorkspaceConfigurationMessage(workspace_id=workspace_id)
             )
             self.pages = Pages(self, default_page_name)
             self.panes = self.pages.default.panes
+            self.gui = self.pages.default.gui
             server.start()
             self.port = server._port
 
@@ -215,7 +210,8 @@ class Server:
         if client is None:
             return
         client.gui._retire_scope()
-        self.gui._discard_client_work(conn.client_id)
+        for page in self.pages:
+            page.gui._discard_client_work(conn.client_id)
         for callback in callbacks:
             await self._await_user_callback(callback, client)
 
@@ -395,7 +391,8 @@ class Server:
             clients = tuple(self._connected_clients.values())
         for client in clients:
             client.gui._retire_scope()
-        self.gui._retire_scope()
+        for page in self.pages:
+            page.gui._retire_scope()
         self._shut_down()
 
     async def _await_connect_callback_if_current(

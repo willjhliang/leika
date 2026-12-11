@@ -12,6 +12,7 @@ import { HoverScrollText } from "./components/HoverScrollText";
 import { defaultFilter } from "cmdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useViewer } from "./ViewerContext";
+import { useSelectedPageCommands } from "./ControlPanel/pageGui";
 import {
   commandPalette,
   useCommandPaletteOpen,
@@ -111,7 +112,7 @@ function filterCommand(_id: string, search: string, keywords?: string[]) {
 
 export function CommandPalette() {
   const viewer = useViewer();
-  const commands = viewer.useGui((state) => state.commands);
+  const commands = useSelectedPageCommands();
   const viewerMutable = viewer.mutable.current;
   const opened = useCommandPaletteOpen();
   const [query, setQuery] = useState("");

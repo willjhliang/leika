@@ -1432,7 +1432,7 @@ def test_containers_nest_and_unwind_to_where_they_started(server: leika.Server) 
     assert deep._impl.parent_container_id == inner.id
     assert shallow._impl.parent_container_id == outer.id
     assert sibling._impl.parent_container_id == outer.id
-    assert root._impl.parent_container_id == "root"
+    assert root._impl.parent_container_id == "page:default"
     assert server.gui._container_stack.get() == ()
 
 

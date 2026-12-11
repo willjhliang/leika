@@ -3,7 +3,8 @@ GUI
 
 .. currentmodule:: leika
 
-``Server.gui`` builds the control panel. Each ``add_*`` method returns a handle
+``Server.gui`` builds the default page's control panel, and each page's
+:attr:`Page.gui` builds that page's. Each ``add_*`` method returns a handle
 whose ``value`` reflects the browser's current state.
 
 Long control labels and dropdown options end in an ellipsis when they do not

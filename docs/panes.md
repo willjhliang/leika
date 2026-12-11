@@ -15,17 +15,20 @@ split.
 Every server begins with a default page. It is named `Main` unless
 `Server(label=...)` supplies another name; the server itself has no separate
 visualization-wide title. `server.panes` is the default page's pane API, the
-same object as `server.pages.default.panes`.
+same object as `server.pages.default.panes`, and `server.gui` is its GUI, the
+same object as `server.pages.default.gui`.
 
-Add more pages through `server.pages` and place panes through the returned
-page's `panes` API:
+Add more pages through `server.pages`, and place panes and controls through
+the returned page's `panes` and `gui` APIs:
 
 ```python
 with leika.Server(workspace_id="run", label="Live signals") as server:
     server.panes.add_image(frame, pane_id="camera")
+    server.gui.add_slider("Exposure", min=0.0, max=1.0, step=0.01, initial_value=0.5)
 
     analysis = server.pages.add("Analysis", page_id="analysis")
     analysis.panes.add_plotly(figure, pane_id="loss")
+    analysis.gui.add_dropdown("Metric", options=("loss", "accuracy"))
 ```
 
 A page's `name` labels its tab. A server with more than one page shows a bar of
@@ -49,9 +52,17 @@ same running server, and their selections are restored independently. Pages
 scope pane payload transport as well as pane layouts: a browser receives live
 pane payloads only for its selected page. During a switch the previous view
 stays on screen, inert, until the new page has replayed; see
-[Architecture](architecture.md#state-flow). `server.gui` and each client's GUI
-are workspace-wide, so the same controls stay available while viewers switch
-pages.
+[Architecture](architecture.md#state-flow).
+
+Each page also has its own control panel. A page's `gui` builds it the way
+`server.gui` builds the default page's: its controls, and the commands its
+command palette and hotkeys offer, show while a viewer has that page selected,
+so switching pages switches both the panes and the controls. A page without
+controls shows the panel's header alone. A container's `with` block directs
+only its own page's `gui`, so fill a folder through the `gui` that created it.
+Each client's `client.gui` adds to that client's view of the default page.
+Modals, notifications, and `configure_theme` are workspace-wide, whichever
+page's `gui` creates them.
 
 ## Pane types
 

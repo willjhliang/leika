@@ -190,12 +190,22 @@ def _infer_vector_step(
     return float(np.min([_compute_step(float(x)) for x in components]))
 
 
+def _page_gui_root(page_id: str) -> str:
+    """The container holding a page's top-level controls and naming its commands.
+
+    The browser derives the same ID from its selected page.
+    """
+    return f"page:{page_id}"
+
+
 class GuiApi:
     """Interface for working with the 2D GUI in Leika.
 
-    Used by both our global server object, for sharing the same GUI elements
-    with all clients, and by individual client handles. Containers place the
-    elements created inside their ``with`` block into themselves.
+    Each page has one, :attr:`Page.gui`, whose controls every client sees on
+    that page's control panel; :attr:`Server.gui` is the default page's. Each
+    client handle has one too, adding controls only to that client's view of
+    the default page. Containers place the elements created inside their
+    ``with`` block into themselves.
     """
 
     _container_stack: contextvars.ContextVar[tuple[str, ...]]
@@ -210,11 +220,15 @@ class GuiApi:
         owner: Server | ClientHandle,  # Who do I belong to?
         thread_executor: ThreadPoolExecutor,
         event_loop: AbstractEventLoop,
+        *,
+        page_id: str,
     ) -> None:
         from ._server import Server
 
         self._owner = owner
         """Entity that owns this API."""
+        self._root = _page_gui_root(page_id)
+        """Container of this API's top-level controls: its page's panel."""
         self._lock = threading.RLock()
         """Linearizes registries, handle state, lifecycle, and wire order."""
         self._container_stack = contextvars.ContextVar(
@@ -331,7 +345,7 @@ class GuiApi:
         )
 
     def _children(self, container_uuid: str) -> dict[str, _GuiHandle[Any]]:
-        if container_uuid == "root":
+        if container_uuid == self._root:
             return self._root_children
         container = self._handles.get(container_uuid)
         if container is None:
@@ -343,7 +357,7 @@ class GuiApi:
         impl = handle._impl
         self._handles.pop(impl.uuid, None)
         parent = impl.parent_container_id
-        if parent == "root":
+        if parent == self._root:
             self._root_children.pop(impl.uuid, None)
         elif parent in self._handles:
             self._handles[parent]._impl.children.pop(impl.uuid, None)
@@ -354,7 +368,7 @@ class GuiApi:
 
     def _ancestor_form(self, container_uuid: str | None) -> GuiFormHandle | None:
         """The form enclosing a container, through folders, tab groups and tabs."""
-        while container_uuid is not None and container_uuid != "root":
+        while container_uuid is not None and container_uuid != self._root:
             container = self._handles.get(container_uuid)
             if container is None:
                 return None
@@ -1005,7 +1019,7 @@ class GuiApi:
     def _get_container_uuid(self) -> str:
         """Container that new GUI elements in this execution context belong to."""
         stack = self._container_stack.get()
-        return stack[-1] if stack else "root"
+        return stack[-1] if stack else self._root
 
     def _push_container_uuid(self, container_uuid: str) -> None:
         """Direct new GUI elements in this context into ``container_uuid``."""
@@ -1025,7 +1039,7 @@ class GuiApi:
             top = [
                 handle
                 for handle in self._handles.values()
-                if handle._impl.parent_container_id in ("root", None)
+                if handle._impl.parent_container_id in (self._root, None)
             ]
             if top:
                 self._websock_interface.queue_messages_or_raise(
@@ -1040,7 +1054,8 @@ class GuiApi:
         control_layout: Literal["floating", "left", "right"] = "left",
         theme: Literal["auto", "light", "dark"] | None = None,
     ) -> None:
-        """Configures the visual appearance of the Leika front-end.
+        """Configures the visual appearance of the Leika front-end. The
+        settings are workspace-wide, whichever page's GUI sets them.
 
         Args:
             control_layout: Where the control panel starts. The default,
@@ -1084,7 +1099,8 @@ class GuiApi:
         with_close_button: bool = True,
         auto_close_seconds: float | None = 5.0,
     ) -> NotificationHandle:
-        """Show a notification for every client in this GUI API's scope.
+        """Show a notification for every client in this GUI API's scope, on
+        whichever page each has selected.
 
         Args:
             title: Title to display on the notification.
@@ -1122,11 +1138,12 @@ class GuiApi:
     ) -> CommandHandle:
         """Register a command for the command palette.
 
-        Scope follows the owner of this :class:`GuiApi`, matching the
-        rest of the GUI API: ``server.gui.add_command(...)`` registers
-        the command for every connected client (and any that connect
-        later), while ``client.gui.add_command(...)`` registers it only
-        for that client.
+        Scope follows this :class:`GuiApi`, matching the rest of the GUI
+        API: a page's ``gui.add_command(...)`` registers the command for
+        every connected client (and any that connect later), listed in the
+        palette and bound to its hotkey while that page is selected;
+        ``client.gui.add_command(...)`` registers it only for that client,
+        on the default page.
 
         (Experimental) The command palette API may change in future
         releases.
@@ -1166,7 +1183,7 @@ class GuiApi:
                 _icon_html=None,
                 disabled=disabled,
             ),
-            parent=None,
+            parent=self._root,
             icon=icon,
         )
         if callback is not None:
@@ -1271,7 +1288,8 @@ class GuiApi:
         order: float | None = None,
     ) -> GuiModalHandle:
         """Show a modal window, which can be useful for popups and messages, then return
-        a handle that can be used to populate it.
+        a handle that can be used to populate it. A modal is an overlay: it shows
+        whichever page a viewer has selected.
 
         Args:
             title: Title to display on the modal.
@@ -1597,14 +1615,14 @@ class GuiApi:
                 whole width of the panel, which is what a button that says what
                 it does needs; given one, the label takes the left column and
                 the button sits beside it, like every other labelled control.
-            color: Colorway. ``"default"`` outlines, which is what most
-                buttons want; ``"inverse"`` fills with the accent instead, for
-                the one action a panel is really about. A single role answers
+            color: Colorway. ``"default"`` is raised off the panel, which is
+                what most buttons want; ``"inverse"`` fills with the accent
+                instead, for the one action a panel is really about. A single role answers
                 for every button in a row; a sequence answers one button at a
                 time, so ``color=("default", "inverse")`` puts the accent
                 behind the second of a pair and not the first.
-            merge: Whether neighbouring buttons in a row are joined into one
-                block, sharing an edge, or parted by a gap. A single bool
+            merge: Whether neighbouring buttons in a row share one segmented
+                track or stand apart as separate buttons, parted by a gap. A single bool
                 answers for the whole row; a sequence answers one gap at a
                 time, so ``merge=(True, False)`` joins the first two buttons
                 and parts the third from them. Ignored for a single button,
@@ -1716,8 +1734,8 @@ class GuiApi:
         Args:
             text: Text to display on the button itself.
             label: Optional label for the row; see :meth:`add_button`.
-            color: Colorway for the button. ``"default"`` outlines, which is
-                what most buttons want; ``"inverse"`` fills with the accent
+            color: Colorway for the button. ``"default"`` is raised off the
+                panel, which is what most buttons want; ``"inverse"`` fills with the accent
                 instead, for the one action a panel is really about.
             visible: Whether the button is visible.
             disabled: Whether the button is disabled.
@@ -1784,8 +1802,8 @@ class GuiApi:
             filename: Name the file is saved under. Optional only when the
                 contents come from a path, whose own name is then used.
             label: Optional label for the row; see :meth:`add_button`.
-            color: Colorway for the button. ``"default"`` outlines, which is
-                what most buttons want; ``"inverse"`` fills with the accent
+            color: Colorway for the button. ``"default"`` is raised off the
+                panel, which is what most buttons want; ``"inverse"`` fills with the accent
                 instead, for the one action a panel is really about.
             visible: Whether the button is visible.
             disabled: Whether the button is disabled.
@@ -1872,8 +1890,8 @@ class GuiApi:
             filename: Name the file is shown under. Optional only when the
                 contents come from a path, whose own name is then used.
             label: Optional label for the row; see :meth:`add_button`.
-            color: Colorway for the button. ``"default"`` outlines, which is
-                what most buttons want; ``"inverse"`` fills with the accent
+            color: Colorway for the button. ``"default"`` is raised off the
+                panel, which is what most buttons want; ``"inverse"`` fills with the accent
                 instead, for the one action a panel is really about.
             visible: Whether the button is visible.
             disabled: Whether the button is disabled.
@@ -1928,8 +1946,11 @@ class GuiApi:
 
         A toggle is a button that stays pressed: same faces, same colorways,
         same label rule and heights as :meth:`add_button`, but it holds its
-        state instead of firing and returning to rest. On, it takes the
-        appearance that button has under the pointer at the moment of a click.
+        state instead of firing and returning to rest. Every run of toggles
+        sits in a segmented track, even a run of one. Off, a toggle lies flat on
+        the track with its words a step back; on, a ``"default"`` toggle is
+        raised off the track and an ``"inverse"`` one is filled with the
+        accent.
         The value is the tuple of options currently on. For one true/false
         value, use :meth:`add_checkbox`.
 

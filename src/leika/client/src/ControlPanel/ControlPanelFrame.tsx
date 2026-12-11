@@ -19,7 +19,7 @@ import {
   useControlPanel,
 } from "./controlPanelLayout";
 import { MAX_CONTROL_WIDTH_PX, MIN_CONTROL_WIDTH_PX } from "./controlWidth";
-import { ROOT_GUI_CONTAINER_ID } from "./guiConstants";
+import { useSelectedPageGuiRoot } from "./pageGui";
 
 type Edge = "left" | "right";
 
@@ -41,13 +41,13 @@ export function ControlPanelFrame() {
   const panel = useControlPanel();
   const layout = panel.store();
   const viewer = useViewer();
-  // Without any GUI -- connecting, inactive, or a server that added none --
-  // the panel is its header alone.
+  // Without any GUI on the selected page -- connecting, inactive, or a page
+  // the server added no controls to -- the panel is its header alone.
+  const root = useSelectedPageGuiRoot();
   const hasGenerated = viewer.useGui(
     (state) =>
-      Object.keys(
-        state.guiUuidSetFromContainerUuid[ROOT_GUI_CONTAINER_ID] ?? {},
-      ).length > 0,
+      root !== null &&
+      Object.keys(state.guiUuidSetFromContainerUuid[root] ?? {}).length > 0,
   );
   const cardRef = React.useRef<HTMLDivElement>(null);
   const [idle, setIdle] = React.useState(false);

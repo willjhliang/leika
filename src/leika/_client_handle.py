@@ -34,8 +34,9 @@ class ClientHandle:
             self,
             thread_executor=server._thread_executor,
             event_loop=conn.get_message_buffer().event_loop,
+            page_id=server.pages.default.page_id,
         )
-        """Handle for interacting with the GUI."""
+        """This client's own GUI, which adds to its view of the default page."""
         self.client_id: int = conn.client_id
         """Unique ID for this client."""
         self._transfer_lock = threading.Lock()

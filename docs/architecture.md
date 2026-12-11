@@ -93,17 +93,17 @@ orchestration; see [Development](development.md) for their entry points.
 
 ## State flow
 
-1. Python creates named pages, page-scoped panes, and workspace-wide GUI
-   handles, then queues typed lifecycle messages.
+1. Python creates named pages with page-scoped panes and GUI handles, then
+   queues typed lifecycle messages.
 2. Persistent messages are retained for clients that connect later. A queued
    message replaces an older one with the same redundancy key: lifecycle
    messages derive theirs from the entity, so repeated updates to the same
    properties coalesce to the newest value, and a removal purges its entity's
    retained messages. Other messages keep their order unless they declare a
    key.
-3. Each browser receives workspace-global metadata and GUI state, but pane
-   payloads only for its selected page. It applies each received batch in order
-   and keeps an independent pane layout for every page.
+3. Each browser receives workspace-global metadata and every page's GUI
+   state, but pane payloads only for its selected page. It applies each
+   received batch in order and keeps an independent pane layout for every page.
 4. Changing pages sends an internal, generation-tagged subscription. The
    server replays retained state for that page, then streams its live updates;
    the browser applies pane messages only to the stream it subscribed to, so
@@ -122,10 +122,11 @@ authoritative: removed panes disappear, changed sources update, and a different
 server or workspace clears the retained page. Transfers and GUI controls still
 reset per connection.
 
-Named pages partition the viewport state, not the whole application. The GUI
-tree and control panel are workspace-global and stay mounted as the viewer
-switches pages. Inactive-page pane state remains retained on the server, but its
-payload is not serialized or sent to that browser until the page is selected.
+Named pages partition the viewport state and the GUI tree. GUI state is small,
+so every page's controls reach every browser, which keeps them all mounted and
+shows the selected page's; a page switch keeps folders, tabs and half-typed
+fields as they were. Inactive-page pane state remains retained on the server,
+but its payload is not serialized or sent to that browser until the page is selected.
 The browser preserves every page's layout and may retain one inactive page's
 detached source model as a warm cache. That hidden cache has no renderer DOM or
 Viser connection. During a switch exactly one stale model -- the cached target,
@@ -234,10 +235,15 @@ not change what another viewer sees. It sends only an internal transport
 subscription so the server can route pane payloads; it does not dispatch a
 Python application event or callback.
 
-Pages scope only the visualization viewport. `server.gui`, each `client.gui`,
-and the control panel's own placement, width, and collapsed state are
-workspace-global. Switching pages therefore changes the selected page tab and
-the panes on the canvas without replacing the controls or moving the panel.
+Pages scope the visualization viewport and the control panel's contents. Each
+page's GUI places its top-level controls and its commands in a root container
+whose ID derives from the `page_id` (`page:<page_id>`), so renaming a page
+keeps them. The browser shows the selected page's root, and its command palette
+and hotkeys offer the commands that name that root. Each `client.gui` adds to
+the default page's root. Modals, notifications, the theme, and the control
+panel's own placement, width, and collapsed state are workspace-global.
+Switching pages therefore changes the selected page tab, the panes on the
+canvas, and the panel's controls, without moving the panel.
 
 On desktop, the control panel is a sidebar docked to the left or right edge, or
 a window floating over the canvas. Docked, it takes its width from the canvas,
@@ -249,8 +255,8 @@ popouts keep it visible; the faded header lets pointer input reach the canvas
 underneath. On a phone the controls are a bottom sheet instead.
 
 The panel header holds the connection status, which opens this browser's
-measurements of the link, a command-palette button while the app has
-registered commands, and the settings gear. Settings are display preferences
+measurements of the link, a command-palette button while the selected page has
+commands, and the settings gear. Settings are display preferences
 kept by the browser for every Leika server it opens: Theme (Auto, Light, or
 Dark, whose selection `configure_theme(theme=...)` also sets), Pane titles,
 Pane style, Accent color, and Image fit for image panes that did not choose a

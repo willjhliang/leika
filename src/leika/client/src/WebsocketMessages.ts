@@ -1036,6 +1036,7 @@ export interface ServerPongMessage {
 export interface RegisterCommandMessage {
   type: "RegisterCommandMessage";
   uuid: string;
+  container_uuid: string;
   props: {
     label: string;
     description: string | null;
@@ -1267,4 +1268,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "7bc019f1a96e";
+export const LEIKA_PROTOCOL = "1f1d90f65ef0";

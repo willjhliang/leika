@@ -261,8 +261,8 @@ class _GuiHandleState(Generic[T]):
     """The handle's wire props, or None for a handle without any."""
     value: T
     parent_container_id: str | None
-    """Container this handle is placed in; None outside the GUI tree (modals,
-    commands and notifications)."""
+    """Container this handle is placed in: a page's root for a top-level
+    control or a command; None outside any page (modals and notifications)."""
     icon: IconName | None = None
     initial_value: Any = None
     """The value a field was declared with, which a form reset restores; None
@@ -522,9 +522,10 @@ class GuiInputHandle(_Removable[T], Generic[T]):
     """A handle is created for each GUI element that is added in `Leika`.
     Handles can be used to read and write state.
 
-    When a GUI element is added via :attr:`Server.gui`, state is
-    synchronized between all connected clients. When a GUI element is added via
-    :attr:`ClientHandle.gui`, state is local to a specific client.
+    When a GUI element is added via a page's :attr:`Page.gui` (such as
+    :attr:`Server.gui`), state is synchronized between all connected clients.
+    When a GUI element is added via :attr:`ClientHandle.gui`, state is local to
+    a specific client.
     """
 
     @property
