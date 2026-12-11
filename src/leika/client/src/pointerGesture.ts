@@ -17,8 +17,10 @@ export function bindPointerGesture(
     if (pointerId !== undefined && event.pointerId !== pointerId) return;
     onEnd(event, event.type === "pointercancel");
   };
+  // Captured, so a drag takes Escape before window-level shortcuts see it.
   const handleKey = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
+    event.preventDefault();
     onEnd(
       new PointerEvent("pointercancel", { pointerId: pointerId ?? undefined }),
       true,
@@ -27,7 +29,7 @@ export function bindPointerGesture(
   window.addEventListener("pointermove", handleMove);
   window.addEventListener("pointerup", handleEnd);
   window.addEventListener("pointercancel", handleEnd);
-  window.addEventListener("keydown", handleKey);
+  window.addEventListener("keydown", handleKey, { capture: true });
   let attached = true;
   return () => {
     if (!attached) return;
@@ -35,7 +37,7 @@ export function bindPointerGesture(
     window.removeEventListener("pointermove", handleMove);
     window.removeEventListener("pointerup", handleEnd);
     window.removeEventListener("pointercancel", handleEnd);
-    window.removeEventListener("keydown", handleKey);
+    window.removeEventListener("keydown", handleKey, { capture: true });
   };
 }
 

@@ -160,7 +160,10 @@ describe("EntryStack pointer sessions", () => {
         finish,
       }),
     ).toBe(true);
-    dispatch("keydown", { key: "Escape" } as KeyboardEvent);
+    dispatch("keydown", {
+      key: "Escape",
+      preventDefault: () => {},
+    } as KeyboardEvent);
     expect(finish).toHaveBeenCalledTimes(2);
     expect(finish).toHaveBeenLastCalledWith(pressed, false);
     expect(countListeners()).toBe(0);

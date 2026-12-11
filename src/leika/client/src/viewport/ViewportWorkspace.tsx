@@ -754,6 +754,11 @@ export function ViewportWorkspace() {
       const root = rootRef.current;
       if (root === null || event.defaultPrevented) return;
       if (isFormElement(event.target)) return;
+      // A held key toggles once, not on every repeat.
+      if (event.repeat) {
+        event.preventDefault();
+        return;
+      }
       const zoomed = zoomedViewportPaneId(viewer.useViewport.get());
       if (zoomed !== null) {
         event.preventDefault();

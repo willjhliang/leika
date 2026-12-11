@@ -313,6 +313,12 @@ def test_zoom_fills_the_canvas_and_restores(
     page.locator('[data-viewport-pane-handle="second"]').focus()
     page.keyboard.press("ControlOrMeta+e")
     expect_zoomed("second", "first")
+    # A held key's repeats leave the zoom alone.
+    page.evaluate(
+        """() => window.dispatchEvent(new KeyboardEvent("keydown",
+            {key: "e", ctrlKey: true, repeat: true, bubbles: true}))"""
+    )
+    expect_zoomed("second", "first")
 
     # Escape closes an open popup first and leaves the zoom alone.
     find_gui_row(page, "Choice").get_by_role("combobox").click()

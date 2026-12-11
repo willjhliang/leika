@@ -2365,6 +2365,9 @@ def test_command_shorthand_and_hotkey_rules(
     assert not ran.is_set()
     with pytest.raises(ValueError, match="modifier requires hotkey"):
         server.gui.add_command("Bad", modifier="shift")
+    for hotkey, modifier in (("K", "cmd/ctrl"), ("E", "cmd/ctrl"), ("escape", None)):
+        with pytest.raises(ValueError, match="reserves"):
+            server.gui.add_command("Reserved", hotkey=hotkey, modifier=modifier)
     with pytest.raises(ValueError, match="Unknown modifier"):
         command.modifier = "meta"  # type: ignore[assignment]
     command.icon = None

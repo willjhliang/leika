@@ -57,8 +57,9 @@ stays on screen, inert, until the new page has replayed; see
 Each page also has its own control panel. A page's `gui` builds it the way
 `server.gui` builds the default page's: its controls, and the commands its
 command palette and hotkeys offer, show while a viewer has that page selected,
-so switching pages switches both the panes and the controls. A page without
-controls shows the panel's header alone. A container's `with` block directs
+so switching pages switches both the panes and the controls. On a page without
+controls the panel keeps its place with an empty body, so the canvas does not
+shift between pages. A container's `with` block directs
 only its own page's `gui`, so fill a folder through the `gui` that created it.
 Each client's `client.gui` adds to that client's view of the default page.
 Modals, notifications, and `configure_theme` are workspace-wide, whichever
@@ -328,7 +329,10 @@ Zoom fills the page's canvas with one pane. Click the zoom button in its
 header, double-click the header, or press ⌘E (Ctrl+E on other systems) with
 the pointer over the pane or, after keyboard navigation, its header focused.
 Any of these, or Escape, restores the layout; an open menu, popup or dialog
-takes Escape first. While a pane is zoomed the others stay mounted but
+takes Escape first. Keys typed inside an embedded Viser scene stay in its
+frame, so click outside the scene, or use its header button, to restore. These
+shortcuts and the palette's ⌘K and ⌘⇧P are reserved: `add_command` rejects
+them as hotkeys. While a pane is zoomed the others stay mounted but
 hidden, so Viser scenes and Plotly views keep their state; hidden videos
 pause like offscreen ones and catch up when shown. Rearranging and resizing
 wait until the zoom ends.

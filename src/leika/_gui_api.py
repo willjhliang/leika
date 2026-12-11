@@ -1162,7 +1162,10 @@ class GuiApi:
                 ``None`` matches "no modifiers held". ``cmd/ctrl``
                 matches whenever either Cmd or Ctrl is held. Must be
                 ``None`` when ``hotkey`` is ``None``; passing a
-                modifier without a hotkey raises ``ValueError``.
+                modifier without a hotkey raises ``ValueError``. The
+                browser's own shortcuts -- Cmd/Ctrl+K and Cmd/Ctrl+Shift+P
+                for the palette, Cmd/Ctrl+E and Escape for pane zoom -- are
+                reserved and raise ``ValueError`` too.
             icon: Optional icon to display next to the command label.
             disabled: If True, the command is visible but not triggerable.
 
@@ -1616,8 +1619,10 @@ class GuiApi:
                 it does needs; given one, the label takes the left column and
                 the button sits beside it, like every other labelled control.
             color: Colorway. ``"default"`` is raised off the panel, which is
-                what most buttons want; ``"inverse"`` fills with the accent
-                instead, for the one action a panel is really about. A single role answers
+                what most buttons want (in a merged row it rests flat on the
+                row's track and rises under the pointer); ``"inverse"`` fills
+                with the accent instead, for the one action a panel is really
+                about. A single role answers
                 for every button in a row; a sequence answers one button at a
                 time, so ``color=("default", "inverse")`` puts the accent
                 behind the second of a pair and not the first.

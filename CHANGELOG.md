@@ -5,6 +5,10 @@ versioning.
 
 ## Unreleased
 
+- Commands (breaking): `add_command` rejects the browser's own shortcuts as
+  hotkeys -- Cmd/Ctrl+K and Cmd/Ctrl+Shift+P open the palette, Cmd/Ctrl+E and
+  Escape zoom panes -- since one key press would have done both. Page hotkeys
+  also skip keys a popup or drag has already handled.
 - GUI (breaking): each page has its own control panel. A page's `gui`
   (`page.gui`) adds controls and commands that show, and whose hotkeys work,
   only while a viewer has that page selected, so switching pages switches both

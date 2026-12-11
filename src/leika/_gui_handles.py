@@ -2111,6 +2111,14 @@ class CommandEvent:
     """Command handle that was triggered."""
 
 
+_RESERVED_HOTKEYS = {
+    ("K", "cmd/ctrl"),
+    ("P", "cmd/ctrl+shift"),
+    ("E", "cmd/ctrl"),
+    ("escape", None),
+}
+
+
 class CommandHandle(_HasIcon, _Removable[None], CommandProps):
     """Handle for a command registered in the command palette.
 
@@ -2131,6 +2139,11 @@ class CommandHandle(_HasIcon, _Removable[None], CommandProps):
         modifier = _normalize_key_modifier(props.modifier)
         if props.hotkey is None and modifier is not None:
             raise ValueError("modifier requires hotkey to also be set.")
+        if (props.hotkey, modifier) in _RESERVED_HOTKEYS:
+            raise ValueError(
+                "The browser reserves Cmd/Ctrl+K and Cmd/Ctrl+Shift+P for the "
+                "command palette, and Cmd/Ctrl+E and Escape for pane zoom."
+            )
         return dataclasses.replace(props, modifier=modifier), value
 
     @override
