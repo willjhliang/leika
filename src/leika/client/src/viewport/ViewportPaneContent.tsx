@@ -19,18 +19,15 @@ import {
  * nothing. */
 export function PaneContent({ pane }: { pane: ViewportPane }) {
   if (pane.refreshPending !== undefined) return null;
+  const { title } = pane.props;
   switch (pane.kind) {
     case "empty":
       return null;
-    case "image":
-      return (
-        <PaneImage
-          data={pane.props._data}
-          type={`image/${pane.props._format}`}
-          title={pane.props.title}
-          fit={pane.props.fit}
-        />
-      );
+    case "image": {
+      const { _data, _format, fit } = pane.props;
+      const type = `image/${_format}`;
+      return <PaneImage data={_data} type={type} title={title} fit={fit} />;
+    }
     case "matplotlib":
       // Relayed as SVG: an `img` cannot run script the SVG may carry, and
       // scales the vector without a redraw in Python.
@@ -38,7 +35,7 @@ export function PaneContent({ pane }: { pane: ViewportPane }) {
         <PaneImage
           data={pane.props._svg}
           type="image/svg+xml"
-          title={pane.props.title}
+          title={title}
           fit="fit"
         />
       );
@@ -61,34 +58,29 @@ export function PaneContent({ pane }: { pane: ViewportPane }) {
         />
       );
     case "viser":
-      return <ViserPane url={pane.props._url} title={pane.props.title} />;
+      return <ViserPane url={pane.props._url} title={title} />;
   }
 }
 
 /** A picture filling its pane. An update changes the source of one
  * persistent `img`, which keeps showing the previous frame until the next
  * has loaded. A fit the app named wins over the viewer's setting. */
-function PaneImage({
-  data,
-  type,
-  title,
-  fit,
-}: {
+function PaneImage(props: {
   data: BlobPart;
   type: string;
   title: string;
   fit: ImageFit | null;
 }) {
   const preferredFit = useViewer().useSettings((state) => state.imageFit);
-  const url = useObjectUrl(data, type);
+  const url = useObjectUrl(props.data, props.type);
   if (url === null) return null;
   return (
     <MediaImage
       src={url}
-      alt={title}
+      alt={props.title}
       draggable={false}
       className="block size-full bg-(--leika-media-background) select-none"
-      style={{ objectFit: IMAGE_FIT_OBJECT_FIT[fit ?? preferredFit] }}
+      style={{ objectFit: IMAGE_FIT_OBJECT_FIT[props.fit ?? preferredFit] }}
     />
   );
 }
@@ -98,6 +90,7 @@ function PaneImage({
  * frame and so resets the scene connection and camera. */
 function ViserPane({ url, title }: { url: string; title: string }) {
   const colorScheme = useColorScheme();
+  const [loadedSrc, setLoadedSrc] = React.useState<string | null>(null);
   const src = React.useMemo(() => {
     try {
       // `darkMode` is presence-based, so the light theme removes it.
@@ -113,34 +106,26 @@ function ViserPane({ url, title }: { url: string; title: string }) {
   }, [url, colorScheme]);
   return (
     <div className="absolute inset-0 overflow-hidden bg-card">
-      <ViserFrame key={src} src={src} title={title} />
-    </div>
-  );
-}
-
-function ViserFrame({ src, title }: { src: string; title: string }) {
-  const [loaded, setLoaded] = React.useState(false);
-  return (
-    <>
       {/* No sandbox: viser's client needs scripts, web workers and
        * same-origin storage. A cross-origin frame signals load for error
        * pages too and nothing for network failures, so the overlay is
        * best-effort: it clears on load and otherwise stays. */}
       <iframe
+        key={src}
         src={src}
         title={title}
         referrerPolicy="no-referrer"
         allow="fullscreen; clipboard-write"
-        onLoad={() => setLoaded(true)}
+        onLoad={() => setLoadedSrc(src)}
         className="absolute inset-0 block size-full border-0 bg-card"
       />
-      {loaded ? null : (
+      {loadedSrc !== src && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 bg-card text-sm text-muted-foreground">
           <Spinner />
           Loading viser…
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -168,27 +153,24 @@ const VideoPane = React.memo(function VideoPane({
   });
   const shown = React.useRef(false);
   shown.current = options.visible && !hiddenByZoom;
-  const intersecting = React.useRef(false);
-  const binding = React.useRef<ReturnType<typeof playback.attach> | null>(null);
+  const sync = React.useRef(() => {});
   React.useEffect(() => viewer.videoPlayback.retain(key), [viewer, key]);
   React.useEffect(() => {
-    const video = ref.current!;
-    const attached = playback.attach(paneId, video);
-    binding.current = attached;
+    const attached = playback.attach(paneId, ref.current!);
+    let intersecting = false;
+    sync.current = () => attached.visible(intersecting && shown.current);
     const observer = new IntersectionObserver(([entry]) => {
-      intersecting.current = entry.isIntersecting;
-      attached.visible(entry.isIntersecting && shown.current);
+      intersecting = entry.isIntersecting;
+      sync.current();
     });
-    observer.observe(video);
+    observer.observe(ref.current!);
     return () => {
       observer.disconnect();
-      binding.current = null;
+      sync.current = () => {};
       attached.remove();
     };
   }, [playback, paneId]);
-  React.useEffect(() => {
-    binding.current?.visible(intersecting.current && shown.current);
-  }, [hiddenByZoom]);
+  React.useEffect(() => sync.current(), [hiddenByZoom]);
   return (
     <div ref={playerRef} className="group/video @container relative size-full">
       <video

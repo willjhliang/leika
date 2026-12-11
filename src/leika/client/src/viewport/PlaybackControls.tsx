@@ -7,7 +7,7 @@ import {
   StepBackIcon,
   StepForwardIcon,
 } from "lucide-react";
-import { useEffect, useState, type RefObject } from "react";
+import * as React from "react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -61,15 +61,15 @@ export function PlaybackControls({
   disabled = false,
 }: {
   playback: PlaybackController;
-  disabled?: boolean;
-  playerRef?: RefObject<HTMLDivElement | null>;
   label: string | null;
+  playerRef?: React.RefObject<HTMLDivElement | null>;
   grouped?: boolean;
+  disabled?: boolean;
 }) {
   const { paused, time, duration, rate, fps, loop, buffering, error } =
     playback.state();
-  const [fullscreen, setFullscreen] = useState(false);
-  useEffect(() => {
+  const [fullscreen, setFullscreen] = React.useState(false);
+  React.useEffect(() => {
     const sync = () =>
       setFullscreen(
         playerRef !== undefined &&
@@ -89,21 +89,27 @@ export function PlaybackControls({
       : undefined;
   const fullControls = inPanel || !grouped || fullscreen;
   const canSeek = duration > 0 && !error && !disabled;
-  const timeline = (
-    <Slider
-      value={[canSeek ? Math.min(time, duration) : 0]}
-      min={0}
-      max={canSeek ? duration : 1}
-      step={fps === null ? 0.1 : 1 / fps}
-      largeStep={5}
+  const textSize = inPanel ? "text-xs" : "text-[11px]";
+  const button = (
+    title: string,
+    icon: React.ReactNode,
+    onClick: () => void,
+    props: React.ComponentProps<typeof Button> = {},
+  ) => (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      className="shrink-0"
+      aria-label={`${title} ${label}`}
+      title={title}
       disabled={!canSeek}
-      getThumbAriaLabel={() => `Seek ${label}`}
-      format={{ style: "unit", unit: "second" }}
-      onValueChange={(value) =>
-        playback.seek(Array.isArray(value) ? value[0] : value)
-      }
-    />
+      onClick={onClick}
+      {...props}
+    >
+      {icon}
+    </Button>
   );
+  const solid = { fill: "currentColor", strokeWidth: 0 };
   return (
     <div
       role="group"
@@ -123,51 +129,43 @@ export function PlaybackControls({
       >
         {fullControls && (
           <>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="shrink-0"
-              aria-label={`${paused ? "Play" : "Pause"} ${label}`}
-              title={paused ? "Play" : "Pause"}
-              disabled={!canSeek}
-              onClick={paused ? playback.play : playback.pause}
-            >
-              {paused ? (
-                <PlayIcon fill="currentColor" strokeWidth={0} />
-              ) : (
-                <PauseIcon fill="currentColor" strokeWidth={0} />
-              )}
-            </Button>
+            {button(
+              paused ? "Play" : "Pause",
+              paused ? <PlayIcon {...solid} /> : <PauseIcon {...solid} />,
+              paused ? playback.play : playback.pause,
+            )}
             {!compact && fps !== null && (
               <>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="shrink-0"
-                  aria-label={`Previous frame ${label}`}
-                  title="Previous frame"
-                  disabled={!canSeek}
-                  onClick={() => playback.step(-1)}
-                >
-                  <StepBackIcon fill="currentColor" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="shrink-0"
-                  aria-label={`Next frame ${label}`}
-                  title="Next frame"
-                  disabled={!canSeek}
-                  onClick={() => playback.step(1)}
-                >
-                  <StepForwardIcon fill="currentColor" />
-                </Button>
+                {button(
+                  "Previous frame",
+                  <StepBackIcon fill="currentColor" />,
+                  () => playback.step(-1),
+                )}
+                {button(
+                  "Next frame",
+                  <StepForwardIcon fill="currentColor" />,
+                  () => playback.step(1),
+                )}
               </>
             )}
-            <div className="min-w-7 flex-1 px-1.5">{timeline}</div>
+            <div className="min-w-7 flex-1 px-1.5">
+              <Slider
+                value={[canSeek ? Math.min(time, duration) : 0]}
+                min={0}
+                max={canSeek ? duration : 1}
+                step={fps === null ? 0.1 : 1 / fps}
+                largeStep={5}
+                disabled={!canSeek}
+                getThumbAriaLabel={() => `Seek ${label}`}
+                format={{ style: "unit", unit: "second" }}
+                onValueChange={(value) =>
+                  playback.seek(Array.isArray(value) ? value[0] : value)
+                }
+              />
+            </div>
             {!compact && (
               <span
-                className={`shrink-0 px-1.5 tabular-nums whitespace-nowrap ${inPanel ? "text-xs" : "text-[11px]"}`}
+                className={`shrink-0 px-1.5 tabular-nums whitespace-nowrap ${textSize}`}
                 aria-hidden="true"
                 title={`${formatTime(time)} / ${formatTime(duration)}`}
               >
@@ -189,7 +187,7 @@ export function PlaybackControls({
               <SelectTrigger
                 size="xs"
                 variant="ghost"
-                className={`px-[5px] text-muted-foreground [&>svg]:hidden ${inPanel ? "text-xs" : "text-[11px]"}`}
+                className={`px-[5px] text-muted-foreground [&>svg]:hidden ${textSize}`}
                 aria-label={`${label} playback speed`}
                 title="Playback speed"
                 disabled={!canSeek}
@@ -210,40 +208,29 @@ export function PlaybackControls({
                 ))}
               </SelectContent>
             </Select>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="shrink-0"
-              aria-label={`Loop ${label}`}
-              aria-pressed={loop}
-              title="Loop"
-              disabled={disabled}
-              onClick={playback.toggleLoop}
-            >
-              <RepeatIcon className={loop ? "" : "opacity-40"} />
-            </Button>
+            {button(
+              "Loop",
+              <RepeatIcon className={loop ? "" : "opacity-40"} />,
+              playback.toggleLoop,
+              { "aria-pressed": loop, disabled },
+            )}
           </>
         )}
-        {playerRef && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="ml-auto shrink-0"
-            aria-label={`${fullscreen ? "Exit fullscreen" : "Fullscreen"} ${label}`}
-            title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-            disabled={!document.fullscreenEnabled}
-            onClick={() => {
-              const player = playerRef.current!;
+        {playerRef &&
+          button(
+            fullscreen ? "Exit fullscreen" : "Fullscreen",
+            fullscreen ? <MinimizeIcon /> : <MaximizeIcon />,
+            () =>
               void (
-                document.fullscreenElement === player
+                fullscreen
                   ? document.exitFullscreen()
-                  : player.requestFullscreen()
-              ).catch(() => {});
-            }}
-          >
-            {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
-          </Button>
-        )}
+                  : playerRef.current!.requestFullscreen()
+              ).catch(() => {}),
+            {
+              className: "ml-auto shrink-0",
+              disabled: !document.fullscreenEnabled,
+            },
+          )}
       </div>
       {inPanel && status && (
         <p role="status" className="sr-only">

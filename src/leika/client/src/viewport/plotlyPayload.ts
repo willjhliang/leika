@@ -18,11 +18,7 @@ export function plotlyFigure(
     data,
     layout = {},
     config,
-  } = JSON.parse(figureJson) as {
-    data: unknown;
-    layout?: Record<string, unknown>;
-    config: unknown;
-  };
+  } = JSON.parse(figureJson) as Partial<PlotlyFigure>;
   const templates = JSON.parse(themeTemplatesJson) as Record<
     ColorScheme,
     unknown

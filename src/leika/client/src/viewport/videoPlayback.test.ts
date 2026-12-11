@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { VideoPlayback } from "./videoPlayback";
 import type { ViewportVideoPane } from "./ViewportState";
 
-// Deterministic media adapter: a browser integration suite separately exercises
-// real decoding, seeking, fullscreen, visibility and independent clients.
+// Deterministic media: the browser suite exercises real decoding, seeking,
+// fullscreen, visibility and independent clients.
 class Media extends EventTarget {
   paused = true;
   readyState = 4;
@@ -12,7 +12,8 @@ class Media extends EventTarget {
   ended = false;
   playbackRate = 1;
   seeking = false;
-  private time = 0;
+  time = 0;
+  binding!: ReturnType<VideoPlayback["attach"]>;
   get currentTime() {
     return this.time;
   }
@@ -25,13 +26,6 @@ class Media extends EventTarget {
     this.seeking = false;
     this.dispatchEvent(new Event("seeked"));
   }
-  advance(seconds: number) {
-    if (!this.paused)
-      this.time = Math.min(
-        this.duration,
-        this.time + seconds * this.playbackRate,
-      );
-  }
   play() {
     this.paused = false;
     this.dispatchEvent(new Event("play"));
@@ -43,234 +37,200 @@ class Media extends EventTarget {
     this.dispatchEvent(new Event("pause"));
   }
 }
-function pane(id: string, url = "/clip.mp4"): ViewportVideoPane {
-  return {
+const pane = (id: string, url = "/clip.mp4", fps = 10) =>
+  ({
     kind: "video",
     paneId: id,
-    props: {
-      _url: url,
-      autoplay: true,
-      loop: true,
-      muted: true,
-      controls: true,
-      sync_group: "episode",
-      fps: 10,
-      title: id,
-      visible: true,
-      loading: false,
-    },
-  };
-}
-let clock = 0;
-let callbacks: Map<number, FrameRequestCallback>;
-let serial = 0;
-let controller: VideoPlayback;
-const videos: Media[] = [];
-async function frame(seconds = 0) {
-  clock += seconds * 1000;
-  videos.forEach((v) => v.advance(seconds));
-  const next = [...callbacks.values()];
-  callbacks.clear();
-  next.forEach((callback) => callback(clock));
-  await Promise.resolve();
-  await Promise.resolve();
-}
+    props: { _url: url, autoplay: true, loop: true, fps, visible: true },
+  }) as ViewportVideoPane;
+
+let clock: number;
+let frame: FrameRequestCallback | null;
+let playback: VideoPlayback;
+let videos: Media[];
 beforeEach(() => {
-  clock = 0;
-  videos.length = 0;
-  callbacks = new Map();
+  [clock, frame, videos] = [0, null, []];
   vi.stubGlobal("document", { hidden: false });
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    callbacks.set(++serial, callback);
-    return serial;
+  vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => {
+    frame = next;
+    return 1;
   });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => callbacks.delete(id));
+  vi.stubGlobal("cancelAnimationFrame", () => (frame = null));
   vi.spyOn(performance, "now").mockImplementation(() => clock);
-  controller = new VideoPlayback();
+  playback = new VideoPlayback();
 });
 afterEach(() => {
-  controller.dispose();
+  playback.dispose();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+/** Run one animation frame per entry, each after that many seconds of media. */
+async function frames(...seconds: number[]) {
+  for (const elapsed of seconds) {
+    clock += elapsed * 1000;
+    for (const v of videos.filter((v) => !v.paused))
+      v.time = Math.min(v.duration, v.time + elapsed * v.playbackRate);
+    const callback = frame;
+    frame = null;
+    callback?.(clock);
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+}
 function configure(...panes: ViewportVideoPane[]) {
-  controller.configure(new Map(panes.map((pane) => [pane.paneId, pane])));
+  playback.configure(new Map(panes.map((pane) => [pane.paneId, pane])));
 }
-function attach(id: string) {
-  const video = new Media();
-  videos.push(video);
-  const binding = controller.attach(id, video as unknown as HTMLVideoElement);
-  binding.visible(true);
-  return { video, binding };
+/** Attach a visible video to each pane id. */
+function attach(...ids: string[]): Media[] {
+  return ids.map((id) => {
+    const video = new Media();
+    videos.push(video);
+    video.binding = playback.attach(id, video as unknown as HTMLVideoElement);
+    video.binding.visible(true);
+    return video;
+  });
 }
+/** Declare the panes and attach a visible video to each. */
+function start(...panes: ViewportVideoPane[]): Media[] {
+  configure(...panes);
+  return attach(...panes.map((pane) => pane.paneId));
+}
+const playing = (...media: Media[]) => media.map((v) => !v.paused);
 
 it("waits for every declared visible member and freezes the clock during buffering", async () => {
   configure(pane("a"), pane("b"));
-  const { video: a } = attach("a");
-  await frame();
+  const [a] = attach("a");
+  await frames(0);
   expect(a.paused).toBe(true);
-  const { video: b } = attach("b");
-  await frame();
-  await frame();
-  await frame(0.2);
-  expect(a.paused || b.paused).toBe(false);
+  const [b] = attach("b");
+  await frames(0, 0, 0.2);
+  expect(playing(a, b)).toEqual([true, true]);
   b.readyState = 2;
   b.dispatchEvent(new Event("waiting"));
-  await frame();
-  const time = controller.state.get().time;
-  expect(a.paused && b.paused).toBe(true);
-  await frame(2);
-  expect(controller.state.get().time).toBe(time);
+  await frames(0);
+  const time = playback.state.get().time;
+  expect(playing(a, b)).toEqual([false, false]);
+  await frames(2);
+  expect(playback.state.get().time).toBe(time);
   b.readyState = 4;
   b.dispatchEvent(new Event("canplay"));
-  await frame();
-  await frame();
-  await frame(0.1);
-  expect(controller.state.get().time).toBeCloseTo(time + 0.1);
+  await frames(0, 0, 0.1);
+  expect(playback.state.get().time).toBeCloseTo(time + 0.1);
 });
 
 it("seeks every member while paused, waits for seek completion, and steps at declared fps", async () => {
-  configure(pane("a"), pane("b"));
-  const { video: a } = attach("a");
-  const { video: b } = attach("b");
-  await frame();
-  await frame();
-  controller.pause();
-  controller.seek(2);
+  const [a, b] = start(pane("a"), pane("b"));
+  await frames(0, 0);
+  playback.pause();
+  playback.seek(2);
   // Paused media shows frame 20 from its middle, at 10 fps.
   expect([a.currentTime, b.currentTime]).toEqual([2.05, 2.05]);
-  controller.play();
+  playback.play();
   a.finishSeek();
-  await frame();
+  await frames(0);
   expect(a.paused).toBe(true);
   b.finishSeek();
-  await frame();
-  await frame();
-  expect(a.paused || b.paused).toBe(false);
-  controller.step(1);
-  expect(controller.state.get()).toMatchObject({ time: 2.1, paused: true });
+  await frames(0, 0);
+  expect(playing(a, b)).toEqual([true, true]);
+  playback.step(1);
+  expect(playback.state.get()).toMatchObject({ time: 2.1, paused: true });
   expect([a.currentTime, b.currentTime]).toEqual([2.15, 2.15]);
 });
 
 it("resynchronizes a hidden member and corrects drift without changing the chosen speed", async () => {
-  configure(pane("a"), pane("b"));
-  const { video: a } = attach("a");
-  const { video: b, binding } = attach("b");
-  await frame();
-  await frame();
-  binding.visible(false);
-  await frame(0.3);
-  expect(b.paused).toBe(true);
-  expect(a.paused).toBe(false);
-  binding.visible(true);
+  const [a, b] = start(pane("a"), pane("b"));
+  await frames(0, 0);
+  b.binding.visible(false);
+  await frames(0.3);
+  expect(playing(a, b)).toEqual([true, false]);
+  b.binding.visible(true);
   expect(b.currentTime).toBeCloseTo(a.currentTime);
   b.finishSeek();
-  await frame();
-  await frame();
-  controller.setRate(2);
-  await frame();
-  await frame(0.1);
-  // A delayed decoder falls behind its clock without an application seek.
-  b.advance(-0.2);
-  await frame();
-  expect(a.paused && b.paused).toBe(true);
+  await frames(0, 0);
+  playback.setRate(2);
+  await frames(0, 0.1);
+  b.time -= 0.2; // A delayed decoder falls behind without an application seek.
+  await frames(0);
+  expect(playing(a, b)).toEqual([false, false]);
   expect(b.currentTime).toBeCloseTo(a.currentTime);
-  expect(controller.state.get().rate).toBe(2);
+  expect(playback.state.get().rate).toBe(2);
 });
 
 it("holds shorter media until the common end then loops through one seek barrier", async () => {
-  configure(pane("a"), pane("b"));
-  const { video: a } = attach("a");
-  const { video: b } = attach("b");
+  const [a, b] = start(pane("a"), pane("b"));
   a.duration = 1;
-  await frame();
-  await frame();
-  await frame(1.1);
+  await frames(0, 0, 1.1);
   expect(a.currentTime).toBe(1);
-  expect(a.paused).toBe(true);
-  expect(b.paused).toBe(false);
-  await frame(4);
+  expect(playing(a, b)).toEqual([false, true]);
+  await frames(4);
   expect([a.currentTime, b.currentTime]).toEqual([0, 0]);
-  expect(a.paused && b.paused).toBe(true);
+  expect(playing(a, b)).toEqual([false, false]);
   a.finishSeek();
   b.finishSeek();
-  await frame();
-  await frame();
-  expect(a.paused || b.paused).toBe(false);
+  await frames(0, 0);
+  expect(playing(a, b)).toEqual([true, true]);
 });
 
 it("replaces sources at zero, retains pause and speed, and releases media on disposal", async () => {
-  configure(pane("a"));
-  const { video } = attach("a");
-  await frame();
-  await frame();
-  await frame(0.4);
-  controller.pause();
-  controller.setRate(0.5);
+  const [video] = start(pane("a"));
+  await frames(0, 0, 0.4);
+  playback.pause();
+  playback.setRate(0.5);
   configure(pane("a", "/new.mp4"));
-  expect(controller.state.get()).toMatchObject({
+  expect(playback.state.get()).toMatchObject({
     time: 0,
     paused: true,
     rate: 0.5,
   });
-  controller.dispose();
+  playback.dispose();
   expect(video.paused).toBe(true);
-  expect(callbacks.size).toBe(0);
+  expect(frame).toBeNull();
 });
 
 it("lets the common clock finish when a decoder ends slightly early", async () => {
-  configure(pane("a"));
-  const { video } = attach("a");
+  const [video] = start(pane("a"));
   video.duration = 2;
-  controller.toggleLoop();
-  await frame();
-  await frame();
-  await frame(1.99);
+  playback.toggleLoop();
+  await frames(0, 0, 1.99);
   video.ended = true;
   video.paused = true;
   const play = vi.spyOn(video, "play");
-  await frame();
+  await frames(0);
   expect(play).not.toHaveBeenCalled();
-  await frame(0.02);
-  expect(controller.state.get()).toMatchObject({ time: 2, paused: true });
+  await frames(0.02);
+  expect(playback.state.get()).toMatchObject({ time: 2, paused: true });
 });
 
 it("freezes immediately on tab hiding and disables stepping for mixed frame rates", async () => {
-  const [a, b] = [pane("a"), pane("b")];
-  b.props.fps = 30;
-  configure(a, b);
-  attach("a");
-  attach("b");
-  await frame();
-  await frame();
-  await frame(0.2);
-  expect(controller.state.get().fps).toBeNull();
+  const panes = [pane("a"), pane("b", "/clip.mp4", 30)];
+  start(...panes);
+  await frames(0, 0, 0.2);
+  expect(playback.state.get().fps).toBeNull();
   vi.stubGlobal("document", { hidden: true });
-  configure(a, b);
-  expect(videos.every((v) => v.paused)).toBe(true);
-  const time = controller.state.get().time;
-  await frame(10);
-  expect(controller.state.get().time).toBe(time);
+  configure(...panes);
+  expect(playing(...videos)).toEqual([false, false]);
+  const time = playback.state.get().time;
+  await frames(10);
+  expect(playback.state.get().time).toBe(time);
 });
 
 it("keeps the latest seek when an earlier seek's events arrive late", async () => {
-  configure(pane("a"));
-  const { video: a } = attach("a");
-  await frame();
-  await frame();
-  controller.pause();
+  const [a] = start(pane("a"));
+  await frames(0, 0);
+  playback.pause();
   // Media events are queued tasks; hold them to deliver after later seeks.
   const held: Event[] = [];
   const deliver = EventTarget.prototype.dispatchEvent.bind(a);
   a.dispatchEvent = (event: Event) => held.push(event) > 0;
-  controller.seek(1);
+  playback.seek(1);
   a.seeking = false; // Seek 1 is done; its seeked event is still queued.
   held.push(new Event("seeked"));
-  controller.seek(2);
-  controller.seek(3); // Seek 2 is in flight, so this one waits for it.
+  playback.seek(2);
+  playback.seek(3); // Seek 2 is in flight, so this one waits for it.
   held.forEach((event) => deliver(event));
-  expect(controller.state.get().time).toBe(3);
+  expect(playback.state.get().time).toBe(3);
   a.finishSeek();
-  await frame();
+  await frames(0);
   expect(a.currentTime).toBe(3.05);
 });

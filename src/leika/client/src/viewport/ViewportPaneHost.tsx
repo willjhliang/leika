@@ -1,4 +1,5 @@
-import React from "react";
+import type React from "react";
+import { useState } from "react";
 import {
   Box,
   ChartColumn,
@@ -8,23 +9,17 @@ import {
   Maximize2,
   Minimize2,
   SquareDashed,
-  type LucideIcon,
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { HoverScrollText } from "../components/HoverScrollText";
 import { Spinner } from "../components/ui/spinner";
-import type { PaneStyle } from "../ClientSettings";
 import { cn } from "../lib/utils";
 import { useViewer } from "../ViewerContext";
-import { type GridRect, type GridSpec, panePositionStyle } from "./gridLayout";
+import { type GridRect, type GridSpec, cardStyle } from "./layout";
 import { displayedViewportPane, type ViewportPane } from "./ViewportState";
 import { PaneContent } from "./ViewportPaneContent";
 
-const PANE_HEADER_PX: Record<PaneStyle, number> = {
-  comfortable: 32,
-  compact: 24,
-};
 /** Fades for the header and for panes a zoom hides or reveals, as long as
  * the workspace's pane geometry transition. */
 const FADE_MS = 160;
@@ -40,7 +35,7 @@ const UNPLACED_STYLE: React.CSSProperties = {
   pointerEvents: "none",
 };
 
-const PANE_KIND_ICONS: Record<ViewportPane["kind"], LucideIcon> = {
+const KIND_ICONS = {
   empty: SquareDashed,
   image: ImageIcon,
   matplotlib: ChartColumn,
@@ -57,7 +52,7 @@ export function PaneKindIcon({
   kind: ViewportPane["kind"];
   className?: string;
 }) {
-  const Icon = PANE_KIND_ICONS[kind];
+  const Icon = KIND_ICONS[kind];
   return (
     <Icon
       aria-hidden="true"
@@ -103,18 +98,17 @@ export function ViewportPaneHost({
   const pane = viewer.useViewport((state) =>
     displayedViewportPane(state, pageId, paneId),
   );
-  const showPaneTitles = viewer.useSettings((state) => state.showPaneTitles);
-  const paneStyle = viewer.useSettings((state) => state.paneStyle);
-  const compact = paneStyle === "compact";
-  const headerHeight = PANE_HEADER_PX[paneStyle];
-  const [isHovered, setIsHovered] = React.useState(false);
+  const showTitles = viewer.useSettings((state) => state.showPaneTitles);
+  const compact = viewer.useSettings((state) => state.paneStyle === "compact");
+  const [hovered, setHovered] = useState(false);
   if (pane === undefined) return null;
 
   const placed = rect !== null;
   const title = pane.props.title;
-  const loading = pane.refreshPending !== undefined ? true : pane.props.loading;
+  const loading = pane.refreshPending !== undefined || pane.props.loading;
   const zoomed = zoom === "zoomed";
-  const motion = geometryTransition !== undefined;
+  const headerHeight = compact ? 24 : 32;
+  const ZoomIcon = zoomed ? Minimize2 : Maximize2;
   const fromZoomButton = (event: React.SyntheticEvent) =>
     (event.target as Element).closest("[data-viewport-pane-zoom]") !== null;
 
@@ -134,7 +128,7 @@ export function ViewportPaneHost({
         placed && !compact && "shadow-(--leika-shadow-raised)",
       )}
       style={{
-        ...(placed ? panePositionStyle(rect, grid) : UNPLACED_STYLE),
+        ...(placed ? cardStyle(rect, grid) : UNPLACED_STYLE),
         // Hidden behind a zoom, a pane keeps its slot and its renderer, so an
         // iframe, plot or player is exactly as it was when the zoom ends.
         ...(zoom === "hidden" && {
@@ -144,7 +138,7 @@ export function ViewportPaneHost({
         }),
         zIndex: zoomed ? 10 : 0,
         transition:
-          placed && motion
+          placed && geometryTransition !== undefined
             ? [
                 geometryTransition,
                 `opacity ${FADE_MS}ms ease-out`,
@@ -161,7 +155,7 @@ export function ViewportPaneHost({
         className="absolute inset-0 overflow-hidden"
         // With titles on, the header is a row above the content; off, it
         // overlays the content.
-        style={{ top: placed && showPaneTitles ? headerHeight : 0 }}
+        style={{ top: placed && showTitles ? headerHeight : 0 }}
       >
         <div
           data-viewport-pane-renderer
@@ -179,7 +173,7 @@ export function ViewportPaneHost({
             aria-live="polite"
             aria-atomic="true"
             aria-label={
-              loading === true || loading === "" ? "Loading" : loading
+              typeof loading === "string" && loading ? loading : "Loading"
             }
             className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-card p-4 text-center text-sm text-muted-foreground"
           >
@@ -202,8 +196,8 @@ export function ViewportPaneHost({
           }}
           // Hover tracks the header strip, not the whole pane: with titles
           // hidden, only a pointer over the strip reveals it.
-          onPointerEnter={() => setIsHovered(true)}
-          onPointerLeave={() => setIsHovered(false)}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
           className={cn(
             "absolute inset-x-0 top-0 z-20 flex items-center gap-1 bg-card select-none",
             compact ? "pr-0.5 pl-1" : "pr-1 pl-1.5",
@@ -212,13 +206,13 @@ export function ViewportPaneHost({
             // click's, so they close once the pointer leaves.
             isDragging
               ? "opacity-0"
-              : showPaneTitles || isHovered
+              : showTitles || hovered
                 ? "opacity-100"
                 : "opacity-0 has-[:focus-visible]:opacity-100",
           )}
           style={{
             height: headerHeight,
-            transition: motion ? `opacity ${FADE_MS}ms ease-out` : undefined,
+            transition: geometryTransition && `opacity ${FADE_MS}ms ease-out`,
             cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
             touchAction: "none",
           }}
@@ -227,23 +221,20 @@ export function ViewportPaneHost({
             type="button"
             data-viewport-pane-handle={paneId}
             title={title}
-            aria-label={
-              zoomed
-                ? title
-                : `Drag ${title} onto another pane: its center swaps, and an edge splits. Shift plus arrow keys swap directionally.`
-            }
-            aria-keyshortcuts={
-              zoomed
-                ? undefined
-                : "Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
-            }
-            aria-roledescription={zoomed ? undefined : "movable split pane"}
             onKeyDown={(event) => onHeaderKeyDown(event, paneId)}
             className={cn(
               "flex min-w-0 flex-1 items-center rounded-md border border-transparent px-1 text-left text-sm font-medium text-foreground outline-none focus-visible:border-ring",
               compact ? "h-5 gap-1" : "h-6 gap-1.5",
             )}
             style={{ cursor: "inherit" }}
+            {...(zoomed
+              ? { "aria-label": title }
+              : {
+                  "aria-label": `Drag ${title} onto another pane: its center swaps, and an edge splits. Shift plus arrow keys swap directionally.`,
+                  "aria-keyshortcuts":
+                    "Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown",
+                  "aria-roledescription": "movable split pane",
+                })}
           >
             <PaneKindIcon
               kind={pane.kind}
@@ -261,11 +252,7 @@ export function ViewportPaneHost({
             aria-keyshortcuts="Meta+E Control+E"
             onClick={() => onToggleZoom(paneId)}
           >
-            {zoomed ? (
-              <Minimize2 className={compact ? "size-3" : "size-3.5"} />
-            ) : (
-              <Maximize2 className={compact ? "size-3" : "size-3.5"} />
-            )}
+            <ZoomIcon className={compact ? "size-3" : "size-3.5"} />
           </Button>
         </div>
       )}

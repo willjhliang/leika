@@ -215,6 +215,8 @@ versioning.
   rather than `TypeError`.
 - Markdown: an image inside the label of an unfinished image, as in
   `![a ![b](c.png)](`, now shows its local file.
+- Panes: a pane streaming images no longer re-renders the workspace and every
+  other pane on each frame; only the streaming pane redraws.
 
 ## 0.4.0 — 2026-08-19
 

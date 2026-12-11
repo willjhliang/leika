@@ -11,12 +11,11 @@ export type VideoTimeline = Omit<GuiVideoTimelineMessage, "type" | "uuid">;
 
 /** Report one group's timeline as this browser presents it: each frame its
  * leading video presents (at most `fps` a second, except the frame after a
- * seek), each play, pause, rate, loop or duration change, and once on start
- * and whenever the page becomes visible. A hidden page, or one showing none of
- * the group's videos, reports nothing. Every report but a plain presented
- * frame is `changed`, as is the frame presented after a timeline seek. */
+ * seek), and, marked `changed`, each play, pause, rate, loop or duration change,
+ * a new leader, the page becoming visible, and the frame after a timeline seek.
+ * A hidden page, or one showing none of the group's videos, reports nothing. */
 export function reportVideoTimeline(
-  playback: VideoPlayback,
+  playback: Pick<VideoPlayback, "state">,
   send: (timeline: VideoTimeline) => void,
 ): () => void {
   let video: HTMLVideoElement | null = null;
@@ -25,7 +24,7 @@ export function reportVideoTimeline(
   let presented: number | null = null;
   let seeked = true;
   /** A timeline seek's frame has yet to be reported. */
-  let pendingChange = false;
+  let timelineSeek = false;
   /** Frames presented before this `performance.now()` are not reported. */
   let due = -Infinity;
   let last = playback.state.get();
@@ -36,61 +35,53 @@ export function reportVideoTimeline(
     const time = presented ?? video.currentTime;
     send({ time, duration, playing: !paused, rate, loop, changed });
   };
-  const onVisibility = () => report(true);
   const onFrame = (now: number, frame: VideoFrameCallbackMetadata) => {
     request = video!.requestVideoFrameCallback(onFrame);
     presented = frame.mediaTime;
+    if (!seeked && !timelineSeek && now < due) return;
     const { fps } = playback.state.get();
     const interval = fps === null ? 0 : 1000 / fps;
-    if (!seeked && !pendingChange && now < due) return;
     // A quarter-frame of slack absorbs callback jitter; the steady rate
     // still stays at or below fps.
     due = Math.max(due + interval, now + 0.75 * interval);
     seeked = false;
-    report(pendingChange);
-    pendingChange = false;
+    report(timelineSeek);
+    timelineSeek = false;
   };
   const onSeeking = () => {
     seeked = true;
   };
-  const follow = () => {
-    const next = playback.leader.get().video;
-    if (next === video) return;
+  const onVisibility = () => report(true);
+  const detach = () => {
     video?.cancelVideoFrameCallback(request);
     video?.removeEventListener("seeking", onSeeking);
-    video = next;
+  };
+  const follow = (leader: HTMLVideoElement | null) => {
+    detach();
+    video = leader;
     presented = null;
     seeked = true;
-    if (video === null) return;
-    video.addEventListener("seeking", onSeeking);
-    request = video.requestVideoFrameCallback(onFrame);
+    video?.addEventListener("seeking", onSeeking);
+    request = video?.requestVideoFrameCallback(onFrame) ?? 0;
     report(true);
   };
   const onState = () => {
     const state = playback.state.get();
-    const changed =
-      state.paused !== last.paused ||
-      state.rate !== last.rate ||
-      state.loop !== last.loop ||
-      state.duration !== last.duration;
+    const changed = (["paused", "rate", "loop", "duration"] as const).some(
+      (key) => state[key] !== last[key],
+    );
+    timelineSeek ||= state.seeks !== last.seeks;
     last = state;
-    if (changed) report(true);
+    if (state.leader !== video) follow(state.leader);
+    else if (changed) report(true);
   };
-  const onSeek = () => {
-    pendingChange = true;
-  };
-  const unsubscribeLeader = playback.leader.subscribe(follow);
-  const unsubscribeState = playback.state.subscribe(onState);
-  const unsubscribeSeeks = playback.seeks.subscribe(onSeek);
+  const unsubscribe = playback.state.subscribe(onState);
   document.addEventListener("visibilitychange", onVisibility);
-  follow();
+  follow(last.leader);
   return () => {
-    unsubscribeLeader();
-    unsubscribeState();
-    unsubscribeSeeks();
+    unsubscribe();
     document.removeEventListener("visibilitychange", onVisibility);
-    video?.cancelVideoFrameCallback(request);
-    video?.removeEventListener("seeking", onSeeking);
+    detach();
   };
 }
 
@@ -102,11 +93,10 @@ export function reportVideoTimelines(
   send: (message: GuiVideoTimelineMessage) => void,
 ): () => void {
   const reporters = new Map<string, { group: string; stop: () => void }>();
-  const sync = () => {
-    const wanted = gui.get().videoTimelines;
-    for (const [uuid, reporter] of reporters) {
-      if (wanted[uuid] === reporter.group) continue;
-      reporter.stop();
+  const sync = (wanted: GuiState["videoTimelines"]) => {
+    for (const [uuid, { group, stop }] of reporters) {
+      if (wanted[uuid] === group) continue;
+      stop();
       reporters.delete(uuid);
     }
     for (const [uuid, group] of Object.entries(wanted)) {
@@ -125,11 +115,10 @@ export function reportVideoTimelines(
       });
     }
   };
-  sync();
-  const unsubscribe = gui.subscribe(sync);
+  sync(gui.get().videoTimelines);
+  const unsubscribe = gui.subscribe(() => sync(gui.get().videoTimelines));
   return () => {
     unsubscribe();
-    reporters.forEach((reporter) => reporter.stop());
-    reporters.clear();
+    sync({});
   };
 }

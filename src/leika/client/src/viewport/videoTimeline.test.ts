@@ -1,58 +1,38 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createStore } from "../store";
-import type { PlaybackState } from "./PlaybackControls";
-import type { VideoPlayback } from "./videoPlayback";
+import { VideoPlayback } from "./videoPlayback";
 import { reportVideoTimeline, type VideoTimeline } from "./videoTimeline";
 
 // A decoder that presents frames only when the test says so; the browser suite
 // covers real requestVideoFrameCallback timing.
 class Video extends EventTarget {
   currentTime = 0;
-  private callbacks = new Map<number, VideoFrameRequestCallback>();
-  private serial = 0;
+  private callback: VideoFrameRequestCallback | null = null;
   requestVideoFrameCallback(callback: VideoFrameRequestCallback) {
-    this.callbacks.set(++this.serial, callback);
-    return this.serial;
+    this.callback = callback;
+    return 1;
   }
-  cancelVideoFrameCallback(id: number) {
-    this.callbacks.delete(id);
+  cancelVideoFrameCallback() {
+    this.callback = null;
   }
   present(now: number, mediaTime: number) {
+    const callback = this.callback;
+    this.callback = null;
     this.currentTime = mediaTime;
-    const callbacks = [...this.callbacks.values()];
-    this.callbacks.clear();
-    callbacks.forEach((callback) =>
-      callback(now, { mediaTime } as VideoFrameCallbackMetadata),
-    );
+    callback?.(now, { mediaTime } as VideoFrameCallbackMetadata);
   }
 }
 
 let page: EventTarget & { hidden: boolean };
-let playback: Pick<VideoPlayback, "state" | "leader" | "seeks">;
+let playback: VideoPlayback;
 let sent: VideoTimeline[];
 let stop: () => void;
-
 beforeEach(() => {
   page = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal("document", page);
-  playback = {
-    state: createStore<PlaybackState>({
-      time: 0,
-      duration: 2,
-      paused: false,
-      rate: 1,
-      loop: true,
-      fps: 30,
-      buffering: false,
-      error: false,
-    }),
-    leader: createStore<{ video: HTMLVideoElement | null }>({ video: null }),
-    seeks: createStore({ count: 0 }),
-  };
+  playback = new VideoPlayback();
+  playback.state.set({ duration: 2, paused: false, fps: 30 });
   sent = [];
-  stop = reportVideoTimeline(playback as VideoPlayback, (timeline) =>
-    sent.push(timeline),
-  );
+  stop = reportVideoTimeline(playback, (timeline) => sent.push(timeline));
 });
 afterEach(() => {
   stop();
@@ -61,8 +41,12 @@ afterEach(() => {
 
 function lead(): Video {
   const video = new Video();
-  playback.leader.set({ video: video as unknown as HTMLVideoElement });
+  playback.state.set({ leader: video as unknown as HTMLVideoElement });
   return video;
+}
+function setHidden(hidden: boolean) {
+  page.hidden = hidden;
+  page.dispatchEvent(new Event("visibilitychange"));
 }
 
 it("reports once a video leads, then every presented frame up to fps", () => {
@@ -112,14 +96,12 @@ it("reports state changes with the last presented time, and nothing while hidden
     { ...state, duration: 3, rate: 2, loop: false },
   ]);
   sent.length = 0;
-  page.hidden = true;
-  page.dispatchEvent(new Event("visibilitychange"));
+  setHidden(true);
   playback.state.set({ paused: false });
   video.dispatchEvent(new Event("seeking"));
   video.present(100, 1);
   expect(sent).toEqual([]);
-  page.hidden = false;
-  page.dispatchEvent(new Event("visibilitychange"));
+  setHidden(false);
   expect(sent).toEqual([
     {
       time: 1,
@@ -139,7 +121,7 @@ it("follows a new leader and stops when stopped", () => {
   first.present(0, 1);
   second.present(0, 0.2);
   expect(sent.map((timeline) => timeline.time)).toEqual([0.2]);
-  playback.leader.set({ video: null });
+  playback.state.set({ leader: null });
   second.present(50, 0.3);
   stop();
   playback.state.set({ paused: true });
@@ -154,7 +136,7 @@ it("marks only a timeline seek's frame as changed, not plain or corrective frame
   // A drift correction or realignment seeks the video, not the timeline.
   video.dispatchEvent(new Event("seeking"));
   video.present(45, 0.5);
-  playback.seeks.set({ count: 1 });
+  playback.state.set({ seeks: 1 });
   video.dispatchEvent(new Event("seeking"));
   video.present(50, 1);
   video.present(200, 1 + 1 / 30);
