@@ -1,12 +1,6 @@
-/**
- * The interactive half of images inside a Markdown document.
- *
- * The parsed document is cached by source, so it cannot capture a callback
- * from whichever surface happens to be showing it. A controller around that
- * immutable tree supplies the callback through context and owns the one media
- * preview the document can have open. Thirty figures still mean one dialog,
- * not thirty dormant dialog trees and fullscreen subscriptions.
- */
+// Images inside a Markdown document. The parsed document is cached by source,
+// so it cannot capture a callback; a controller around it supplies one through
+// context and owns the document's single image preview.
 
 import * as React from "react";
 import {
@@ -18,16 +12,16 @@ import { cn } from "@/lib/utils";
 
 import { MediaImage } from "./MediaImage";
 import { InlineMediaSurface, MediaPreview } from "./MediaPreview";
-import { mediaPreviewWidth, type MediaSize } from "./mediaPreviewSize";
-import { markdownImageSource } from "./markdownMediaSafety";
 import {
+  mediaPreviewWidth,
   previewMediaClassName,
-  usePreviewFullscreen,
-} from "./previewFullscreen";
+  type MediaSize,
+} from "./mediaPreviewSize";
+import { usePreviewFullscreen } from "./previewFlags";
 
 interface MarkdownImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
-  /** Supplied only by MarkdownLink, so its button can be a sibling of the
-   * anchor rather than invalid interactive content inside it. */
+  /** Set by MarkdownLink, so the expand button is the anchor's sibling
+   * rather than interactive content inside it. */
   linkedBy?: React.AnchorHTMLAttributes<HTMLAnchorElement>;
   src?: string;
 }
@@ -41,13 +35,29 @@ interface SelectedImage {
   titleAttribute?: string;
 }
 
-interface MarkdownMediaContextValue {
+const MarkdownMediaContext = React.createContext<{
   openImage: (image: SelectedImage) => void;
-}
-
-const MarkdownMediaContext =
-  React.createContext<MarkdownMediaContextValue | null>(null);
+} | null>(null);
 const InsideUnliftedLinkContext = React.createContext(false);
+
+/** Whether a document's image is drawn: only Leika's assets and inline
+ * `data:image/` URLs are, so opening a document never makes a request the
+ * reader did not ask for. An asset's measured size rides in its URL query,
+ * because an HTML tag on a line of its own would open an HTML block. */
+function drawableImage(
+  src: string | undefined,
+): { size: MediaSize | null } | null {
+  if (src?.startsWith("/leika-assets/")) {
+    const measured = /[?&]w=(\d+)&h=(\d+)/.exec(src);
+    return {
+      size:
+        measured === null
+          ? null
+          : { width: Number(measured[1]), height: Number(measured[2]) },
+    };
+  }
+  return src?.startsWith("data:image/") ? { size: null } : null;
+}
 
 function SelectedImagePreview({
   image,
@@ -85,8 +95,8 @@ export function MarkdownMediaController({
 }: {
   children: React.ReactNode;
 }) {
-  // Keep the selected image after closing until Dialog finishes its controlled
-  // teardown, so its title and media cannot disappear independently.
+  // The selection outlives `open` until the dialog's teardown finishes, so its
+  // title and media do not vanish separately.
   const [selected, setSelected] = React.useState<SelectedImage | null>(null);
   const [open, setOpen] = React.useState(false);
   const openImage = React.useCallback((image: SelectedImage) => {
@@ -109,14 +119,9 @@ export function MarkdownMediaController({
   );
 }
 
-/** A compact identity that survives closing and reopening the document.
- *
- * Asset URLs already carry a content digest, but a document may also use a
- * multi-megabyte data URL. Keeping the source itself in the global fullscreen
- * flag would retain all of those bytes after the document closes, so two
- * independent 32-bit accumulators keep the identity without keeping the
- * payload. Length makes the already-remote collision still less plausible.
- */
+/** A compact identity for the remembered full-window flag. A document may
+ * use multi-megabyte data URLs, so two 32-bit hashes and the length stand in
+ * for the source rather than retaining it. */
 function imageMemoryKey(src: string): string {
   let first = 0x811c9dc5;
   let second = 0x9e3779b9;
@@ -140,7 +145,7 @@ function anchorAround(
   );
 }
 
-/** An image made by Markdown, optionally interactive when a controller owns it. */
+/** An image made by Markdown, expandable when a controller owns it. */
 export function MarkdownImage({
   linkedBy,
   ...sourceProps
@@ -150,7 +155,7 @@ export function MarkdownImage({
   const preview = React.useContext(PreviewImageSourcesContext);
   const imageRef = React.useRef<HTMLImageElement | null>(null);
 
-  // A streamed preview names its figures relative to the document until the
+  // A streamed preview names figures relative to the document until the
   // server has registered each one.
   let resolved: string | undefined;
   try {
@@ -171,8 +176,8 @@ export function MarkdownImage({
       : null;
   }
   const src = resolved ?? sourceProps.src;
-  const source = markdownImageSource(src);
-  if (src === undefined || source.kind === "blocked") {
+  const drawable = drawableImage(src);
+  if (src === undefined || drawable === null) {
     // Never fetched: the image is a link the reader can choose to follow.
     const text = sourceProps.alt?.trim() || src;
     const link =
@@ -181,16 +186,16 @@ export function MarkdownImage({
     return anchorAround(<>{text}</>, link);
   }
 
-  // A measured asset's box is already reserved, so its fetch can wait until
-  // the reader nears it without moving the document when it lands.
-  const deferred = source.size !== null;
+  // A measured asset's box is reserved, so its fetch can wait until the
+  // reader nears it without moving the document.
+  const deferred = drawable.size !== null;
   const image = (
     <MediaImage
       ref={imageRef}
       {...sourceProps}
       src={src}
-      width={source.size?.width ?? sourceProps.width}
-      height={source.size?.height ?? sourceProps.height}
+      width={drawable.size?.width ?? sourceProps.width}
+      height={drawable.size?.height ?? sourceProps.height}
       className={cn(
         "text-center text-sm text-muted-foreground",
         sourceProps.className,
@@ -200,8 +205,8 @@ export function MarkdownImage({
     />
   );
 
-  // A raw link with mixed/whitespace children cannot safely lift one child
-  // out; it keeps ordinary link behavior and no nested interactive control.
+  // A link with mixed children cannot lift the image out, so it stays an
+  // ordinary link with no nested interactive control.
   if (controller === null || insideUnliftedLink) {
     return anchorAround(image, linkedBy);
   }
@@ -215,7 +220,7 @@ export function MarkdownImage({
       size:
         element !== null && element.naturalWidth > 0
           ? { width: element.naturalWidth, height: element.naturalHeight }
-          : source.size,
+          : drawable.size,
       src,
       title,
       titleAttribute: sourceProps.title,
@@ -257,12 +262,8 @@ export function MarkdownLink({
   );
 }
 
-/** Draw only a picture's fallback image.
- *
- * `source[srcset]` starts fetching before anything can decide whether its
- * address is one a document may load, so author sources are dropped and the
- * fallback goes through MarkdownImage like any other image.
- */
+/** Draw only a picture's fallback image: `source[srcset]` starts fetching
+ * before anything can vet its address. */
 export function MarkdownPicture(
   props: React.HTMLAttributes<HTMLPictureElement>,
 ) {

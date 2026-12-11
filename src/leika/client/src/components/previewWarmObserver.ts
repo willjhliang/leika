@@ -5,7 +5,8 @@ type PreviewWarmObserverFactory = (
   ) => void,
 ) => PreviewWarmObserver;
 
-/** Start the one-shot preview prefetch observer used by enabled buttons. */
+/** Ask once for an enabled preview button's file when it scrolls into view.
+ * Returns the cleanup. */
 export function startPreviewWarmObservation(
   enabled: boolean,
   node: Element | null,
@@ -15,12 +16,10 @@ export function startPreviewWarmObservation(
     new IntersectionObserver((entries) => callback(entries)),
 ): () => void {
   if (!enabled || node === null) return () => {};
-  let observer: PreviewWarmObserver | null = null;
   let sent = false;
-  observer = createObserver((entries) => {
+  const observer = createObserver((entries) => {
     if (sent || !entries.some((entry) => entry.isIntersecting)) return;
     sent = true;
-    if (observer === null) return;
     observer.disconnect();
     send({ type: "GuiPreviewWarmMessage", uuid });
   });

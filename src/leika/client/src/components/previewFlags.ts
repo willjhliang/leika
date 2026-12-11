@@ -1,34 +1,16 @@
-// A yes or no that a preview remembers about how it is being looked at.
-//
-// Per preview, not per session. Filling the window, or standing a contents
-// list up beside a document, is a decision about one thing being harder to
-// read than it opened -- a dense figure, a long README -- and the next file
-// is a different thing. So each flag is keyed by whatever is being
-// previewed, and pressing a toggle on one says nothing about any other.
-//
-// Held outside React because it outlives every component that reads it: the
-// preview a flag belongs to is unmounted the moment it closes, which is
-// exactly when the answer has to survive, and browser storage carries it
-// across a reload.
-//
-// The keys that are ON rather than a map to booleans, so what is remembered
-// is only what somebody asked for: going back to the default forgets the key.
+// Toggles a preview remembers per previewed thing (full-window, contents
+// list), kept in browser storage so they survive the dialog closing and a
+// page reload. Only keys that are on are stored.
 
 import * as React from "react";
 
-import {
-  persisted,
-  type Persisted,
-  type PersistedStorage,
-} from "../utils/persisted";
+import { persisted, type PersistedStorage } from "../utils/persisted";
 
-export type PreviewFlag = Persisted<readonly string[]>;
-
-/** Open a persistent flag of its own. One call per thing worth remembering. */
+/** Open a persistent set of preview keys that have a flag on. */
 export function previewFlag(
   storageKey: string,
   storage?: PersistedStorage | null,
-): PreviewFlag {
+) {
   return persisted(
     storageKey,
     (stored): readonly string[] =>
@@ -39,15 +21,13 @@ export function previewFlag(
   );
 }
 
-/** Whether THIS preview has `flag` set, and the way to say otherwise.
- *
- * `key` names what is being previewed, and is what the answer is remembered
- * against. Callers provide a stable identity: a source uuid for a preview
- * button, a pane uuid for viewport media, or a filename fallback for a one-off
- * file. Two views share state only when their caller establishes that identity.
- */
-export function usePreviewFlag(
-  flag: PreviewFlag,
+const fullscreen = previewFlag("leika.preview-fullscreen.v1");
+const contents = previewFlag("leika.preview-contents.v1");
+
+/** Whether the preview `key` names has `flag` on, and its setter. `key` is a
+ * source uuid, a pane uuid, or a filename for a one-off file. */
+function usePreviewFlag(
+  flag: ReturnType<typeof previewFlag>,
   key: string,
 ): [boolean, (next: boolean) => void] {
   const isOn = () => flag.get().includes(key);
@@ -61,4 +41,14 @@ export function usePreviewFlag(
     [flag, key],
   );
   return [value, set];
+}
+
+/** Whether this preview fills the window. */
+export function usePreviewFullscreen(key: string) {
+  return usePreviewFlag(fullscreen, key);
+}
+
+/** Whether this document shows its contents list. Off by default. */
+export function usePreviewContents(key: string) {
+  return usePreviewFlag(contents, key);
 }

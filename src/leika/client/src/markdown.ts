@@ -1,27 +1,8 @@
-/**
- * Markdown, rendered the way GitHub renders it.
- *
- * A document is prose, not a program. Leika used to hand markdown to MDX,
- * which reads the same text as source code: `{...}` is a JavaScript
- * expression, `<br>` is an unterminated JSX tag, and either one is a *parse
- * error* that fails the whole document rather than a character that shows up
- * in it. Authors do not write files for a compiler -- they write them for
- * GitHub, then point Leika at the same file and expect the same page.
- *
- * So this is a plain CommonMark pipeline: remark parses, GFM adds the tables,
- * strikethrough, task lists and autolinks that GitHub adds, and the small
- * subset of inline HTML that GitHub keeps is kept here too. Nothing in a
- * document is evaluated, which is why a preview can be opened on a file
- * whether or not you wrote it.
- *
- * Two properties follow, and both are worth relying on:
- *
- *   - **No document fails.** CommonMark has no syntax errors -- every string
- *     of characters is a valid document, and anything that is not markup is
- *     text. There is no parse-failure state left to render.
- *   - **Parsing is independent of React.** Large file previews parse in a
- *     worker; small documents can use the same pipeline synchronously.
- */
+// Markdown rendered the way GitHub renders it: plain CommonMark plus GFM and
+// GitHub's sanitized subset of inline HTML. Nothing is evaluated (an earlier
+// MDX pipeline failed whole documents on `{` or `<br>`), and every string is a
+// valid document. Parsing is independent of React, so large previews parse in
+// a worker.
 
 import type { Nodes, Root } from "hast";
 import type { ReactElement } from "react";
@@ -39,38 +20,14 @@ import { unified } from "unified";
 /** How a tag name maps to the component that draws it. */
 export type MarkdownComponents = RehypeReactOptions["components"];
 
-/**
- * What every id a document names is prefixed with once it is on the page.
- *
- * An id is global to the page, so a document that could name one freely could
- * take over an id the app is already using -- `#search`, `#title` -- and quietly
- * redirect a label or an `aria-describedby` that Leika wrote. Sanitation's
- * answer, GitHub's too, is to leave the ids in place but move all of them into
- * a namespace of their own, so a document can only ever collide with itself.
- *
- * The prefix is applied to ids and not to the `href`s that point at them, so a
- * link written `#setup` lands on `#user-content-setup`: the same rewrite, done
- * once, is what following a link in a document has to undo. That is the whole
- * reason this is a name rather than a literal in the schema.
- */
+/** The prefix sanitation gives every id a document names, as GitHub does, so
+ * a document cannot take over an id the app uses. `href`s are not rewritten,
+ * so following an in-document link adds it back. */
 export const DOCUMENT_ID_PREFIX = "user-content-";
 
-/**
- * GitHub's allowlist, plus the one protocol Leika needs on top of it.
- *
- * `defaultSchema` is hast-util-sanitize's transcription of what GitHub keeps
- * when it renders a README: the tags and attributes an author can reach for,
- * and nothing that can run. Sanitizing is what makes inline HTML safe to
- * support at all -- `<br>` and `<sub>` work, `<script>` and `onclick` are
- * dropped, and a document from anywhere can be shown without asking where it
- * came from.
- *
- * The addition is `data:` image sources. Leika inlines local images into the
- * document before it leaves Python (`add_text`'s `image_root`), where GitHub
- * -- which serves images through a proxy of its own -- has no reason to allow
- * that protocol. Without this line, every image Leika resolves would be
- * stripped from the page it was resolved for.
- */
+/** GitHub's allowlist (nothing that can run survives), plus `data:` image
+ * sources, which Leika uses to inline local images (`add_text`'s
+ * `image_root`). */
 const schema = {
   ...defaultSchema,
   clobberPrefix: DOCUMENT_ID_PREFIX,
@@ -80,34 +37,18 @@ const schema = {
   },
 };
 
-/**
- * Length past which a `data:` URL is taken out of the source before parsing.
- *
- * An embedded image is megabytes of base64 sitting in the middle of a
- * document, and the parser reads every byte of it as markdown: a file whose
- * text parses in a quarter second takes several seconds once its images are
- * inlined (`add_preview_button` inlines them on the way here, `image_root`
- * before that). None of that reading can change anything -- base64 has no
- * markup in it -- so each long URL is swapped for a short numbered stand-in
- * (`data:,leika-embed-0:3`) on the way in and swapped back on the way out,
- * and the parser only ever sees the document's actual writing.
- *
- * The swap is a pure inversion, not an image feature: it is undone wherever
- * the stand-in comes to rest, so a long URL an author put in a code block
- * comes back as the text it was, the same as one in an `src`. The threshold
- * just keeps the machinery off the tiny URLs that cost nothing to parse.
- */
+/** Length past which a `data:` URL is swapped for a short numbered stand-in
+ * before parsing and restored after. Inlined images are megabytes of base64
+ * the parser would otherwise read as markdown (seconds instead of a fraction
+ * of one). The swap is undone wherever the stand-in lands, code blocks
+ * included. */
 const EMBED_MIN_LENGTH = 1024;
 
 const EMBED_URL_NAMESPACE_PREFIX = "data:,leika-embed-";
 const EMBED_URL_NAMESPACE = /data:,leika-embed-(\d+):/g;
 
-/** Choose a namespace that occurs nowhere in the authored source.
- *
- * Collecting all numeric namespaces in one pass avoids an attacker-controlled
- * series of whole-source `includes()` scans. If the chosen prefix occurred,
- * its number would necessarily be in `used`, so the search is collision-free
- * rather than merely improbable. */
+/** A stand-in prefix that occurs nowhere in the source: collision-free, found
+ * in one pass rather than an attacker-driven series of `includes()` scans. */
 function unusedEmbedPrefix(source: string): string {
   const used = new Set<string>();
   for (const match of source.matchAll(EMBED_URL_NAMESPACE)) used.add(match[1]);
@@ -117,12 +58,8 @@ function unusedEmbedPrefix(source: string): string {
 }
 
 /** Swap every long `data:` URL for a numbered stand-in, keeping the originals.
- *
- * The character class is where a URL can end in any syntax that can hold one:
- * whitespace, a markdown destination's `)`, an HTML attribute's quote, a tag's
- * `>`, a code span's backtick. Everything between is carried whole, so the
- * inverse is a straight substitution.
- */
+ * The URL ends at whatever can end one in any syntax: whitespace, `)`, a
+ * quote, `>` or a backtick. */
 function liftEmbeds(source: string): {
   lifted: string;
   embeds: string[];
@@ -140,13 +77,8 @@ function liftEmbeds(source: string): {
   return { lifted, embeds, embedPrefix };
 }
 
-/** Put the lifted URLs back, wherever their stand-ins ended up.
- *
- * Runs after sanitation, and safely so: a protocol is all sanitation reads of
- * a URL, and a stand-in keeps the `data:` of what it stands for. An attribute
- * that may not hold a `data:` URL is dropped with the stand-in still in it,
- * and there is nothing left to restore.
- */
+/** Put the lifted URLs back. Safe after sanitation: a stand-in keeps the
+ * `data:` protocol, which is all sanitation reads of a URL. */
 function rehypeRestoreEmbeds() {
   return (
     tree: Root,
@@ -179,35 +111,19 @@ function rehypeRestoreEmbeds() {
 
 /** One heading, as a contents list needs it. */
 export interface DocumentHeading {
-  /** What a link to this heading is written as, without the `#`.
-   *
-   * The id off the page less {@link DOCUMENT_ID_PREFIX} -- which is to say,
-   * exactly what an author writing a link to their own heading would put.
-   * Stored that way so a contents entry is an ordinary in-document link and
-   * is followed by the same code that follows one written in the file.
-   */
+  /** The link target without `#`: the page id less DOCUMENT_ID_PREFIX. */
   fragment: string;
-  /** 1 for `#`, 6 for `######`. What a contents list indents by. */
+  /** 1 for `#`, 6 for `######`. */
   level: number;
-  /** The heading as it reads: its text, with any markup in it flattened. */
+  /** The heading's text, markup flattened. */
   text: string;
 }
 
 const HEADING_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
-/** Take down the document's headings as it is rendered.
- *
- * Here rather than in a pass of its own so that there is one parse and one
- * set of ids. A contents list is only usable if every entry points at a
- * heading that exists under exactly that name, and the way to guarantee that
- * is to read the names off the tree the page is about to be built from --
- * after slugging, after sanitation's rename, after a heading written as
- * inline HTML has become a heading like any other.
- *
- * Left out rather than listed dead: a heading with no id, one whose id did not
- * come from the rename above -- no link written with a `#` could reach it --
- * and one with nothing to show for a name.
- */
+/** Collect the headings from the final tree, after slugging and sanitation,
+ * so every entry names an id that exists. Headings no `#` link could reach,
+ * or with no text, are left out. */
 function rehypeCollectHeadings() {
   return (tree: Root, file: { data: { headings?: DocumentHeading[] } }) => {
     const headings: DocumentHeading[] = [];
@@ -242,21 +158,11 @@ function rehypeCollectHeadings() {
   };
 }
 
-/** How many levels below the shallowest heading a contents list goes.
- *
- * Three levels in all. A contents list is for finding the part of a document
- * you want, and past three levels it stops being a list of parts and becomes
- * the document again, in outline. Counted from the shallowest heading present
- * rather than from `h1`, because plenty of files are written with `##` as
- * their top level -- and one written that way is not a document whose
- * contents are all subsections. */
+/** Levels below the shallowest heading present (not `h1`, since many files
+ * start at `##`) that a contents list shows: three in all. */
 const CONTENTS_DEPTH = 2;
 
-/** The entries a contents list shows, out of everything a document heads.
- *
- * Fewer than two is not a list: one entry is the document's own title said
- * twice, and none is a file with no headings at all. Both give nothing back.
- */
+/** The entries a contents list shows; none when fewer than two qualify. */
 export function contentsOf(headings: DocumentHeading[]): DocumentHeading[] {
   if (headings.length === 0) return [];
   let shallowest = Number.POSITIVE_INFINITY;
@@ -280,30 +186,15 @@ export interface RenderedDocument {
   headings: DocumentHeading[];
 }
 
-/**
- * Build a renderer that turns markdown into React elements.
- *
- * The pipeline is ordered by what each step is allowed to assume:
- * `remark-rehype` passes inline HTML through as raw text, `rehype-raw` parses
- * it into real elements, and only then does sanitation run -- on a tree where
- * every element is visible to it. Leika's own pass comes last, so the marks it
- * adds are not mistaken for an author's and stripped.
- *
- * Slugs are the exception, and run *before* sanitation on purpose. A heading's
- * id is the document's name for one of its own parts, which is exactly what
- * sanitation namespaces (`DOCUMENT_ID_PREFIX`); an id that skipped the rewrite
- * would be the one thing in a document able to reach the page around it.
- * Running here also means a heading written as inline HTML is given an id on
- * the same terms as one written with hashes, since by now they are one tree.
- *
- * The processor is built once and reused: it holds no per-document state, and
- * assembling a unified pipeline is far more work than running one.
- */
-export interface ParsedDocument {
+interface ParsedDocument {
   tree: Root;
   headings: DocumentHeading[];
 }
 
+/** Sanitation runs after `rehype-raw` has turned inline HTML into elements it
+ * can see, and before Leika's own passes so their marks survive. Slugs run
+ * before sanitation so heading ids get its namespace, HTML headings included.
+ * Built once: assembling a pipeline costs far more than running one. */
 const parser = unified()
   .use(remarkParse)
   .use(remarkGfm)
@@ -328,6 +219,7 @@ export function parseMarkdown(markdown: string): ParsedDocument {
   return { tree, headings: data.headings ?? [] };
 }
 
+/** Turn a parsed tree into React elements with `components`. */
 export function createMarkdownCompiler(components: MarkdownComponents) {
   const compiler = unified().use(rehypeReact, {
     Fragment: runtime.Fragment,
@@ -339,10 +231,4 @@ export function createMarkdownCompiler(components: MarkdownComponents) {
     element: compiler.stringify(tree),
     headings,
   });
-}
-
-export function createMarkdownRenderer(components: MarkdownComponents) {
-  const compile = createMarkdownCompiler(components);
-  return (markdown: string): RenderedDocument =>
-    compile(parseMarkdown(markdown));
 }

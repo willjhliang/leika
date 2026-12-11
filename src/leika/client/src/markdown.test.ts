@@ -1,27 +1,26 @@
-/**
- * What a markdown document is allowed to contain, and what it renders to.
- *
- * These pin the pipeline against GitHub rather than against a snapshot of
- * itself: each case is a thing an author can write in a README, and the
- * assertion is that Leika shows what GitHub shows. The styling that sits on
- * top lives in the e2e suite, which has a browser to measure it in.
- */
+// Pins the pipeline against what GitHub shows for the same README; styling is
+// measured in the e2e suite.
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
 import {
   contentsOf,
-  createMarkdownRenderer,
+  createMarkdownCompiler,
   DOCUMENT_ID_PREFIX,
+  parseMarkdown,
+  type MarkdownComponents,
 } from "./markdown";
 import {
   MarkdownImage,
   MarkdownLink,
   MarkdownPicture,
 } from "./components/MarkdownMedia";
-import { markdownImageSource } from "./components/markdownMediaSafety";
 
+const createMarkdownRenderer = (components: MarkdownComponents) => {
+  const compile = createMarkdownCompiler(components);
+  return (markdown: string) => compile(parseMarkdown(markdown));
+};
 /** Unstyled, so the assertions read as HTML rather than as Tailwind. */
 const render = createMarkdownRenderer({});
 
@@ -151,15 +150,15 @@ describe("what a document may contain", () => {
   });
 
   test("only Leika's assets and data images are drawn; the rest stay links", () => {
-    expect(markdownImageSource(measuredAsset(640, 360))).toEqual({
-      kind: "asset",
-      size: { width: 640, height: 360 },
-    });
-    expect(markdownImageSource("/leika-assets/plot.png")).toEqual({
-      kind: "asset",
-      size: null,
-    });
-    expect(markdownImageSource("data:image/png;base64,AAAA").kind).toBe("data");
+    // An unmeasured asset and a data image are drawn, loading eagerly.
+    for (const source of [
+      "/leika-assets/plot.png",
+      "data:image/png;base64,AAAA",
+    ]) {
+      const out = productionMediaHtml(`![plot](${source})`);
+      expect(out).toContain(`<img src="${source}" alt="plot"`);
+      expect(out).not.toContain("loading=");
+    }
 
     // A measured asset reserves its box, so it can be fetched lazily.
     const asset = productionMediaHtml(`![plot](${measuredAsset(640, 360)})`);
@@ -172,7 +171,6 @@ describe("what a document may contain", () => {
       "figures/plot.png",
       "data:text/html,plot",
     ]) {
-      expect(markdownImageSource(source).kind).toBe("blocked");
       const out = productionMediaHtml(`![plot](<${source}>)`);
       expect(out).not.toContain("<img");
       expect(out).toMatch(/<a\b[^>]*>plot<\/a>/);

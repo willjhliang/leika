@@ -820,14 +820,7 @@ def _opened_size(page: Page, label: str) -> tuple[int, int]:
 def test_a_picture_preview_is_the_shape_of_the_picture(
     leika_server: leika.Server, preview_page: Page, page_errors: list[str]
 ) -> None:
-    """Media opens at its own size, which is the whole difference from a document.
-
-    A document's popup is a frame picked in advance; a picture's popup is the
-    picture. Fitting a portrait into the document's frame left it marooned
-    between two columns of empty dialog, which is what this rules out: the two
-    shapes must not open the same box, and the taller picture must open the
-    taller and narrower one.
-    """
+    """A picture opens at its own shape, not the document's fixed frame."""
     leika_server.gui.add_preview_button("Show wide", _png(600, 200), filename="wide.png")
     leika_server.gui.add_preview_button("Show tall", _png(200, 600), filename="tall.png")
     leika_server.gui.add_preview_button("Show notes", b"# Hi\n", filename="notes.md")
@@ -895,13 +888,9 @@ def test_a_file_on_disk_keeps_its_name_and_closes_cleanly(
 def test_escape_closes_a_hinted_preview_every_time_and_focuses_nothing(
     leika_server: leika.Server, preview_page: Page, page_errors: list[str]
 ) -> None:
-    # A hinted button is a tooltip trigger, and tooltips are what once made
-    # Escape unreliable: closing with Escape put focus back on the button,
-    # whose tooltip opened, and the next dialog's auto-focused download corner
-    # then opened *its* tooltip -- which swallowed the next Escape, so every
-    # other close needed two presses. The dialog now takes focus on its frame
-    # rather than its corner buttons, and leaves focus alone on close, so no
-    # tooltip ever opens by itself and one Escape means one closed preview.
+    # A focused tooltip trigger opens its tooltip, which swallows the next
+    # Escape. So the dialog focuses its frame, not a corner button, and leaves
+    # focus alone on close, and one Escape always closes one preview.
     leika_server.gui.add_preview_button(
         "Show notes", b"# Hi\n", filename="notes.md", hint="The project's docs"
     )
@@ -953,14 +942,7 @@ def test_an_oversize_file_says_so_instead_of_opening(
 def test_a_preview_fills_the_window_and_stays_that_way(
     leika_server: leika.Server, preview_page: Page, page_errors: list[str]
 ) -> None:
-    """The full-window toggle, and the memory that outlives the preview.
-
-    Kept per preview rather than for all of them. Filling the window is a
-    decision about one thing being too small to read at the size it opens, and
-    the next file is a different thing: enlarging a picture must not enlarge
-    the document opened after it. Closing is not a retraction either -- the
-    same file, opened again, comes back the way it was left.
-    """
+    """Full window is remembered per preview, across closing and reopening."""
     leika_server.gui.add_preview_button("Show tall", _png(200, 600), filename="tall.png")
     leika_server.gui.add_preview_button("Show notes", b"# Hi\n", filename="notes.md")
 
@@ -1071,11 +1053,7 @@ def test_preview_toggles_survive_page_refresh(
 def test_a_preview_takes_the_file_again_when_it_is_rewritten(
     leika_server: leika.Server, preview_page: Page, page_errors: list[str], tmp_path: Path
 ) -> None:
-    """A preview of a file follows that file, with nothing pressed.
-
-    What it is for: a document being written, or a log being appended to,
-    watched from the browser rather than reopened at every save.
-    """
+    """A preview of a file follows that file, with nothing pressed."""
     document = tmp_path / "notes.md"
     document.write_text("# Results\n\nStill running.\n")
     leika_server.gui.add_preview_button("Show notes", document)
@@ -1186,9 +1164,7 @@ def test_a_reload_waits_for_the_readers_scroll_to_end(
     assert page_errors == []
 
 
-#: How long one turn of the reload icon takes -- Tailwind's `animate-spin`,
-#: which is what the icon is spun with. Named here only so the floor below
-#: reads as the period it is, and not as a number somebody picked.
+#: One turn of Tailwind's `animate-spin`, which spins the reload icon.
 _SPIN_PERIOD_S = 1.0
 
 
@@ -1266,24 +1242,13 @@ def _contents(page: Page) -> Locator:
 
 
 def _show_contents(page: Page) -> Locator:
-    """Stand the contents list up, and hand back the list.
-
-    Down by default: a document opens to be read from where it starts, and a
-    column of links is what a reader asks for once they want to move around
-    inside the file rather than read down it.
-    """
+    """Open the contents list, which is closed by default, and return it."""
     _dialog(page).get_by_role("button", name="Show contents").click()
     return _contents(page)
 
 
 def _settle(page: Page) -> None:
-    """Wait out the dialog's opening before measuring anything in it.
-
-    It opens by scaling up, so a rect read during that is a frame of the box
-    rather than the box -- and a scroll computed from one lands short by
-    however much of the zoom was left, which is a test failing for a reason
-    that has nothing to do with what it is testing.
-    """
+    """Wait out the dialog's scale-in, so rects and scrolls are final."""
     _dialog(page).evaluate(
         """async (el) => {
           await Promise.all(
@@ -2059,7 +2024,7 @@ def test_first_inline_image_loads_before_later_image_preparation_finishes(
         expect(dialog.get_by_role("img", name="First figure", exact=True)).to_have_js_property(
             "naturalWidth", 8
         )
-        assert waiting.is_set()
+        assert waiting.wait(15)
         expect(dialog.get_by_role("button", name="Download ordered.md")).to_be_disabled()
         expect(dialog.get_by_role("button", name="Expand image: First figure")).to_be_visible()
         expect(

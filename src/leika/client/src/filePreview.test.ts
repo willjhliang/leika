@@ -1,4 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import {
   abortFilePreviewTransfer,
@@ -31,72 +39,34 @@ import {
 } from "./filePreview";
 
 describe("previewKindFor", () => {
-  it("puts the media types in their own players", () => {
-    expect(previewKindFor("image/png", "field.png")).toBe("image");
-    expect(previewKindFor("image/jpeg", "photo.jpg")).toBe("image");
-    expect(previewKindFor("video/mp4", "clip.mp4")).toBe("video");
-    expect(previewKindFor("audio/mpeg", "take.mp3")).toBe("audio");
-    expect(previewKindFor("application/pdf", "paper.pdf")).toBe("pdf");
-  });
-
-  it("tells writing apart from records", () => {
-    // `text/plain` is the one textual type that claims nothing about its
-    // structure, so it is the one that gets a column to be read down.
-    expect(previewKindFor("text/plain", "notes.txt")).toBe("prose");
-    expect(previewKindFor("application/octet-stream", "notes.txt")).toBe(
-      "prose",
-    );
-    // These all say what they are, and what they are is data.
-    expect(previewKindFor("text/csv", "readings.csv")).toBe("text");
-    expect(previewKindFor("application/json", "tsconfig.json")).toBe("text");
-    expect(previewKindFor("application/octet-stream", "app.log")).toBe("text");
-  });
-
-  it("shows text as text, whether or not the type says so", () => {
-    expect(previewKindFor("text/csv", "readings.csv")).toBe("text");
-    // The server's MIME table gives up on plenty of plainly textual files.
-    expect(previewKindFor("application/octet-stream", "app.log")).toBe("text");
-    expect(previewKindFor("application/octet-stream", "pyproject.toml")).toBe(
-      "text",
-    );
-    // Structured, but structured text: the source is a real preview of it.
-    expect(previewKindFor("application/json", "tsconfig.json")).toBe("text");
-    expect(previewKindFor("application/ld+json", "meta.jsonld")).toBe("text");
-  });
-
-  it("renders markdown, going by the name the type does not know", () => {
-    expect(previewKindFor("text/markdown", "README.md")).toBe("markdown");
-    // Some platforms' MIME tables answer text/plain, or nothing at all, for
-    // .md; the extension is what settles it.
-    expect(previewKindFor("text/plain", "README.md")).toBe("markdown");
-    expect(previewKindFor("application/octet-stream", "notes.markdown")).toBe(
-      "markdown",
-    );
-  });
-
-  it("shows an SVG as its source rather than rendering it", () => {
-    // It is an image the browser would draw, and also a document that can
-    // carry script. Showing the source previews it without running it.
-    expect(previewKindFor("image/svg+xml", "logo.svg")).toBe("text");
-  });
-
-  it("reads the type without its parameters, in any case", () => {
-    expect(previewKindFor("text/plain; charset=utf-8", "notes.txt")).toBe(
-      "prose",
-    );
-    expect(previewKindFor("IMAGE/PNG", "FIELD.PNG")).toBe("image");
-  });
-
-  it("falls through to the download card for anything else", () => {
-    expect(previewKindFor("application/zip", "bundle.zip")).toBe("unsupported");
-    expect(previewKindFor("application/octet-stream", "weights.bin")).toBe(
-      "unsupported",
-    );
-    // A dot that starts the name is not an extension, so this is not a "gitignore"
-    // file that happens to be text -- it is a name with no extension at all.
-    expect(previewKindFor("application/octet-stream", ".gitignore")).toBe(
-      "unsupported",
-    );
+  it.each([
+    // Media gets players.
+    ["image/png", "field.png", "image"],
+    ["IMAGE/PNG", "FIELD.PNG", "image"],
+    ["video/mp4", "clip.mp4", "video"],
+    ["audio/mpeg", "take.mp3", "audio"],
+    ["application/pdf", "paper.pdf", "pdf"],
+    // `text/plain` is writing; typed text is records.
+    ["text/plain", "notes.txt", "prose"],
+    ["text/plain; charset=utf-8", "notes.txt", "prose"],
+    ["application/octet-stream", "notes.txt", "prose"],
+    ["text/csv", "readings.csv", "text"],
+    ["application/json", "tsconfig.json", "text"],
+    ["application/ld+json", "meta.jsonld", "text"],
+    ["application/octet-stream", "app.log", "text"],
+    ["application/octet-stream", "pyproject.toml", "text"],
+    // The extension decides markdown whatever the MIME table says.
+    ["text/markdown", "README.md", "markdown"],
+    ["text/plain", "README.md", "markdown"],
+    ["application/octet-stream", "notes.markdown", "markdown"],
+    // SVG can carry script, so it is shown as source.
+    ["image/svg+xml", "logo.svg", "text"],
+    ["application/zip", "bundle.zip", "unsupported"],
+    ["application/octet-stream", "weights.bin", "unsupported"],
+    // A leading dot names the file; it is not an extension.
+    ["application/octet-stream", ".gitignore", "unsupported"],
+  ])("%s %s is %s", (mimeType, filename, kind) => {
+    expect(previewKindFor(mimeType, filename)).toBe(kind);
   });
 });
 
@@ -135,6 +105,12 @@ describe("the preview store", () => {
       ...overrides,
     });
 
+  let revoke: MockInstance<typeof URL.revokeObjectURL>;
+  beforeEach(() => {
+    revoke = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+  });
   afterEach(() => {
     resetFilePreviewState();
     vi.restoreAllMocks();
@@ -151,9 +127,6 @@ describe("the preview store", () => {
   });
 
   it("clears previews, reload markers, and warmed files on disconnect", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     const arrived = contents();
     openFilePreview({ ...metadata("a"), contents: arrived });
     noteReloadStarted("button");
@@ -218,9 +191,6 @@ describe("the preview store", () => {
   });
 
   it("does not reopen a click dismissed before its metadata arrived", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     requestFilePreview("button", "Read notes");
     closeFilePreview(filePreviewStore.snapshot()!.id);
     const warm = contents();
@@ -280,9 +250,6 @@ describe("the preview store", () => {
   it("lets go of contents whose dialog was closed while they were in flight", () => {
     // A dismissed dialog stays dismissed: the late bytes are released, not
     // shown.
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     closeFilePreview("a");
     const arrived = contents();
@@ -295,9 +262,6 @@ describe("the preview store", () => {
     // A file that arrived ahead of its press opens the dialog already full;
     // the press's own transfer still lands, and replaces it -- revoking the
     // URL the warmed copy was shown under, since the dialog owned that one.
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     warmFilePreview("button", "notes.md", "1:4", new Blob(["# early"]));
 
     const early = warmedContents("button", "notes.md", "1:4");
@@ -313,9 +277,6 @@ describe("the preview store", () => {
   });
 
   it("keeps warmed contents stable until an active scroll gesture ends", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     const early = contents();
     openFilePreview({ ...metadata("a"), contents: early });
     beginFilePreviewScroll("a");
@@ -345,9 +306,6 @@ describe("the preview store", () => {
     // remounted and the reader keeps their place -- with new bytes in it,
     // and the version they were stamped with, which is what the next watch
     // asks against.
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     const first = contents();
     resolveFilePreview("a", first);
@@ -370,9 +328,6 @@ describe("the preview store", () => {
   });
 
   it("holds a completed reload until the scroll gesture finishes", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     const first = contents();
     resolveFilePreview("a", first);
@@ -397,9 +352,6 @@ describe("the preview store", () => {
   });
 
   it("keeps only the newest reload completed during one scroll gesture", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     const first = contents();
     resolveFilePreview("a", first);
@@ -420,9 +372,6 @@ describe("the preview store", () => {
   });
 
   it("discards a held reload when its preview closes", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     const first = contents();
     resolveFilePreview("a", first);
@@ -445,7 +394,6 @@ describe("the preview store", () => {
     // A transfer cut off mid-flight would otherwise leave its source marked
     // as busy for the rest of the session, and that file would never be
     // watched again.
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     noteReloadStarted("button");
     closeFilePreview("a");
@@ -457,37 +405,22 @@ describe("the preview store", () => {
     expect(reloadIsOnItsWay("button")).toBe(false);
   });
 
-  it("lets go of a reload for something else being read", () => {
-    // The reader closed this one and opened another while the bytes were in
-    // flight. Answering the question they withdrew would replace the file
-    // they are actually looking at.
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
+  it("lets go of a reload for a preview nobody or something else is showing", () => {
+    const unread = contents();
+    reload(unread);
+    expect(revoke).toHaveBeenCalledWith(unread.url);
+    expect(filePreviewStore.snapshot()).toBeNull();
+
     openFilePreview({ ...metadata("a"), sourceUuid: "other-button" });
     const showing = contents();
     resolveFilePreview("a", showing);
-
     const late = contents();
     reload(late);
     expect(revoke).toHaveBeenCalledWith(late.url);
     expect(filePreviewStore.snapshot()?.contents).toBe(showing);
   });
 
-  it("lets go of a reload for a preview nobody is reading", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
-    const late = contents();
-    reload(late);
-    expect(revoke).toHaveBeenCalledWith(late.url);
-    expect(filePreviewStore.snapshot()).toBeNull();
-  });
-
   it("revokes what it was showing when a new file replaces it", () => {
-    const revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
     openFilePreview(metadata("a"));
     const first = contents();
     resolveFilePreview("a", first);

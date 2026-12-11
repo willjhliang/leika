@@ -5,18 +5,13 @@ import type {
 } from "./WebsocketMessages";
 import { previewImageSourceKey } from "./previewImageSources";
 
-// Which viewer a previewed file gets, and the reading of its size.
-//
-// Kept apart from the dialog that draws it: picking a viewer is a decision
-// about a name and a MIME type with no DOM in it, and it is the part with
-// edge cases worth pinning.
+// The file preview's state, held outside React so the message handler can
+// open and update a dialog the way it raises a toast, and the choice of
+// viewer for a file.
 
-/** The viewers a preview dialog can put a file in.
- *
- * `markdown` and `prose` are the two that hold writing, and are set in a
- * column a person can read down. `text` is everything else textual -- source,
- * data, logs -- where a line is a record rather than a sentence.
- */
+/** The viewers a preview dialog can put a file in. `markdown` and `prose`
+ * hold writing, set in a reading column; `text` is source, data and logs,
+ * where a line is a record. */
 export type PreviewKind =
   | "markdown"
   | "prose"
@@ -37,43 +32,19 @@ export function fileTextPreviewAllowed(sizeBytes: number): boolean {
   return sizeBytes <= FILE_TEXT_PREVIEW_MAX_BYTES;
 }
 
-/** Whether a viewer holds writing to be read down, rather than something to
- * be looked at or scanned.
- *
- * The distinction is what the dialog sizes itself from: reading is done by
- * scrolling through a column, so a document wants a short measure and as much
- * height as the window will give it, while a picture or a player is fitted
- * into its frame and gains nothing from a taller one.
- */
+/** Whether a viewer holds writing, which gets the window's full height. */
 export function isReadingKind(kind: PreviewKind): boolean {
   return kind === "markdown" || kind === "prose";
 }
 
-/** Whether a viewer holds something that arrives with a size of its own.
- *
- * The distinction the popup takes its own size from. A picture was made at a
- * width and a player is as tall as it is; the popup is that, and the media
- * fills it. Everything else -- a document, a table of records, a card saying
- * there is no viewer -- has no size until something decides one for it, so it
- * gets a frame instead, and the frame is fixed so that a one-line log and a
- * thousand-line one open the same window.
- *
- * A PDF is a document by this reckoning even though it is drawn by a viewer:
- * it is pages, read by scrolling, and its page size is not the size to show
- * it at.
- */
+/** Whether a viewer holds media with a size of its own, which the popup
+ * takes; anything else (PDFs included) gets a fixed frame. */
 export function isMediaKind(kind: PreviewKind): boolean {
   return kind === "image" || kind === "video" || kind === "audio";
 }
 
-/** Extensions whose files are text that no MIME type admits to.
- *
- * `mimetypes.guess_type` on the server answers "application/octet-stream" for
- * plenty of things that are plainly text -- lockfiles, dotfiles, .log -- and a
- * download of unknown type is better shown than refused. Only extensions whose
- * contents are text by definition belong here; guessing wrong renders a binary
- * as mojibake.
- */
+/** Extensions that are text by definition but that the server's
+ * `mimetypes` often calls octet-stream. A wrong guess renders mojibake. */
 const TEXT_EXTENSIONS = new Set([
   "cfg",
   "conf",
@@ -93,12 +64,7 @@ const TEXT_EXTENSIONS = new Set([
   "yml",
 ]);
 
-/** MIME types outside `text/*` whose payload is text.
- *
- * `application/json` and friends are structured, but they are structured
- * *text*: showing the source is a real preview of them, where an "unsupported"
- * card would not be.
- */
+/** MIME types outside `text/*` whose payload is text. */
 const TEXT_MIME_SUFFIXES = ["+json", "+xml", "+yaml"];
 const TEXT_MIME_TYPES = new Set([
   "application/javascript",
@@ -116,12 +82,9 @@ function extensionOf(filename: string): string {
   return filename.slice(dot + 1).toLowerCase();
 }
 
-/** The viewer a file's name and type call for.
- *
- * The name is consulted first for markdown and last for text, so an .md file
- * renders whether or not the server's MIME table knows the extension, while a
- * declared `text/*` type is trusted over any guess from the name.
- */
+/** The viewer a file's name and type call for. The name decides markdown
+ * first and text last, so `.md` renders whatever the MIME table says while a
+ * declared `text/*` type beats a guess from the name. */
 export function previewKindFor(
   mimeType: string,
   filename: string,
@@ -133,18 +96,14 @@ export function previewKindFor(
   if (type === "text/markdown") return "markdown";
 
   if (type.startsWith("image/")) {
-    // SVG is an image the browser will happily render, and also a document
-    // that can carry script. It is shown as its source instead, which is a
-    // truthful preview and not a way to run anything.
+    // SVG can carry script, so it is shown as its source.
     return type === "image/svg+xml" ? "text" : "image";
   }
   if (type.startsWith("video/")) return "video";
   if (type.startsWith("audio/")) return "audio";
   if (type === "application/pdf") return "pdf";
 
-  // Writing rather than records: `text/plain` is what a .txt is, and it is
-  // the only textual type that claims nothing about its structure. A .csv, a
-  // .json, a .log all say what they are, and what they are is data.
+  // `text/plain` is the one textual type that claims no structure: writing.
   if (type === "text/plain" || extension === "txt") return "prose";
 
   if (type.startsWith("text/")) return "text";
@@ -162,7 +121,7 @@ export interface FileContents {
   blob: Blob;
 }
 
-export interface PreviewTextStream {
+interface PreviewTextStream {
   id: string;
   sourceVersion: string | null;
   text: string;
@@ -171,12 +130,9 @@ export interface PreviewTextStream {
   imageSources?: ReadonlyMap<string, string>;
 }
 
-/** One file the server asked this client to look at.
- *
- * Preview buttons open locally on the click with a loading body. The
- * server's first transfer message then supplies authoritative metadata, and
- * the contents follow. Script-initiated previews open on metadata alone.
- */
+/** One file being previewed. A button press opens it locally with a loading
+ * body; the server's first transfer message then supplies the metadata and
+ * the contents follow. A script-sent preview opens on its metadata. */
 export interface FilePreview {
   /** Stable dialog identity, allocated locally for a preview-button click. */
   id: string;
@@ -194,17 +150,15 @@ export interface FilePreview {
   /** Bounded first screen, available before the complete file. */
   textLead?: string;
   textStream?: PreviewTextStream;
-  /** The component this file came out of -- the preview button that was
-   * pressed -- or null for a file a script sent, which has nothing to ask
-   * again. What the reload and the watch are addressed to. */
+  /** The preview button reloads and watches address, or null for a file a
+   * script sent. */
   sourceUuid: string | null;
-  /** What the source was when these contents were sent, as the server stamps
-   * it. Handed back with every watch, and null for a source that cannot
-   * change under the reader, which is the same as saying: do not watch. */
+  /** The server's stamp of the source these contents came from, handed back
+   * with every watch; null means the source is not watched. */
   sourceVersion: string | null;
 }
 
-export interface FilePreviewReload {
+interface FilePreviewReload {
   sourceUuid: string;
   filename: string;
   mimeType: string;
@@ -227,24 +181,13 @@ export function previewMemoryKey(
     : "file-source:" + preview.sourceUuid;
 }
 
-// The file currently being previewed, held outside React so that the message
-// handler -- which is not a component and must not re-render one to do its
-// job -- can open a dialog the same way it raises a toast.
-//
-// One at a time: a second file arriving replaces the first, whose object URL
-// is revoked with it. Stacking previews would leave a pile of dialogs and no
-// obvious way back to the one underneath.
+// One preview at a time: a new file replaces (and revokes) the last.
 let current: FilePreview | null = null;
 const listeners = new Set<() => void>();
 
-/** The revision the watcher should compare against.
- *
- * Usually this is the revision on screen. While a reader is scrolling, a
- * freshly arrived reload is held until the active scroll gesture ends,
- * rather than replacing a long document underneath the compositor. The
- * watcher must still move on: asking again with the displayed revision would
- * download the same new file once per tick while the old copy remains visible.
- */
+/** The revision the watcher compares against: usually the one on screen,
+ * but a reload held until a scroll gesture ends already counts, or the
+ * watcher would fetch the same new file every tick meanwhile. */
 type FilePreviewWatchTarget = Pick<FilePreview, "sourceUuid" | "sourceVersion">;
 let watchTarget: FilePreviewWatchTarget | null = null;
 
@@ -274,10 +217,6 @@ function setWatchTarget(
   watchTarget = { sourceUuid, sourceVersion };
 }
 
-function cancelFilePreviewScroll(): void {
-  scrollingPreviewId = null;
-}
-
 function revokeDeferredReplacement(): void {
   if (deferredReplacement !== null) {
     releaseFileContents(deferredReplacement.contents);
@@ -286,7 +225,7 @@ function revokeDeferredReplacement(): void {
 }
 
 function discardDeferredReplacement(): void {
-  cancelFilePreviewScroll();
+  scrollingPreviewId = null;
   revokeDeferredReplacement();
 }
 
@@ -306,21 +245,17 @@ function applyReplacement(replacement: CompleteFilePreview): void {
 export function openFilePreview(preview: FilePreview): void {
   if (current?.contents != null) releaseFileContents(current.contents);
   discardDeferredReplacement();
-  // Whatever was on its way was for what is being replaced, and a transfer
-  // that dies mid-flight is forgotten here rather than blocking that file's
-  // watch for the rest of the session.
+  // A transfer for the replaced file that dies mid-flight must not block that
+  // file's watch for the rest of the session.
   arriving.clear();
   current = preview;
   setWatchTarget(preview.sourceUuid, preview.sourceVersion);
   announce();
 }
 
-/** Answer a preview-button click before the server prepares its file.
- *
- * Warm metadata gives the loading frame its filename and viewer immediately.
- * A cold button uses its label until the server supplies the actual name.
- * The last-known first screen is shown while the server checks for updates.
- */
+/** Open a preview-button press before the server prepares its file, from
+ * warm metadata and the last-known first screen when there are any, and the
+ * button's label as the name otherwise. */
 export function requestFilePreview(
   sourceUuid: string,
   title: string,
@@ -556,18 +491,9 @@ export function acceptFilePreview(preview: FilePreview): boolean {
   return true;
 }
 
-/** Fill in the contents of the preview `id`, once they have all arrived.
- *
- * If that preview is no longer on screen -- the reader closed the dialog
- * while the file was still in flight -- the contents are let go rather than
- * shown: a dialog that was dismissed reappearing seconds later would be
- * answering a question the reader has withdrawn.
- *
- * A dialog opened from warmed contents already has something on screen. The
- * arrived transfer replaces it, since the press is always answered with what
- * the file holds *now*, but waits for an active scroll gesture to end before it
- * reparses a long document underneath the reader.
- */
+/** Fill in the contents of the preview `id` once they have all arrived; a
+ * dismissed preview never reappears. Contents replacing warmed ones wait for
+ * an active scroll gesture to end. */
 export function resolveFilePreview(id: string, contents: FileContents): void {
   if (current === null || (current.transferId ?? current.id) !== id) {
     releaseFileContents(contents);
@@ -589,12 +515,8 @@ export function resolveFilePreview(id: string, contents: FileContents): void {
   applyReplacement(next);
 }
 
-// Sources whose next copy is on the wire. A watch is answered only when the
-// file has changed, so silence cannot be told apart from an answer that has
-// not finished arriving -- and a file being appended to while it is being
-// read is exactly the case where the ask comes round again before the last
-// one has landed. Without this, following a large file would pull it once per
-// tick instead of once per change.
+// Sources whose next copy is on the wire, so a watch tick does not ask again
+// (and pull a large, growing file once per tick) before it lands.
 const arriving = new Set<string>();
 
 /** A reload for this source has started and not yet landed. */
@@ -607,12 +529,8 @@ export function noteReloadStarted(sourceUuid: string): void {
   arriving.add(sourceUuid);
 }
 
-/** Unwind preview state owned by a transfer that cannot finish.
- *
- * A failed reload leaves the existing contents in place and merely allows the
- * watcher to ask again. A failed initial preview closes only an empty dialog;
- * warmed contents remain useful even if their fresh replacement was corrupt.
- */
+/** Unwind a transfer that cannot finish: the watcher may ask again, and only
+ * a dialog with no contents yet closes. */
 export function abortFilePreviewTransfer(
   transferUuid: string,
   sourceUuid: string | null,
@@ -630,23 +548,9 @@ export function abortFilePreviewTransfer(
   announce();
 }
 
-/** Put a fresher copy of the file into the preview already showing it.
- *
- * The other way contents arrive. `resolveFilePreview` fills in a dialog that
- * was opened empty and is waiting for its file; this replaces the file in a
- * dialog that has one -- because the reader pressed reload, or because the
- * file on disk moved while they were reading it.
- *
- * Addressed to the source rather than to a transfer: the transfer is new
- * every time, and what is being answered is "this button's file", which is
- * what the open preview can be recognised by. A reload for anything else --
- * the reader closed the dialog, or opened a different file, while the bytes
- * were in flight -- is dropped, since a preview that was dismissed reappearing
- * is worse than one that missed an edit.
- *
- * The dialog is not remounted: same `id`, so the document keeps the place the
- * reader had scrolled to and only its contents change underneath.
- */
+/** Put a fresher copy (a reload, or a watched file that changed) into the
+ * preview showing that source, keeping its `id` so the reader keeps their
+ * place. A reload for a closed or different preview is dropped. */
 export function reloadFilePreview({
   sourceUuid,
   filename,
@@ -673,9 +577,7 @@ export function reloadFilePreview({
   setWatchTarget(sourceUuid, sourceVersion);
 
   if (scrollingPreviewId === current.id) {
-    // Only the newest completed copy matters. Keeping the displayed URL alive
-    // until the swap also leaves the download control and embedded viewers
-    // valid throughout the short hold.
+    // Only the newest copy is held; the displayed URL stays valid meanwhile.
     revokeDeferredReplacement();
     deferredReplacement = next;
     // The visible snapshot is unchanged, but the watch snapshot moved on.
@@ -696,21 +598,16 @@ export function beginFilePreviewScroll(id: string): void {
 /** Apply the newest replacement held during one completed scroll gesture. */
 export function finishFilePreviewScroll(id: string): void {
   if (scrollingPreviewId !== id) return;
-  cancelFilePreviewScroll();
+  scrollingPreviewId = null;
 
   const next = deferredReplacement;
   deferredReplacement = null;
   if (next !== null) applyReplacement(next);
 }
 
-/** Files that arrived ahead of their press, newest last.
- *
- * Held as blobs rather than object URLs so there is nothing here to revoke:
- * a dialog that uses one is handed a URL of its own to own. Source identity
- * and version keep same-named or newly changed files from borrowing stale
- * bytes. A handful is a session's worth of preview buttons; past that the
- * oldest is dropped, and its press waits for its own transfer.
- */
+/** Files that arrived ahead of their press, newest last, as blobs so there is
+ * nothing here to revoke. Keyed by source and version, so no stale bytes are
+ * borrowed. */
 const WARMED_LIMIT = 8;
 type WarmedFile = {
   filename: string;

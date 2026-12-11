@@ -1,11 +1,6 @@
-/** How far below the top of the frame a heading still counts as reached.
- *
- * A heading is the section you are in from the moment it reaches the top of
- * what you can see. The slack is there because the two ways of arriving at
- * one land it in slightly different places: a carried link stops it flush
- * against the top edge, and the jump a reader who asked for less motion gets
- * leaves the `scroll-margin` typeset gives it. Both have to read as arrived.
- */
+/** How far below the frame's top a heading still counts as reached: a
+ * carried link lands it flush, a reduced-motion jump leaves typeset's
+ * `scroll-margin`, and both must read as arrived. */
 const SECTION_LINE_PX = 24;
 
 /** A heading's stable position in the scroll frame's document coordinates. */
@@ -24,7 +19,10 @@ export interface SectionLayout {
   scrollHeight: number;
 }
 
-/** Select a section from cached layout, without asking the DOM to lay out. */
+/** The section being read: the last heading at or above the line. At the
+ * end of the scroll, where short last sections can never reach the line, the
+ * topmost heading on screen instead of one scrolled away. Uses cached layout,
+ * without asking the DOM to lay out. */
 export function sectionAtScroll(
   layout: SectionLayout,
   scrollTop: number,
@@ -40,9 +38,7 @@ export function sectionAtScroll(
   let topmostOnScreen: string | null = null;
 
   if (layout.ordered) {
-    // Find the final heading at or above the section line. Heading positions
-    // follow document order in normal typeset flow, so selection is
-    // logarithmic no matter how long the file is.
+    // Binary search: typeset headings are positioned in document order.
     let low = 0;
     let high = layout.sections.length;
     while (low < high) {
@@ -61,9 +57,7 @@ export function sectionAtScroll(
       topmostOnScreen = next.fragment;
     }
   } else {
-    // Typeset headings are ordered, but preserving source-order selection for
-    // an unexpectedly positioned custom heading costs little on this rare
-    // path and keeps this an optimisation rather than a semantic change.
+    // A heading positioned out of order: fall back to a source-order scan.
     for (const section of layout.sections) {
       if (section.top <= line) {
         reached = section.fragment;
@@ -74,10 +68,7 @@ export function sectionAtScroll(
     }
   }
 
-  // Only when the answer would otherwise be a section that is no longer on
-  // the screen. A heading sitting just above the line at the bottom of the
-  // scroll is still the one at the top of the view, and keeps the mark it
-  // earned the ordinary way.
+  // Only when the reached heading has scrolled off the top.
   if (atEnd && topmostOnScreen !== null && reachedTop < scrollTop) {
     return topmostOnScreen;
   }

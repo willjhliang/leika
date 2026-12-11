@@ -73,7 +73,7 @@ export default function PlotlyComponent({
   },
 }: GuiPlotlyMessage) {
   const [opened, setOpened] = React.useState(false);
-  // Stable, so the memo above can actually skip re-renders of the inline copy.
+  // Stable, so the memo above skips re-rendering the inline copy.
   const expand = React.useCallback(() => setOpened(true), []);
   return (
     <>
@@ -83,9 +83,7 @@ export default function PlotlyComponent({
         aspect={aspect}
         onExpand={expand}
       />
-      {/* "Plot" for the same reason an unlabelled image says "Image": the
-          protocol gives a plot no label to show, so the preview names its
-          kind rather than going untitled. */}
+      {/* The protocol gives a plot no label, so the preview names its kind. */}
       <MediaPreview
         open={opened}
         onOpenChange={setOpened}

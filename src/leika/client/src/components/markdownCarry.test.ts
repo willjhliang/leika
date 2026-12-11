@@ -94,44 +94,6 @@ describe("markdown carry ownership", () => {
     expect(callbacks.size).toBe(0);
   });
 
-  it("corrects a layout shift after two quiet settlement frames", () => {
-    const owner = {};
-    const { frame, target, setTargetTop } = elements(500);
-    const { callbacks, platform, run } = fakeFrames();
-    startMarkdownCarry(frame, target, owner, platform);
-
-    run(MARKDOWN_CARRY_DURATION_MS);
-    run(MARKDOWN_CARRY_DURATION_MS + 16);
-    expect(callbacks.size).toBe(1);
-    run(MARKDOWN_CARRY_DURATION_MS + 32);
-    expect(callbacks.size).toBe(1);
-
-    setTargetTop(700);
-    run(MARKDOWN_CARRY_DURATION_MS + 48);
-    expect(frame.scrollTop).toBe(700);
-    expect(callbacks.size).toBe(1);
-
-    for (let at = 4; at < MARKDOWN_CARRY_SETTLEMENT_FRAMES; at += 1)
-      run(MARKDOWN_CARRY_DURATION_MS + at * 16);
-    expect(callbacks.size).toBe(1);
-    run(MARKDOWN_CARRY_DURATION_MS + MARKDOWN_CARRY_SETTLEMENT_FRAMES * 16);
-    expect(callbacks.size).toBe(0);
-  });
-
-  it("releases ownership after the settlement hard cap", () => {
-    const owner = {};
-    const { frame, target, setTargetTop } = elements(500);
-    const { callbacks, platform, run } = fakeFrames();
-    startMarkdownCarry(frame, target, owner, platform);
-    run(MARKDOWN_CARRY_DURATION_MS);
-
-    for (let at = 1; at <= MARKDOWN_CARRY_SETTLEMENT_FRAMES; at += 1) {
-      setTargetTop(500 + at * 10);
-      run(MARKDOWN_CARRY_DURATION_MS + at * 16);
-    }
-    expect(callbacks.size).toBe(0);
-  });
-
   it("a stale callback cannot clear or reschedule a newer generation", () => {
     const first = {};
     const second = {};

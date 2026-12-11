@@ -1,53 +1,25 @@
-/**
- * The one renderer documents share, and its memory.
- *
- * Apart from `MarkdownRenderer` so that things that are not components -- the
- * message handler warming a file ahead of its press, a test pinning identity
- * -- can reach the renderer without importing a component file (which React's
- * fast refresh wants left to components alone).
- */
+// The renderer documents share, and its cache. Apart from MarkdownRenderer so
+// non-components can use it (fast refresh wants component files to export
+// only components).
 
 import {
-  createMarkdownRenderer,
   createMarkdownCompiler,
   MARKDOWN_RENDER_MAX_SOURCE_BYTES,
+  parseMarkdown,
   type MarkdownComponents,
   type RenderedDocument,
 } from "../markdown";
 import { MarkdownImage, MarkdownLink, MarkdownPicture } from "./MarkdownMedia";
 
-// What a document looks like is shadcn/typeset's, whole: `src/typeset.css`
-// draws every element markdown makes -- the heading scale, the leading, the
-// space between blocks, the rules on a table, the underline on a link -- from
-// three values, and Leika sets none of them. There is nothing here that says
-// how a document looks, and nothing here should be.
-//
-// A component is worth writing only for what a tag *does*, or for structure a
-// stylesheet cannot add for itself. There are four.
+// typeset.css draws how documents look; components exist only for what a tag
+// does.
 const components: MarkdownComponents = {
-  // A document can be opened on a file from anywhere, and a link in one is a
-  // link out of Leika. The referrer is the one thing following it should not
-  // carry with it.
+  // Links leave without a referrer.
   a: MarkdownLink,
-  // A figure served beside its document has no size until it has arrived, so
-  // the browser leaves it no room and lays the document out again when it
-  // lands -- under the reader, who has been reading since the text arrived.
-  // The server measures what it serves and says so in the URL; this is where
-  // that becomes the width and height the browser reserves from. See
-  // `_link_markdown_assets`, and markdownImageSource for why it travels
-  // there rather than in the tag. Streamed previews resolve each source
-  // through context, keeping the same component and DOM when the final
-  // document arrives.
+  // Images reserve their measured size, gate what may load, and expand.
   img: MarkdownImage,
   picture: MarkdownPicture,
-  // typeset holds a table's headings on one line, so a table with long ones
-  // is wider than the page whatever the page does, and the wrapper is what it
-  // ships to say where that width is allowed to go: the table scrolls inside
-  // its own box instead of the document scrolling sideways and taking every
-  // paragraph in it along. Markdown cannot tell us which tables are wide, so
-  // every one gets it -- the box is only a scroll when there is something to
-  // scroll. The wrapper owns the space above it, which is why the table
-  // itself no longer carries any.
+  // A wide table scrolls in typeset's wrapper rather than the whole document.
   table: (props) => (
     <div className="typeset-scroll">
       <table {...props} />
@@ -55,28 +27,19 @@ const components: MarkdownComponents = {
   ),
 };
 
-const render = createMarkdownRenderer(components);
 export const compileMarkdown = createMarkdownCompiler(components);
 
-/** How many entries the cache keeps. Reading during a run means the same
- * report opened over and over; a handful of documents is a session's worth,
- * and holding elements for more would hold their whole trees in memory. */
+/** Documents the cache keeps: a session's worth of reopened reports. */
 const CACHE_LIMIT = 8;
-/** The cache's bound on the source it holds, in UTF-16 code units: room for
- * two documents at the render limit. */
+/** The cache's bound on held source, in UTF-16 code units. */
 export const MARKDOWN_CACHE_MAX_CHARS = 2 * MARKDOWN_RENDER_MAX_SOURCE_BYTES;
 export const MARKDOWN_WARM_MAX_BYTES = 512 * 1024;
 export const MARKDOWN_WARM_MAX_ASSETS = 128;
 
-/** The documents recently shown, least recently used first.
- *
- * A source keys its parse. A Blob keys the text a preview read out of it, so
- * reopening a file finds its parse with neither a read nor a reparse. The
- * parse is immutable, so the same source may answer with the same tree every
- * time; a document whose text has changed -- including an image updating,
- * since images are referenced by content-addressed URLs that change with
- * them -- is a different key and renders fresh.
- */
+/** Recently shown documents, least recently used first. A source keys its
+ * parse; a Blob keys the text a preview read from it, so reopening a file
+ * needs neither a read nor a reparse. Changed text (including a changed
+ * image, whose URL is content-addressed) is a new key. */
 type CacheEntry = { source: string; document: RenderedDocument | null };
 const cache = new Map<string | Blob, CacheEntry>();
 let cachedChars = 0;
@@ -96,8 +59,7 @@ function remember(key: string | Blob, entry: CacheEntry): void {
   const replaced = cache.get(key);
   if (replaced !== undefined) cachedChars -= replaced.source.length;
   cache.delete(key);
-  // Text past the render limit -- a long log being previewed -- would push
-  // out everything else.
+  // Text past the render limit would push out everything else.
   if (entry.source.length > MARKDOWN_RENDER_MAX_SOURCE_BYTES) return;
   cache.set(key, entry);
   cachedChars += entry.source.length;
@@ -136,11 +98,7 @@ export function markdownSourceBytesAtMost(
   return bytes;
 }
 
-/** Turn markdown into elements, remembering the documents recently shown.
- *
- * Parsing a long document is the one real cost left in opening one, and it
- * was being paid again on every reopening of the same unchanged file.
- */
+/** Turn markdown into elements, remembering recently shown documents. */
 export function renderMarkdown(source: string): RenderedDocument {
   const known = cached(source)?.document;
   if (known) return known;
@@ -156,7 +114,7 @@ export function renderMarkdown(source: string): RenderedDocument {
       headings: [],
     };
   }
-  const document = render(source);
+  const document = compileMarkdown(parseMarkdown(source));
   remember(source, { source, document });
   return document;
 }
@@ -191,15 +149,8 @@ export function resetMarkdownDocumentCache(): void {
   warmGeneration += 1;
 }
 
-/** Fetch a warmed document's images before anyone has asked to read it.
- *
- * Their URLs are immutable, so what the browser caches now is exactly what
- * the open will show; the document itself is parsed by the preview that
- * opens it. The URLs are matched with their `?w=&h=` if they carry one,
- * because that is the address the document will ask for: fetching the bare
- * path would warm a cache entry under a key no `<img>` on the page is going
- * to use.
- */
+/** Prefetch a warmed document's (immutable) images before it is opened.
+ * URLs keep their `?w=&h=`, the exact address the `<img>` will request. */
 export function warmMarkdownBlob(blob: Blob): void {
   if (blob.size > MARKDOWN_WARM_MAX_BYTES) return;
   const generation = warmGeneration;

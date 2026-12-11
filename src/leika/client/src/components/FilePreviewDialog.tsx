@@ -7,7 +7,6 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import {
@@ -21,6 +20,7 @@ import {
   filePreviewWatchStore,
   fileTextPreviewAllowed,
   FILE_PREVIEW_LEAD_CHARS,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
   finishFilePreviewScroll,
   formatBytes,
   isMediaKind,
@@ -37,7 +37,6 @@ import {
   MARKDOWN_RENDER_MAX_SOURCE_BYTES,
   type RenderedDocument,
 } from "../markdown";
-import { HintTooltip } from "./common";
 import {
   cachedPreviewText,
   markdownRenderAllowed,
@@ -46,20 +45,17 @@ import {
 import { usePreviewMarkdown } from "./usePreviewMarkdown";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { MediaImage } from "./MediaImage";
-import { MediaPreview } from "./MediaPreview";
-import { mediaPreviewWidth, type MediaSize } from "./mediaPreviewSize";
-import { usePreviewContents } from "./previewContents";
+import { MediaPreview, PreviewCorner } from "./MediaPreview";
 import {
+  mediaPreviewWidth,
   previewMediaClassName,
-  usePreviewFullscreen,
-} from "./previewFullscreen";
+  type MediaSize,
+} from "./mediaPreviewSize";
+import { usePreviewContents, usePreviewFullscreen } from "./previewFlags";
 
-/** Read a textual blob without briefly rendering an empty document.
- *
- * The caller enables decoding only after the popup has had a paint. A React
- * transition alone does not guarantee that: synchronous Markdown parsing can
- * still run before the browser draws the loading state.
- */
+/** Read a textual blob once `enabled`. The caller enables it only after the
+ * popup has painted: a transition alone does not keep synchronous Markdown
+ * parsing from running before the loading state is drawn. */
 function useBlobText(
   blob: Blob | null,
   enabled: boolean,
@@ -80,9 +76,8 @@ function useBlobText(
       setRead(null);
       return;
     }
-    // A different file or viewer cannot borrow this decoded text. A new Blob
-    // for the same document deliberately can: keeping its old text in place
-    // preserves the frame's scroll range until the replacement is decoded.
+    // A new Blob for the same document keeps the old text until it decodes,
+    // preserving the frame's scroll range; another file or viewer cannot.
     setRead((current) =>
       current?.continuityKey === continuityKey ? current : null,
     );
@@ -96,8 +91,7 @@ function useBlobText(
       cancelled = true;
     };
   }, [blob, cached, continuityKey, enabled]);
-  // State retains only decoded text, never the replaced Blob. This gate hides
-  // it synchronously if the same dialog changes file or viewer.
+  // Hides the old text synchronously if the dialog changes file or viewer.
   if (cached !== null) return cached;
   return enabled &&
     blob !== null &&
@@ -134,51 +128,9 @@ function UnsupportedPreview({
   );
 }
 
-/** Download action, in the row of corner chrome.
- *
- * The corner reads outward from the close: the two nearest it -- close, and
- * the full-window toggle -- are about the POPUP, and the two beyond them are
- * about the file. Each is one 2rem step further in than the last, so the
- * close stays exactly where it is in every popup this app has.
- */
-function DownloadCorner({
-  filename,
-  url,
-}: {
-  filename: string;
-  url: string | null;
-}) {
-  return (
-    <HintTooltip hint="Download">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="absolute top-2 right-18"
-        disabled={url === null}
-        nativeButton={url === null}
-        role={url === null ? undefined : "link"}
-        render={url === null ? undefined : <a href={url} download={filename} />}
-      >
-        <DownloadIcon />
-        <span className="sr-only">Download {filename}</span>
-      </Button>
-    </HintTooltip>
-  );
-}
-
-/** Ask the button that sent this file for it again.
- *
- * Outermost of the four. A preview follows its file on its own -- see
- * {@link WATCH_INTERVAL_MS} -- so what this is for is the times watching
- * cannot answer: contents that are computed rather than read off disk, where
- * only running the caller's function again says what they are now, and which
- * nothing but a press is allowed to do.
- *
- * It spins while the answer is on its way, because the usual answer looks
- * like nothing happening: reload a file nobody has touched and the same
- * bytes come back into the same document. Without the spin the button would
- * read as broken exactly when it is working.
- */
+/** Reload, which spins while the answer is on its way: a reload of an
+ * unchanged file otherwise looks like nothing happening. An answer lets the
+ * current turn finish (`animationiteration`) rather than stopping mid-turn. */
 function ReloadCorner({
   disabled,
   reloading,
@@ -188,133 +140,47 @@ function ReloadCorner({
   reloading: boolean;
   onReload: () => void;
 }) {
-  // Whether the icon is mid-turn, which is not the same as whether the file
-  // is still coming. A local file is usually back before the icon is a
-  // quarter of the way round, and a rotation dropped there is a twitch
-  // rather than a turn -- it reads as the button flinching, which is the
-  // opposite of what the spin is for. So an answer does not stop the icon
-  // where it happens to be; the turn under way finishes, and the icon comes
-  // to rest at the top where it started.
-  //
-  // Where that moment is, the icon is asked rather than timed:
-  // `animationiteration` is the animation itself reporting that it has come
-  // back round, so nothing here has to know how long a turn takes or when
-  // one began. A press landing during a turn only means the next boundary
-  // finds the answer still out, and the icon keeps going from where it is.
   const [turning, setTurning] = React.useState(false);
-
   return (
-    <HintTooltip hint="Reload">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="absolute top-2 right-26"
-        disabled={disabled}
-        onClick={() => {
-          setTurning(true);
-          onReload();
+    <PreviewCorner
+      hint="Reload"
+      offset="right-26"
+      disabled={disabled}
+      onClick={() => {
+        setTurning(true);
+        onReload();
+      }}
+      data-leika-preview-reload
+    >
+      <RefreshCwIcon
+        className={cn(turning && "animate-spin")}
+        onAnimationIteration={() => {
+          if (!reloading) setTurning(false);
         }}
-        aria-label="Reload"
-        data-leika-preview-reload
-      >
-        <RefreshCwIcon
-          className={cn(turning && "animate-spin")}
-          onAnimationIteration={() => {
-            if (!reloading) setTurning(false);
-          }}
-        />
-      </Button>
-    </HintTooltip>
+      />
+    </PreviewCorner>
   );
 }
 
-/** Stand the document's contents up beside it, or take them back down.
- *
- * The outermost of the row, and the odd one out in it: the other four are
- * about the popup or about the file, and this is about the reading. Its place
- * is the far end for the plain reason that it is the only one not every
- * preview has -- a picture has no contents, and neither has a document with
- * too few headings to make a list of -- so putting it anywhere else would
- * shift the download and the reload from file to file.
- *
- * Pressed rather than named: the icon is the same either way, and what says
- * whether the list is up is `aria-pressed` and the list itself. A toggle
- * whose glyph changes is a button that looks like a different button
- * depending on the state of the thing it toggles.
- */
-function ContentsCorner({
-  shown,
-  onToggle,
-}: {
-  shown: boolean;
-  onToggle: () => void;
-}) {
-  const label = shown ? "Hide contents" : "Show contents";
-  return (
-    <HintTooltip hint={label}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="absolute top-2 right-34"
-        onClick={onToggle}
-        aria-label={label}
-        aria-pressed={shown}
-        data-leika-preview-contents
-      >
-        <TableOfContentsIcon />
-      </Button>
-    </HintTooltip>
-  );
-}
-
-/** How long a pressed reload spins before admitting nothing is coming.
- *
- * Long enough that a slow file still stops it by arriving, short enough that
- * nobody is left watching it turn. */
+/** How long a pressed reload spins before giving up on an answer. */
 const RELOAD_GIVE_UP_MS = 10_000;
 
-/** The measure writing is read at here: short enough that the eye finds the
- * start of the next line, and the width `max-w-prose` is named for. */
-const MEASURE = "65ch";
-
-/** The surface a document is read on.
- *
- * Two things make writing readable, and neither is about the file: a measure
- * short enough that the eye finds the start of the next line, and type set for
- * reading rather than for fitting.
- *
- * The measure is named rather than imposed. This is the full width of the
- * popup, and the document lays its own blocks out inside it: prose keeps to a
- * reading column in the middle, and a table, which is not read a line at a
- * time, takes the whole of what the window has. A column clamped here would
- * have taken that choice away from every block at once.
- *
- * The size is the one thing this adds that the panel does not. Body copy in a
- * GUI row is 13px so that it lines up with the inputs around it, which is a
- * size for labels rather than for paragraphs. A preview has no inputs to line
- * up with, so it takes GitHub's 16px less the pixel this UI runs below stock
- * everywhere else. Everything the markdown renderer draws is sized in `em`,
- * so headings, code and tables all follow from this one number.
- */
+/** The reading column: a 65ch measure the document's blocks keep to (tables
+ * may take the full width), at 15px, since a preview has no inputs to line up
+ * with. Markdown sizes everything in `em` from here. */
 function ReadingColumn({ children }: { children: React.ReactNode }) {
   return (
     <div
       className="w-full px-2 text-[0.9375rem]"
-      style={{ "--measure": MEASURE } as React.CSSProperties}
+      style={{ "--measure": "65ch" } as React.CSSProperties}
     >
       {children}
     </div>
   );
 }
 
-/** What the popup holds while there is nothing to hold yet: the file still
- * arriving, or a document still being read out of it. One mark for both, so
- * the wait reads as one wait however it is being spent.
- *
- * Fills a document's frame, and carries its own height where there is no
- * frame -- media has none, and a spinner in a box of no height is nothing. */
+/** The wait for the file, or for a document to be read out of it. Carries
+ * its own height where media has no frame. */
 function PendingBody() {
   return (
     <div className="flex h-full min-h-40 items-center justify-center">
@@ -323,40 +189,32 @@ function PendingBody() {
   );
 }
 
-function TextPreviewLimit({ filename }: { filename: string }) {
+function PreviewLimit({
+  filename,
+  limit,
+}: {
+  filename: string;
+  limit: string;
+}) {
   return (
     <div
       role="status"
       className="flex h-full min-h-40 items-center justify-center px-6 text-center"
     >
       <p className="text-muted-foreground max-w-sm text-sm">
-        {filename} is over the 16 MiB in-browser text preview limit. Download it
-        with the button above to read the complete file.
+        {filename} is over the {limit} limit. Download it with the button above
+        to read the complete file.
       </p>
     </div>
   );
 }
 
-function MarkdownPreviewLimit({ filename }: { filename: string }) {
-  const limitMiB = MARKDOWN_RENDER_MAX_SOURCE_BYTES / (1024 * 1024);
-  return (
-    <div
-      role="status"
-      className="flex h-full min-h-40 items-center justify-center px-6 text-center"
-    >
-      <p className="text-muted-foreground max-w-sm text-sm">
-        {filename} is over the {limitMiB} MiB in-browser markdown render limit.
-        Download it with the button above to read the complete file.
-      </p>
-    </div>
-  );
-}
+const MIB = 1024 * 1024;
 
 /** Render the file, in the frame a document gets and media does not. */
 function PreviewBody({
   kind,
   preview,
-  contents,
   text,
   showContents,
   document,
@@ -365,11 +223,7 @@ function PreviewBody({
 }: {
   kind: PreviewKind;
   preview: FilePreview;
-  contents: FileContents | null;
-  /** The file as writing, or null while it is still being read out of the
-   * blob. Read by the dialog rather than here, because whether to offer the
-   * contents toggle is a question about the document that has to be answered
-   * outside the frame the document is drawn in. */
+  /** The file as writing, or null while it is still being read. */
   text: string | null;
   showContents: boolean;
   document: RenderedDocument | null;
@@ -377,14 +231,10 @@ function PreviewBody({
   onImageSize: (size: MediaSize) => void;
 }) {
   const { filename, mimeType, sizeBytes } = preview;
-  const url = contents?.url;
+  const url = preview.contents?.url;
   const [fullscreen] = usePreviewFullscreen(previewMemoryKey(preview));
 
   switch (kind) {
-    // The three that are shown at their own size. The popup takes the media's
-    // width -- see `mediaPreviewWidth`, which a picture answers once it has
-    // loaded -- so each of these fills it, rather than being centered in
-    // something wider with a column of empty dialog down either side.
     case "image":
       return (
         <MediaImage
@@ -405,12 +255,9 @@ function PreviewBody({
         />
       );
     case "audio":
-      // Not sized like the other two: a player is a bar, and stretching it
-      // down a full-window popup would only make a taller bar. It keeps the
-      // width and stays where a caption would be.
       return <audio src={url} controls className="block w-full" />;
     case "pdf":
-      // Let browsers without a PDF viewer render the fallback children.
+      // Browsers without a PDF viewer render the fallback children.
       return (
         <object
           data={url}
@@ -428,37 +275,25 @@ function PreviewBody({
       if (document === null) return <PendingBody />;
       return (
         <ReadingColumn>
-          {/* The one surface with room to stand a contents list in: the
-              writing keeps to its measure, and what is left over on either
-              side is room a preview has and a panel row does not. */}
-          <MarkdownRenderer
-            contents={showContents}
-            document={document ?? undefined}
-          >
-            {text ?? undefined}
-          </MarkdownRenderer>
+          <MarkdownRenderer contents={showContents} document={document} />
         </ReadingColumn>
       );
     case "prose":
       if (text === null) return <PendingBody />;
       return (
         <ReadingColumn>
-          {/* Unrendered writing, so the lines are the author's: monospace,
-              a touch smaller than prose that has been typeset, and wrapped
-              rather than scrolled because a paragraph is not a record. It is
-              the whole document, so it holds the measure itself rather than
-              leaving blocks to. */}
+          {/* Unrendered writing: monospace, wrapped, holding the measure. */}
           <pre className="mx-auto max-w-[var(--measure)] font-mono text-[0.85em] leading-[1.5] whitespace-pre-wrap">
-            {text ?? ""}
+            {text}
           </pre>
         </ReadingColumn>
       );
     case "text":
       if (text === null) return <PendingBody />;
       return (
-        // Preserve data and source lines, scrolling horizontally when needed.
+        // Data and source keep their lines, scrolling horizontally.
         <pre className="bg-muted/40 min-h-full w-full overflow-x-auto rounded-lg p-4 font-mono text-xs whitespace-pre">
-          {text ?? ""}
+          {text}
         </pre>
       );
     case "unsupported":
@@ -472,27 +307,13 @@ function PreviewBody({
   }
 }
 
-/** How often an open preview asks whether its file has moved on.
- *
- * A second is about as long as it is worth staring at a document that has
- * been rewritten -- save in the editor, glance at the browser, and it is
- * already the new one -- and it costs a `stat` and a message that carries a
- * name and a timestamp. Only ever one preview is open, so this is the whole
- * of the traffic, and none of it is bytes unless the file really changed.
- *
- * Asking is the browser's job rather than the server's on purpose: a tab that
- * is closed, refreshed or crashed simply stops asking, where a watcher on the
- * server would have to be told, and would keep a thread on a file nobody is
- * looking at until it was.
- */
+/** How often an open preview asks whether its file changed. Asking from the
+ * browser means a closed or crashed tab simply stops; only a changed file
+ * costs bytes. */
 const WATCH_INTERVAL_MS = 1000;
 
-/** Mount point for previews, one per app.
- *
- * The half of a preview that talks to the server: the dialog below draws a
- * file and says when the reader wants another look at it, and this is what
- * turns that into messages.
- */
+/** Mount point for previews, one per app: turns the dialog's watching and
+ * reloading into server messages. */
 export function FilePreviewHost() {
   const preview = React.useSyncExternalStore(
     filePreviewStore.subscribe,
@@ -509,18 +330,12 @@ export function FilePreviewHost() {
   const version = watchTarget?.sourceVersion ?? null;
 
   React.useEffect(() => {
-    // A source with no version is one that cannot be watched -- bytes, or a
-    // function whose answer only a press may ask for -- so there is nothing
-    // to ask about and the timer never starts.
+    // No version: bytes, or a function only a press may call again.
     if (sourceUuid === null || version === null) return;
     const timer = window.setInterval(() => {
-      // A background tab is not being read. Its timers are throttled to
-      // roughly this interval anyway, and the file it wants is the one it
-      // has when the reader comes back, which the next tick will fetch.
       if (document.hidden) return;
-      // The last answer is still arriving. Asking again would fetch the same
-      // file a second time, since the version it would be compared against is
-      // not advanced until that transfer has completed.
+      // The version is not advanced until the last answer lands, so asking
+      // now would fetch the same file twice.
       if (reloadIsOnItsWay(sourceUuid)) return;
       send({ type: "GuiPreviewWatchMessage", uuid: sourceUuid, version });
     }, WATCH_INTERVAL_MS);
@@ -529,8 +344,7 @@ export function FilePreviewHost() {
 
   const reload = React.useCallback(() => {
     if (sourceUuid === null) return;
-    // An event, not a state: two presses are two asks, and the second must
-    // not replace the first inside a throttle window and go unsent.
+    // Uncoalesced: two presses are two asks.
     send(
       { type: "GuiPreviewReloadMessage", uuid: sourceUuid },
       { coalesce: false },
@@ -549,44 +363,17 @@ export function FilePreviewHost() {
   );
 }
 
-/** How tall a DOCUMENT opens.
- *
- * Fixed, so a preview opens the same size whatever the file turns out to hold
- * -- a one-line log and a thousand-line one are the same window, and nothing
- * jumps as the contents arrive, which matters because the popup is on screen
- * before them. Media has no frame at all; see {@link isMediaKind}.
- *
- * Writing gets everything the window has: the height is the POPUP's, and the
- * frame inside it takes whatever the title bar and the padding leave, because
- * the popup's grid hands its second row the remainder. It used to be the
- * frame that carried a height -- the window less a hand-counted 6rem of
- * chrome -- and the count was 3px short of what the chrome actually measured,
- * which is enough to make the popup a scroller in its own right: scrolling to
- * the end of a document then scrolled the dialog underneath it. A frame sized
- * by layout cannot disagree with the box around it.
- *
- * Which is what full-window has always done, there being no guess available
- * to make: the frame takes the body it is given. The two are one case now.
- *
- * A PDF or a card keeps a frame of its own, and a shorter one, because it is
- * looked at rather than read down and the extra height would only be empty
- * space around it.
- */
+/** A writing preview takes the window's height, with the frame filling what
+ * the title leaves (a frame sized by hand-counted chrome came out a few
+ * pixels off and made the dialog scroll too). Media has no frame; a PDF or
+ * card gets a shorter fixed one. */
 const READING_HEIGHT = "calc(100dvh - 2rem)";
 const FITTED_FRAME_HEIGHT = "h-[70dvh]";
-
-/** How wide a document opens: as much of the window as it can have, short of
- * the edges. A document has no width of its own to ask for. */
 const DOCUMENT_WIDTH = "min(72rem, calc(100vw - 2rem))";
 
-/** A file, in the popup its kind calls for.
- *
- * Media opens at its own size, in the same popup a pane's expand button
- * opens; a document opens in a fixed frame. Which of the two is settled by
- * the name and the MIME type, both of which arrive with the transfer's first
- * message -- so the popup is the right shape from the click, and only the
- * contents wait.
- */
+/** A file, in the popup its kind calls for: media at its own size, anything
+ * else in a fixed frame. The kind is known from the first message, so the
+ * popup has its final shape from the click. */
 function FilePreviewDialog({
   preview,
   onClose,
@@ -594,19 +381,14 @@ function FilePreviewDialog({
 }: {
   preview: FilePreview;
   onClose: () => void;
-  /** Ask for the file again. Absent when there is nothing to ask -- a file a
-   * script sent names no component the browser could go back to. */
+  /** Absent for a file a script sent, which has nothing to ask again. */
   onReload?: () => void;
 }) {
   const kind = previewKindFor(preview.mimeType, preview.filename);
   const memoryKey = previewMemoryKey(preview);
   const media = isMediaKind(kind);
-  // Only a picture says how big it is, once the browser has loaded it. Audio
-  // has no size at all, and a video's is not worth a second decode to learn,
-  // so both open at the floor.
+  // Only a picture reports a size; audio and video open at the floor.
   const [imageSize, setImageSize] = React.useState<MediaSize | null>(null);
-  // Read rather than passed down: the popup owns the toggle, and the document
-  // frame is the one thing inside it that has to know.
   const [fullscreen] = usePreviewFullscreen(memoryKey);
   const [readingFrame, setReadingFrame] = React.useState<HTMLDivElement | null>(
     null,
@@ -616,11 +398,8 @@ function FilePreviewDialog({
     const frame = readingFrame;
     if (frame === null) return;
     const id = preview.id;
-
-    // `scrollend` is the browser's definitive gesture-completion signal. It
-    // does not bubble from an element, so listen on the frame that actually
-    // scrolls. One start listener per gesture keeps continuous scroll frames
-    // out of JavaScript altogether on every browser Leika currently targets.
+    // `scrollend` does not bubble, so listen on the scrolling frame. One
+    // `scroll` listener per gesture keeps scroll frames out of JavaScript.
     if (!Reflect.has(frame, "onscrollend")) return;
 
     const start = () => beginFilePreviewScroll(id);
@@ -642,9 +421,8 @@ function FilePreviewDialog({
     };
   }, [preview.id, readingFrame]);
 
-  // The file as writing, read here rather than in the body below it: what the
-  // corner offers depends on what the document turns out to hold, and the
-  // corner is outside the frame the document is drawn in.
+  // Read here rather than in the body: the contents toggle in the corner
+  // depends on what the document holds.
   const textual = kind === "text" || kind === "prose" || kind === "markdown";
   const textBlob = preview.contents?.blob ?? null;
   const textContinuityKey = `${memoryKey}\0${preview.filename}\0${kind}`;
@@ -653,9 +431,8 @@ function FilePreviewDialog({
   );
   React.useEffect(() => {
     if (!textual || readingFrame === null) return;
-    // Start from the mounted portal, not the dialog component's first effect:
-    // Base UI can mount the popup in a later commit. Two animation frames give
-    // the browser a paint between mounting the spinner and starting text work.
+    // From the mounted portal (Base UI may mount it a commit later), two
+    // frames give the browser a paint of the spinner before text work.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setPaintedTextKey(textContinuityKey));
     });
@@ -695,21 +472,15 @@ function FilePreviewDialog({
     [document],
   );
   const [contentsWanted, setContentsWanted] = usePreviewContents(memoryKey);
-  // A file remembered with its list up, reopened after an edit that took the
-  // headings out, is a file with nothing to stand up. The memory is left
-  // alone: the headings may well come back, and so should the list.
+  // The remembered wish survives an edit that removes the headings.
   const showContents = contentsWanted && listed.length > 0;
 
-  // Which contents the reader asked to be rid of. The spin lasts until they
-  // are not what is on screen any more, so the answer itself stops it --
-  // whatever the answer took, and whether or not it differs.
+  // The spin lasts until the contents it was pressed on are replaced.
   const [asked, setAsked] = React.useState<FileContents | null>(null);
   const reloading = asked !== null && asked === preview.contents;
   React.useEffect(() => {
     if (!reloading) return;
-    // Nothing came. A button removed from the panel while its preview was
-    // open answers nothing at all, and a spinner that never stops says the
-    // app is stuck when only this one ask is.
+    // A button removed while its preview is open never answers.
     const timer = window.setTimeout(() => setAsked(null), RELOAD_GIVE_UP_MS);
     return () => window.clearTimeout(timer);
   }, [reloading]);
@@ -729,7 +500,6 @@ function FilePreviewDialog({
           <PreviewBody
             kind={kind}
             preview={preview}
-            contents={preview.contents}
             text={text}
             showContents={showContents}
             document={document}
@@ -738,9 +508,15 @@ function FilePreviewDialog({
           />
         </PreviewImageSourcesContext.Provider>
         {kind === "markdown" && !markdownRenderAllowed(preview.sizeBytes) ? (
-          <MarkdownPreviewLimit filename={preview.filename} />
+          <PreviewLimit
+            filename={preview.filename}
+            limit={`${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB in-browser markdown render`}
+          />
         ) : textual && !fileTextPreviewAllowed(preview.sizeBytes) ? (
-          <TextPreviewLimit filename={preview.filename} />
+          <PreviewLimit
+            filename={preview.filename}
+            limit={`${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB in-browser text preview`}
+          />
         ) : markdownError !== null ? (
           <p role="status" className="text-muted-foreground p-4 text-sm">
             {markdownError}
@@ -750,6 +526,7 @@ function FilePreviewDialog({
     );
 
   const reading = isReadingKind(kind);
+  const url = preview.contents?.url ?? null;
 
   return (
     <MediaPreview
@@ -758,14 +535,12 @@ function FilePreviewDialog({
         if (!open) onClose();
       }}
       title={preview.filename}
-      // Source identity keeps same-named buttons independent; one-off files
-      // without a source fall back to their announced filename.
       rememberAs={memoryKey}
       width={media ? mediaPreviewWidth(imageSize) : DOCUMENT_WIDTH}
       height={reading ? READING_HEIGHT : undefined}
     >
-      {/* Keep the file actions in place from the first paint. The shared
-          disabled-button style shows they are waiting for the complete file. */}
+      {/* The corner controls are in place from the first paint, disabled
+          until the complete file has arrived. */}
       {onReload !== undefined && (
         <ReloadCorner
           disabled={preview.contents === null}
@@ -777,15 +552,31 @@ function FilePreviewDialog({
         />
       )}
       {listed.length > 0 && (
-        <ContentsCorner
-          shown={showContents}
-          onToggle={() => setContentsWanted(!showContents)}
-        />
+        <PreviewCorner
+          hint={showContents ? "Hide contents" : "Show contents"}
+          offset="right-34"
+          onClick={() => setContentsWanted(!showContents)}
+          aria-pressed={showContents}
+          data-leika-preview-contents
+        >
+          <TableOfContentsIcon />
+        </PreviewCorner>
       )}
-      <DownloadCorner
-        filename={preview.filename}
-        url={preview.contents?.url ?? null}
-      />
+      <PreviewCorner
+        hint="Download"
+        offset="right-18"
+        aria-label={`Download ${preview.filename}`}
+        disabled={url === null}
+        nativeButton={url === null}
+        role={url === null ? undefined : "link"}
+        render={
+          url === null ? undefined : (
+            <a href={url} download={preview.filename} />
+          )
+        }
+      >
+        <DownloadIcon />
+      </PreviewCorner>
       {media ? (
         body
       ) : (
@@ -800,15 +591,9 @@ function FilePreviewDialog({
               finishMounting();
           }}
           className={cn(
-            // `min-h-0` is what lets the frame be shorter than the document
-            // in it, so the scroll happens here. `overscroll-contain` keeps
-            // that scroll here as well: reaching the end of a document is the
-            // end of it, not a nudge passed outwards to whatever box the
-            // popup happens to sit in.
+            // `min-h-0` lets the frame scroll; `overscroll-contain` keeps the
+            // end of the document from scrolling whatever is behind it.
             "isolate min-h-0 overflow-auto overscroll-contain bg-popover [scrollbar-gutter:stable_both-edges]",
-            // Both the full-window popup and the reading one are a definite
-            // height with a title bar above the frame, so the frame fills
-            // what is left of the row either way.
             fullscreen || reading ? "h-full" : FITTED_FRAME_HEIGHT,
           )}
         >

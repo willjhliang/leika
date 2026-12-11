@@ -4,11 +4,12 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { GuiImageMessage } from "../WebsocketMessages";
 import { MediaImage } from "./MediaImage";
 import { MediaPreview, MediaSurface } from "./MediaPreview";
-import { mediaPreviewWidth, type MediaSize } from "./mediaPreviewSize";
 import {
+  mediaPreviewWidth,
   previewMediaClassName,
-  usePreviewFullscreen,
-} from "./previewFullscreen";
+  type MediaSize,
+} from "./mediaPreviewSize";
+import { usePreviewFullscreen } from "./previewFlags";
 import { guiLabelClassName } from "./guiLabelStyles";
 import { HoverScrollText } from "./HoverScrollText";
 import { useObjectUrl } from "./useObjectUrl";
@@ -32,9 +33,7 @@ const ImageWithExpand = React.memo(function ImageWithExpand({
         </FieldLabel>
       )}
       <MediaSurface subject="image" onExpand={onExpand}>
-        {/* `w-full` rather than `max-w-full`: a GUI image spans the panel,
-            upscaling a narrow one instead of stranding it against the left
-            edge of a row that is wider than it. */}
+        {/* Spans the panel, upscaling a narrow image. */}
         <MediaImage
           src={imageUrl}
           alt={label ?? ""}
@@ -48,10 +47,9 @@ const ImageWithExpand = React.memo(function ImageWithExpand({
 
 function ImageComponent({ uuid, props }: GuiImageMessage) {
   const imageUrl = useObjectUrl(props._data, `image/${props._format}`);
-  // What the preview opens at, measured by the inline copy as it loads.
   const [imageSize, setImageSize] = useState<MediaSize | null>(null);
   const [opened, setOpened] = useState(false);
-  // Stable, so the memo above can actually skip re-renders of the inline copy.
+  // Stable, so the memo above skips re-rendering the inline copy.
   const expand = React.useCallback(() => setOpened(true), []);
   const [fullscreen] = usePreviewFullscreen(uuid);
 
@@ -69,8 +67,6 @@ function ImageComponent({ uuid, props }: GuiImageMessage) {
         open={opened}
         onOpenChange={setOpened}
         title={props.label ?? "Image"}
-        // The pane's own uuid: this image is what the answer belongs to, and
-        // its label is optional and need not be unique.
         rememberAs={uuid}
         width={mediaPreviewWidth(imageSize)}
       >

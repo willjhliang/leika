@@ -1,13 +1,9 @@
 import * as React from "react";
 
 /** An object URL for `data`, revoked when `data` is replaced or the owner
- * unmounts.
- *
- * The URL never passes through `null` between two sources, so an element that
- * keeps showing it -- a streamed pane's `<img>` -- keeps its last picture
- * until the browser has loaded the next one. Revoking a URL the browser has
- * already loaded does not take its pixels off the screen.
- */
+ * unmounts. It never passes through `null` between two sources, so a streamed
+ * `<img>` keeps its last frame until the next one loads (revoking a loaded
+ * URL leaves its pixels on screen). */
 export function useObjectUrl(
   data: BlobPart | null,
   type: string,
