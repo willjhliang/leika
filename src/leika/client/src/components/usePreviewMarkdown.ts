@@ -1,6 +1,5 @@
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { FILE_PREVIEW_LEAD_CHARS } from "../filePreview";
 import type { RenderedDocument } from "../markdown";
 import type { MarkdownPatch } from "../progressiveMarkdown";
 import MarkdownPreviewWorker from "../markdownPreviewWorker?worker&inline";
@@ -15,8 +14,8 @@ export function usePreviewMarkdown(
   source: string | null,
   lead: string | null,
   continuityKey: string,
-  complete = true,
-  images = true,
+  complete: boolean,
+  images: boolean,
 ): {
   document: RenderedDocument | null;
   error: string | null;
@@ -76,10 +75,7 @@ export function usePreviewMarkdown(
   if (cached !== null)
     previousCached.current = { continuityKey, document: cached };
   const initial = React.useMemo(
-    () =>
-      lead === null || hasCached
-        ? null
-        : new PreviewMarkdownBlocks(lead.slice(0, FILE_PREVIEW_LEAD_CHARS)),
+    () => (lead === null || hasCached ? null : new PreviewMarkdownBlocks(lead)),
     [lead, hasCached],
   );
   const initialDocument = React.useMemo(
@@ -89,7 +85,6 @@ export function usePreviewMarkdown(
   const [ready, setReady] = React.useState<{
     continuityKey: string;
     document: RenderedDocument;
-    revision: number;
   } | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const activeWorker = React.useRef<Worker | null>(null);
@@ -103,7 +98,6 @@ export function usePreviewMarkdown(
     let active = true;
     let worker: Worker | undefined;
     const blocks = initialRef.current ?? new PreviewMarkdownBlocks(null);
-    let revision = 0;
     let pendingFrame = 0;
     const replacingCache =
       previousCached.current?.continuityKey === continuityKey;
@@ -139,10 +133,7 @@ export function usePreviewMarkdown(
             );
             return;
           }
-          revision += 1;
-          React.startTransition(() =>
-            setReady({ continuityKey, document, revision }),
-          );
+          React.startTransition(() => setReady({ continuityKey, document }));
         } catch {
           fail();
         }

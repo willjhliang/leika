@@ -15,28 +15,79 @@ import {
   cancelPendingFilePreview,
   closeFilePreview,
   filePreviewStore,
-  filePreviewWatchStore,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
-  fileTextPreviewAllowed,
   finishFilePreviewScroll,
-  openFilePreview,
   noteReloadStarted,
+  observePreviewWarming,
+  openFilePreview,
   previewKindFor,
   previewMemoryKey,
+  receiveFilePreviewImage,
+  receiveFilePreviewPart,
+  receiveFilePreviewReady,
+  receiveFilePreviewText,
   reloadFilePreview,
   reloadIsOnItsWay,
   requestFilePreview,
-  receiveFilePreviewText,
-  receiveFilePreviewPart,
-  receiveFilePreviewTextPart,
-  receiveFilePreviewReady,
-  receiveFilePreviewImage,
   resetFilePreviewState,
   resolveFilePreview,
   warmedContents,
   warmFilePreview,
   type FileContents,
 } from "./filePreview";
+import type { GuiPreviewTextMessage } from "./WebsocketMessages";
+
+const metadata = (id: string, sourceUuid: string | null = "button") => ({
+  id,
+  filename: "notes.md",
+  mimeType: "text/markdown",
+  sizeBytes: 4,
+  contents: null,
+  sourceUuid,
+  sourceVersion: "1:4",
+});
+const contents = (): FileContents => ({
+  url: `blob:${crypto.randomUUID()}`,
+  blob: new Blob(["# hi"]),
+});
+const reload = (
+  next: FileContents,
+  sourceVersion = "2:9",
+  filename = "notes.md",
+) =>
+  reloadFilePreview({
+    sourceUuid: "button",
+    filename,
+    mimeType: "text/markdown",
+    sizeBytes: next.blob.size,
+    contents: next,
+    sourceVersion,
+  });
+/** One part of a source's text stream. */
+const text = (uuid: string, part: Partial<GuiPreviewTextMessage> = {}): void =>
+  receiveFilePreviewText({
+    type: "GuiPreviewTextMessage",
+    uuid,
+    filename: "report.md",
+    mime_type: "text/markdown",
+    size_bytes: 100_000,
+    text: "# First screen",
+    stream_uuid: "stream",
+    source_version: "version",
+    part_index: 0,
+    done: false,
+    ...part,
+  });
+const shown = () => filePreviewStore.snapshot();
+
+let revoke: MockInstance<typeof URL.revokeObjectURL>;
+beforeEach(() => {
+  revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  resetFilePreviewState();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("previewKindFor", () => {
   it.each([
@@ -70,60 +121,10 @@ describe("previewKindFor", () => {
   });
 });
 
-describe("text preview admission", () => {
-  it("accepts exactly 16 MiB and declines the next byte", () => {
-    expect(fileTextPreviewAllowed(FILE_TEXT_PREVIEW_MAX_BYTES)).toBe(true);
-    expect(fileTextPreviewAllowed(FILE_TEXT_PREVIEW_MAX_BYTES + 1)).toBe(false);
-  });
-});
-
 describe("the preview store", () => {
-  const metadata = (id: string, sourceUuid: string | null = "button") => ({
-    id,
-    filename: "notes.md",
-    mimeType: "text/markdown",
-    sizeBytes: 4,
-    contents: null,
-    sourceUuid,
-    sourceVersion: "1:4",
-  });
-  const contents = (): FileContents => ({
-    url: `blob:${crypto.randomUUID()}`,
-    blob: new Blob(["# hi"]),
-  });
-  const reload = (
-    nextContents: ReturnType<typeof contents>,
-    overrides: Partial<Parameters<typeof reloadFilePreview>[0]> = {},
-  ) =>
-    reloadFilePreview({
-      sourceUuid: "button",
-      filename: "notes.md",
-      mimeType: "text/markdown",
-      sizeBytes: nextContents.blob.size,
-      contents: nextContents,
-      sourceVersion: "2:9",
-      ...overrides,
-    });
-
-  let revoke: MockInstance<typeof URL.revokeObjectURL>;
-  beforeEach(() => {
-    revoke = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
-  });
-  afterEach(() => {
-    resetFilePreviewState();
-    vi.restoreAllMocks();
-  });
-
   it("keys remembered display state by source identity", () => {
-    expect(previewMemoryKey(metadata("a", "first-button"))).toBe(
-      "file-source:first-button",
-    );
-    expect(previewMemoryKey(metadata("b", "second-button"))).toBe(
-      "file-source:second-button",
-    );
-    expect(previewMemoryKey(metadata("c", null))).toBe("file-name:notes.md");
+    expect(previewMemoryKey(metadata("a", "first"))).toBe("file-source:first");
+    expect(previewMemoryKey(metadata("b", null))).toBe("file-name:notes.md");
   });
 
   it("clears previews, reload markers, and warmed files on disconnect", () => {
@@ -134,29 +135,30 @@ describe("the preview store", () => {
 
     resetFilePreviewState();
 
-    expect(filePreviewStore.snapshot()).toBeNull();
+    expect(shown()).toBeNull();
     expect(reloadIsOnItsWay("button")).toBe(false);
     expect(warmedContents("button", "warm.md", "1")).toBeNull();
     expect(revoke).toHaveBeenCalledWith(arrived.url);
   });
 
   it("unwinds failed preview and reload transfers without losing good contents", () => {
-    openFilePreview(metadata("initial"));
-    abortFilePreviewTransfer("initial", null);
-    expect(filePreviewStore.snapshot()).toBeNull();
+    requestFilePreview("button", "Read notes");
+    acceptFilePreview(metadata("failed"));
+    abortFilePreviewTransfer("failed", null);
+    expect(shown()).toBeNull();
 
     openFilePreview(metadata("loaded"));
     const arrived = contents();
     resolveFilePreview("loaded", arrived);
     noteReloadStarted("button");
     abortFilePreviewTransfer("reload-transfer", "button");
-    expect(filePreviewStore.snapshot()?.contents).toBe(arrived);
+    expect(shown()?.contents).toBe(arrived);
     expect(reloadIsOnItsWay("button")).toBe(false);
   });
 
   it("opens on the click and keeps its identity when metadata and bytes arrive", () => {
     requestFilePreview("button", "Read notes");
-    const pending = filePreviewStore.snapshot()!;
+    const pending = shown()!;
     expect(pending).toMatchObject({
       filename: "Read notes",
       contents: null,
@@ -166,7 +168,7 @@ describe("the preview store", () => {
     expect(acceptFilePreview(metadata("transfer"))).toBe(true);
     const arrived = contents();
     resolveFilePreview("transfer", arrived);
-    expect(filePreviewStore.snapshot()).toMatchObject({
+    expect(shown()).toMatchObject({
       id: pending.id,
       transferId: "transfer",
       filename: "notes.md",
@@ -178,117 +180,74 @@ describe("the preview store", () => {
     const blob = new Blob(["# cached"], { type: "text/markdown" });
     warmFilePreview("button", "notes.md", "old-version", blob);
     requestFilePreview("button", "Read notes");
-    expect(filePreviewStore.snapshot()).toMatchObject({
+    expect(shown()).toMatchObject({
       filename: "notes.md",
       mimeType: "text/markdown",
       sizeBytes: blob.size,
       contents: null,
       sourceVersion: null,
     });
-    const warmed = warmedContents("button", "notes.md", "old-version");
-    expect(warmed?.blob).toBe(blob);
-    acceptFilePreview({ ...metadata("transfer"), contents: warmed });
+    expect(warmedContents("button", "notes.md", "old-version")?.blob).toBe(
+      blob,
+    );
   });
 
-  it("does not reopen a click dismissed before its metadata arrived", () => {
+  it("never reopens a dialog dismissed before its metadata or bytes arrived", () => {
     requestFilePreview("button", "Read notes");
-    closeFilePreview(filePreviewStore.snapshot()!.id);
+    closeFilePreview(shown()!.id);
     const warm = contents();
     expect(acceptFilePreview({ ...metadata("transfer"), contents: warm })).toBe(
       false,
     );
-    expect(filePreviewStore.snapshot()).toBeNull();
     expect(revoke).toHaveBeenCalledWith(warm.url);
+
+    openFilePreview(metadata("a"));
+    closeFilePreview("a");
+    const late = contents();
+    resolveFilePreview("a", late);
+    expect(shown()).toBeNull();
+    expect(revoke).toHaveBeenCalledWith(late.url);
   });
 
   it("cancels only an unfulfilled request for the failed source", () => {
     requestFilePreview("button", "Read notes");
-    const pending = filePreviewStore.snapshot();
+    const pending = shown();
     cancelPendingFilePreview("other");
-    expect(filePreviewStore.snapshot()).toBe(pending);
+    expect(shown()).toBe(pending);
     cancelPendingFilePreview("button");
-    expect(filePreviewStore.snapshot()).toBeNull();
+    expect(shown()).toBeNull();
 
     requestFilePreview("button", "Read notes");
     acceptFilePreview(metadata("started"));
-    const started = filePreviewStore.snapshot();
+    const started = shown();
     cancelPendingFilePreview("button");
-    expect(filePreviewStore.snapshot()).toBe(started);
+    expect(shown()).toBe(started);
   });
 
   it("drops superseded replies while keeping script previews available", () => {
     requestFilePreview("first", "First");
     requestFilePreview("second", "Second");
-    const pending = filePreviewStore.snapshot();
+    const pending = shown();
     expect(acceptFilePreview(metadata("late", "first"))).toBe(false);
-    expect(filePreviewStore.snapshot()).toBe(pending);
+    expect(shown()).toBe(pending);
     expect(acceptFilePreview(metadata("current", "second"))).toBe(true);
     expect(acceptFilePreview(metadata("duplicate", "second"))).toBe(false);
-    expect(filePreviewStore.snapshot()?.id).toBe(pending?.id);
+    expect(shown()?.id).toBe(pending?.id);
     expect(acceptFilePreview(metadata("script", null))).toBe(true);
-    expect(filePreviewStore.snapshot()?.id).toBe("script");
-  });
-
-  it("handles transfer failure and scrolling with a locally allocated dialog ID", () => {
-    requestFilePreview("button", "Read notes");
-    acceptFilePreview(metadata("failed"));
-    abortFilePreviewTransfer("failed", null);
-    expect(filePreviewStore.snapshot()).toBeNull();
-
-    requestFilePreview("button", "Read notes");
-    const id = filePreviewStore.snapshot()!.id;
-    const warm = contents();
-    acceptFilePreview({ ...metadata("fresh"), contents: warm });
-    beginFilePreviewScroll(id);
-    const fresh = contents();
-    resolveFilePreview("fresh", fresh);
-    expect(filePreviewStore.snapshot()?.contents).toBe(warm);
-    finishFilePreviewScroll(id);
-    expect(filePreviewStore.snapshot()?.contents).toBe(fresh);
-  });
-
-  it("lets go of contents whose dialog was closed while they were in flight", () => {
-    // A dismissed dialog stays dismissed: the late bytes are released, not
-    // shown.
-    openFilePreview(metadata("a"));
-    closeFilePreview("a");
-    const arrived = contents();
-    resolveFilePreview("a", arrived);
-    expect(filePreviewStore.snapshot()).toBeNull();
-    expect(revoke).toHaveBeenCalledWith(arrived.url);
+    expect(shown()?.id).toBe("script");
   });
 
   it("shows warmed contents at the press, then owns the fresh copy", () => {
-    // A file that arrived ahead of its press opens the dialog already full;
-    // the press's own transfer still lands, and replaces it -- revoking the
-    // URL the warmed copy was shown under, since the dialog owned that one.
     warmFilePreview("button", "notes.md", "1:4", new Blob(["# early"]));
-
     const early = warmedContents("button", "notes.md", "1:4");
-    expect(early).not.toBeNull();
     openFilePreview({ ...metadata("a"), contents: early });
+    // Opening consumes the warmed copy.
+    expect(warmedContents("button", "notes.md", "1:4")).toBeNull();
 
     const fresh = contents();
     resolveFilePreview("a", fresh);
     expect(revoke).toHaveBeenCalledWith(early!.url);
-    expect(filePreviewStore.snapshot()?.contents).toBe(fresh);
-    // Opening consumes the warmed copy.
-    expect(warmedContents("button", "notes.md", "1:4")).toBeNull();
-  });
-
-  it("keeps warmed contents stable until an active scroll gesture ends", () => {
-    const early = contents();
-    openFilePreview({ ...metadata("a"), contents: early });
-    beginFilePreviewScroll("a");
-
-    const fresh = contents();
-    resolveFilePreview("a", fresh);
-    expect(filePreviewStore.snapshot()?.contents).toBe(early);
-    expect(revoke).not.toHaveBeenCalledWith(early.url);
-
-    finishFilePreviewScroll("a");
-    expect(filePreviewStore.snapshot()?.contents).toBe(fresh);
-    expect(revoke).toHaveBeenCalledWith(early.url);
+    expect(shown()?.contents).toBe(fresh);
   });
 
   it("never shares warmed bytes across sources or revisions", () => {
@@ -302,98 +261,62 @@ describe("the preview store", () => {
   });
 
   it("swaps a fresher copy and its metadata without reopening", () => {
-    // What a reload is for: same dialog, same id -- so the document is not
-    // remounted and the reader keeps their place -- with new bytes in it,
-    // and the version they were stamped with, which is what the next watch
-    // asks against.
+    // Same id, so the reader keeps their place; the new version is what the
+    // next watch asks against.
     openFilePreview(metadata("a"));
     const first = contents();
     resolveFilePreview("a", first);
-
     const second = contents();
-    reload(second, {
-      filename: "report.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 2048,
-    });
+    reload(second, "2:9", "report.md");
     expect(revoke).toHaveBeenCalledWith(first.url);
-    expect(filePreviewStore.snapshot()).toMatchObject({
+    expect(shown()).toMatchObject({
       id: "a",
-      filename: "report.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 2048,
+      filename: "report.md",
       contents: second,
       sourceVersion: "2:9",
     });
+    expect(filePreviewStore.watchedVersion()).toBe("2:9");
+
+    openFilePreview(metadata("b"));
+    expect(revoke).toHaveBeenCalledWith(second.url);
+    expect(shown()?.id).toBe("b");
   });
 
-  it("holds a completed reload until the scroll gesture finishes", () => {
-    openFilePreview(metadata("a"));
+  it("holds the newest copy while the reader scrolls, and drops it on close", () => {
+    requestFilePreview("button", "Read notes");
+    const id = shown()!.id;
     const first = contents();
-    resolveFilePreview("a", first);
+    acceptFilePreview({ ...metadata("transfer"), contents: first });
+    beginFilePreviewScroll(id);
 
-    beginFilePreviewScroll("a");
+    const fresh = contents();
+    resolveFilePreview("transfer", fresh);
     const second = contents();
-    reload(second, { sourceVersion: "2:9" });
-
-    // The document and its URL stay untouched during the gesture. The watch
-    // revision still advances, so a long scroll never downloads this same
-    // completed version once per polling tick.
-    expect(filePreviewStore.snapshot()?.contents).toBe(first);
-    expect(filePreviewWatchStore.snapshot()).toEqual({
-      sourceUuid: "button",
-      sourceVersion: "2:9",
-    });
+    reload(second, "2");
+    // The watched version advances anyway, so a long scroll never downloads
+    // the same version once per polling tick.
+    expect(shown()?.contents).toBe(first);
+    expect(revoke).toHaveBeenCalledWith(fresh.url);
     expect(revoke).not.toHaveBeenCalledWith(first.url);
+    expect(filePreviewStore.watchedVersion()).toBe("2");
 
-    finishFilePreviewScroll("a");
-    expect(filePreviewStore.snapshot()?.contents).toBe(second);
+    finishFilePreviewScroll(id);
+    expect(shown()?.contents).toBe(second);
     expect(revoke).toHaveBeenCalledWith(first.url);
-  });
 
-  it("keeps only the newest reload completed during one scroll gesture", () => {
-    openFilePreview(metadata("a"));
-    const first = contents();
-    resolveFilePreview("a", first);
-    beginFilePreviewScroll("a");
-
-    const second = contents();
-    const third = contents();
-    reload(second, { sourceVersion: "2" });
-    reload(third, { sourceVersion: "3" });
-
+    beginFilePreviewScroll(id);
+    const held = contents();
+    reload(held, "3");
+    closeFilePreview(id);
     expect(revoke).toHaveBeenCalledWith(second.url);
-    expect(filePreviewStore.snapshot()?.contents).toBe(first);
-    expect(filePreviewWatchStore.snapshot()?.sourceVersion).toBe("3");
-
-    finishFilePreviewScroll("a");
-    expect(filePreviewStore.snapshot()?.contents).toBe(third);
-    expect(revoke).toHaveBeenCalledWith(first.url);
-  });
-
-  it("discards a held reload when its preview closes", () => {
-    openFilePreview(metadata("a"));
-    const first = contents();
-    resolveFilePreview("a", first);
-    beginFilePreviewScroll("a");
-
-    const second = contents();
-    reload(second, { sourceVersion: "2" });
-    closeFilePreview("a");
-
-    expect(revoke).toHaveBeenCalledWith(first.url);
-    expect(revoke).toHaveBeenCalledWith(second.url);
-    expect(filePreviewStore.snapshot()).toBeNull();
-    expect(filePreviewWatchStore.snapshot()).toBeNull();
-
-    finishFilePreviewScroll("a");
-    expect(filePreviewStore.snapshot()).toBeNull();
+    expect(revoke).toHaveBeenCalledWith(held.url);
+    expect(filePreviewStore.watchedVersion()).toBeNull();
+    finishFilePreviewScroll(id);
+    expect(shown()).toBeNull();
   });
 
   it("forgets a copy that never arrived when the reader moves on", () => {
-    // A transfer cut off mid-flight would otherwise leave its source marked
-    // as busy for the rest of the session, and that file would never be
-    // watched again.
+    // Otherwise the source stays busy for the session and is never watched.
     openFilePreview(metadata("a"));
     noteReloadStarted("button");
     closeFilePreview("a");
@@ -409,170 +332,144 @@ describe("the preview store", () => {
     const unread = contents();
     reload(unread);
     expect(revoke).toHaveBeenCalledWith(unread.url);
-    expect(filePreviewStore.snapshot()).toBeNull();
+    expect(shown()).toBeNull();
 
-    openFilePreview({ ...metadata("a"), sourceUuid: "other-button" });
+    openFilePreview(metadata("a", "other-button"));
     const showing = contents();
     resolveFilePreview("a", showing);
     const late = contents();
     reload(late);
     expect(revoke).toHaveBeenCalledWith(late.url);
-    expect(filePreviewStore.snapshot()?.contents).toBe(showing);
-  });
-
-  it("revokes what it was showing when a new file replaces it", () => {
-    openFilePreview(metadata("a"));
-    const first = contents();
-    resolveFilePreview("a", first);
-    openFilePreview(metadata("b"));
-    expect(revoke).toHaveBeenCalledWith(first.url);
-    expect(filePreviewStore.snapshot()?.id).toBe("b");
+    expect(shown()?.contents).toBe(showing);
   });
 });
 
-describe("first-screen previews", () => {
-  afterEach(resetFilePreviewState);
-  const lead = {
-    filename: "report.md",
-    mimeType: "text/markdown",
-    sizeBytes: 100_000,
-    textLead: "# First screen",
-  };
-
-  it("opens cached text locally and preserves it when transfer metadata arrives", () => {
-    receiveFilePreviewText("source", lead);
-    expect(filePreviewStore.snapshot()).toBeNull();
+describe("streamed text", () => {
+  it("opens a cached first screen locally and keeps it through metadata", () => {
+    text("source");
+    expect(shown()).toBeNull();
     requestFilePreview("source", "Read report");
-    const pending = filePreviewStore.snapshot()!;
-    expect(pending.textLead).toBe(lead.textLead);
+    const pending = shown()!;
+    expect(pending.textLead).toBe("# First screen");
     acceptFilePreview({
       ...pending,
       id: "transfer",
       transferId: undefined,
       textLead: undefined,
     });
-    expect(filePreviewStore.snapshot()).toMatchObject({
+    expect(shown()).toMatchObject({
       id: pending.id,
       transferId: "transfer",
-      textLead: lead.textLead,
+      textLead: "# First screen",
     });
   });
 
-  it("does not let late prefixes reopen dismissed or replace unrelated previews", () => {
+  it("does not let late parts reopen dismissed or replace unrelated previews", () => {
     requestFilePreview("source", "Read report");
-    closeFilePreview(filePreviewStore.snapshot()!.id);
-    receiveFilePreviewText("source", lead);
-    expect(filePreviewStore.snapshot()).toBeNull();
+    closeFilePreview(shown()!.id);
+    text("source", { stream_uuid: "late" });
+    expect(shown()).toBeNull();
     requestFilePreview("other", "Other report");
-    receiveFilePreviewText("source", lead);
-    expect(filePreviewStore.snapshot()!.filename).toBe("Other report");
+    text("source", { stream_uuid: "later" });
+    expect(shown()!.filename).toBe("Other report");
   });
 
   it("bounds and clears the first-screen cache", () => {
-    for (let index = 0; index < 9; index++)
-      receiveFilePreviewText(String(index), {
-        ...lead,
-        textLead: "x".repeat(20_000),
-      });
+    for (let index = 0; index < 9; index++) text(String(index));
     requestFilePreview("0", "Evicted");
-    expect(filePreviewStore.snapshot()!.textLead).toBeUndefined();
+    expect(shown()!.textLead).toBeUndefined();
     requestFilePreview("8", "Retained");
-    expect(filePreviewStore.snapshot()!.textLead).toHaveLength(8192);
+    expect(shown()!.textLead).toBe("# First screen");
     resetFilePreviewState();
     requestFilePreview("8", "Cleared");
-    expect(filePreviewStore.snapshot()!.textLead).toBeUndefined();
+    expect(shown()!.textLead).toBeUndefined();
   });
 
-  it("uses only the first bounded chunk of the matching transfer", () => {
-    openFilePreview({
-      id: "transfer",
-      ...lead,
-      textLead: undefined,
-      contents: null,
-      sourceUuid: null,
-      sourceVersion: null,
-    });
+  it("decodes a first screen from the matching transfer of a script-sent file", () => {
+    openFilePreview({ ...metadata("transfer", null), sizeBytes: 100_000 });
     receiveFilePreviewPart("other", new TextEncoder().encode("Wrong"));
-    expect(filePreviewStore.snapshot()!.textLead).toBeUndefined();
+    expect(shown()!.textLead).toBeUndefined();
     receiveFilePreviewPart(
       "transfer",
       new TextEncoder().encode("a".repeat(8191) + "😀"),
     );
-    expect(filePreviewStore.snapshot()!.textLead).toBe("a".repeat(8191));
+    expect(shown()!.textLead).toBe("a".repeat(8191));
     receiveFilePreviewPart("transfer", new TextEncoder().encode("Replacement"));
-    expect(filePreviewStore.snapshot()!.textLead).toHaveLength(8191);
+    expect(shown()!.textLead).toHaveLength(8191);
   });
-});
 
-describe("continuous preview text", () => {
-  afterEach(resetFilePreviewState);
-  const metadata = {
-    filename: "stream.md",
-    mimeType: "text/markdown",
-    sizeBytes: 100000,
-    textLead: "# First\n\n",
-  };
-  const part = {
-    streamId: "stream",
-    sourceVersion: "version",
-    index: 0,
-    done: false,
-  };
-
-  it("extends one stream through metadata and ignores duplicates or out-of-order chunks", () => {
+  it("extends one stream through metadata and ignores duplicates or out-of-order parts", () => {
     requestFilePreview("source", "Read stream");
-    receiveFilePreviewTextPart("source", metadata, part);
-    const pending = filePreviewStore.snapshot()!;
-    receiveFilePreviewTextPart(
-      "source",
-      { ...metadata, textLead: "wrong" },
-      { ...part, index: 2 },
-    );
-    receiveFilePreviewTextPart("source", metadata, part);
-    expect(filePreviewStore.snapshot()!.textStream!.text).toBe(
-      metadata.textLead,
-    );
+    text("source");
+    const pending = shown()!;
+    text("source", { text: "wrong", part_index: 2 });
+    text("source");
+    expect(shown()!.textStream!.text).toBe("# First screen");
     acceptFilePreview({
       ...pending,
       textStream: undefined,
       id: "transfer",
       sourceVersion: "version",
     });
-    receiveFilePreviewTextPart(
-      "source",
-      { ...metadata, textLead: "More content" },
-      { ...part, index: 1, done: true },
-    );
-    expect(filePreviewStore.snapshot()!.textStream).toMatchObject({
-      text: metadata.textLead + "More content",
+    text("source", { text: " more", part_index: 1, done: true });
+    expect(shown()!.textStream).toMatchObject({
+      text: "# First screen more",
       complete: true,
     });
-    expect(filePreviewStore.snapshot()!.id).toBe(pending.id);
+    expect(shown()!.id).toBe(pending.id);
   });
 
   it("caches completed text without reopening a dismissed preview or restarting unchanged text", () => {
-    receiveFilePreviewTextPart("source", metadata, part);
-    receiveFilePreviewTextPart(
-      "source",
-      { ...metadata, textLead: "More content" },
-      { ...part, index: 1, done: true },
-    );
-    expect(filePreviewStore.snapshot()).toBeNull();
+    text("source");
+    text("source", { text: " more", part_index: 1, done: true });
+    expect(shown()).toBeNull();
     requestFilePreview("source", "Read stream");
-    const stream = filePreviewStore.snapshot()!.textStream;
-    receiveFilePreviewTextPart("source", metadata, part);
-    expect(filePreviewStore.snapshot()!.textStream).toBe(stream);
-    closeFilePreview(filePreviewStore.snapshot()!.id);
-    receiveFilePreviewTextPart("source", metadata, {
-      ...part,
-      streamId: "new-version",
-    });
-    expect(filePreviewStore.snapshot()).toBeNull();
+    const stream = shown()!.textStream;
+    text("source");
+    expect(shown()!.textStream).toBe(stream);
+    closeFilePreview(shown()!.id);
+    text("source", { stream_uuid: "new-version" });
+    expect(shown()).toBeNull();
+  });
+
+  it("retains ready images with the warmed stream and ignores stale streams", () => {
+    const url = `/leika-assets/${"a".repeat(64)}-8x6.png?w=8&h=6`;
+    const part = (stream: string) =>
+      text("report", {
+        text: "![Figure](<plot é.png>)",
+        stream_uuid: stream,
+        done: true,
+      });
+    const image = (stream: string, source = "plot é.png") =>
+      receiveFilePreviewImage({
+        type: "GuiPreviewImageMessage",
+        uuid: "report",
+        stream_uuid: stream,
+        source,
+        url,
+      });
+    const sources = () => shown()?.textStream?.imageSources;
+
+    part("old");
+    image("old");
+    requestFilePreview("report", "Report");
+    expect(sources()?.get("http://leika.invalid/plot%20%C3%A9.png")).toBe(url);
+    part("new");
+    image("old");
+    expect(sources()).toBeUndefined();
+    image("new");
+    expect(sources()?.size).toBe(1);
+    closeFilePreview(shown()!.id);
+    image("new", "second.png");
+    expect(shown()).toBeNull();
+    resetFilePreviewState();
+    image("new");
+    requestFilePreview("report", "Report");
+    expect(shown()?.textStream).toBeUndefined();
   });
 });
 
 describe("reopening retained Markdown", () => {
-  afterEach(resetFilePreviewState);
   const ready = (
     requestUuid: string | null,
     key = "original",
@@ -590,103 +487,82 @@ describe("reopening retained Markdown", () => {
     const request = requestFilePreview("source", "Report");
     ready(request.requestUuid);
     acceptFilePreview({
-      id: "transfer",
-      filename: "report.md",
-      mimeType: "text/markdown",
-      sizeBytes: 8,
-      contents: null,
-      sourceUuid: "source",
+      ...metadata("transfer", "source"),
       sourceVersion: "version",
     });
     const blob = new Blob(["# Report"], { type: "text/markdown" });
-    resolveFilePreview("transfer", { blob, url: URL.createObjectURL(blob) });
+    resolveFilePreview("transfer", { blob, url: "blob:report" });
+    closeFilePreview(request.requestUuid);
     return { request, blob };
   };
 
   it("keeps a confirmed copy for the next press", () => {
-    const { request, blob } = complete();
-    closeFilePreview(request.requestUuid);
-
+    const { blob } = complete();
     const reopened = requestFilePreview("source", "Report");
     expect(reopened.cachedKey).toBe("original");
-    expect(filePreviewStore.snapshot()!.contents!.blob).toBe(blob);
-    expect(filePreviewWatchStore.snapshot()!.sourceVersion).toBeNull();
+    expect(shown()!.contents!.blob).toBe(blob);
+    expect(filePreviewStore.watchedVersion()).toBeNull();
     ready(reopened.requestUuid, "original", true);
-    expect(filePreviewWatchStore.snapshot()!.sourceVersion).toBe("version");
+    expect(filePreviewStore.watchedVersion()).toBe("version");
   });
 
   it("ignores late confirmations and never tags old bytes with an arriving revision", () => {
     const { request, blob } = complete();
-    closeFilePreview(request.requestUuid);
     const reopened = requestFilePreview("source", "Report");
     ready(request.requestUuid, "original", true);
-    expect(filePreviewStore.snapshot()!.transferId).toBeNull();
+    expect(shown()!.transferId).toBeNull();
     ready(reopened.requestUuid, "changed");
-    expect(filePreviewStore.snapshot()!.cacheKey).toBe("original");
+    expect(shown()!.cacheKey).toBe("original");
     closeFilePreview(reopened.requestUuid);
     const again = requestFilePreview("source", "Report");
     expect(again.cachedKey).toBe("original");
-    expect(filePreviewStore.snapshot()!.contents!.blob).toBe(blob);
+    expect(shown()!.contents!.blob).toBe(blob);
   });
 
   it("falls back to an ordinary open once newer files push it out", () => {
-    const { request } = complete();
-    closeFilePreview(request.requestUuid);
+    complete();
     for (let index = 0; index < 8; index += 1) {
       warmFilePreview(String(index), "other.md", "1", new Blob(["other"]));
     }
     expect(requestFilePreview("source", "Report").cachedKey).toBeNull();
-    expect(filePreviewStore.snapshot()!.contents).toBeNull();
+    expect(shown()!.contents).toBeNull();
   });
 });
 
-describe("progressive preview images", () => {
-  afterEach(resetFilePreviewState);
-  const url = `/leika-assets/${"a".repeat(64)}-8x6.png?w=8&h=6`;
-  const part = (id: string) =>
-    receiveFilePreviewTextPart(
-      "report",
-      {
-        filename: "report.md",
-        mimeType: "text/markdown",
-        sizeBytes: 100,
-        textLead: "![Figure](<plot é.png>)",
+describe("preview button warming", () => {
+  it("asks once when an enabled button comes into view", () => {
+    const observers: {
+      callback: IntersectionObserverCallback;
+      disconnect: () => void;
+    }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        disconnect = vi.fn();
+        observe = vi.fn();
+        constructor(public callback: IntersectionObserverCallback) {
+          observers.push(this);
+        }
       },
-      { streamId: id, sourceVersion: id, index: 0, done: true },
     );
-  const image = (stream: string, source = "plot é.png", asset = url) =>
-    receiveFilePreviewImage({
-      type: "GuiPreviewImageMessage",
-      uuid: "report",
-      stream_uuid: stream,
-      source,
-      url: asset,
-    });
+    const send = vi.fn();
+    const node = {} as Element;
 
-  it("retains ready images with the warmed stream and ignores stale streams", () => {
-    part("old");
-    image("old");
-    requestFilePreview("report", "Report");
-    expect(
-      filePreviewStore
-        .snapshot()
-        ?.textStream?.imageSources?.get(
-          "http://leika.invalid/plot%20%C3%A9.png",
-        ),
-    ).toBe(url);
-    part("new");
-    image("old");
-    expect(
-      filePreviewStore.snapshot()?.textStream?.imageSources,
-    ).toBeUndefined();
-    image("new");
-    expect(filePreviewStore.snapshot()?.textStream?.imageSources?.size).toBe(1);
-    closeFilePreview(filePreviewStore.snapshot()!.id);
-    image("new", "second.png");
-    expect(filePreviewStore.snapshot()).toBeNull();
-    resetFilePreviewState();
-    image("new");
-    requestFilePreview("report", "Report");
-    expect(filePreviewStore.snapshot()?.textStream).toBeUndefined();
+    observePreviewWarming(false, node, "button", send)();
+    expect(observers).toHaveLength(0);
+
+    const stop = observePreviewWarming(true, node, "button", send);
+    const [observer] = observers;
+    const entries = (isIntersecting: boolean) =>
+      [{ isIntersecting }] as IntersectionObserverEntry[];
+    observer.callback(entries(false), observer as never);
+    expect(send).not.toHaveBeenCalled();
+    observer.callback(entries(true), observer as never);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "GuiPreviewWarmMessage",
+      uuid: "button",
+    });
+    expect(observer.disconnect).toHaveBeenCalled();
+    stop();
   });
 });

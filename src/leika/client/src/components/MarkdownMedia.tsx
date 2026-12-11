@@ -6,12 +6,12 @@ import * as React from "react";
 import {
   PreviewImageSourcesContext,
   previewImageSourceKey,
-} from "../previewImageSources";
+} from "../filePreview";
 
 import { cn } from "@/lib/utils";
 
 import { MediaImage } from "./MediaImage";
-import { InlineMediaSurface, MediaPreview } from "./MediaPreview";
+import { MediaPreview, MediaSurface } from "./MediaPreview";
 import {
   mediaPreviewWidth,
   previewMediaClassName,
@@ -228,13 +228,14 @@ export function MarkdownImage({
   };
 
   return (
-    <InlineMediaSurface
+    <MediaSurface
       subject="image"
       accessibleLabel={`Expand image: ${title}`}
+      inline
       onExpand={expand}
     >
       {anchorAround(image, linkedBy)}
-    </InlineMediaSurface>
+    </MediaSurface>
   );
 }
 

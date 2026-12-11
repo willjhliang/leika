@@ -12,22 +12,34 @@ import { cn } from "@/lib/utils";
 import { HintTooltip } from "./common";
 import { usePreviewFullscreen } from "./previewFlags";
 
-/** The hover-revealed control that opens a media element's preview. Focus
- * and coarse pointers (which never hover) reveal it too. The positioned
- * ancestor carries `group/media`. */
-function ExpandButton({
+/** A media element with the hover-revealed control that opens its preview.
+ * Focus and coarse pointers (which never hover) reveal the control too.
+ * Without `onExpand` (the copy inside the preview) there is no control.
+ * `inline` draws it on a block `span`, for images inside a Markdown paragraph
+ * or link, where a `div` is invalid; block, because Tailwind's base already
+ * makes a bare image block-level. */
+export function MediaSurface({
   subject,
   accessibleLabel,
+  inline = false,
+  className,
+  ref,
   onExpand,
+  children,
 }: {
   /** Lowercase; completes "Expand ___". */
   subject: string;
   /** A more specific accessible name for repeated controls. */
   accessibleLabel?: string;
-  onExpand: () => void;
+  inline?: boolean;
+  className?: string;
+  /** The media's measurable box. */
+  ref?: React.Ref<HTMLDivElement>;
+  onExpand?: () => void;
+  children: React.ReactNode;
 }) {
   const label = `Expand ${subject}`;
-  return (
+  const expand = onExpand !== undefined && (
     <HintTooltip hint={label}>
       <Button
         variant="secondary"
@@ -42,59 +54,18 @@ function ExpandButton({
       </Button>
     </HintTooltip>
   );
-}
-
-/** {@link MediaSurface} on a block `span`, for images inside a Markdown
- * paragraph or link, where a `div` is invalid. Block, because Tailwind's base
- * already makes a bare image block-level. */
-export function InlineMediaSurface({
-  subject,
-  accessibleLabel,
-  onExpand,
-  children,
-}: {
-  subject: string;
-  accessibleLabel: string;
-  onExpand: () => void;
-  children: React.ReactNode;
-}) {
-  return (
+  return inline ? (
     <span
       className="group/media relative block w-fit max-w-full"
       data-leika-inline-media
     >
       {children}
-      <ExpandButton
-        subject={subject}
-        accessibleLabel={accessibleLabel}
-        onExpand={onExpand}
-      />
+      {expand}
     </span>
-  );
-}
-
-/** A media element with its expand control. Without `onExpand` (the copy
- * inside the preview) there is no control. */
-export function MediaSurface({
-  subject,
-  className,
-  ref,
-  onExpand,
-  children,
-}: {
-  subject: string;
-  className?: string;
-  /** The media's measurable box. */
-  ref?: React.Ref<HTMLDivElement>;
-  onExpand?: () => void;
-  children: React.ReactNode;
-}) {
-  return (
+  ) : (
     <div ref={ref} className={cn("group/media relative", className)}>
       {children}
-      {onExpand === undefined ? null : (
-        <ExpandButton subject={subject} onExpand={onExpand} />
-      )}
+      {expand}
     </div>
   );
 }

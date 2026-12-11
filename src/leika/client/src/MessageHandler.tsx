@@ -1,7 +1,7 @@
 import { handleFileDownloadMessage } from "./fileDownloadHandler";
 import {
   cancelPendingFilePreview,
-  receiveFilePreviewTextPart,
+  receiveFilePreviewText,
   receiveFilePreviewReady,
   receiveFilePreviewImage,
 } from "./filePreview";
@@ -99,21 +99,7 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
       receiveFilePreviewImage(message);
       return;
     case "GuiPreviewTextMessage":
-      receiveFilePreviewTextPart(
-        message.uuid,
-        {
-          filename: message.filename,
-          mimeType: message.mime_type,
-          sizeBytes: message.size_bytes,
-          textLead: message.text,
-        },
-        {
-          streamId: message.stream_uuid,
-          sourceVersion: message.source_version,
-          index: message.part_index,
-          done: message.done,
-        },
-      );
+      receiveFilePreviewText(message);
       return;
     case "GuiPreviewCancelMessage":
       cancelPendingFilePreview(message.uuid);

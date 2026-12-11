@@ -3,7 +3,7 @@
 // parse and lets React keep the DOM when a fresh copy matches the warm one.
 
 import { createElement } from "react";
-import { PreviewImageSourcesContext } from "../previewImageSources";
+import { PreviewImageSourcesContext } from "../filePreview";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 

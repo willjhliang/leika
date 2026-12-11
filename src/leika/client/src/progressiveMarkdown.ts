@@ -12,7 +12,6 @@ export interface MarkdownBlock {
   index: number;
   node: RootContent;
   signature: string;
-  images: boolean;
 }
 export interface MarkdownPatch {
   type: "patch";
@@ -37,7 +36,6 @@ export function markdownBlocks(source: string, images: boolean) {
       index,
       node: JSON.parse(json) as RootContent,
       signature: (hasImage && images ? "images:" : "text:") + json,
-      images,
     };
   });
   return { blocks, headings: parsed.headings };
@@ -107,22 +105,18 @@ export class ProgressiveMarkdownParser {
         (block) => this.signatures[block.index] !== block.signature,
       );
       const done = complete && target === source.length;
-      // A patch is a small commit, even when the worker has the whole file.
-      for (let offset = 0; offset < changed.length; offset += 96) {
+      // A patch is a small commit, even when the worker has the whole file,
+      // and an unchanged parse still sends one to report its count.
+      let offset = 0;
+      do {
         this.pending.push({
           type: "patch",
           blocks: changed.slice(offset, offset + 96),
           renderedChars: target,
           complete: false,
         });
-      }
-      if (this.pending.length === 0)
-        this.pending.push({
-          type: "patch",
-          blocks: [],
-          renderedChars: target,
-          complete: false,
-        });
+        offset += 96;
+      } while (offset < changed.length);
       Object.assign(this.pending[this.pending.length - 1], {
         count: parsed.blocks.length,
         headings: parsed.headings,

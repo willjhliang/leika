@@ -1,4 +1,3 @@
-import { PreviewImageSourcesContext } from "../previewImageSources";
 import {
   DownloadIcon,
   FileIcon,
@@ -17,14 +16,11 @@ import {
   beginFilePreviewScroll,
   closeFilePreview,
   filePreviewStore,
-  filePreviewWatchStore,
-  fileTextPreviewAllowed,
   FILE_PREVIEW_LEAD_CHARS,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   finishFilePreviewScroll,
   formatBytes,
-  isMediaKind,
-  isReadingKind,
+  PreviewImageSourcesContext,
   previewKindFor,
   previewMemoryKey,
   reloadIsOnItsWay,
@@ -61,7 +57,13 @@ function useBlobText(
   enabled: boolean,
   continuityKey: string,
 ): string | null {
-  const cached = blob === null ? null : cachedPreviewText(blob);
+  // Looked up only when the Blob changes: a render React bails out of keeps
+  // its effect dependencies but skips the effects, so a cache filled
+  // mid-life would make the next real render's dependencies look unchanged.
+  const cached = React.useMemo(
+    () => (blob === null ? null : cachedPreviewText(blob)),
+    [blob],
+  );
   const [read, setRead] = React.useState<{
     continuityKey: string;
     text: string;
@@ -72,7 +74,7 @@ function useBlobText(
       setRead({ continuityKey, text: cached });
       return;
     }
-    if (!enabled || blob === null || !fileTextPreviewAllowed(blob.size)) {
+    if (!enabled || blob === null || blob.size > FILE_TEXT_PREVIEW_MAX_BYTES) {
       setRead(null);
       return;
     }
@@ -95,7 +97,7 @@ function useBlobText(
   if (cached !== null) return cached;
   return enabled &&
     blob !== null &&
-    fileTextPreviewAllowed(blob.size) &&
+    blob.size <= FILE_TEXT_PREVIEW_MAX_BYTES &&
     read?.continuityKey === continuityKey
     ? read.text
     : null;
@@ -106,11 +108,7 @@ function UnsupportedPreview({
   filename,
   mimeType,
   sizeBytes,
-}: {
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-}) {
+}: Pick<FilePreview, "filename" | "mimeType" | "sizeBytes">) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <FileIcon className="text-muted-foreground size-10" />
@@ -230,7 +228,6 @@ function PreviewBody({
   imageSize: MediaSize | null;
   onImageSize: (size: MediaSize) => void;
 }) {
-  const { filename, mimeType, sizeBytes } = preview;
   const url = preview.contents?.url;
   const [fullscreen] = usePreviewFullscreen(previewMemoryKey(preview));
 
@@ -239,7 +236,7 @@ function PreviewBody({
       return (
         <MediaImage
           src={url}
-          alt={filename}
+          alt={preview.filename}
           width={imageSize?.width}
           height={imageSize?.height}
           className={previewMediaClassName(fullscreen)}
@@ -264,11 +261,7 @@ function PreviewBody({
           type="application/pdf"
           className="h-full w-full rounded-lg"
         >
-          <UnsupportedPreview
-            filename={filename}
-            mimeType={mimeType}
-            sizeBytes={sizeBytes}
-          />
+          <UnsupportedPreview {...preview} />
         </object>
       );
     case "markdown":
@@ -297,13 +290,7 @@ function PreviewBody({
         </pre>
       );
     case "unsupported":
-      return (
-        <UnsupportedPreview
-          filename={filename}
-          mimeType={mimeType}
-          sizeBytes={sizeBytes}
-        />
-      );
+      return <UnsupportedPreview {...preview} />;
   }
 }
 
@@ -320,14 +307,13 @@ export function FilePreviewHost() {
     filePreviewStore.snapshot,
     filePreviewStore.snapshot,
   );
-  const watchTarget = React.useSyncExternalStore(
-    filePreviewWatchStore.subscribe,
-    filePreviewWatchStore.snapshot,
-    filePreviewWatchStore.snapshot,
+  const version = React.useSyncExternalStore(
+    filePreviewStore.subscribe,
+    filePreviewStore.watchedVersion,
+    filePreviewStore.watchedVersion,
   );
   const { send } = useThrottledMessageSender(GUI_MESSAGE_THROTTLE_MS);
-  const sourceUuid = watchTarget?.sourceUuid ?? null;
-  const version = watchTarget?.sourceVersion ?? null;
+  const sourceUuid = preview?.sourceUuid ?? null;
 
   React.useEffect(() => {
     // No version: bytes, or a function only a press may call again.
@@ -342,15 +328,6 @@ export function FilePreviewHost() {
     return () => window.clearInterval(timer);
   }, [sourceUuid, version, send]);
 
-  const reload = React.useCallback(() => {
-    if (sourceUuid === null) return;
-    // Uncoalesced: two presses are two asks.
-    send(
-      { type: "GuiPreviewReloadMessage", uuid: sourceUuid },
-      { coalesce: false },
-    );
-  }, [sourceUuid, send]);
-
   if (preview === null) return null;
   return (
     <FilePreviewDialog
@@ -358,7 +335,16 @@ export function FilePreviewHost() {
       key={preview.id}
       preview={preview}
       onClose={() => closeFilePreview(preview.id)}
-      onReload={sourceUuid === null ? undefined : reload}
+      onReload={
+        sourceUuid === null
+          ? undefined
+          : () =>
+              // Uncoalesced: two presses are two asks.
+              send(
+                { type: "GuiPreviewReloadMessage", uuid: sourceUuid },
+                { coalesce: false },
+              )
+      }
     />
   );
 }
@@ -386,7 +372,8 @@ function FilePreviewDialog({
 }) {
   const kind = previewKindFor(preview.mimeType, preview.filename);
   const memoryKey = previewMemoryKey(preview);
-  const media = isMediaKind(kind);
+  // Media opens at its own size; anything else (PDFs included) gets a frame.
+  const media = kind === "image" || kind === "video" || kind === "audio";
   // Only a picture reports a size; audio and video open at the floor.
   const [imageSize, setImageSize] = React.useState<MediaSize | null>(null);
   const [fullscreen] = usePreviewFullscreen(memoryKey);
@@ -403,17 +390,13 @@ function FilePreviewDialog({
     if (!Reflect.has(frame, "onscrollend")) return;
 
     const start = () => beginFilePreviewScroll(id);
+    const listen = () =>
+      frame.addEventListener("scroll", start, { once: true, passive: true });
     const finish = () => {
       finishFilePreviewScroll(id);
-      frame.addEventListener("scroll", start, {
-        once: true,
-        passive: true,
-      });
+      listen();
     };
-    frame.addEventListener("scroll", start, {
-      once: true,
-      passive: true,
-    });
+    listen();
     frame.addEventListener("scrollend", finish);
     return () => {
       frame.removeEventListener("scroll", start);
@@ -512,7 +495,7 @@ function FilePreviewDialog({
             filename={preview.filename}
             limit={`${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB in-browser markdown render`}
           />
-        ) : textual && !fileTextPreviewAllowed(preview.sizeBytes) ? (
+        ) : textual && preview.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ? (
           <PreviewLimit
             filename={preview.filename}
             limit={`${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB in-browser text preview`}
@@ -525,7 +508,8 @@ function FilePreviewDialog({
       </>
     );
 
-  const reading = isReadingKind(kind);
+  // Writing gets the window's full height.
+  const reading = kind === "markdown" || kind === "prose";
   const url = preview.contents?.url ?? null;
 
   return (

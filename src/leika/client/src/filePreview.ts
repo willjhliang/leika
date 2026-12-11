@@ -1,9 +1,11 @@
+import { createContext } from "react";
+
 import { randomUuid } from "./utils/randomUuid";
 import type {
-  GuiPreviewReadyMessage,
   GuiPreviewImageMessage,
+  GuiPreviewReadyMessage,
+  GuiPreviewTextMessage,
 } from "./WebsocketMessages";
-import { previewImageSourceKey } from "./previewImageSources";
 
 // The file preview's state, held outside React so the message handler can
 // open and update a dialog the way it raises a toast, and the choice of
@@ -28,23 +30,8 @@ export const FILE_PREVIEW_LEAD_CHARS = 8192;
 
 export const FILE_TEXT_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
 
-export function fileTextPreviewAllowed(sizeBytes: number): boolean {
-  return sizeBytes <= FILE_TEXT_PREVIEW_MAX_BYTES;
-}
-
-/** Whether a viewer holds writing, which gets the window's full height. */
-export function isReadingKind(kind: PreviewKind): boolean {
-  return kind === "markdown" || kind === "prose";
-}
-
-/** Whether a viewer holds media with a size of its own, which the popup
- * takes; anything else (PDFs included) gets a fixed frame. */
-export function isMediaKind(kind: PreviewKind): boolean {
-  return kind === "image" || kind === "video" || kind === "audio";
-}
-
-/** Extensions that are text by definition but that the server's
- * `mimetypes` often calls octet-stream. A wrong guess renders mojibake. */
+/** Extensions that are text by definition but that the server's `mimetypes`
+ * often calls octet-stream. A wrong guess renders mojibake. */
 const TEXT_EXTENSIONS = new Set([
   "cfg",
   "conf",
@@ -63,9 +50,7 @@ const TEXT_EXTENSIONS = new Set([
   "yaml",
   "yml",
 ]);
-
 /** MIME types outside `text/*` whose payload is text. */
-const TEXT_MIME_SUFFIXES = ["+json", "+xml", "+yaml"];
 const TEXT_MIME_TYPES = new Set([
   "application/javascript",
   "application/json",
@@ -74,13 +59,7 @@ const TEXT_MIME_TYPES = new Set([
   "application/xml",
   "application/yaml",
 ]);
-
-function extensionOf(filename: string): string {
-  const dot = filename.lastIndexOf(".");
-  // A leading dot names the file (".gitignore"), it does not extend it.
-  if (dot <= 0) return "";
-  return filename.slice(dot + 1).toLowerCase();
-}
+const TEXT_MIME_SUFFIXES = ["+json", "+xml", "+yaml"];
 
 /** The viewer a file's name and type call for. The name decides markdown
  * first and text last, so `.md` renders whatever the MIME table says while a
@@ -89,12 +68,13 @@ export function previewKindFor(
   mimeType: string,
   filename: string,
 ): PreviewKind {
-  const extension = extensionOf(filename);
+  // A leading dot names the file (".gitignore"); it does not extend it.
+  const dot = filename.lastIndexOf(".");
+  const extension = dot <= 0 ? "" : filename.slice(dot + 1).toLowerCase();
   const type = mimeType.split(";")[0].trim().toLowerCase();
 
   if (extension === "md" || extension === "markdown") return "markdown";
   if (type === "text/markdown") return "markdown";
-
   if (type.startsWith("image/")) {
     // SVG can carry script, so it is shown as its source.
     return type === "image/svg+xml" ? "text" : "image";
@@ -102,21 +82,21 @@ export function previewKindFor(
   if (type.startsWith("video/")) return "video";
   if (type.startsWith("audio/")) return "audio";
   if (type === "application/pdf") return "pdf";
-
   // `text/plain` is the one textual type that claims no structure: writing.
   if (type === "text/plain" || extension === "txt") return "prose";
-
-  if (type.startsWith("text/")) return "text";
-  if (TEXT_MIME_TYPES.has(type)) return "text";
-  if (TEXT_MIME_SUFFIXES.some((suffix) => type.endsWith(suffix))) return "text";
-  if (TEXT_EXTENSIONS.has(extension)) return "text";
-
+  if (
+    type.startsWith("text/") ||
+    TEXT_MIME_TYPES.has(type) ||
+    TEXT_MIME_SUFFIXES.some((suffix) => type.endsWith(suffix)) ||
+    TEXT_EXTENSIONS.has(extension)
+  )
+    return "text";
   return "unsupported";
 }
 
 /** A previewed file's bytes, once every part of the transfer has arrived. */
 export interface FileContents {
-  /** Object URL for the assembled blob. Revoked when the dialog closes. */
+  /** Object URL for the blob, revoked when the preview lets go of it. */
   url: string;
   blob: Blob;
 }
@@ -127,6 +107,7 @@ interface PreviewTextStream {
   text: string;
   nextPart: number;
   complete: boolean;
+  /** Figures the server has registered, by `previewImageSourceKey`. */
   imageSources?: ReadonlyMap<string, string>;
 }
 
@@ -150,7 +131,7 @@ export interface FilePreview {
   /** Bounded first screen, available before the complete file. */
   textLead?: string;
   textStream?: PreviewTextStream;
-  /** The preview button reloads and watches address, or null for a file a
+  /** The preview button that reloads and watches it, or null for a file a
    * script sent. */
   sourceUuid: string | null;
   /** The server's stamp of the source these contents came from, handed back
@@ -158,19 +139,7 @@ export interface FilePreview {
   sourceVersion: string | null;
 }
 
-interface FilePreviewReload {
-  sourceUuid: string;
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-  contents: FileContents;
-  sourceVersion: string | null;
-}
-
-/** A preview whose transfer has finished and whose URL has one owner. */
-type CompleteFilePreview = Omit<FilePreview, "contents"> & {
-  contents: FileContents;
-};
+type CompleteFilePreview = FilePreview & { contents: FileContents };
 
 /** A stable key for display state remembered across preview mounts. */
 export function previewMemoryKey(
@@ -181,75 +150,97 @@ export function previewMemoryKey(
     : "file-source:" + preview.sourceUuid;
 }
 
+/** Figures a streamed document names, resolved before its complete file
+ * arrives. Belongs to one text stream, never to a filename. */
+export const PreviewImageSourcesContext = createContext<
+  { sources?: ReadonlyMap<string, string>; pending: boolean } | undefined
+>(undefined);
+
+/** Match Markdown's escaped spaces and Unicode without changing which file
+ * a reference names. */
+export function previewImageSourceKey(source: string): string {
+  return new URL(source, "http://leika.invalid/").href;
+}
+
 // One preview at a time: a new file replaces (and revokes) the last.
 let current: FilePreview | null = null;
 const listeners = new Set<() => void>();
-
-/** The revision the watcher compares against: usually the one on screen,
- * but a reload held until a scroll gesture ends already counts, or the
- * watcher would fetch the same new file every tick meanwhile. */
-type FilePreviewWatchTarget = Pick<FilePreview, "sourceUuid" | "sourceVersion">;
-let watchTarget: FilePreviewWatchTarget | null = null;
-
+/** The source revision the watcher asks about. A reload held until a scroll
+ * ends already counts, or the watcher would fetch it again every tick. */
+let watchedVersion: string | null = null;
 /** A completed replacement waiting for the reader to stop scrolling. */
 let deferredReplacement: CompleteFilePreview | null = null;
-
 let scrollingPreviewId: string | null = null;
-
-function releaseFileContents(contents: FileContents): void {
-  URL.revokeObjectURL(contents.url);
-}
+/** Sources whose next copy is on the wire, so a watch tick does not ask
+ * again (and pull a large, growing file once per tick) before it lands. */
+const arriving = new Set<string>();
 
 function announce(): void {
   for (const listener of listeners) listener();
 }
 
-function setWatchTarget(
-  sourceUuid: string | null,
-  sourceVersion: string | null,
-): void {
-  if (
-    watchTarget?.sourceUuid === sourceUuid &&
-    watchTarget.sourceVersion === sourceVersion
-  ) {
-    return;
-  }
-  watchTarget = { sourceUuid, sourceVersion };
+/** Put `value` in an insertion-ordered cache as its newest entry, keeping
+ * the newest eight. */
+function remember<V>(cache: Map<string, V>, key: string, value: V): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > 8) cache.delete(cache.keys().next().value!);
 }
 
 function revokeDeferredReplacement(): void {
   if (deferredReplacement !== null) {
-    releaseFileContents(deferredReplacement.contents);
+    URL.revokeObjectURL(deferredReplacement.contents.url);
     deferredReplacement = null;
   }
 }
 
-function discardDeferredReplacement(): void {
-  scrollingPreviewId = null;
+/** Show completed contents in the preview they belong to, holding them
+ * while the reader scrolls one that already shows contents. */
+function replaceContents(next: CompleteFilePreview): void {
   revokeDeferredReplacement();
-}
-
-function applyReplacement(replacement: CompleteFilePreview): void {
-  if (current === null || current.id !== replacement.id) {
-    releaseFileContents(replacement.contents);
-    return;
+  if (current!.contents !== null && scrollingPreviewId === current!.id) {
+    deferredReplacement = next;
+  } else {
+    if (current!.contents !== null) URL.revokeObjectURL(current!.contents.url);
+    current = next;
   }
-  if (current.contents !== null) {
-    releaseFileContents(current.contents);
-  }
-  current = replacement;
   announce();
 }
 
-/** Show a file, closing whatever was being shown. */
-export function openFilePreview(preview: FilePreview): void {
-  if (current?.contents != null) releaseFileContents(current.contents);
-  discardDeferredReplacement();
-  // A transfer for the replaced file that dies mid-flight must not block that
-  // file's watch for the rest of the session.
+/** Let go of everything the current preview holds but itself. */
+function releaseCurrent(): void {
+  // A transfer cut off mid-flight must not block its file's watch for the
+  // rest of the session.
   arriving.clear();
+  scrollingPreviewId = null;
+  revokeDeferredReplacement();
+  if (current?.contents) URL.revokeObjectURL(current.contents.url);
+}
+
+/** Show a file, replacing whatever was being shown. */
+export function openFilePreview(preview: FilePreview): void {
+  releaseCurrent();
   current = preview;
-  setWatchTarget(preview.sourceUuid, preview.sourceVersion);
+  watchedVersion = preview.sourceVersion;
+  announce();
+}
+
+/** Close a preview, if it is still the one on screen. A copy the server
+ * confirmed is kept for the next press. */
+export function closeFilePreview(id: string): void {
+  if (current?.id !== id) return;
+  const { contents, sourceUuid, filename, sourceVersion, cacheKey } = current;
+  if (contents !== null && sourceUuid !== null && cacheKey)
+    warmFilePreview(
+      sourceUuid,
+      filename,
+      sourceVersion,
+      contents.blob,
+      cacheKey,
+    );
+  releaseCurrent();
+  current = null;
+  watchedVersion = null;
   announce();
 }
 
@@ -259,17 +250,14 @@ export function openFilePreview(preview: FilePreview): void {
 export function requestFilePreview(
   sourceUuid: string,
   title: string,
-): {
-  requestUuid: string;
-  cachedKey: string | null;
-} {
+): { requestUuid: string; cachedKey: string | null } {
   const warm = warmed.get(sourceUuid);
   const lead = textLeads.get(sourceUuid);
   const contents = warm?.cacheKey
     ? warmedContents(sourceUuid, warm.filename, warm.version)
     : null;
   const id = randomUuid();
-  const cachedKey = contents === null ? null : (warm?.cacheKey ?? null);
+  const cachedKey = contents === null ? null : warm!.cacheKey!;
   openFilePreview({
     id,
     transferId: null,
@@ -304,7 +292,7 @@ export function receiveFilePreviewReady(message: GuiPreviewReadyMessage): void {
   if (message.reused) {
     if (
       current.contents === null ||
-      current.cacheKey == null ||
+      !current.cacheKey ||
       current.cacheKey !== message.cache_key
     )
       return;
@@ -313,42 +301,78 @@ export function receiveFilePreviewReady(message: GuiPreviewReadyMessage): void {
       transferId: current.id,
       sourceVersion: message.source_version,
     };
-    setWatchTarget(current.sourceUuid, current.sourceVersion);
+    watchedVersion = message.source_version;
   } else {
     current = { ...current, incomingCacheKey: message.cache_key };
   }
   announce();
 }
 
+// First screens and streamed text, for a press that comes later. Text is
+// bounded apart from the completed-Blob cache; an open reader keeps its
+// stream even if the cache lets it go.
 type TextLead = Pick<FilePreview, "filename" | "mimeType" | "sizeBytes"> & {
   textLead: string;
 };
 const textLeads = new Map<string, TextLead>();
+const textStreams = new Map<string, PreviewTextStream>();
+const TEXT_STREAM_CACHE_CHARS = 2 * 1024 * 1024;
 
-/** Cache a small first screen; late warming must never reopen a closed popup. */
-export function receiveFilePreviewText(
-  sourceUuid: string,
-  lead: TextLead,
-): void {
-  const bounded = {
-    ...lead,
-    textLead: lead.textLead.slice(0, FILE_PREVIEW_LEAD_CHARS),
+/** Take one part of a source's text stream: kept for a later press, and
+ * shown by a preview of that source reading the same stream. A part never
+ * reopens a closed popup. */
+export function receiveFilePreviewText(message: GuiPreviewTextMessage): void {
+  const {
+    uuid: sourceUuid,
+    stream_uuid: streamId,
+    part_index: index,
+  } = message;
+  const previous =
+    current?.sourceUuid === sourceUuid && current.textStream?.id === streamId
+      ? current.textStream
+      : textStreams.get(sourceUuid);
+  const continues = previous?.id === streamId;
+  // A click revalidating an unchanged warmed file must not restart its reader.
+  if (continues && (previous.complete || index < previous.nextPart)) return;
+  if (index !== 0 && (!continues || previous.nextPart !== index)) return;
+  const prefix = index === 0 ? "" : previous!.text;
+  if (prefix.length + message.text.length > FILE_TEXT_PREVIEW_MAX_BYTES) return;
+  const stream: PreviewTextStream = {
+    id: streamId,
+    sourceVersion: message.source_version,
+    text: prefix + message.text,
+    nextPart: index + 1,
+    complete: message.done,
+    imageSources: index === 0 ? undefined : previous!.imageSources,
   };
-  textLeads.delete(sourceUuid);
-  textLeads.set(sourceUuid, bounded);
-  while (textLeads.size > 8) textLeads.delete(textLeads.keys().next().value!);
-  if (current?.sourceUuid !== sourceUuid || current.transferId !== null) return;
-  current = { ...current, ...bounded };
+  remember(textStreams, sourceUuid, stream);
+  let chars = 0;
+  for (const cached of textStreams.values()) chars += cached.text.length;
+  for (const [key, cached] of textStreams) {
+    if (chars <= TEXT_STREAM_CACHE_CHARS) break;
+    textStreams.delete(key);
+    chars -= cached.text.length;
+  }
+
+  const lead =
+    index === 0
+      ? {
+          filename: message.filename,
+          mimeType: message.mime_type,
+          sizeBytes: message.size_bytes,
+          textLead: message.text,
+        }
+      : undefined;
+  if (lead !== undefined) remember(textLeads, sourceUuid, lead);
+
+  if (current?.sourceUuid !== sourceUuid) return;
+  const pending = current.transferId === null;
+  if (!pending && current.textStream?.id !== streamId) return;
+  current = { ...current, ...(pending ? lead : {}), textStream: stream };
   announce();
 }
 
-// Keep warmed text bounded independently of the completed-Blob cache. An
-// open reader owns its stream even if cache pressure evicts that entry.
-const TEXT_STREAM_CACHE_CHARS = 2 * 1024 * 1024;
-const textStreams = new Map<string, PreviewTextStream>();
-let cachedTextChars = 0;
-
-/** Resolve early figures without reparsing or replacing the streamed text. */
+/** Resolve an early figure without reparsing or replacing the streamed text. */
 export function receiveFilePreviewImage(message: GuiPreviewImageMessage): void {
   const cached = textStreams.get(message.uuid);
   const active =
@@ -362,75 +386,19 @@ export function receiveFilePreviewImage(message: GuiPreviewImageMessage): void {
     return;
   }
   if (previous.imageSources?.get(key) === message.url) return;
-  const imageSources = new Map(previous.imageSources);
-  imageSources.set(key, message.url);
-  const stream = { ...previous, imageSources };
+  const stream = {
+    ...previous,
+    imageSources: new Map(previous.imageSources).set(key, message.url),
+  };
   if (cached?.id === stream.id) textStreams.set(message.uuid, stream);
-  if (current?.sourceUuid === message.uuid && active?.id === stream.id) {
-    current = { ...current, textStream: stream };
+  if (active?.id === stream.id) {
+    current = { ...current!, textStream: stream };
     announce();
   }
 }
 
-export function receiveFilePreviewTextPart(
-  sourceUuid: string,
-  lead: TextLead,
-  part: {
-    streamId: string;
-    sourceVersion: string | null;
-    index: number;
-    done: boolean;
-  },
-): void {
-  if (lead.textLead.length > 32 * 1024) return;
-  const cached = textStreams.get(sourceUuid);
-  const previous =
-    current?.sourceUuid === sourceUuid &&
-    current.textStream?.id === part.streamId
-      ? current.textStream
-      : cached;
-  // A click revalidating an unchanged warmed file must not restart its reader.
-  if (
-    previous?.id === part.streamId &&
-    (previous.complete || part.index < previous.nextPart)
-  )
-    return;
-  if (
-    part.index !== 0 &&
-    (previous?.id !== part.streamId || previous.nextPart !== part.index)
-  )
-    return;
-  const prefix = part.index === 0 ? "" : previous!.text;
-  if (prefix.length + lead.textLead.length > FILE_TEXT_PREVIEW_MAX_BYTES)
-    return;
-  const stream: PreviewTextStream = {
-    id: part.streamId,
-    sourceVersion: part.sourceVersion,
-    text: prefix + lead.textLead,
-    nextPart: part.index + 1,
-    complete: part.done,
-    imageSources: part.index === 0 ? undefined : previous?.imageSources,
-  };
-  if (cached !== undefined) cachedTextChars -= cached.text.length;
-  textStreams.delete(sourceUuid);
-  textStreams.set(sourceUuid, stream);
-  cachedTextChars += stream.text.length;
-  while (textStreams.size > 8 || cachedTextChars > TEXT_STREAM_CACHE_CHARS) {
-    const oldest = textStreams.keys().next().value!;
-    cachedTextChars -= textStreams.get(oldest)!.text.length;
-    textStreams.delete(oldest);
-  }
-  if (part.index === 0) receiveFilePreviewText(sourceUuid, lead);
-  if (
-    current?.sourceUuid !== sourceUuid ||
-    (current.transferId !== null && current.textStream?.id !== part.streamId)
-  )
-    return;
-  current = { ...current, textStream: stream };
-  announce();
-}
-
-/** Use the first validated transfer chunk even for script-initiated previews. */
+/** Take a first screen from the first part of a transfer that has no text
+ * stream, as a file a script sends. */
 export function receiveFilePreviewPart(
   transferId: string,
   bytes: Uint8Array,
@@ -460,10 +428,9 @@ export function cancelPendingFilePreview(sourceUuid: string): void {
   }
 }
 
-/** Attach server metadata to the click that is still being previewed.
- * A closed or superseded button preview must not be reopened by a late reply.
- * Unsolicited script previews have no source button and keep their usual path.
- */
+/** Attach server metadata to the press still being previewed; a closed or
+ * superseded press is never reopened by a late reply. A file a script sent
+ * has no button and simply opens. */
 export function acceptFilePreview(preview: FilePreview): boolean {
   if (preview.sourceUuid === null) {
     openFilePreview(preview);
@@ -474,16 +441,15 @@ export function acceptFilePreview(preview: FilePreview): boolean {
     current.sourceUuid !== preview.sourceUuid ||
     current.transferId !== null
   ) {
-    if (preview.contents !== null) releaseFileContents(preview.contents);
+    if (preview.contents !== null) URL.revokeObjectURL(preview.contents.url);
     return false;
   }
   // Keep the popup mounted while its provisional title and contents settle.
+  const sameFile = current.filename === preview.filename;
   openFilePreview({
     ...preview,
-    textLead:
-      current.filename === preview.filename ? current.textLead : undefined,
-    textStream:
-      current.filename === preview.filename ? current.textStream : undefined,
+    textLead: sameFile ? current.textLead : undefined,
+    textStream: sameFile ? current.textStream : undefined,
     id: current.id,
     transferId: preview.id,
     incomingCacheKey: current.incomingCacheKey,
@@ -491,33 +457,20 @@ export function acceptFilePreview(preview: FilePreview): boolean {
   return true;
 }
 
-/** Fill in the contents of the preview `id` once they have all arrived; a
- * dismissed preview never reappears. Contents replacing warmed ones wait for
- * an active scroll gesture to end. */
+/** Fill in the contents of the transfer `id` once they have all arrived; a
+ * dismissed preview never reappears. */
 export function resolveFilePreview(id: string, contents: FileContents): void {
   if (current === null || (current.transferId ?? current.id) !== id) {
-    releaseFileContents(contents);
+    URL.revokeObjectURL(contents.url);
     return;
   }
-  const next: CompleteFilePreview = {
+  replaceContents({
     ...current,
     contents,
     cacheKey: current.incomingCacheKey,
     incomingCacheKey: undefined,
-  };
-  if (current.contents !== null && scrollingPreviewId === current.id) {
-    revokeDeferredReplacement();
-    deferredReplacement = next;
-    return;
-  }
-
-  revokeDeferredReplacement();
-  applyReplacement(next);
+  });
 }
-
-// Sources whose next copy is on the wire, so a watch tick does not ask again
-// (and pull a large, growing file once per tick) before it lands.
-const arriving = new Set<string>();
 
 /** A reload for this source has started and not yet landed. */
 export function reloadIsOnItsWay(sourceUuid: string): boolean {
@@ -537,78 +490,59 @@ export function abortFilePreviewTransfer(
 ): void {
   if (sourceUuid !== null) arriving.delete(sourceUuid);
   if (
-    current === null ||
-    (current.transferId ?? current.id) !== transferUuid ||
-    current.contents !== null
-  ) {
-    return;
-  }
-  current = null;
-  watchTarget = null;
-  announce();
+    current !== null &&
+    (current.transferId ?? current.id) === transferUuid &&
+    current.contents === null
+  )
+    closeFilePreview(current.id);
 }
 
 /** Put a fresher copy (a reload, or a watched file that changed) into the
- * preview showing that source, keeping its `id` so the reader keeps their
- * place. A reload for a closed or different preview is dropped. */
+ * preview of that source, keeping its `id` so the reader keeps their place.
+ * A reload for a closed or different preview is dropped. */
 export function reloadFilePreview({
   sourceUuid,
-  filename,
-  mimeType,
-  sizeBytes,
   contents,
-  sourceVersion,
-}: FilePreviewReload): void {
+  ...file
+}: Pick<
+  FilePreview,
+  "filename" | "mimeType" | "sizeBytes" | "sourceVersion"
+> & {
+  sourceUuid: string;
+  contents: FileContents;
+}): void {
   arriving.delete(sourceUuid);
-  if (current === null || current.sourceUuid !== sourceUuid) {
-    releaseFileContents(contents);
+  if (current?.sourceUuid !== sourceUuid) {
+    URL.revokeObjectURL(contents.url);
     return;
   }
-  const next: CompleteFilePreview = {
+  watchedVersion = file.sourceVersion;
+  replaceContents({
     ...current,
-    filename,
-    mimeType,
-    sizeBytes,
+    ...file,
     contents,
-    sourceVersion,
     cacheKey: current.incomingCacheKey,
     incomingCacheKey: undefined,
-  };
-  setWatchTarget(sourceUuid, sourceVersion);
-
-  if (scrollingPreviewId === current.id) {
-    // Only the newest copy is held; the displayed URL stays valid meanwhile.
-    revokeDeferredReplacement();
-    deferredReplacement = next;
-    // The visible snapshot is unchanged, but the watch snapshot moved on.
-    announce();
-    return;
-  }
-
-  revokeDeferredReplacement();
-  applyReplacement(next);
+  });
 }
 
 /** Mark the preview as moving until its scroll frame reports `scrollend`. */
 export function beginFilePreviewScroll(id: string): void {
-  if (current === null || current.id !== id) return;
-  scrollingPreviewId = id;
+  if (current?.id === id) scrollingPreviewId = id;
 }
 
 /** Apply the newest replacement held during one completed scroll gesture. */
 export function finishFilePreviewScroll(id: string): void {
   if (scrollingPreviewId !== id) return;
   scrollingPreviewId = null;
-
   const next = deferredReplacement;
   deferredReplacement = null;
-  if (next !== null) applyReplacement(next);
+  if (next !== null) replaceContents(next);
 }
 
 /** Files that arrived ahead of their press, newest last, as blobs so there is
  * nothing here to revoke. Keyed by source and version, so no stale bytes are
  * borrowed. */
-const WARMED_LIMIT = 8;
 type WarmedFile = {
   filename: string;
   version: string | null;
@@ -625,67 +559,46 @@ export function warmFilePreview(
   blob: Blob,
   cacheKey?: string | null,
 ): void {
-  warmed.delete(sourceUuid);
-  warmed.set(sourceUuid, { filename, version, blob, cacheKey });
-  if (warmed.size > WARMED_LIMIT) warmed.delete(warmed.keys().next().value!);
+  remember(warmed, sourceUuid, { filename, version, blob, cacheKey });
 }
 
-/** Return only the exact source revision the upcoming press announced. */
+/** Take the warmed copy of exactly this source revision, if there is one. */
 export function warmedContents(
   sourceUuid: string | null,
   filename: string,
   version: string | null,
 ): FileContents | null {
-  if (sourceUuid === null) return null;
-  const entry = warmed.get(sourceUuid);
-  if (
-    entry === undefined ||
-    entry.filename !== filename ||
-    entry.version !== version
-  ) {
-    return null;
-  }
-  warmed.delete(sourceUuid);
+  const entry = sourceUuid === null ? undefined : warmed.get(sourceUuid);
+  if (entry?.filename !== filename || entry.version !== version) return null;
+  warmed.delete(sourceUuid!);
   return { blob: entry.blob, url: URL.createObjectURL(entry.blob) };
+}
+
+/** Ask once for an enabled preview button's file when it scrolls into view.
+ * Returns the cleanup. */
+export function observePreviewWarming(
+  enabled: boolean,
+  node: Element | null,
+  uuid: string,
+  send: (message: { type: "GuiPreviewWarmMessage"; uuid: string }) => void,
+): () => void {
+  if (!enabled || node === null) return () => {};
+  const observer = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    observer.disconnect();
+    send({ type: "GuiPreviewWarmMessage", uuid });
+  });
+  observer.observe(node);
+  return () => observer.disconnect();
 }
 
 /** Clear every resource owned by the current server connection. */
 export function resetFilePreviewState(): void {
+  if (current !== null) closeFilePreview(current.id);
   textLeads.clear();
   textStreams.clear();
-  cachedTextChars = 0;
   arriving.clear();
   warmed.clear();
-  discardDeferredReplacement();
-  watchTarget = null;
-  if (current === null) return;
-  if (current.contents !== null) releaseFileContents(current.contents);
-  current = null;
-  announce();
-}
-
-/** Close a preview, if it is still the one on screen. */
-export function closeFilePreview(id: string): void {
-  if (current === null || current.id !== id) return;
-  arriving.clear();
-  discardDeferredReplacement();
-  watchTarget = null;
-  const { contents, sourceUuid, filename, sourceVersion, cacheKey } = current;
-  if (contents !== null) {
-    releaseFileContents(contents);
-    // A copy the server confirmed is kept for the next press.
-    if (sourceUuid !== null && cacheKey) {
-      warmFilePreview(
-        sourceUuid,
-        filename,
-        sourceVersion,
-        contents.blob,
-        cacheKey,
-      );
-    }
-  }
-  current = null;
-  announce();
 }
 
 /** The `useSyncExternalStore` half of the above. */
@@ -696,17 +609,10 @@ export const filePreviewStore = {
       listeners.delete(listener);
     };
   },
-  snapshot(): FilePreview | null {
-    return current;
-  },
-};
-
-/** The latest source revision, including a reload held off screen. */
-export const filePreviewWatchStore = {
-  subscribe: filePreviewStore.subscribe,
-  snapshot(): FilePreviewWatchTarget | null {
-    return watchTarget;
-  },
+  snapshot: (): FilePreview | null => current,
+  /** The source revision to watch, which runs ahead of the one shown while a
+   * reload waits for a scroll to end. */
+  watchedVersion: (): string | null => watchedVersion,
 };
 
 /** A byte count as a person would say it. */

@@ -4,9 +4,8 @@ import { Button } from "@/components/ui/button";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GUI_MESSAGE_THROTTLE_MS } from "../WebsocketUtils";
 import { GuiButtonMessage } from "../WebsocketMessages";
-import { requestFilePreview } from "../filePreview";
+import { observePreviewWarming, requestFilePreview } from "../filePreview";
 import { ButtonLabel, GuiButtonRow, IconHtml } from "./common";
-import { startPreviewWarmObservation } from "./previewWarmObserver";
 
 export default function ButtonComponent({
   uuid,
@@ -36,7 +35,7 @@ export default function ButtonComponent({
   useEffect(() => {
     if (warmedSource.current === uuid) return;
     const node = document.getElementById(uuid);
-    return startPreviewWarmObservation(
+    return observePreviewWarming(
       prefetch && !disabled,
       node,
       uuid,
