@@ -130,11 +130,7 @@ function SearchableDropdown({
         </ComboboxValue>
       </ComboboxTrigger>
       <ComboboxContent>
-        <ComboboxInput
-          showTrigger={false}
-          placeholder="Search…"
-          aria-label="Search options"
-        />
+        <ComboboxInput placeholder="Search…" aria-label="Search options" />
         <ComboboxEmpty>No options found.</ComboboxEmpty>
         <ComboboxList>
           {(option: string) => (

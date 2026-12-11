@@ -3,31 +3,13 @@ import { Toast as ToastPrimitive } from "@base-ui/react/toast";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  XIcon,
-  CircleCheckIcon,
-  InfoIcon,
-  TriangleAlertIcon,
-  OctagonXIcon,
-  Loader2Icon,
-} from "lucide-react";
+import { Loader2Icon, XIcon } from "lucide-react";
 
-/**
- * Per-toast options Leika attaches through the manager's `data` field, for
- * things the toast object itself has no slot for. The server's notification
- * protocol can ask for a toast that the user cannot dismiss by hand.
- */
+/** Leika's per-toast options: the server can ask for a toast the user cannot
+ * dismiss by hand. */
 export type ToastData = { closeButton?: boolean };
 
 const toast = ToastPrimitive.createToastManager<ToastData>();
-
-function ToastProvider({ ...props }: ToastPrimitive.Provider.Props) {
-  return <ToastPrimitive.Provider {...props} />;
-}
-
-function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
-  return <ToastPrimitive.Portal data-slot="toast-portal" {...props} />;
-}
 
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
@@ -105,21 +87,6 @@ function ToastDescription({
   );
 }
 
-function ToastAction({
-  className,
-  render = <Button variant="outline" size="sm" />,
-  ...props
-}: ToastPrimitive.Action.Props) {
-  return (
-    <ToastPrimitive.Action
-      data-slot="toast-action"
-      render={render}
-      className={cn("shrink-0", className)}
-      {...props}
-    />
-  );
-}
-
 function ToastClose({
   className,
   children,
@@ -132,11 +99,8 @@ function ToastClose({
       aria-label="Close toast"
       render={render}
       className={cn(
-        // Pinned to the corner rather than sitting in the row, so it lands in
-        // the same place as the dialog's close button. `after` widens the hit
-        // area to the toast's edge without moving the icon. The color comes
-        // from the ghost icon variant, which is what makes it the same close
-        // button the dialog draws.
+        // Leika: pinned to the corner, where the dialog's close button sits;
+        // `after` widens the hit area to the toast's edge.
         "absolute top-2 right-2 after:absolute after:-inset-2 after:content-['']",
         className,
       )}
@@ -147,39 +111,15 @@ function ToastClose({
   );
 }
 
+/** The protocol's only toast type is "loading", shown as a spinner. */
 function ToastIcon({ type }: { type: string | undefined }) {
-  let icon: React.ReactNode = null;
-
-  if (type === "success") {
-    icon = <CircleCheckIcon aria-hidden="true" />;
-  }
-
-  if (type === "info") {
-    icon = <InfoIcon aria-hidden="true" />;
-  }
-
-  if (type === "warning") {
-    icon = <TriangleAlertIcon aria-hidden="true" />;
-  }
-
-  if (type === "error") {
-    icon = <OctagonXIcon className="text-destructive" aria-hidden="true" />;
-  }
-
-  if (type === "loading") {
-    icon = <Loader2Icon className="animate-spin" aria-hidden="true" />;
-  }
-
-  if (!icon) {
-    return null;
-  }
-
+  if (type !== "loading") return null;
   return (
     <span
       data-slot="toast-icon"
       className="shrink-0 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5"
     >
-      {icon}
+      <Loader2Icon className="animate-spin" aria-hidden="true" />
     </span>
   );
 }
@@ -199,7 +139,6 @@ function ToastList() {
             <ToastTitle />
             <ToastDescription />
           </div>
-          <ToastAction />
           {closeable && <ToastClose />}
         </ToastContent>
       </Toast>
@@ -208,43 +147,21 @@ function ToastList() {
 }
 
 function Toaster({
-  children,
-  toastManager = toast,
-  className,
   style,
   ...props
-}: ToastPrimitive.Provider.Props & {
+}: Omit<ToastPrimitive.Provider.Props, "toastManager"> & {
   /** Placement overrides for the viewport, which defaults to bottom-right. */
-  className?: string;
   style?: React.CSSProperties;
 }) {
   return (
-    <ToastProvider toastManager={toastManager} {...props}>
-      {children}
-      <ToastPortal>
-        <ToastViewport className={className} style={style}>
+    <ToastPrimitive.Provider toastManager={toast} {...props}>
+      <ToastPrimitive.Portal data-slot="toast-portal">
+        <ToastViewport style={style}>
           <ToastList />
         </ToastViewport>
-      </ToastPortal>
-    </ToastProvider>
+      </ToastPrimitive.Portal>
+    </ToastPrimitive.Provider>
   );
 }
 
-const createToastManager = ToastPrimitive.createToastManager;
-const useToastManager = ToastPrimitive.useToastManager;
-
-export {
-  Toaster,
-  Toast,
-  ToastAction,
-  ToastClose,
-  ToastContent,
-  ToastDescription,
-  ToastPortal,
-  ToastProvider,
-  ToastTitle,
-  ToastViewport,
-  createToastManager,
-  toast,
-  useToastManager,
-};
+export { Toaster, toast };
