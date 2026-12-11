@@ -1,10 +1,7 @@
 import * as React from "react";
 
 import { useViewer } from "../ViewerContext";
-import {
-  GUI_MESSAGE_THROTTLE_MS,
-  useThrottledMessageSender,
-} from "../WebsocketUtils";
+import { useThrottledMessageSender } from "../WebsocketUtils";
 import { GuiComponentContext } from "./GuiComponentContext";
 import { createGuiContainerOrderSelector } from "./guiContainerOrder";
 
@@ -40,7 +37,7 @@ export default React.memo(function GeneratedGuiContainer({
 }) {
   const viewer = useViewer();
   const updateGuiProps = viewer.guiActions.updateGuiProps;
-  const messageSender = useThrottledMessageSender(GUI_MESSAGE_THROTTLE_MS).send;
+  const messageSender = useThrottledMessageSender().send;
 
   const setValue = React.useCallback(
     (uuid: string, value: NonNullable<unknown>) => {

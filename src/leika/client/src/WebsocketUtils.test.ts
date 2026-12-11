@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Message } from "./WebsocketMessages";
 import { ViewerContextContents } from "./ViewerContext";
-import { makeThrottledMessageSender } from "./WebsocketUtils";
-
-const WINDOW_MS = 50;
+import {
+  GUI_MESSAGE_THROTTLE_MS as WINDOW_MS,
+  makeThrottledMessageSender,
+} from "./WebsocketUtils";
 
 function makeSender() {
   const sent: Message[] = [];
@@ -21,7 +22,7 @@ function makeSender() {
   return {
     sent,
     viewer,
-    ...makeThrottledMessageSender(viewer, WINDOW_MS),
+    ...makeThrottledMessageSender(viewer),
   };
 }
 

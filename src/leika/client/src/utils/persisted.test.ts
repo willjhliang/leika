@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { colorFormatPreference } from "../components/colorFormatPreference";
 import { previewFlag } from "../components/previewFlags";
 import { persisted, type PersistedStorage } from "./persisted";
 
@@ -54,11 +53,9 @@ describe("persisted", () => {
     }
   });
 
-  it("keeps only valid preview keys and colour formats", () => {
+  it("keeps only valid preview keys", () => {
     const storage = new MemoryStorage();
     storage.values.set("preview.flag", JSON.stringify(["notes.md", 4, null]));
     expect(previewFlag("preview.flag", storage).get()).toEqual(["notes.md"]);
-    storage.values.set("leika.color-format.v1", JSON.stringify("cmyk"));
-    expect(colorFormatPreference(storage).get()).toBe("hex");
   });
 });

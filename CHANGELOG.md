@@ -6,7 +6,9 @@ versioning.
 ## Unreleased
 
 - Commands: a `hotkey="space"` command fires on the space bar; it never
-  matched before.
+  matched before. Space and Enter without modifiers still go to a focused
+  button, link, checkbox, switch, tab, option or menu item rather than to a
+  page hotkey.
 - Commands (breaking): `add_command` rejects the browser's own shortcuts as
   hotkeys -- Cmd/Ctrl+K and Cmd/Ctrl+Shift+P open the palette, Cmd/Ctrl+E and
   Escape zoom panes -- since one key press would have done both. Page hotkeys

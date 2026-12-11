@@ -5,6 +5,7 @@ import type { ImageFit, PaneStyle } from "../ClientSettings";
 import { LEIKA_VERSION } from "../VersionInfo";
 import { useViewer } from "../ViewerContext";
 import { ColorRow } from "../components/ColorPicker";
+import { cssColor, parseColor } from "../components/colorUtils";
 import { HoverScrollText } from "../components/HoverScrollText";
 import {
   guiLabelClassName,
@@ -172,14 +173,14 @@ function SettingsRows() {
         <ColorRow
           id="leika-settings-accent"
           label="Accent color"
-          format="rgb"
-          value={accentColor ?? DEFAULT_ACCENT}
+          alpha={false}
+          value={parseColor(accentColor ?? DEFAULT_ACCENT)!}
           text={accentColor ?? "Default"}
           className="gui-row-controls"
           onReset={
             accentColor === null ? null : () => set({ accentColor: null })
           }
-          onValueChange={(accentColor) => set({ accentColor })}
+          onValueChange={(rgba) => set({ accentColor: cssColor(rgba, false) })}
         />
       </SettingsRow>
       <SettingsSelectRow

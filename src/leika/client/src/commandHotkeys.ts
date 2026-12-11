@@ -32,3 +32,38 @@ export function hotkeyMatches(event: HotkeyEvent, definition: string): boolean {
     event.altKey === parts.includes("alt")
   );
 }
+
+/** Elements, by tag or role, that a plain Space or Enter activates. Native
+ * form fields are left out: hotkeys skip them for every key. */
+const ACTIVATED_TAGS = new Set(["A", "BUTTON", "SUMMARY"]);
+const ACTIVATED_ROLES = new Set([
+  "button",
+  "checkbox",
+  "link",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "radio",
+  "switch",
+  "tab",
+]);
+
+/** Whether a key press is Space or Enter, unmodified, on a focused control
+ * that it activates, where a hotkey must not take it from the control. */
+export function activatesControl(
+  event: HotkeyEvent,
+  target: Pick<Element, "tagName" | "getAttribute"> | null,
+): boolean {
+  if (event.key !== " " && event.key !== "Enter") return false;
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+    return false;
+  }
+  if (target === null || typeof target.getAttribute !== "function") {
+    return false;
+  }
+  return (
+    ACTIVATED_TAGS.has(target.tagName) ||
+    ACTIVATED_ROLES.has(target.getAttribute("role") ?? "")
+  );
+}

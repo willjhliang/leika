@@ -53,8 +53,6 @@ function ImageComponent({ uuid, props }: GuiImageMessage) {
   const expand = React.useCallback(() => setOpened(true), []);
   const [fullscreen] = usePreviewFullscreen(uuid);
 
-  if (imageUrl === null) return null;
-
   return (
     <>
       <ImageWithExpand

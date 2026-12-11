@@ -1,4 +1,4 @@
-import { parseToRgb } from "./components/colorUtils";
+import { parseColor } from "./components/colorUtils";
 import { createStore, type Store } from "./store";
 import { persisted, type PersistedStorage } from "./utils/persisted";
 
@@ -74,7 +74,7 @@ function parseClientSettings(stored: unknown): ClientSettings {
     accentColor:
       typeof accent === "string" &&
       accent.length <= MAX_ACCENT_COLOR_CODE_UNITS &&
-      parseToRgb(accent) !== null
+      parseColor(accent) !== null
         ? accent
         : defaults.accentColor,
     imageFit: oneOf(

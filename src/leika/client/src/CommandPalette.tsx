@@ -18,6 +18,7 @@ import {
   useCommandPaletteOpen,
 } from "./CommandPaletteController";
 import {
+  activatesControl,
   commandHotkey,
   hotkeyMatches,
   type HotkeyBinding,
@@ -178,8 +179,9 @@ export function CommandPalette() {
   );
 }
 
-/** Bind window-level hotkeys, ignoring keystrokes typed into form fields and
- * keys something else (a popup, a drag, pane zoom) has already handled. */
+/** Bind window-level hotkeys, ignoring keystrokes typed into form fields,
+ * Space or Enter on a control they activate, and keys something else (a
+ * popup, a drag, pane zoom) has already handled. */
 function useHotkeys(hotkeys: readonly HotkeyBinding[]) {
   const handlers = useRef(hotkeys);
   handlers.current = hotkeys;
@@ -187,7 +189,13 @@ function useHotkeys(hotkeys: readonly HotkeyBinding[]) {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isFormElement(event.target)) return;
+      const target = event.target as Element | null;
+      if (
+        event.defaultPrevented ||
+        isFormElement(target) ||
+        activatesControl(event, target)
+      )
+        return;
       const match = handlers.current.find(([definition]) =>
         hotkeyMatches(event, definition),
       );

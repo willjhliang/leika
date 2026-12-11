@@ -73,7 +73,6 @@ function PaneImage(props: {
 }) {
   const preferredFit = useViewer().useSettings((state) => state.imageFit);
   const url = useObjectUrl(props.data, props.type);
-  if (url === null) return null;
   return (
     <MediaImage
       src={url}

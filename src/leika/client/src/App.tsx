@@ -78,38 +78,57 @@ function ViewerContents({ children }: { children: React.ReactNode }) {
 
 function AppLayout() {
   const mobile = useMobileView();
-  const left = useDockedWidth("left", false, mobile);
-  const right = useDockedWidth("right", false, mobile);
-  const headerLeft = useDockedWidth("left", true, mobile);
-  const headerRight = useDockedWidth("right", true, mobile);
   return (
     <div className="relative flex size-full overflow-hidden">
-      {/* Toasts sit on the left, clear of a left-docked panel. */}
-      <Toaster
-        limit={10}
-        style={{
-          left: `calc(${left}px + 1rem)`,
-          right: "auto",
-          marginInline: 0,
-          width: `min(24rem, calc(100vw - ${left}px - 2rem))`,
-        }}
-      />
+      <DockedToaster mobile={mobile} />
       <div className="relative h-full flex-1 overflow-hidden bg-background">
         {/* The panel sits beside the canvas rather than around it, so moving
             it, or switching to the phone's sheet, never remounts the
             workspace. */}
-        <div
-          className="absolute inset-y-0 flex flex-col"
-          style={{ left, right }}
-        >
-          <PageTabs startInset={headerLeft} endInset={headerRight} />
-          <div className="relative min-h-0 flex-1">
-            <ViewportWorkspace />
-          </div>
-        </div>
+        <CanvasInset mobile={mobile}>
+          <ViewportWorkspace />
+        </CanvasInset>
         {!mobile && <ControlPanelFrame />}
       </div>
       {mobile && <BottomPanel />}
     </div>
+  );
+}
+
+/** The page tabs and the workspace, clear of a docked panel. The workspace
+ * comes in as children, so resizing the panel re-renders only this frame. */
+function CanvasInset({
+  mobile,
+  children,
+}: {
+  mobile: boolean;
+  children: React.ReactNode;
+}) {
+  const left = useDockedWidth("left", false, mobile);
+  const right = useDockedWidth("right", false, mobile);
+  return (
+    <div className="absolute inset-y-0 flex flex-col" style={{ left, right }}>
+      <PageTabs
+        startInset={useDockedWidth("left", true, mobile)}
+        endInset={useDockedWidth("right", true, mobile)}
+      />
+      <div className="relative min-h-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/** Toasts sit on the left, clear of a left-docked panel. */
+function DockedToaster({ mobile }: { mobile: boolean }) {
+  const left = useDockedWidth("left", false, mobile);
+  return (
+    <Toaster
+      limit={10}
+      style={{
+        left: `calc(${left}px + 1rem)`,
+        right: "auto",
+        marginInline: 0,
+        width: `min(24rem, calc(100vw - ${left}px - 2rem))`,
+      }}
+    />
   );
 }

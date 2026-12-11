@@ -94,6 +94,21 @@ describe("markdown carry ownership", () => {
     expect(callbacks.size).toBe(0);
   });
 
+  it("releases ownership after the settlement cap while the target keeps moving", () => {
+    // A streaming document can move its target every frame; the cap is what
+    // ends the frame loop then.
+    const { frame, target, setTargetTop } = elements(500);
+    const { callbacks, platform, run } = fakeFrames();
+    startMarkdownCarry(frame, target, {}, platform);
+    run(MARKDOWN_CARRY_DURATION_MS);
+    for (let at = 1; at <= MARKDOWN_CARRY_SETTLEMENT_FRAMES; at += 1) {
+      expect(callbacks.size).toBe(1);
+      setTargetTop(500 + at * 10);
+      run(MARKDOWN_CARRY_DURATION_MS + at * 16);
+    }
+    expect(callbacks.size).toBe(0);
+  });
+
   it("a stale callback cannot clear or reschedule a newer generation", () => {
     const first = {};
     const second = {};

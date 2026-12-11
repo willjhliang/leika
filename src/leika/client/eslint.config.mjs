@@ -37,13 +37,9 @@ export default defineConfig(
   },
   {
     files: [
-      "src/components/ui/badge.tsx",
-      "src/components/ui/button-group.tsx",
       "src/components/ui/button.tsx",
       "src/components/ui/combobox.tsx",
-      "src/components/ui/tabs.tsx",
       "src/components/ui/toast.tsx",
-      "src/components/ui/toggle.tsx",
     ],
     rules: { "react-refresh/only-export-components": "off" },
   },

@@ -8,16 +8,17 @@ import {
 } from "./ViewerContext";
 import type { Message } from "./WebsocketMessages";
 
+/** How often one control may report to Python. */
 export const GUI_MESSAGE_THROTTLE_MS = 50;
 
 /** A throttled sender for this viewer. Its identity is stable, since it goes
  * into effect dependencies and context values, and its timer is cleared on
  * unmount. */
-export function useThrottledMessageSender(throttleMilliseconds: number) {
+export function useThrottledMessageSender() {
   const viewer = useViewer();
   const sender = React.useMemo(
-    () => makeThrottledMessageSender(viewer, throttleMilliseconds),
-    [viewer, throttleMilliseconds],
+    () => makeThrottledMessageSender(viewer),
+    [viewer],
   );
   React.useEffect(() => sender.cancel, [sender]);
   return sender;
@@ -59,10 +60,7 @@ function prepareGuiRefresh(
  * the submit that commits it. `coalesce: false` gives an event, such as a
  * press, a slot of its own: two presses are two presses. `cancel` drops what
  * waits; the sender stays usable. */
-export function makeThrottledMessageSender(
-  viewer: ViewerContextContents,
-  throttleMilliseconds: number,
-) {
+export function makeThrottledMessageSender(viewer: ViewerContextContents) {
   let readyToSend = true;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
   // Each message keeps the sender of the connection it was made on, so a
@@ -82,7 +80,7 @@ export function makeThrottledMessageSender(
       pending.clear();
       for (const { message, sendMessage } of queued) sendMessage(message);
       openWindow();
-    }, throttleMilliseconds);
+    }, GUI_MESSAGE_THROTTLE_MS);
   }
 
   function send(message: Message, options?: { coalesce?: boolean }) {

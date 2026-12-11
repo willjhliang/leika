@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { toast } from "./components/ui/toast";
 import { FileDownloadAssembler } from "./fileDownloadAssembler";
+import { handleFileDownloadMessage } from "./fileDownloadHandler";
 import {
   FileTransferPart,
   FileTransferStartDownload,
@@ -67,5 +69,29 @@ describe("FileDownloadAssembler", () => {
     assembler.accept(start({ part_count: 1 }));
     assembler.reset();
     expect(assembler.accept(part(0, [1, 2, 3]))).toBeNull();
+  });
+});
+
+describe("handleFileDownloadMessage", () => {
+  it("keeps a download link's toast, and its URL, until dismissed", () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:link");
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    const add = vi.spyOn(toast, "add");
+    handleFileDownloadMessage(
+      start({ disposition: "link", part_count: 0, filename: "signal.csv" }),
+      new FileDownloadAssembler(),
+    );
+
+    const options = add.mock.calls[0][0];
+    expect(options).toMatchObject({
+      id: "transfer",
+      title: "signal.csv",
+      timeout: 0,
+      data: { closeButton: true },
+    });
+    expect(revoke).not.toHaveBeenCalled();
+    options.onRemove!();
+    expect(revoke).toHaveBeenCalledWith("blob:link");
+    vi.restoreAllMocks();
   });
 });

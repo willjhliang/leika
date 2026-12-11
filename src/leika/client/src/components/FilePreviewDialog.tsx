@@ -8,10 +8,7 @@ import * as React from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import {
-  GUI_MESSAGE_THROTTLE_MS,
-  useThrottledMessageSender,
-} from "../WebsocketUtils";
+import { useThrottledMessageSender } from "../WebsocketUtils";
 import {
   beginFilePreviewScroll,
   closeFilePreview,
@@ -312,7 +309,7 @@ export function FilePreviewHost() {
     filePreviewStore.watchedVersion,
     filePreviewStore.watchedVersion,
   );
-  const { send } = useThrottledMessageSender(GUI_MESSAGE_THROTTLE_MS);
+  const { send } = useThrottledMessageSender();
   const sourceUuid = preview?.sourceUuid ?? null;
 
   React.useEffect(() => {

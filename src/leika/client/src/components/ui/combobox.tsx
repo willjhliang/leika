@@ -29,7 +29,8 @@ function ComboboxTrigger({
 }
 
 /** Leika: the popup's search box only; stock shadcn's trigger and clear
- * buttons inside the input are not used. */
+ * buttons inside the input are not used. The input keeps the 14px right inset
+ * their empty addon gave it. */
 function ComboboxInput({
   className,
   disabled = false,
@@ -38,7 +39,7 @@ function ComboboxInput({
   return (
     <InputGroup className={cn("w-auto", className)}>
       <ComboboxPrimitive.Input
-        render={<InputGroupInput disabled={disabled} />}
+        render={<InputGroupInput disabled={disabled} className="pr-3.5" />}
         {...props}
       />
     </InputGroup>

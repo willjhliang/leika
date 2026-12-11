@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { commandHotkey, hotkeyMatches } from "./commandHotkeys";
+import {
+  activatesControl,
+  commandHotkey,
+  hotkeyMatches,
+} from "./commandHotkeys";
 
 const event = (
   overrides: Partial<{
@@ -61,5 +65,39 @@ describe("hotkeyMatches", () => {
     expect(hotkeyMatches(event({ key: " ", altKey: true }), "alt+space")).toBe(
       true,
     );
+  });
+});
+
+describe("activatesControl", () => {
+  const element = (tagName: string, role: string | null = null) => ({
+    tagName,
+    getAttribute: () => role,
+  });
+
+  it("leaves Space and Enter to the focused control they activate", () => {
+    for (const target of [
+      element("BUTTON"),
+      element("A"),
+      element("SUMMARY"),
+      element("SPAN", "checkbox"),
+      element("BUTTON", "switch"),
+      element("DIV", "tab"),
+      element("DIV", "option"),
+      element("DIV", "menuitem"),
+    ]) {
+      expect(activatesControl(event({ key: " " }), target)).toBe(true);
+      expect(activatesControl(event({ key: "Enter" }), target)).toBe(true);
+    }
+  });
+
+  it("lets other keys, modified keys and other targets through", () => {
+    expect(activatesControl(event({ key: "k" }), element("BUTTON"))).toBe(
+      false,
+    );
+    expect(
+      activatesControl(event({ key: " ", shiftKey: true }), element("BUTTON")),
+    ).toBe(false);
+    expect(activatesControl(event({ key: " " }), element("DIV"))).toBe(false);
+    expect(activatesControl(event({ key: " " }), null)).toBe(false);
   });
 });
