@@ -1,8 +1,10 @@
 import { createStore } from "../store";
-import { displayedViewportPage } from "./viewportSelectors";
-import type { ViewportVideoPane, ViewportState } from "./ViewportState";
-
-import type { PlaybackState } from "./playbackController";
+import {
+  displayedViewportPage,
+  type ViewportState,
+  type ViewportVideoPane,
+} from "./ViewportState";
+import type { PlaybackState } from "./PlaybackControls";
 
 type Member = {
   video: HTMLVideoElement;
@@ -53,7 +55,10 @@ export class VideoPlayback {
       this.initialized = true;
     }
     this.expected = panes;
-    if (document.hidden) this.suspend();
+    if (document.hidden) {
+      this.freeze();
+      this.members.forEach((m) => this.stop(m));
+    }
     const fps = first?.props.fps ?? null;
     this.state.set({
       fps: [...panes.values()].every((p) => p.props.fps === fps) ? fps : null,
@@ -140,11 +145,6 @@ export class VideoPlayback {
       },
       remove,
     };
-  }
-
-  private suspend(): void {
-    this.freeze();
-    this.members.forEach((m) => this.stop(m));
   }
 
   play = (): void => {
@@ -380,17 +380,19 @@ export class VideoPlaybackRegistry {
     string,
     { playback: VideoPlayback; references: number; expected: boolean }
   >();
-  get(key: string): VideoPlayback {
+  private entry(key: string) {
     let entry = this.groups.get(key);
     if (!entry) {
       entry = { playback: new VideoPlayback(), references: 0, expected: false };
       this.groups.set(key, entry);
     }
-    return entry.playback;
+    return entry;
+  }
+  get(key: string): VideoPlayback {
+    return this.entry(key).playback;
   }
   retain(key: string): () => void {
-    this.get(key);
-    const entry = this.groups.get(key)!;
+    const entry = this.entry(key);
     entry.references++;
     return () => {
       entry.references--;
@@ -398,20 +400,13 @@ export class VideoPlaybackRegistry {
     };
   }
   reconcile(state: ViewportState): void {
-    const page = displayedViewportPage(state, state.displayPageId);
+    const page = displayedViewportPage(state);
     const groups = new Map<string, Map<string, ViewportVideoPane>>();
-    if (page) {
-      for (const pane of Object.values(page.panes)) {
-        if (pane.kind !== "video") continue;
-        const key = videoPlaybackKey(pane, page.pageId);
-        let members = groups.get(key);
-        if (!members) {
-          members = new Map();
-          groups.set(key, members);
-        }
-        members.set(pane.paneId, pane);
-        this.get(key);
-      }
+    for (const pane of Object.values(page?.panes ?? {})) {
+      if (pane.kind !== "video") continue;
+      const key = videoPlaybackKey(pane, page!.pageId);
+      groups.set(key, (groups.get(key) ?? new Map()).set(pane.paneId, pane));
+      this.get(key);
     }
     for (const [key, entry] of this.groups) {
       const members = groups.get(key);

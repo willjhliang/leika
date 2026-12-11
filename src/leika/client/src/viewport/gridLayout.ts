@@ -14,7 +14,6 @@ const NOMINAL_GRID_DIVISIONS = 60;
 const MIN_PANE_COLUMNS = 4;
 const MIN_PANE_ROWS = 3;
 const DROP_EDGE_FRACTION = 0.25;
-export const GRID_EPSILON = 1e-9;
 
 export interface WorkspaceSize {
   width: number;
@@ -35,15 +34,23 @@ export interface GridSpec {
   cellHeight: number;
 }
 
+/** The grid line between two children of a split. Every value is in whole
+ * grid cells. */
 export interface DividerGeometry {
   key: string;
+  /** The split's child-index path from the root. */
   path: ViewportLayoutPath;
-  dividerIndex: number;
+  /** The child before the divider. */
+  index: number;
   direction: ViewportSplitDirection;
+  /** The split's rectangle. */
   nodeRect: GridRect;
   coordinate: number;
-  childSpans: number[];
-  childMinimums: number[];
+  /** How far the divider can move before a child gets below its minimum. */
+  minimum: number;
+  maximum: number;
+  /** Every child's span along the split. */
+  spans: number[];
   beforePaneId: string;
   afterPaneId: string;
 }
@@ -64,74 +71,56 @@ function minimumSubtreeSpan(
   if (node.type === "pane") {
     return axis === "row" ? MIN_PANE_COLUMNS : MIN_PANE_ROWS;
   }
-  const childSpans = node.children.map((child) =>
-    minimumSubtreeSpan(child, axis),
-  );
-  if (node.direction === axis) {
-    return childSpans.reduce((sum, span) => sum + span, 0);
-  }
-  let maximum = 0;
-  for (const span of childSpans) maximum = Math.max(maximum, span);
-  return maximum;
+  const spans = node.children.map((child) => minimumSubtreeSpan(child, axis));
+  return node.direction === axis
+    ? spans.reduce((sum, span) => sum + span, 0)
+    : Math.max(...spans);
 }
 
-/** Fit a 60 x 60 grid to the workspace with independent axis scales.
- * Dense layouts grow each axis in multiples of 60 to preserve equal splits
- * while still satisfying every subtree's minimum span. */
+/** Fit a 60 x 60 grid to the workspace with independent axis scales. Dense
+ * layouts grow an axis in multiples of 60, which keeps equal splits exact
+ * while every subtree gets its minimum span. */
 export function gridSpecForLayout(
   layout: ViewportLayout,
   workspace: WorkspaceSize,
 ): GridSpec {
-  const { root } = layout;
-  const minimumColumns = root === null ? 0 : minimumSubtreeSpan(root, "row");
-  const minimumRows = root === null ? 0 : minimumSubtreeSpan(root, "column");
-  const columns =
-    Math.max(1, Math.ceil(minimumColumns / NOMINAL_GRID_DIVISIONS)) *
-    NOMINAL_GRID_DIVISIONS;
-  const rows =
-    Math.max(1, Math.ceil(minimumRows / NOMINAL_GRID_DIVISIONS)) *
-    NOMINAL_GRID_DIVISIONS;
-  if (workspace.width <= 0 || workspace.height <= 0) {
-    return {
-      columns,
-      rows,
-      cellWidth: 0,
-      cellHeight: 0,
-    };
-  }
+  const lines = (axis: ViewportSplitDirection): number => {
+    const minimum =
+      layout.root === null ? 0 : minimumSubtreeSpan(layout.root, axis);
+    return (
+      Math.max(1, Math.ceil(minimum / NOMINAL_GRID_DIVISIONS)) *
+      NOMINAL_GRID_DIVISIONS
+    );
+  };
+  const columns = lines("row");
+  const rows = lines("column");
+  const measured = workspace.width > 0 && workspace.height > 0;
   return {
     columns,
     rows,
-    cellWidth: workspace.width / columns,
-    cellHeight: workspace.height / rows,
+    cellWidth: measured ? workspace.width / columns : 0,
+    cellHeight: measured ? workspace.height / rows : 0,
   };
 }
 
+/** Divide `total` grid cells by weight, keeping each child's minimum. */
 function allocateGridSpans(
   total: number,
-  weights: readonly unknown[],
+  weights: readonly number[],
   minimums: readonly number[],
 ): number[] {
-  if (minimums.length === 0) return [];
-  const minimumTotal = minimums.reduce((sum, span) => sum + span, 0);
-  if (total + GRID_EPSILON < minimumTotal) {
-    throw new Error("Viewport grid is smaller than its subtree minimum.");
-  }
-
   const normalized = normalizeViewportWeights(weights, minimums.length);
   const spans: number[] = [];
   let consumed = 0;
-  let remainingMinimum = minimumTotal;
+  let remainingMinimum = minimums.reduce((sum, span) => sum + span, 0);
   let cumulativeWeight = 0;
   for (let index = 0; index < minimums.length - 1; index++) {
     remainingMinimum -= minimums[index];
     cumulativeWeight += normalized[index];
-    const idealEnd = Math.round(total * cumulativeWeight);
-    const maximumEnd = Math.floor(total - remainingMinimum + GRID_EPSILON);
     const end = clamp(
-      idealEnd,
-      Math.ceil(consumed + minimums[index]),
-      maximumEnd,
+      Math.round(total * cumulativeWeight),
+      consumed + minimums[index],
+      total - remainingMinimum,
     );
     spans.push(end - consumed);
     consumed = end;
@@ -142,10 +131,6 @@ function allocateGridSpans(
 
 function firstPaneId(node: ViewportLayoutNode): string {
   return node.type === "pane" ? node.pane_id : firstPaneId(node.children[0]);
-}
-
-function dividerKey(path: ViewportLayoutPath, dividerIndex: number): string {
-  return path.join(".") + ":" + dividerIndex;
 }
 
 /** Resolve layout weights to integer internal grid lines and pane rectangles. */
@@ -166,44 +151,39 @@ export function computeLayoutGeometry(
       panes[node.pane_id] = rect;
       return;
     }
-
-    const total = node.direction === "row" ? rect.width : rect.height;
+    const row = node.direction === "row";
     const minimums = node.children.map((child) =>
       minimumSubtreeSpan(child, node.direction),
     );
-    const spans = allocateGridSpans(total, node.weights, minimums);
-    let offset = node.direction === "row" ? rect.x : rect.y;
+    const spans = allocateGridSpans(
+      row ? rect.width : rect.height,
+      node.weights,
+      minimums,
+    );
+    let offset = row ? rect.x : rect.y;
     node.children.forEach((child, index) => {
-      const childRect =
-        node.direction === "row"
-          ? {
-              x: offset,
-              y: rect.y,
-              width: spans[index],
-              height: rect.height,
-            }
-          : {
-              x: rect.x,
-              y: offset,
-              width: rect.width,
-              height: spans[index],
-            };
-      visit(child, childRect, [...path, index]);
+      visit(
+        child,
+        row
+          ? { ...rect, x: offset, width: spans[index] }
+          : { ...rect, y: offset, height: spans[index] },
+        [...path, index],
+      );
       offset += spans[index];
-      if (index < node.children.length - 1) {
-        dividers.push({
-          key: dividerKey(path, index),
-          path,
-          dividerIndex: index,
-          direction: node.direction,
-          nodeRect: rect,
-          coordinate: offset,
-          childSpans: spans,
-          childMinimums: minimums,
-          beforePaneId: firstPaneId(node.children[index]),
-          afterPaneId: firstPaneId(node.children[index + 1]),
-        });
-      }
+      if (index === node.children.length - 1) return;
+      dividers.push({
+        key: path.join(".") + ":" + index,
+        path,
+        index,
+        direction: node.direction,
+        nodeRect: rect,
+        coordinate: offset,
+        minimum: offset - spans[index] + minimums[index],
+        maximum: offset + spans[index + 1] - minimums[index + 1],
+        spans,
+        beforePaneId: firstPaneId(child),
+        afterPaneId: firstPaneId(node.children[index + 1]),
+      });
     });
   };
 
@@ -221,6 +201,8 @@ export function pointInsidePane(rect: GridRect, x: number, y: number): boolean {
   );
 }
 
+/** The edge of `rect` within a quarter of its size nearest the point, else
+ * its center. */
 export function dropRegionForPoint(
   rect: GridRect,
   x: number,
@@ -228,24 +210,16 @@ export function dropRegionForPoint(
 ): ViewportDropRegion {
   const relativeX = (x - rect.x) / rect.width;
   const relativeY = (y - rect.y) / rect.height;
-  const candidates: {
-    region: Exclude<ViewportDropRegion, "center">;
-    score: number;
-  }[] = [];
-  if (relativeX < DROP_EDGE_FRACTION) {
-    candidates.push({ region: "left", score: relativeX });
-  }
-  if (relativeX > 1 - DROP_EDGE_FRACTION) {
-    candidates.push({ region: "right", score: 1 - relativeX });
-  }
-  if (relativeY < DROP_EDGE_FRACTION) {
-    candidates.push({ region: "top", score: relativeY });
-  }
-  if (relativeY > 1 - DROP_EDGE_FRACTION) {
-    candidates.push({ region: "bottom", score: 1 - relativeY });
-  }
-  candidates.sort((left, right) => left.score - right.score);
-  return candidates[0]?.region ?? "center";
+  const edges: [ViewportDropRegion, number][] = [
+    ["left", relativeX],
+    ["right", 1 - relativeX],
+    ["top", relativeY],
+    ["bottom", 1 - relativeY],
+  ];
+  const [region, distance] = edges.reduce((nearest, edge) =>
+    edge[1] < nearest[1] ? edge : nearest,
+  );
+  return distance < DROP_EDGE_FRACTION ? region : "center";
 }
 
 export function directionalPaneTarget(
@@ -268,37 +242,25 @@ export function directionalPaneTarget(
     const cross = horizontal ? deltaY : deltaX;
     return [{ paneId, distance: primary * primary + cross * cross }];
   });
-  candidates.sort((left, right) => {
-    const distance = left.distance - right.distance;
-    if (distance !== 0) return distance;
-    // Pane IDs are protocol identifiers, not natural-language labels. A
-    // code-unit tie break is reproducible across browser/OS locales.
-    return left.paneId < right.paneId ? -1 : left.paneId > right.paneId ? 1 : 0;
-  });
+  // Ties break by code unit, the same in every locale.
+  candidates.sort(
+    (left, right) =>
+      left.distance - right.distance || (left.paneId < right.paneId ? -1 : 1),
+  );
   return candidates[0]?.paneId ?? null;
 }
 
-/** Move a divider to an integer grid line while respecting subtree minima. */
+/** Move a divider to an integer grid line within its bounds. */
 export function resizeLayoutAtGridLine(
   layout: ViewportLayout,
   divider: DividerGeometry,
   requestedGridLine: number,
 ): { layout: ViewportLayout; gridLine: number } {
-  const index = divider.dividerIndex;
-  const childStart = divider.coordinate - divider.childSpans[index];
-  const childEnd = divider.coordinate + divider.childSpans[index + 1];
-  const minimum = Math.ceil(
-    childStart + divider.childMinimums[index] - GRID_EPSILON,
-  );
-  const maximum = Math.floor(
-    childEnd - divider.childMinimums[index + 1] + GRID_EPSILON,
-  );
-  const gridLine = clamp(requestedGridLine, minimum, maximum);
+  const gridLine = clamp(requestedGridLine, divider.minimum, divider.maximum);
   if (gridLine === divider.coordinate) return { layout, gridLine };
-  const spans = [...divider.childSpans];
-  const delta = gridLine - divider.coordinate;
-  spans[index] += delta;
-  spans[index + 1] -= delta;
+  const spans = [...divider.spans];
+  spans[divider.index] += gridLine - divider.coordinate;
+  spans[divider.index + 1] -= gridLine - divider.coordinate;
   return {
     layout: setViewportSplitWeights(layout, divider.path, spans),
     gridLine,

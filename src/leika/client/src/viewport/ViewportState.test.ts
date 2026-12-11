@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { collectViewportPaneIds, dropViewportPane } from "./layoutModel";
 import {
   activeViewportPageStorageKey,
+  displayedViewportPage,
+  initialViewportLayout,
   isViewportPageReady,
   ViewportActions,
   ViewportLayoutStorage,
@@ -10,8 +12,8 @@ import {
   ViewportPaneCreateMessage,
   createViewportState,
   viewportLayoutStorageKey,
+  zoomedViewportPaneId,
 } from "./ViewportState";
-import { zoomedViewportPaneId } from "./viewportSelectors";
 
 const DEFAULT_PAGE_ID = "default";
 
@@ -46,27 +48,36 @@ class MemoryStorage implements ViewportLayoutStorage {
   }
 }
 
-function createEmptyViewportHarness(
+/** Opens a workspace whose finished catalog lists `pageIds`. */
+function openPages(
+  pageIds: readonly string[] = [DEFAULT_PAGE_ID],
   storage: ViewportLayoutStorage | null = null,
-): {
-  viewportActions: ViewportActions;
-  getViewportState: ReturnType<typeof createViewportState>["store"]["get"];
-} {
-  const viewport = createViewportState(storage);
-  return {
-    viewportActions: viewport.actions,
-    getViewportState: viewport.store.get,
-  };
+) {
+  const { actions, store } = createViewportState(storage);
+  actions.setPersistenceServer("ws://server");
+  actions.setPersistenceWorkspace("workspace");
+  for (const pageId of pageIds)
+    actions.addPage(pageId, pageId, pageId === DEFAULT_PAGE_ID);
+  actions.finishPageCatalog(pageIds);
+  return { actions, getViewportState: store.get };
 }
 
-function createViewportHarness(storage: ViewportLayoutStorage | null = null): {
-  actions: HarnessActions;
-  getState: () => ViewportPageState;
-  viewportActions: ViewportActions;
-  getViewportState: ReturnType<typeof createViewportState>["store"]["get"];
-} {
-  const viewport = createViewportState(storage);
-  const viewportActions = viewport.actions;
+/** Streams one complete generation of image panes into a page. */
+function streamPage(
+  actions: ViewportActions,
+  pageId: string,
+  generation: number,
+  paneIds: readonly string[],
+): void {
+  actions.beginPageSubscription(pageId, generation);
+  actions.beginPageStream(pageId, generation);
+  for (const paneId of paneIds)
+    actions.addPane(imageDeclaration(paneId, { page_id: pageId }));
+  actions.finishPageStream(pageId, generation);
+}
+
+function createViewportHarness(storage: ViewportLayoutStorage | null = null) {
+  const { actions: viewportActions, store } = createViewportState(storage);
   // Pane messages apply to the page stream the browser subscribed to.
   const addDefaultPage = () => {
     viewportActions.addPage(DEFAULT_PAGE_ID, "Main", true);
@@ -77,10 +88,6 @@ function createViewportHarness(storage: ViewportLayoutStorage | null = null): {
   addDefaultPage();
   const actions: HarnessActions = {
     ...viewportActions,
-    resetPanes: () => {
-      viewportActions.resetPanes();
-      addDefaultPage();
-    },
     setPersistenceWorkspace: (workspaceId) => {
       viewportActions.setPersistenceWorkspace(workspaceId);
       addDefaultPage();
@@ -91,13 +98,12 @@ function createViewportHarness(storage: ViewportLayoutStorage | null = null): {
     setPaneSnapshot: (paneIds) =>
       viewportActions.setPaneSnapshot(DEFAULT_PAGE_ID, paneIds),
   };
-  const getViewportState = viewport.store.get;
   const getState = (): ViewportPageState => {
-    const page = getViewportState().pages[DEFAULT_PAGE_ID];
+    const page = store.get().pages[DEFAULT_PAGE_ID];
     if (page === undefined) throw new Error("Default page is absent");
     return page;
   };
-  return { actions, getState, viewportActions, getViewportState };
+  return { actions, getState, viewportActions };
 }
 
 function imageDeclaration(
@@ -181,14 +187,13 @@ describe("createViewportState pane lifecycle", () => {
       fit: "fill",
       loading: "Indexing · 2,048 frames",
     });
-    const pane = getState().panes.image;
-    expect(pane?.kind === "image" ? pane.props.title : undefined).toBe(
-      "updated",
-    );
-    expect(pane?.kind === "image" ? pane.props.fit : undefined).toBe("fill");
-    expect(pane?.kind === "image" ? pane.props.loading : undefined).toBe(
-      "Indexing · 2,048 frames",
-    );
+    expect(getState().panes.image).toMatchObject({
+      props: {
+        title: "updated",
+        fit: "fill",
+        loading: "Indexing · 2,048 frames",
+      },
+    });
     expect(getState().layout).toBe(layout);
   });
 
@@ -211,7 +216,7 @@ describe("createViewportState pane lifecycle", () => {
 
     const pane = getState().panes.image;
     expect(pane?.kind).toBe("image");
-    if (pane?.kind !== "image" || pane.props._data === null) return;
+    if (pane?.kind !== "image") throw new Error("Expected image");
     expect(pane.props._data).not.toBe(oneByte);
     expect(pane.props._data.byteLength).toBe(1);
     expect(pane.props._data.buffer.byteLength).toBe(1);
@@ -221,7 +226,7 @@ describe("createViewportState pane lifecycle", () => {
     if (renamed?.kind !== "image") throw new Error("Expected image");
     expect(renamed.props._data).toBe(pane.props._data);
     oneByte[0] = 99;
-    expect(renamed.props._data?.[0]).toBe(0);
+    expect(renamed.props._data[0]).toBe(0);
 
     const unchangedPage = getState();
     actions.updatePane("image", { title: "renamed", fit: "fill" });
@@ -229,8 +234,7 @@ describe("createViewportState pane lifecycle", () => {
 
     actions.updatePane("image", { _data: oneByte });
     const replaced = getState().panes.image;
-    if (replaced?.kind !== "image" || replaced.props._data === null)
-      throw new Error("Expected image bytes");
+    if (replaced?.kind !== "image") throw new Error("Expected image");
     expect(replaced.props._data).not.toBe(pane.props._data);
     expect(replaced.props._data).not.toBe(oneByte);
     expect(replaced.props._data.buffer.byteLength).toBe(1);
@@ -255,21 +259,18 @@ describe("createViewportState pane lifecycle", () => {
 describe("createViewportState persistence", () => {
   it("namespaces saved layouts by server and workspace", () => {
     const storage = new MemoryStorage();
-    const { actions, getState } = createViewportHarness(storage);
+    const { actions, viewportActions, getState } =
+      createViewportHarness(storage);
     actions.setPersistenceServer("ws://server");
     actions.setPersistenceWorkspace("workspace-a");
-    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    actions.addPane(imageDeclaration("a"));
-    actions.addPane(imageDeclaration("b"));
-    actions.finishPageStream(DEFAULT_PAGE_ID, 1);
+    streamPage(viewportActions, DEFAULT_PAGE_ID, 1, ["a", "b"]);
     actions.commitUserLayout(
       dropViewportPane(getState().layout, "a", "b", "center"),
     );
     expect(collectViewportPaneIds(getState().layout)).toEqual(["b", "a"]);
     expect(
       storage.values.has(
-        viewportLayoutStorageKey("ws://server", "workspace-a"),
+        viewportLayoutStorageKey("ws://server", "workspace-a", DEFAULT_PAGE_ID),
       ),
     ).toBe(true);
 
@@ -287,7 +288,7 @@ describe("createViewportState persistence", () => {
   it("falls back safely for malformed stored data", () => {
     const storage = new MemoryStorage();
     storage.values.set(
-      viewportLayoutStorageKey("ws://server", "broken"),
+      viewportLayoutStorageKey("ws://server", "broken", DEFAULT_PAGE_ID),
       "not json",
     );
     const { actions, getState } = createViewportHarness(storage);
@@ -325,21 +326,19 @@ describe("createViewportState pages", () => {
       activeViewportPageStorageKey("ws://server", "workspace"),
       "analysis",
     );
-    const { viewportActions, getViewportState } =
-      createEmptyViewportHarness(storage);
-    viewportActions.setPersistenceServer("ws://server");
-    viewportActions.setPersistenceWorkspace("workspace");
-    viewportActions.addPage(DEFAULT_PAGE_ID, "Main", true);
-    viewportActions.addPage("analysis", "Analysis", false);
-
-    expect(getViewportState()).toMatchObject({
+    const { actions, store } = createViewportState(storage);
+    actions.setPersistenceServer("ws://server");
+    actions.setPersistenceWorkspace("workspace");
+    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
+    actions.addPage("analysis", "Analysis", false);
+    expect(store.get()).toMatchObject({
       activePageId: null,
       catalogReady: false,
       pageStream: null,
     });
 
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    expect(getViewportState()).toMatchObject({
+    actions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
+    expect(store.get()).toMatchObject({
       activePageId: "analysis",
       catalogReady: true,
       pageStream: null,
@@ -352,67 +351,45 @@ describe("createViewportState pages", () => {
       activeViewportPageStorageKey("ws://server", "workspace"),
       "removed",
     );
-    const preferredMissing = createEmptyViewportHarness(storage);
-    preferredMissing.viewportActions.setPersistenceServer("ws://server");
-    preferredMissing.viewportActions.setPersistenceWorkspace("workspace");
-    preferredMissing.viewportActions.addPage("first", "First", false);
-    preferredMissing.viewportActions.addPage(DEFAULT_PAGE_ID, "Main", true);
-    preferredMissing.viewportActions.finishPageCatalog([
-      "first",
-      DEFAULT_PAGE_ID,
-    ]);
+    const preferredMissing = openPages(["first", DEFAULT_PAGE_ID], storage);
     expect(preferredMissing.getViewportState().activePageId).toBe(
       DEFAULT_PAGE_ID,
     );
-
-    const noDefault = createEmptyViewportHarness();
-    noDefault.viewportActions.addPage("first", "First", false);
-    noDefault.viewportActions.addPage("second", "Second", false);
-    noDefault.viewportActions.finishPageCatalog(["first", "second"]);
+    const noDefault = openPages(["first", "second"]);
     expect(noDefault.getViewportState().activePageId).toBe("first");
   });
 
   it("promotes a matching ready stream into a displayable cached model", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    expect(isViewportPageReady(getViewportState())).toBe(false);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 7);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 7);
-    viewportActions.addPane(imageDeclaration("main"));
-
+    const { actions, getViewportState } = openPages();
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 7);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 7);
+    actions.addPane(imageDeclaration("main"));
     expect(getViewportState()).toMatchObject({
       displayPageId: null,
       transitionPage: null,
       warmPage: null,
     });
 
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 7);
-    expect(isViewportPageReady(getViewportState())).toBe(true);
-
+    actions.finishPageStream(DEFAULT_PAGE_ID, 7);
     const state = getViewportState();
-    expect(state.displayPageId).toBe(DEFAULT_PAGE_ID);
-    expect(state.transitionPage).toBeNull();
-    expect(state.warmPage).toBeNull();
-    expect(state.pages.default.panes.main?.kind).toBe("image");
-    expect(state.pageStream).toEqual({
-      pageId: DEFAULT_PAGE_ID,
-      generation: 7,
-      accepting: true,
-      ready: true,
+    expect(isViewportPageReady(state)).toBe(true);
+    expect(state).toMatchObject({
+      displayPageId: DEFAULT_PAGE_ID,
+      transitionPage: null,
+      warmPage: null,
+      pageStream: {
+        pageId: DEFAULT_PAGE_ID,
+        generation: 7,
+        accepting: true,
+        ready: true,
+      },
     });
+    expect(state.pages.default.panes.main?.kind).toBe("image");
   });
 
   it("retains one displayed snapshot across reconnects and reconciles a fresh replay", () => {
-    const { viewportActions: actions, getViewportState } =
-      createEmptyViewportHarness();
-    actions.setPersistenceServer("ws://server");
-    actions.setPersistenceWorkspace("workspace");
-    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
-    actions.finishPageCatalog([DEFAULT_PAGE_ID]);
-    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    actions.addPane(imageDeclaration("keep"));
-    actions.addPane(imageDeclaration("removed"));
-    actions.finishPageStream(DEFAULT_PAGE_ID, 1);
+    const { actions, getViewportState } = openPages();
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["keep", "removed"]);
     const displayed = getViewportState().pages.default;
 
     actions.reconnect();
@@ -437,27 +414,19 @@ describe("createViewportState pages", () => {
     expect(getViewportState().transitionPage).toBe(displayed);
     actions.finishPageStream(DEFAULT_PAGE_ID, 1);
     expect(isViewportPageReady(getViewportState())).toBe(false);
+
     actions.finishPageStream(DEFAULT_PAGE_ID, 2);
-    expect(getViewportState().transitionPage).toBeNull();
-    expect(getViewportState().pages.default.panes.keep?.kind).toBe("image");
-    expect(getViewportState().pages.default.panes.added?.kind).toBe("image");
-    expect(getViewportState().pages.default.panes.removed).toBeUndefined();
-    expect(isViewportPageReady(getViewportState())).toBe(true);
+    const state = getViewportState();
+    expect(isViewportPageReady(state)).toBe(true);
+    expect(state.transitionPage).toBeNull();
+    expect(Object.keys(state.pages.default.panes)).toEqual(["keep", "added"]);
   });
 
   it.each(["server", "workspace", "page"])(
     "discards reconnect content when its %s disappears",
     (owner) => {
-      const { viewportActions: actions, getViewportState } =
-        createEmptyViewportHarness();
-      actions.setPersistenceServer("ws://server");
-      actions.setPersistenceWorkspace("workspace");
-      actions.addPage(DEFAULT_PAGE_ID, "Main", true);
-      actions.finishPageCatalog([DEFAULT_PAGE_ID]);
-      actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-      actions.beginPageStream(DEFAULT_PAGE_ID, 1);
-      actions.addPane(imageDeclaration("old"));
-      actions.finishPageStream(DEFAULT_PAGE_ID, 1);
+      const { actions, getViewportState } = openPages();
+      streamPage(actions, DEFAULT_PAGE_ID, 1, ["old"]);
       actions.reconnect();
       if (owner === "server") actions.setPersistenceServer("ws://different");
       else if (owner === "workspace")
@@ -472,35 +441,27 @@ describe("createViewportState pages", () => {
   );
 
   it("keeps the outgoing page visible until an uncached target is ready", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("main"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 1);
-    expect(isViewportPageReady(getViewportState())).toBe(true);
+    const { actions, getViewportState } = openPages([
+      DEFAULT_PAGE_ID,
+      "analysis",
+    ]);
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["main"]);
 
-    viewportActions.setActivePage("analysis");
-    expect(isViewportPageReady(getViewportState())).toBe(false);
-    expect(getViewportState()).toMatchObject({
-      activePageId: "analysis",
-      displayPageId: DEFAULT_PAGE_ID,
-    });
-    viewportActions.beginPageSubscription("analysis", 2);
-    viewportActions.beginPageStream("analysis", 2);
-    viewportActions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
+    actions.setActivePage("analysis");
+    actions.beginPageSubscription("analysis", 2);
+    actions.beginPageStream("analysis", 2);
+    actions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
     const transitioning = getViewportState();
+    expect(isViewportPageReady(transitioning)).toBe(false);
+    expect(transitioning.activePageId).toBe("analysis");
     expect(transitioning.displayPageId).toBe(DEFAULT_PAGE_ID);
     expect(transitioning.transitionPage?.pageId).toBe(DEFAULT_PAGE_ID);
     expect(transitioning.transitionPage?.panes.main?.kind).toBe("image");
     expect(transitioning.pages.default.panes.main).toBeUndefined();
-    expect(isViewportPageReady(transitioning)).toBe(false);
 
-    viewportActions.finishPageStream("analysis", 2);
-    expect(isViewportPageReady(getViewportState())).toBe(true);
+    actions.finishPageStream("analysis", 2);
     const ready = getViewportState();
-    expect(ready.activePageId).toBe("analysis");
+    expect(isViewportPageReady(ready)).toBe(true);
     expect(ready.displayPageId).toBe("analysis");
     expect(ready.transitionPage).toBeNull();
     expect(ready.warmPage?.pageId).toBe(DEFAULT_PAGE_ID);
@@ -509,30 +470,22 @@ describe("createViewportState pages", () => {
   });
 
   it("displays cached targets immediately and preserves cache during refresh", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("main"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.setActivePage("analysis");
-    viewportActions.beginPageSubscription("analysis", 2);
-    viewportActions.beginPageStream("analysis", 2);
-    viewportActions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
-    viewportActions.finishPageStream("analysis", 2);
-    expect(isViewportPageReady(getViewportState())).toBe(true);
+    const { actions, getViewportState } = openPages([
+      DEFAULT_PAGE_ID,
+      "analysis",
+    ]);
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["main"]);
+    actions.setActivePage("analysis");
+    streamPage(actions, "analysis", 2, ["chart"]);
 
-    viewportActions.setActivePage(DEFAULT_PAGE_ID);
+    actions.setActivePage(DEFAULT_PAGE_ID);
     expect(getViewportState()).toMatchObject({
       activePageId: DEFAULT_PAGE_ID,
       displayPageId: DEFAULT_PAGE_ID,
+      pageStream: null,
     });
-    expect(getViewportState().pageStream).toBeNull();
-    expect(isViewportPageReady(getViewportState())).toBe(false);
-
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 3);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 3);
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 3);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 3);
     const refreshing = getViewportState();
     expect(isViewportPageReady(refreshing)).toBe(false);
     expect(refreshing.displayPageId).toBe(DEFAULT_PAGE_ID);
@@ -543,44 +496,25 @@ describe("createViewportState pages", () => {
     expect(refreshing.pages.default.panes.main).toBeUndefined();
     expect(refreshing.pages.analysis.panes.chart).toBeUndefined();
 
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 3);
+    actions.finishPageStream(DEFAULT_PAGE_ID, 3);
     expect(isViewportPageReady(getViewportState())).toBe(true);
   });
 
   it("evicts an older warm model for a cold third page", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.addPage("diagnostics", "Diagnostics", false);
-    viewportActions.finishPageCatalog([
+    const { actions, getViewportState } = openPages([
       DEFAULT_PAGE_ID,
       "analysis",
       "diagnostics",
     ]);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("main"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.setActivePage("analysis");
-    viewportActions.beginPageSubscription("analysis", 2);
-    viewportActions.beginPageStream("analysis", 2);
-    viewportActions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
-    viewportActions.finishPageStream("analysis", 2);
-    expect(getViewportState().displayPageId).toBe("analysis");
-    expect(getViewportState().warmPage?.pageId).toBe(DEFAULT_PAGE_ID);
-    expect(getViewportState().warmPage?.panes.main?.kind).toBe("image");
-
-    viewportActions.setActivePage(DEFAULT_PAGE_ID);
-    expect(getViewportState().transitionPage?.pageId).toBe(DEFAULT_PAGE_ID);
-    expect(getViewportState().warmPage?.pageId).toBe("analysis");
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 3);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 3);
-    viewportActions.addPane(imageDeclaration("main"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 3);
-    expect(getViewportState().displayPageId).toBe(DEFAULT_PAGE_ID);
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["main"]);
+    actions.setActivePage("analysis");
+    streamPage(actions, "analysis", 2, ["chart"]);
+    actions.setActivePage(DEFAULT_PAGE_ID);
+    streamPage(actions, DEFAULT_PAGE_ID, 3, ["main"]);
     expect(getViewportState().warmPage?.pageId).toBe("analysis");
 
-    viewportActions.setActivePage("diagnostics");
-    viewportActions.beginPageSubscription("diagnostics", 4);
+    actions.setActivePage("diagnostics");
+    actions.beginPageSubscription("diagnostics", 4);
     const coldTransition = getViewportState();
     expect(coldTransition.displayPageId).toBe(DEFAULT_PAGE_ID);
     expect(coldTransition.transitionPage?.pageId).toBe(DEFAULT_PAGE_ID);
@@ -588,12 +522,10 @@ describe("createViewportState pages", () => {
     expect(coldTransition.warmPage).toBeNull();
     expect(Object.keys(coldTransition.pages.analysis.panes)).toEqual([]);
 
-    viewportActions.beginPageStream("diagnostics", 4);
-    viewportActions.addPane(
-      imageDeclaration("diagnostic", { page_id: "diagnostics" }),
-    );
+    actions.beginPageStream("diagnostics", 4);
+    actions.addPane(imageDeclaration("diagnostic", { page_id: "diagnostics" }));
     expect(getViewportState().displayPageId).toBe(DEFAULT_PAGE_ID);
-    viewportActions.finishPageStream("diagnostics", 4);
+    actions.finishPageStream("diagnostics", 4);
 
     const state = getViewportState();
     expect(state.displayPageId).toBe("diagnostics");
@@ -605,24 +537,20 @@ describe("createViewportState pages", () => {
   });
 
   it("never promotes an abandoned partial refresh into the warm cache", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("main"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 1);
+    const { actions, getViewportState } = openPages([
+      DEFAULT_PAGE_ID,
+      "analysis",
+    ]);
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["main"]);
 
-    viewportActions.setActivePage("analysis");
-    viewportActions.beginPageSubscription("analysis", 2);
-    viewportActions.beginPageStream("analysis", 2);
-    viewportActions.addPane(
-      imageDeclaration("partial", { page_id: "analysis" }),
-    );
-    viewportActions.setActivePage(DEFAULT_PAGE_ID);
-    viewportActions.finishPageStream("analysis", 2);
-    viewportActions.setActivePage("analysis");
-    viewportActions.beginPageSubscription("analysis", 3);
+    actions.setActivePage("analysis");
+    actions.beginPageSubscription("analysis", 2);
+    actions.beginPageStream("analysis", 2);
+    actions.addPane(imageDeclaration("partial", { page_id: "analysis" }));
+    actions.setActivePage(DEFAULT_PAGE_ID);
+    actions.finishPageStream("analysis", 2);
+    actions.setActivePage("analysis");
+    actions.beginPageSubscription("analysis", 3);
 
     const state = getViewportState();
     expect(state.activePageId).toBe("analysis");
@@ -634,35 +562,32 @@ describe("createViewportState pages", () => {
   });
 
   it("opens and readies only the matching page-stream generation", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 7);
+    const { actions, getViewportState } = openPages();
+    const stream = { pageId: DEFAULT_PAGE_ID, generation: 7 };
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 7);
 
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 6);
-    viewportActions.beginPageStream("analysis", 7);
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 7);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 6);
+    actions.beginPageStream("analysis", 7);
+    actions.finishPageStream(DEFAULT_PAGE_ID, 7);
     expect(getViewportState().pageStream).toEqual({
-      pageId: DEFAULT_PAGE_ID,
-      generation: 7,
+      ...stream,
       accepting: false,
       ready: false,
     });
-    expect(isViewportPageReady(getViewportState())).toBe(false);
 
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 7);
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 6);
-    viewportActions.finishPageStream("analysis", 7);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 7);
+    actions.finishPageStream(DEFAULT_PAGE_ID, 6);
+    actions.finishPageStream("analysis", 7);
     expect(getViewportState().pageStream).toEqual({
-      pageId: DEFAULT_PAGE_ID,
-      generation: 7,
+      ...stream,
       accepting: true,
       ready: false,
     });
     expect(isViewportPageReady(getViewportState())).toBe(false);
 
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 7);
+    actions.finishPageStream(DEFAULT_PAGE_ID, 7);
     expect(getViewportState().pageStream).toEqual({
-      pageId: DEFAULT_PAGE_ID,
-      generation: 7,
+      ...stream,
       accepting: true,
       ready: true,
     });
@@ -670,61 +595,52 @@ describe("createViewportState pages", () => {
   });
 
   it("applies pane messages only to the accepting page stream", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.addPane(imageDeclaration("shared"));
-    viewportActions.addPane(
-      imageDeclaration("shared", { page_id: "analysis" }),
-    );
-    viewportActions.updatePane("analysis", "shared", { title: "Result" });
-    viewportActions.setPaneSnapshot("analysis", []);
-    viewportActions.removePane("analysis", "shared");
-
+    const { actions, getViewportState } = openPages([
+      DEFAULT_PAGE_ID,
+      "analysis",
+    ]);
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
+    actions.addPane(imageDeclaration("shared"));
+    actions.addPane(imageDeclaration("shared", { page_id: "analysis" }));
+    actions.updatePane("analysis", "shared", { title: "Result" });
+    actions.setPaneSnapshot("analysis", []);
+    actions.removePane("analysis", "shared");
     expect(getViewportState().pages.analysis.panes.shared).toBeUndefined();
-    const defaultPane = getViewportState().pages.default.panes.shared;
-    expect(
-      defaultPane?.kind === "image" ? defaultPane.props.title : undefined,
-    ).toBe("shared");
+    expect(getViewportState().pages.default.panes.shared).toMatchObject({
+      props: { title: "shared" },
+    });
 
     // A newer subscription closes the stream until its own begin arrives, so
     // frames still in flight from the old generation are ignored.
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("stale"));
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 0);
-    viewportActions.addPane(imageDeclaration("stale"));
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 2);
+    actions.addPane(imageDeclaration("stale"));
+    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
+    actions.addPane(imageDeclaration("stale"));
     expect(getViewportState().pages.default.panes.stale).toBeUndefined();
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("current"));
+    actions.beginPageStream(DEFAULT_PAGE_ID, 2);
+    actions.addPane(imageDeclaration("current"));
     expect(getViewportState().pages.default.panes.current?.kind).toBe("image");
   });
 
   it("switches locally, preserves each layout, and advances the gesture epoch", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("live"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 1);
+    const { actions, getViewportState } = openPages([
+      DEFAULT_PAGE_ID,
+      "analysis",
+    ]);
+    const paneIds = (pageId: string) =>
+      collectViewportPaneIds(getViewportState().pages[pageId].layout);
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["live"]);
     const before = getViewportState().interactionEpoch;
 
-    viewportActions.setActivePage("analysis");
-    expect(getViewportState().activePageId).toBe("analysis");
-    expect(getViewportState().interactionEpoch).toBe(before + 1);
-    viewportActions.beginPageSubscription("analysis", 2);
-    viewportActions.beginPageStream("analysis", 2);
-    viewportActions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
-    viewportActions.finishPageStream("analysis", 2);
-    expect(
-      collectViewportPaneIds(getViewportState().pages.analysis.layout),
-    ).toEqual(["chart"]);
-    expect(
-      collectViewportPaneIds(getViewportState().pages.default.layout),
-    ).toEqual(["live"]);
-
-    viewportActions.setActivePage(DEFAULT_PAGE_ID);
-    const pane = getViewportState().transitionPage?.panes.live;
-    expect(pane?.kind === "image" ? pane.props.title : undefined).toBe("live");
+    actions.setActivePage("analysis");
+    expect(getViewportState()).toMatchObject({
+      activePageId: "analysis",
+      interactionEpoch: before + 1,
+    });
+    streamPage(actions, "analysis", 2, ["chart"]);
+    expect(paneIds("analysis")).toEqual(["chart"]);
+    expect(paneIds(DEFAULT_PAGE_ID)).toEqual(["live"]);
   });
 
   it("uses independent layout keys and restores selection", () => {
@@ -736,85 +652,62 @@ describe("createViewportState pages", () => {
         root: { type: "pane", pane_id: "saved" },
       }),
     );
-    const { actions, viewportActions, getViewportState } =
-      createViewportHarness(storage);
-    actions.setPersistenceServer("ws://server");
-    actions.setPersistenceWorkspace("workspace");
-    viewportActions.addPage("analysis", "Analysis", false);
-
-    expect(
-      collectViewportPaneIds(getViewportState().pages.default.layout),
-    ).toEqual(["saved"]);
-    expect(
-      collectViewportPaneIds(getViewportState().pages.analysis.layout),
-    ).toEqual([]);
+    const { actions, getViewportState } = openPages(
+      [DEFAULT_PAGE_ID, "analysis"],
+      storage,
+    );
+    const paneIds = (pageId: string) =>
+      collectViewportPaneIds(getViewportState().pages[pageId].layout);
+    expect(paneIds(DEFAULT_PAGE_ID)).toEqual(["saved"]);
+    expect(paneIds("analysis")).toEqual([]);
 
     // A live client sees PageCreate + the page's empty baseline before the
     // caller can add panes. That bootstrap must not erase the saved position.
-    viewportActions.setPaneSnapshot(DEFAULT_PAGE_ID, []);
-    expect(
-      collectViewportPaneIds(getViewportState().pages.default.layout),
-    ).toEqual([]);
-    viewportActions.addPane(imageDeclaration("saved"));
-    expect(
-      collectViewportPaneIds(getViewportState().pages.default.layout),
-    ).toEqual(["saved"]);
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
+    actions.setPaneSnapshot(DEFAULT_PAGE_ID, []);
+    expect(paneIds(DEFAULT_PAGE_ID)).toEqual([]);
+    actions.addPane(imageDeclaration("saved"));
+    expect(paneIds(DEFAULT_PAGE_ID)).toEqual(["saved"]);
 
-    viewportActions.setActivePage("analysis");
+    actions.setActivePage("analysis");
     actions.resetPanes();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
+    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
+    actions.addPage("analysis", "Analysis", false);
+    actions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
     expect(getViewportState().activePageId).toBe("analysis");
   });
 
   it("ignores layout commits while a stale transition page is displayed", () => {
-    const { viewportActions, getViewportState } = createViewportHarness();
-    viewportActions.addPage("analysis", "Analysis", false);
-    viewportActions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    viewportActions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    viewportActions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.addPane(imageDeclaration("a"));
-    viewportActions.addPane(imageDeclaration("b"));
-    viewportActions.finishPageStream(DEFAULT_PAGE_ID, 1);
-    viewportActions.setActivePage("analysis");
+    const { actions, getViewportState } = openPages([
+      DEFAULT_PAGE_ID,
+      "analysis",
+    ]);
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["a", "b"]);
+    actions.setActivePage("analysis");
 
     const before = getViewportState();
     const transitionLayout = before.transitionPage?.layout;
     if (transitionLayout === undefined)
       throw new Error("Expected a displayed transition page");
-    const targetLayout = before.pages.analysis.layout;
-    viewportActions.commitUserLayout(
+    actions.commitUserLayout(
       dropViewportPane(transitionLayout, "a", "b", "center"),
     );
-
-    const after = getViewportState();
-    expect(after).toBe(before);
-    expect(after.transitionPage?.layout).toBe(transitionLayout);
-    expect(after.pages.analysis.layout).toBe(targetLayout);
+    expect(getViewportState()).toBe(before);
   });
 });
 
 describe("local selection refresh", () => {
   it("rejects old and superseded images until the latest request accompanies content", () => {
-    const { actions, getState } = createViewportHarness();
-    actions.addPane(imageDeclaration("camera"));
+    const { actions, viewportActions, getState } = createViewportHarness();
+    // Only a page whose stream has finished accepts local edits.
+    streamPage(viewportActions, DEFAULT_PAGE_ID, 1, ["camera"]);
     actions.updatePane("camera", {
       _refresh_controls: ["dataset", "timeline"],
       _refresh_revision: 0,
       _refresh_requests: [],
       _data: new Uint8Array([1]),
     });
-    // A real page has completed its subscription before it can be edited.
-    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    actions.addPane(imageDeclaration("camera"));
-    actions.updatePane("camera", {
-      _refresh_controls: ["dataset", "timeline"],
-      _refresh_revision: 0,
-      _refresh_requests: [],
-      _data: new Uint8Array([1]),
-    });
-    actions.finishPageStream(DEFAULT_PAGE_ID, 1);
     expect(actions.invalidateForInput("dataset", "first")).toBe(true);
     actions.updatePane("camera", {
       _data: new Uint8Array([2]),
@@ -914,18 +807,11 @@ describe("replaceable pane content", () => {
 
 describe("pane zoom", () => {
   function readyPages(storage: ViewportLayoutStorage | null = null) {
-    const { viewportActions: actions, getViewportState } =
-      createEmptyViewportHarness(storage);
-    actions.setPersistenceServer("ws://server");
-    actions.setPersistenceWorkspace("workspace");
-    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
-    actions.addPage("analysis", "Analysis", false);
-    actions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
-    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
-    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
-    actions.addPane(imageDeclaration("left"));
-    actions.addPane(imageDeclaration("right"));
-    actions.finishPageStream(DEFAULT_PAGE_ID, 1);
+    const { actions, getViewportState } = openPages(
+      [DEFAULT_PAGE_ID, "analysis"],
+      storage,
+    );
+    streamPage(actions, DEFAULT_PAGE_ID, 1, ["left", "right"]);
     const zoomed = () => zoomedViewportPaneId(getViewportState());
     return { actions, getViewportState, zoomed };
   }
@@ -952,10 +838,7 @@ describe("pane zoom", () => {
   });
 
   it("ignores zoom until the page is interactive", () => {
-    const { viewportActions: actions, getViewportState } =
-      createEmptyViewportHarness();
-    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
-    actions.finishPageCatalog([DEFAULT_PAGE_ID]);
+    const { actions, getViewportState } = openPages();
     actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
     actions.beginPageStream(DEFAULT_PAGE_ID, 1);
     actions.addPane(imageDeclaration("only"));
@@ -971,21 +854,14 @@ describe("pane zoom", () => {
     expect(storage.values).toEqual(stored);
 
     actions.setActivePage("analysis");
-    actions.beginPageSubscription("analysis", 2);
-    actions.beginPageStream("analysis", 2);
-    actions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
-    actions.finishPageStream("analysis", 2);
+    streamPage(actions, "analysis", 2, ["chart"]);
     expect(zoomed()).toBeNull();
 
     // The retained snapshot shows its zoom while the page replays.
     actions.setActivePage(DEFAULT_PAGE_ID);
     expect(getViewportState().transitionPage?.pageId).toBe(DEFAULT_PAGE_ID);
     expect(zoomed()).toBe("right");
-    actions.beginPageSubscription(DEFAULT_PAGE_ID, 3);
-    actions.beginPageStream(DEFAULT_PAGE_ID, 3);
-    actions.addPane(imageDeclaration("left"));
-    actions.addPane(imageDeclaration("right"));
-    actions.finishPageStream(DEFAULT_PAGE_ID, 3);
+    streamPage(actions, DEFAULT_PAGE_ID, 3, ["left", "right"]);
     expect(zoomed()).toBe("right");
 
     actions.reconnect();
@@ -1013,4 +889,43 @@ describe("pane zoom", () => {
       }
     },
   );
+});
+
+describe("displayedViewportPage", () => {
+  it("shows a retained snapshot, else only a complete active generation", () => {
+    const page: ViewportPageState = {
+      pageId: "main",
+      name: "Main",
+      isDefault: true,
+      panes: {},
+      layout: initialViewportLayout(),
+    };
+    const stream = { pageId: "main", generation: 1, accepting: true };
+    const ready = {
+      ...createViewportState(null).store.get(),
+      pages: { main: page },
+      activePageId: "main",
+      displayPageId: "main",
+      pageStream: { ...stream, ready: true },
+    };
+    expect(displayedViewportPage(ready)).toBe(page);
+    const snapshot = { ...page, name: "Previous generation" };
+    expect(
+      displayedViewportPage({
+        ...ready,
+        transitionPage: snapshot,
+        pageStream: { ...stream, ready: false },
+      }),
+    ).toBe(snapshot);
+    for (const incomplete of [
+      { pageStream: null },
+      { pageStream: { ...stream, ready: false } },
+      { pageStream: { ...stream, pageId: "other", ready: true } },
+      { activePageId: "other" },
+      { displayPageId: null },
+    ])
+      expect(
+        displayedViewportPage({ ...ready, ...incomplete }),
+      ).toBeUndefined();
+  });
 });

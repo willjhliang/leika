@@ -5,12 +5,10 @@ import { useElementSize } from "../hooks/useElementSize";
 import { plotlyFigure } from "./plotlyPayload";
 import type { ViewportPlotlyPane } from "./ViewportState";
 
-/** Interactive Plotly renderer that always fills its pane, tracking pane
- * resizes via ResizeObserver. */
+/** An interactive Plotly figure sized to its pane. */
 export function ViewportPlotlyRenderer({ pane }: { pane: ViewportPlotlyPane }) {
   const { ref, width, height } = useElementSize();
-  // Figures without an explicit template follow Leika theme, which can
-  // change at runtime (server-configured, URL-forced, or auto-detected).
+  // A figure without its own template follows the viewer's color scheme.
   const colorScheme = useColorScheme();
   const figure = React.useMemo(
     () =>
@@ -28,38 +26,20 @@ export function ViewportPlotlyRenderer({ pane }: { pane: ViewportPlotlyPane }) {
     }),
     [figure, width, height],
   );
-  const { plotRef, message: plotlyMessage } = usePlotlyRenderer({
+  const { plotRef, message } = usePlotlyRenderer({
     request,
     ready: width > 0 && height > 0,
   });
 
   return (
-    <div
-      ref={ref}
-      style={{
-        position: "absolute",
-        inset: 0,
-        overflow: "hidden",
-        background: "var(--card)",
-      }}
-    >
+    <div ref={ref} className="absolute inset-0 overflow-hidden bg-card">
       <div ref={plotRef} />
-      {plotlyMessage === null ? null : (
+      {message === null ? null : (
         <div
           role="status"
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "var(--muted-foreground)",
-            fontSize: "var(--text-sm)",
-            background: "var(--card)",
-            zIndex: 1,
-          }}
+          className="absolute inset-0 z-1 flex items-center justify-center bg-card text-sm text-muted-foreground"
         >
-          {plotlyMessage}
+          {message}
         </div>
       )}
     </div>

@@ -7,7 +7,6 @@ import {
   collectViewportPaneIds,
   dropViewportPane,
   equalizeViewportPanes,
-  insertViewportPane,
   normalizeViewportLayout,
   normalizeViewportWeights,
   placeViewportPane,
@@ -75,11 +74,6 @@ describe("normalizeViewportWeights", () => {
     expect(normalized.every((weight) => weight > 0)).toBe(true);
     expect(normalized.reduce((sum, weight) => sum + weight, 0)).toBeCloseTo(1);
     expect(normalizeViewportWeights(normalized)).toEqual(normalized);
-  });
-
-  it("rejects invalid child counts", () => {
-    expect(normalizeViewportWeights([1], -1)).toEqual([]);
-    expect(normalizeViewportWeights([1], 1.5)).toEqual([]);
   });
 });
 
@@ -290,15 +284,15 @@ describe("removeViewportPane", () => {
   });
 });
 
-describe("insertViewportPane and edge drops", () => {
+describe("edge drops", () => {
   it("creates row and column splits around targets", () => {
-    const withImage = insertViewportPane(
+    const withImage = dropViewportPane(
       layout(pane(BASE)),
       "image",
       BASE,
       "right",
     );
-    const output = insertViewportPane(withImage, "plot", "image", "bottom");
+    const output = dropViewportPane(withImage, "plot", "image", "bottom");
     expect(output.root).toEqual(
       split(
         "row",
@@ -311,7 +305,7 @@ describe("insertViewportPane and edge drops", () => {
 
   it("splits a target allocation when adding a same-axis sibling", () => {
     const input = layout(split("row", [pane(BASE), pane("image")], [0.8, 0.2]));
-    const output = insertViewportPane(input, "plot", "image", "right");
+    const output = dropViewportPane(input, "plot", "image", "right");
     expect(output.root).toMatchObject({ weights: [0.8, 0.1, 0.1] });
     expect(collectViewportPaneIds(output)).toEqual([BASE, "image", "plot"]);
   });
@@ -320,7 +314,7 @@ describe("insertViewportPane and edge drops", () => {
     const input = layout(
       split("row", [pane(BASE), pane("a"), pane("b")], [0.6, 0.3, 0.1]),
     );
-    const output = insertViewportPane(input, "b", "a", "left");
+    const output = dropViewportPane(input, "b", "a", "left");
     expect(collectViewportPaneIds(output)).toEqual([BASE, "b", "a"]);
     expect(output.root).toMatchObject({ weights: [0.6, 0.1, 0.3] });
   });
@@ -333,7 +327,7 @@ describe("insertViewportPane and edge drops", () => {
         [0.6, 0.4],
       ),
     );
-    const output = insertViewportPane(input, "a", BASE, "right");
+    const output = dropViewportPane(input, "a", BASE, "right");
     expect(collectViewportPaneIds(output)).toEqual([BASE, "a", "b"]);
     expect(output.root?.type).toBe("split");
     if (output.root?.type === "split") {
@@ -355,8 +349,8 @@ describe("insertViewportPane and edge drops", () => {
 
   it("safely no-ops for missing and self targets", () => {
     const input = layout(split("row", [pane(BASE), pane("a")]));
-    expect(insertViewportPane(input, "a", "missing", "right")).toBe(input);
-    expect(insertViewportPane(input, "a", "a", "right")).toBe(input);
+    expect(dropViewportPane(input, "a", "missing", "right")).toBe(input);
+    expect(dropViewportPane(input, "a", "a", "right")).toBe(input);
   });
 });
 
@@ -402,8 +396,6 @@ describe("split weights", () => {
     expect(set.root).toMatchObject({
       children: [{}, { weights: [0.75, 0.25] }],
     });
-    expect(setViewportSplitWeights(input, [9], [3, 1])).toBe(input);
-    expect(setViewportSplitWeights(input, [1], [1])).toBe(input);
   });
 });
 

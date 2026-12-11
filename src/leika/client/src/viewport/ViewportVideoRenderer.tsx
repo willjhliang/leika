@@ -2,8 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { useViewer } from "../ViewerContext";
 import { PlaybackControls } from "./PlaybackControls";
 import { videoPlaybackKey } from "./videoPlayback";
-import type { ViewportVideoPane } from "./ViewportState";
-import { zoomedViewportPaneId } from "./viewportSelectors";
+import { type ViewportVideoPane, zoomedViewportPaneId } from "./ViewportState";
 
 const Video = memo(function Video({ pane }: { pane: ViewportVideoPane }) {
   const viewer = useViewer();
@@ -44,10 +43,7 @@ const Video = memo(function Video({ pane }: { pane: ViewportVideoPane }) {
     binding.current?.visible(intersecting.current && shown.current);
   }, [hiddenByZoom]);
   return (
-    <div
-      ref={playerRef}
-      className="group/video @container relative h-full w-full"
-    >
+    <div ref={playerRef} className="group/video @container relative size-full">
       <video
         ref={ref}
         src={options._url}
@@ -57,13 +53,7 @@ const Video = memo(function Video({ pane }: { pane: ViewportVideoPane }) {
         preload="auto"
         onError={() => setError(true)}
         onLoadedData={() => setError(false)}
-        style={{
-          display: "block",
-          width: "100%",
-          height: "100%",
-          background: "var(--leika-media-background)",
-          objectFit: "contain",
-        }}
+        className="block size-full bg-(--leika-media-background) object-contain"
       />
       {options.controls && (
         <PlaybackControls
@@ -74,7 +64,7 @@ const Video = memo(function Video({ pane }: { pane: ViewportVideoPane }) {
         />
       )}
       {error && (
-        <p role="alert" style={{ position: "absolute", inset: 12 }}>
+        <p role="alert" className="absolute inset-3">
           Could not play this video. Check its URL and browser codec support.
         </p>
       )}

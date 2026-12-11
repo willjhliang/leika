@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createStore } from "../store";
-import type { PlaybackState } from "./playbackController";
+import type { PlaybackState } from "./PlaybackControls";
 import type { VideoPlayback } from "./videoPlayback";
 import { reportVideoTimeline, type VideoTimeline } from "./videoTimeline";
 

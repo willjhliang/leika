@@ -1,10 +1,6 @@
 import React from "react";
 import { cn } from "../lib/utils";
-import {
-  GRID_EPSILON,
-  type DividerGeometry,
-  type GridSpec,
-} from "./gridLayout";
+import type { DividerGeometry, GridSpec } from "./gridLayout";
 import { dividerStripStyle } from "./workspaceGeometry";
 
 /** The resize handle between two panes.
@@ -42,19 +38,6 @@ export function ViewportDivider({
   ) => void;
 }) {
   const vertical = divider.direction === "row";
-  const index = divider.dividerIndex;
-  const minimum = Math.ceil(
-    divider.coordinate -
-      divider.childSpans[index] +
-      divider.childMinimums[index] -
-      GRID_EPSILON,
-  );
-  const maximum = Math.floor(
-    divider.coordinate +
-      divider.childSpans[index + 1] -
-      divider.childMinimums[index + 1] +
-      GRID_EPSILON,
-  );
 
   return (
     <div
@@ -65,8 +48,8 @@ export function ViewportDivider({
       data-active={active || undefined}
       aria-label={"Resize " + beforeTitle + " and " + afterTitle + " panes"}
       aria-orientation={vertical ? "vertical" : "horizontal"}
-      aria-valuemin={minimum}
-      aria-valuemax={maximum}
+      aria-valuemin={divider.minimum}
+      aria-valuemax={divider.maximum}
       aria-valuenow={divider.coordinate}
       aria-valuetext={(vertical ? "column " : "row ") + divider.coordinate}
       aria-keyshortcuts={

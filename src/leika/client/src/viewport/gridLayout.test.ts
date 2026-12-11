@@ -220,6 +220,7 @@ describe("viewport 60 x 60 grid geometry", () => {
     const rootDivider = geometry.dividers.find(
       (divider) => divider.direction === "row",
     )!;
+    expect(rootDivider).toMatchObject({ minimum: 4, maximum: 56 });
 
     const moved = resizeLayoutAtGridLine(nestedLayout, rootDivider, 20);
     expect(moved.gridLine).toBe(20);

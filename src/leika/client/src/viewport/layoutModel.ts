@@ -1,9 +1,6 @@
 /**
- * Serializable layout model for the viewport workspace.
- *
- * Pane content deliberately lives outside this tree. A leaf only references a
- * pane ID, which lets layouts be persisted without coupling the model to
- * React.
+ * The workspace layout: a tree of splits whose leaves name panes by ID, so a
+ * layout persists without any pane content.
  */
 
 import {
@@ -24,20 +21,21 @@ export interface ViewportLayoutSplit {
   type: "split";
   direction: ViewportSplitDirection;
   children: ViewportLayoutNode[];
-  /** Positive, normalized flex weights aligned with `children`. */
+  /** Positive weights that sum to one, aligned with `children`. */
   weights: number[];
 }
 
 export type ViewportLayoutNode = ViewportLayoutPane | ViewportLayoutSplit;
 
-/** Versioned persistence contract for a complete viewport layout. A null
- * root holds no panes, and the workspace shows its background. */
+/** A complete layout as persisted. A null root holds no panes. */
 export interface ViewportLayout {
   version: 1;
   root: ViewportLayoutNode | null;
 }
 
 export type ViewportDropRegion = "center" | "top" | "bottom" | "left" | "right";
+
+type EdgeRegion = Exclude<ViewportDropRegion, "center">;
 
 export type ViewportLayoutPath = readonly number[];
 
@@ -47,36 +45,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isPositiveFinite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
 
-/** Return positive weights that sum to one. Missing/invalid entries use 1. */
+/** Positive weights that sum to one. Missing or invalid entries count as 1. */
 export function normalizeViewportWeights(
   weights: readonly unknown[],
   childCount = weights.length,
 ): number[] {
-  if (!Number.isInteger(childCount) || childCount <= 0) return [];
-
-  // Already-normalized weights pass through bit-identical, so repeated
-  // normalization (reconnect reconciles, visibility passes) cannot introduce
-  // epsilon drift that defeats layout equality checks.
+  // Normalized weights pass through bit-identical, so normalizing again
+  // cannot drift and defeat layout equality.
   if (
     weights.length === childCount &&
     weights.every(isPositiveFinite) &&
-    Math.abs(
-      (weights as readonly number[]).reduce((sum, weight) => sum + weight, 0) -
-        1,
-    ) <= 1e-12
+    Math.abs(weights.reduce((sum, weight) => sum + weight, 0) - 1) <= 1e-12
   ) {
-    return [...(weights as readonly number[])];
+    return [...weights];
   }
-
   const sanitized = Array.from({ length: childCount }, (_, index) => {
     const weight = weights[index];
     return isPositiveFinite(weight) ? weight : 1;
   });
-  // Scale first so valid but very large inputs cannot overflow the sum.
-  const maximum = sanitized.reduce(
-    (currentMaximum, weight) => Math.max(currentMaximum, weight),
-    0,
-  );
+  // Scale first so very large weights cannot overflow the sum.
+  const maximum = Math.max(...sanitized);
   const scaled = sanitized.map((weight) =>
     Math.max(weight / maximum, Number.MIN_VALUE),
   );
@@ -84,14 +72,19 @@ export function normalizeViewportWeights(
   return scaled.map((weight) => Math.max(weight / total, Number.MIN_VALUE));
 }
 
+function collectPaneIds(node: ViewportLayoutNode): string[] {
+  if (node.type === "pane") return [node.pane_id];
+  return node.children.flatMap(collectPaneIds);
+}
+
 /** In-order pane IDs in a layout. */
 export function collectViewportPaneIds(layout: ViewportLayout): string[] {
   return layout.root === null ? [] : collectPaneIds(layout.root);
 }
 
-function collectPaneIds(node: ViewportLayoutNode): string[] {
-  if (node.type === "pane") return [node.pane_id];
-  return node.children.flatMap(collectPaneIds);
+function hasPane(node: ViewportLayoutNode, paneId: string): boolean {
+  if (node.type === "pane") return node.pane_id === paneId;
+  return node.children.some((child) => hasPane(child, paneId));
 }
 
 export function hasViewportPane(
@@ -101,31 +94,32 @@ export function hasViewportPane(
   return layout.root !== null && hasPane(layout.root, paneId);
 }
 
-function hasPane(node: ViewportLayoutNode, paneId: string): boolean {
-  if (node.type === "pane") return node.pane_id === paneId;
-  return node.children.some((child) => hasPane(child, paneId));
-}
-
 function pane(paneId: string): ViewportLayoutPane {
   return { type: "pane", pane_id: paneId };
 }
 
+/** `layout` with `root`, or `layout` itself when the root is unchanged. */
+function withRoot(
+  layout: ViewportLayout,
+  root: ViewportLayoutNode | null,
+): ViewportLayout {
+  return root === layout.root ? layout : { ...layout, root };
+}
+
 /**
- * Build a canonical split. Single children are promoted and nested splits on
- * the same axis are flattened while retaining their relative proportions.
+ * Build a canonical split. A single child is promoted, and nested splits on
+ * the same axis are flattened, keeping their relative proportions.
  */
 function makeSplit(
   direction: ViewportSplitDirection,
   children: readonly ViewportLayoutNode[],
   weights: readonly unknown[],
 ): ViewportLayoutNode | null {
-  if (children.length === 0) return null;
-  if (children.length === 1) return children[0];
+  if (children.length <= 1) return children[0] ?? null;
 
   const flattenedChildren: ViewportLayoutNode[] = [];
   const flattenedWeights: number[] = [];
   const parentWeights = normalizeViewportWeights(weights, children.length);
-
   children.forEach((child, index) => {
     if (child.type === "split" && child.direction === direction) {
       const childWeights = normalizeViewportWeights(
@@ -138,22 +132,16 @@ function makeSplit(
           parentWeights[index] * childWeights[grandchildIndex],
         );
       });
-      return;
+    } else {
+      flattenedChildren.push(child);
+      flattenedWeights.push(parentWeights[index]);
     }
-
-    flattenedChildren.push(child);
-    flattenedWeights.push(parentWeights[index]);
   });
-
-  if (flattenedChildren.length === 1) return flattenedChildren[0];
   return {
     type: "split",
     direction,
     children: flattenedChildren,
-    weights: normalizeViewportWeights(
-      flattenedWeights,
-      flattenedChildren.length,
-    ),
+    weights: normalizeViewportWeights(flattenedWeights),
   };
 }
 
@@ -164,7 +152,9 @@ interface ParseContext {
   visitedNodes: number;
 }
 
-/** Parse a serialized value, discarding invalid, unknown, or duplicate leaves. */
+/** Parse a serialized layout. Persisted layouts are untrusted: invalid,
+ * unknown and duplicate leaves are dropped, and depth, breadth and node
+ * count are bounded. */
 function parseLayout(
   value: unknown,
   context: ParseContext,
@@ -173,10 +163,10 @@ function parseLayout(
   if (
     !isRecord(value) ||
     depth > MAX_LAYOUT_DEPTH ||
-    context.visitedNodes >= MAX_LAYOUT_ITEMS
+    context.visitedNodes >= MAX_LAYOUT_ITEMS ||
+    context.seenObjects.has(value)
   )
     return null;
-  if (context.seenObjects.has(value)) return null;
   context.seenObjects.add(value);
   context.visitedNodes += 1;
 
@@ -187,9 +177,8 @@ function parseLayout(
       (context.allowedPaneIds !== null &&
         !context.allowedPaneIds.has(paneId)) ||
       context.seenPaneIds.has(paneId)
-    ) {
+    )
       return null;
-    }
     context.seenPaneIds.add(paneId);
     return pane(paneId);
   }
@@ -199,9 +188,8 @@ function parseLayout(
     (value.direction !== "row" && value.direction !== "column") ||
     !Array.isArray(value.children) ||
     value.children.length > MAX_LAYOUT_CHILDREN
-  ) {
+  )
     return null;
-  }
 
   const rawWeights =
     Array.isArray(value.weights) && value.weights.length <= MAX_LAYOUT_CHILDREN
@@ -210,96 +198,71 @@ function parseLayout(
   const children: ViewportLayoutNode[] = [];
   const weights: unknown[] = [];
   value.children.forEach((rawChild, index) => {
-    const parsedChild = parseLayout(rawChild, context, depth + 1);
-    if (parsedChild === null) return;
-    children.push(parsedChild);
+    const child = parseLayout(rawChild, context, depth + 1);
+    if (child === null) return;
+    children.push(child);
     weights.push(rawWeights[index]);
   });
-
-  if (children.length === 0) return null;
-  if (children.length === 1) return children[0];
-  // Preserve valid serialized nesting. A nested same-axis
-  // split is a meaningful resizable group, not merely redundant structure.
+  if (children.length <= 1) return children[0] ?? null;
+  // Not `makeSplit`: a nested same-axis split saved by the viewer is a
+  // resizable group of its own.
   return {
     type: "split",
     direction: value.direction,
     children,
-    weights: normalizeViewportWeights(weights, children.length),
+    weights: normalizeViewportWeights(weights),
   };
 }
 
-/**
- * Parse a persisted browser layout without knowing the current server panes.
- * Membership is reconciled separately when the server snapshot arrives.
- */
-export function normalizeViewportLayout(value: unknown): ViewportLayout {
-  const serializedRoot =
-    isRecord(value) && value.version === 1 ? value.root : undefined;
-  const root = parseLayout(serializedRoot, {
-    allowedPaneIds: null,
-    seenPaneIds: new Set<string>(),
-    seenObjects: new WeakSet<object>(),
-    visitedNodes: 0,
-  });
-  return { version: 1, root };
-}
-
-/**
- * Reconcile an arbitrary serialized layout with the panes currently visible
- * in this client.
- *
- * Unknown and duplicate leaves are removed. Malformed splits are collapsed,
- * weights are repaired, and missing panes are inserted in deterministic
- * `visiblePaneIds` order. With no visible panes the layout is empty.
- */
-export function reconcileViewportLayout(
+function parseRoot(
   value: unknown,
-  visiblePaneIds: readonly string[],
-): ViewportLayout {
-  const orderedPaneIds: string[] = [];
-  const allowedPaneIds = new Set<string>();
-  for (const paneId of visiblePaneIds) {
-    if (
-      orderedPaneIds.length >= MAX_LAYOUT_ITEMS ||
-      !isBoundedLayoutId(paneId) ||
-      allowedPaneIds.has(paneId)
-    )
-      continue;
-    allowedPaneIds.add(paneId);
-    orderedPaneIds.push(paneId);
-  }
-  const seenPaneIds = new Set<string>();
-  const serializedRoot =
-    isRecord(value) && value.version === 1 ? value.root : undefined;
-  let layout = parseLayout(serializedRoot, {
+  allowedPaneIds: ReadonlySet<string> | null,
+  seenPaneIds = new Set<string>(),
+): ViewportLayoutNode | null {
+  const root = isRecord(value) && value.version === 1 ? value.root : undefined;
+  return parseLayout(root, {
     allowedPaneIds,
     seenPaneIds,
     seenObjects: new WeakSet<object>(),
     visitedNodes: 0,
   });
+}
 
-  const firstPaneId = orderedPaneIds[0];
-  if (firstPaneId === undefined) return { version: 1, root: null };
-  if (!seenPaneIds.has(firstPaneId)) {
-    layout =
-      layout === null
-        ? pane(firstPaneId)
-        : makeSplit("row", [pane(firstPaneId), layout], [1, 1]);
-    seenPaneIds.add(firstPaneId);
+/** Parse a persisted browser layout. Which panes exist is reconciled later,
+ * once the server's snapshot arrives. */
+export function normalizeViewportLayout(value: unknown): ViewportLayout {
+  return { version: 1, root: parseRoot(value, null) };
+}
+
+/**
+ * Reconcile any serialized layout with the panes visible in this browser:
+ * other leaves are dropped, and missing panes are added beside the first
+ * pane in `visiblePaneIds` order. With no visible panes the layout is empty.
+ */
+export function reconcileViewportLayout(
+  value: unknown,
+  visiblePaneIds: readonly string[],
+): ViewportLayout {
+  const allowedPaneIds = new Set<string>();
+  for (const paneId of visiblePaneIds) {
+    if (allowedPaneIds.size >= MAX_LAYOUT_ITEMS) break;
+    if (isBoundedLayoutId(paneId)) allowedPaneIds.add(paneId);
   }
-
-  // Advance the anchor as panes are inserted so multiple missing panes keep
-  // deterministic registry order beside the first pane.
+  const [firstPaneId, ...rest] = allowedPaneIds;
+  if (firstPaneId === undefined) return { version: 1, root: null };
+  const seenPaneIds = new Set<string>();
+  let root = parseRoot(value, allowedPaneIds, seenPaneIds);
+  if (root === null) root = pane(firstPaneId);
+  else if (!seenPaneIds.has(firstPaneId))
+    root = makeSplit("row", [pane(firstPaneId), root], [1, 1])!;
+  // Each added pane goes right of the one added before it, keeping order.
   let anchorPaneId = firstPaneId;
-  for (const paneId of orderedPaneIds) {
+  for (const paneId of rest) {
     if (seenPaneIds.has(paneId)) continue;
-    layout = insertPaneAtEdge(layout!, paneId, anchorPaneId, "right");
-    seenPaneIds.add(paneId);
+    root = insertPaneAtEdge(root, paneId, anchorPaneId, "right");
     anchorPaneId = paneId;
   }
-
-  // The first-pane insertion above guarantees a non-null layout.
-  return { version: 1, root: layout! };
+  return { version: 1, root };
 }
 
 function sameLayoutNode(
@@ -307,22 +270,21 @@ function sameLayoutNode(
   right: ViewportLayoutNode | null,
 ): boolean {
   if (left === right) return true;
-  if (left === null || right === null || left.type !== right.type) return false;
-  if (left.type === "pane" && right.type === "pane") {
-    return left.pane_id === right.pane_id;
-  }
-  if (left.type === "split" && right.type === "split") {
+  if (left === null || right === null) return false;
+  if (left.type === "pane" || right.type === "pane")
     return (
-      left.direction === right.direction &&
-      left.children.length === right.children.length &&
-      left.weights.length === right.weights.length &&
-      left.weights.every((weight, index) => weight === right.weights[index]) &&
-      left.children.every((child, index) =>
-        sameLayoutNode(child, right.children[index]),
-      )
+      left.type === "pane" &&
+      right.type === "pane" &&
+      left.pane_id === right.pane_id
     );
-  }
-  return false;
+  return (
+    left.direction === right.direction &&
+    left.children.length === right.children.length &&
+    left.weights.every((weight, index) => weight === right.weights[index]) &&
+    left.children.every((child, index) =>
+      sameLayoutNode(child, right.children[index]),
+    )
+  );
 }
 
 /** Structural equality for normalized layouts. */
@@ -333,220 +295,144 @@ export function sameViewportLayout(
   return left === right || sameLayoutNode(left.root, right.root);
 }
 
-interface RemoveResult {
-  readonly layout: ViewportLayoutNode | null;
-  readonly removed: boolean;
-}
-
-function removePane(layout: ViewportLayoutNode, paneId: string): RemoveResult {
-  if (layout.type === "pane") {
-    return layout.pane_id === paneId
-      ? { layout: null, removed: true }
-      : { layout, removed: false };
-  }
-
+/** `node` without `paneId`, collapsing splits left with one child; the same
+ * node when `paneId` is absent. */
+function removePane(
+  node: ViewportLayoutNode,
+  paneId: string,
+): ViewportLayoutNode | null {
+  if (node.type === "pane") return node.pane_id === paneId ? null : node;
+  const remaining = node.children.map((child) => removePane(child, paneId));
+  if (remaining.every((child, index) => child === node.children[index]))
+    return node;
   const children: ViewportLayoutNode[] = [];
   const weights: number[] = [];
-  let removed = false;
-  layout.children.forEach((child, index) => {
-    const result = removePane(child, paneId);
-    removed ||= result.removed;
-    if (result.layout !== null) {
-      children.push(result.layout);
-      weights.push(layout.weights[index]);
-    }
+  remaining.forEach((child, index) => {
+    if (child === null) return;
+    children.push(child);
+    weights.push(node.weights[index]);
   });
-
-  if (!removed) return { layout, removed: false };
-  return { layout: makeSplit(layout.direction, children, weights), removed };
+  return makeSplit(node.direction, children, weights);
 }
 
-/** Remove a pane and collapse any split left with fewer than two children. */
 export function removeViewportPane(
   layout: ViewportLayout,
   paneId: string,
 ): ViewportLayout {
-  if (layout.root === null) return layout;
-  const result = removePane(layout.root, paneId);
-  return result.removed ? { ...layout, root: result.layout } : layout;
+  return layout.root === null
+    ? layout
+    : withRoot(layout, removePane(layout.root, paneId));
 }
 
-function regionDirection(
-  region: Exclude<ViewportDropRegion, "center">,
-): ViewportSplitDirection {
+function regionDirection(region: EdgeRegion): ViewportSplitDirection {
   return region === "left" || region === "right" ? "row" : "column";
 }
 
-function regionIsBefore(
-  region: Exclude<ViewportDropRegion, "center">,
-): boolean {
+function regionIsBefore(region: EdgeRegion): boolean {
   return region === "left" || region === "top";
 }
 
-interface InsertResult {
-  readonly layout: ViewportLayoutNode;
-  readonly inserted: boolean;
+function childPaneIndex(split: ViewportLayoutSplit, paneId: string): number {
+  return split.children.findIndex(
+    (child) => child.type === "pane" && child.pane_id === paneId,
+  );
 }
 
+/** Put `leaf` at the `region` edge of the target pane; the same node when
+ * the target is absent. */
 function insertAtTarget(
-  layout: ViewportLayoutNode,
-  pane: ViewportLayoutPane,
+  node: ViewportLayoutNode,
+  leaf: ViewportLayoutPane,
   targetPaneId: string,
-  region: Exclude<ViewportDropRegion, "center">,
-): InsertResult {
+  region: EdgeRegion,
+): ViewportLayoutNode {
   const direction = regionDirection(region);
   const before = regionIsBefore(region);
-
-  if (layout.type === "pane") {
-    if (layout.pane_id !== targetPaneId) {
-      return { layout, inserted: false };
-    }
-    const children = before ? [pane, layout] : [layout, pane];
-    return {
-      layout: makeSplit(direction, children, [1, 1])!,
-      inserted: true,
-    };
+  if (node.type === "pane") {
+    if (node.pane_id !== targetPaneId) return node;
+    return makeSplit(direction, before ? [leaf, node] : [node, leaf], [1, 1])!;
   }
 
-  // Inserting beside a direct child on the same axis is a reorder/flat split,
-  // not a redundant nested split. Divide the target's allocation evenly.
-  if (layout.direction === direction) {
-    const targetIndex = layout.children.findIndex(
-      (child) => child.type === "pane" && child.pane_id === targetPaneId,
-    );
-    if (targetIndex !== -1) {
-      const children = [...layout.children];
-      const weights = normalizeViewportWeights(
-        layout.weights,
-        layout.children.length,
-      );
-      const targetWeight = weights[targetIndex];
-      const insertIndex = targetIndex + (before ? 0 : 1);
-      children.splice(insertIndex, 0, pane);
-      weights[targetIndex] = targetWeight / 2;
-      weights.splice(insertIndex, 0, targetWeight / 2);
-      return {
-        layout: makeSplit(direction, children, weights)!,
-        inserted: true,
-      };
-    }
+  // Beside a child on the split's own axis, the new pane takes half the
+  // target's share instead of nesting a split.
+  const targetIndex = childPaneIndex(node, targetPaneId);
+  if (node.direction === direction && targetIndex !== -1) {
+    const children = [...node.children];
+    const weights = [...node.weights];
+    const half = weights[targetIndex] / 2;
+    const insertIndex = targetIndex + (before ? 0 : 1);
+    weights[targetIndex] = half;
+    children.splice(insertIndex, 0, leaf);
+    weights.splice(insertIndex, 0, half);
+    return makeSplit(direction, children, weights)!;
   }
 
-  for (let index = 0; index < layout.children.length; index++) {
-    const result = insertAtTarget(
-      layout.children[index],
-      pane,
-      targetPaneId,
-      region,
-    );
-    if (!result.inserted) continue;
-    const children = [...layout.children];
-    children[index] = result.layout;
-    return {
-      layout: makeSplit(layout.direction, children, layout.weights)!,
-      inserted: true,
-    };
+  for (const [index, child] of node.children.entries()) {
+    const inserted = insertAtTarget(child, leaf, targetPaneId, region);
+    if (inserted === child) continue;
+    const children = [...node.children];
+    children[index] = inserted;
+    return makeSplit(node.direction, children, node.weights)!;
   }
-
-  return { layout, inserted: false };
+  return node;
 }
 
-interface ReorderResult {
-  readonly layout: ViewportLayoutNode;
-  readonly reordered: boolean;
-}
-
-/** Preserve weights when a pane is reordered within the same split. */
+/** Move `paneId` to the `region` side of a sibling on that axis, keeping
+ * every pane's share; the same node when the two are not such siblings. */
 function reorderSiblingPane(
-  layout: ViewportLayoutNode,
+  node: ViewportLayoutNode,
   paneId: string,
   targetPaneId: string,
-  region: Exclude<ViewportDropRegion, "center">,
-): ReorderResult {
-  if (layout.type === "pane") return { layout, reordered: false };
-
-  const direction = regionDirection(region);
-  if (layout.direction === direction) {
-    const sourceIndex = layout.children.findIndex(
-      (child) => child.type === "pane" && child.pane_id === paneId,
-    );
-    const targetIndex = layout.children.findIndex(
-      (child) => child.type === "pane" && child.pane_id === targetPaneId,
-    );
-    if (sourceIndex !== -1 && targetIndex !== -1) {
-      const children = [...layout.children];
-      const weights = [...layout.weights];
-      const [source] = children.splice(sourceIndex, 1);
-      const [sourceWeight] = weights.splice(sourceIndex, 1);
-      const shiftedTargetIndex = children.findIndex(
-        (child) => child.type === "pane" && child.pane_id === targetPaneId,
-      );
-      const insertIndex = shiftedTargetIndex + (regionIsBefore(region) ? 0 : 1);
-      children.splice(insertIndex, 0, source);
-      weights.splice(insertIndex, 0, sourceWeight);
-      return {
-        layout: {
-          ...layout,
-          children,
-          weights: normalizeViewportWeights(weights, children.length),
-        },
-        reordered: true,
-      };
-    }
+  region: EdgeRegion,
+): ViewportLayoutNode {
+  if (node.type === "pane") return node;
+  const sourceIndex = childPaneIndex(node, paneId);
+  const target = node.children[childPaneIndex(node, targetPaneId)];
+  if (
+    node.direction === regionDirection(region) &&
+    sourceIndex !== -1 &&
+    target !== undefined
+  ) {
+    const children = [...node.children];
+    const weights = [...node.weights];
+    const [source] = children.splice(sourceIndex, 1);
+    const [sourceWeight] = weights.splice(sourceIndex, 1);
+    const insertIndex =
+      children.indexOf(target) + (regionIsBefore(region) ? 0 : 1);
+    children.splice(insertIndex, 0, source);
+    weights.splice(insertIndex, 0, sourceWeight);
+    return { ...node, children, weights };
   }
 
-  for (let index = 0; index < layout.children.length; index++) {
-    const result = reorderSiblingPane(
-      layout.children[index],
-      paneId,
-      targetPaneId,
-      region,
-    );
-    if (!result.reordered) continue;
-    const children = [...layout.children];
-    children[index] = result.layout;
-    return { layout: { ...layout, children }, reordered: true };
+  for (const [index, child] of node.children.entries()) {
+    const reordered = reorderSiblingPane(child, paneId, targetPaneId, region);
+    if (reordered === child) continue;
+    const children = [...node.children];
+    children[index] = reordered;
+    return { ...node, children };
   }
-  return { layout, reordered: false };
+  return node;
 }
 
 /**
- * Insert a new pane, or move an existing pane, at an edge of a target pane.
- * Unknown targets are a safe no-op. Same-axis siblings are reordered without
- * changing their sizes; other moves detach, collapse, and reinsert the pane.
+ * Insert a new pane, or move one, to an edge of a target pane. Same-axis
+ * siblings reorder without changing their sizes; other moves detach,
+ * collapse and reinsert the pane. Absent or self targets change nothing.
  */
 function insertPaneAtEdge(
-  layout: ViewportLayoutNode,
+  node: ViewportLayoutNode,
   paneId: string,
   targetPaneId: string,
-  region: Exclude<ViewportDropRegion, "center">,
+  region: EdgeRegion,
 ): ViewportLayoutNode {
-  if (paneId === targetPaneId || !hasPane(layout, targetPaneId)) {
-    return layout;
+  if (paneId === targetPaneId || !hasPane(node, targetPaneId)) return node;
+  if (hasPane(node, paneId)) {
+    const reordered = reorderSiblingPane(node, paneId, targetPaneId, region);
+    if (reordered !== node) return reordered;
   }
-
-  if (hasPane(layout, paneId)) {
-    const reordered = reorderSiblingPane(layout, paneId, targetPaneId, region);
-    if (reordered.reordered) return reordered.layout;
-  }
-
-  const detached = removePane(layout, paneId).layout ?? layout;
-  const result = insertAtTarget(detached, pane(paneId), targetPaneId, region);
-  // This should only be false for malformed duplicate layouts. Keep the
-  // original in that case so a failed move can never lose a pane.
-  return result.inserted ? result.layout : layout;
-}
-
-/** Insert a new pane, or move one, at an edge of a target pane. */
-export function insertViewportPane(
-  layout: ViewportLayout,
-  paneId: string,
-  targetPaneId: string,
-  region: Exclude<ViewportDropRegion, "center">,
-): ViewportLayout {
-  if (layout.root === null) return layout;
-  const root = insertPaneAtEdge(layout.root, paneId, targetPaneId, region);
-  return root === layout.root ? layout : { ...layout, root };
+  // The target is another pane, so it survives the detach.
+  const detached = removePane(node, paneId) ?? node;
+  return insertAtTarget(detached, pane(paneId), targetPaneId, region);
 }
 
 /**
@@ -558,7 +444,7 @@ export function placeViewportPane(
   layout: ViewportLayout,
   paneId: string,
   relativeTo: string | null,
-  region: Exclude<ViewportDropRegion, "center">,
+  region: EdgeRegion,
 ): ViewportLayout {
   if (layout.root === null) return { ...layout, root: pane(paneId) };
   const paneIds = collectPaneIds(layout.root);
@@ -566,31 +452,33 @@ export function placeViewportPane(
     relativeTo !== null && paneIds.includes(relativeTo)
       ? relativeTo
       : paneIds[paneIds.length - 1];
-  return insertViewportPane(layout, paneId, target, region);
+  return withRoot(
+    layout,
+    insertPaneAtEdge(layout.root, paneId, target, region),
+  );
 }
 
 function swapPaneIds(
-  layout: ViewportLayoutNode,
+  node: ViewportLayoutNode,
   paneId: string,
   targetPaneId: string,
 ): ViewportLayoutNode {
-  if (layout.type === "pane") {
-    if (layout.pane_id === paneId) return pane(targetPaneId);
-    if (layout.pane_id === targetPaneId) return pane(paneId);
-    return layout;
+  if (node.type === "pane") {
+    if (node.pane_id === paneId) return pane(targetPaneId);
+    if (node.pane_id === targetPaneId) return pane(paneId);
+    return node;
   }
-
-  const children = layout.children.map((child) =>
+  const children = node.children.map((child) =>
     swapPaneIds(child, paneId, targetPaneId),
   );
-  return children.every((child, index) => child === layout.children[index])
-    ? layout
-    : { ...layout, children };
+  return children.every((child, index) => child === node.children[index])
+    ? node
+    : { ...node, children };
 }
 
 /**
- * Apply a pane-header drop. Center swaps the two pane positions; edge regions
- * move the source pane beside the target (or insert it when it is new).
+ * Apply a pane-header drop. Center swaps the two panes' positions; an edge
+ * moves the source pane beside the target.
  */
 export function dropViewportPane(
   layout: ViewportLayout,
@@ -598,67 +486,43 @@ export function dropViewportPane(
   targetPaneId: string,
   region: ViewportDropRegion,
 ): ViewportLayout {
-  if (region !== "center") {
-    return insertViewportPane(layout, paneId, targetPaneId, region);
-  }
-  if (
-    layout.root === null ||
-    paneId === targetPaneId ||
-    !hasPane(layout.root, paneId) ||
-    !hasPane(layout.root, targetPaneId)
-  ) {
-    return layout;
-  }
-  return { ...layout, root: swapPaneIds(layout.root, paneId, targetPaneId) };
-}
-
-function setSplitWeightsAtPath(
-  layout: ViewportLayoutNode,
-  path: ViewportLayoutPath,
-  weights: readonly unknown[],
-): ViewportLayoutNode {
-  if (path.length === 0) {
-    if (layout.type !== "split" || weights.length !== layout.children.length) {
-      return layout;
-    }
-    const normalized = normalizeViewportWeights(
-      weights,
-      layout.children.length,
+  const root = layout.root;
+  if (root === null) return layout;
+  if (region !== "center")
+    return withRoot(
+      layout,
+      insertPaneAtEdge(root, paneId, targetPaneId, region),
     );
-    return normalized.every((weight, index) => weight === layout.weights[index])
-      ? layout
-      : { ...layout, weights: normalized };
-  }
-
-  if (layout.type !== "split") return layout;
-  const [childIndex, ...rest] = path;
   if (
-    !Number.isInteger(childIndex) ||
-    childIndex < 0 ||
-    childIndex >= layout.children.length
-  ) {
+    paneId === targetPaneId ||
+    !hasPane(root, paneId) ||
+    !hasPane(root, targetPaneId)
+  )
     return layout;
-  }
-  const child = setSplitWeightsAtPath(
-    layout.children[childIndex],
-    rest,
-    weights,
-  );
-  if (child === layout.children[childIndex]) return layout;
-  const children = [...layout.children];
-  children[childIndex] = child;
-  return { ...layout, children };
+  return withRoot(layout, swapPaneIds(root, paneId, targetPaneId));
 }
 
-/** Replace a split's weights, addressed by child-index path from the root. */
+/** Replace the weights of the split at `path`, a child-index path from the
+ * root. */
 export function setViewportSplitWeights(
   layout: ViewportLayout,
   path: ViewportLayoutPath,
-  weights: readonly unknown[],
+  weights: readonly number[],
 ): ViewportLayout {
-  if (layout.root === null) return layout;
-  const root = setSplitWeightsAtPath(layout.root, path, weights);
-  return root === layout.root ? layout : { ...layout, root };
+  const update = (
+    node: ViewportLayoutNode,
+    depth: number,
+  ): ViewportLayoutNode => {
+    if (node.type === "pane") return node;
+    if (depth === path.length)
+      return { ...node, weights: normalizeViewportWeights(weights) };
+    const children = [...node.children];
+    children[path[depth]] = update(children[path[depth]], depth + 1);
+    return { ...node, children };
+  };
+  return layout.root === null
+    ? layout
+    : { ...layout, root: update(layout.root, 0) };
 }
 
 function equalizePanesInNode(
@@ -666,46 +530,32 @@ function equalizePanesInNode(
   paneIds: ReadonlySet<string>,
 ): ViewportLayoutNode {
   if (node.type === "pane") return node;
-
   const children = node.children.map((child) =>
     equalizePanesInNode(child, paneIds),
   );
-  let result = children.every((child, index) => child === node.children[index])
-    ? node
-    : { ...node, children };
-
-  const memberIndices = result.children.flatMap((child, index) =>
+  const members = children.flatMap((child, index) =>
     child.type === "pane" && paneIds.has(child.pane_id) ? [index] : [],
   );
-  if (memberIndices.length >= 2) {
-    const weights = normalizeViewportWeights(
-      result.weights,
-      result.children.length,
-    );
-    const combined = memberIndices.reduce(
-      (sum, index) => sum + weights[index],
-      0,
-    );
-    const share = combined / memberIndices.length;
-    memberIndices.forEach((index) => (weights[index] = share));
-    if (weights.some((weight, index) => weight !== result.weights[index])) {
-      result = { ...result, weights };
-    }
+  const weights = [...node.weights];
+  if (members.length >= 2) {
+    const share =
+      members.reduce((sum, index) => sum + weights[index], 0) / members.length;
+    for (const index of members) weights[index] = share;
   }
-  return result;
+  return children.every((child, index) => child === node.children[index]) &&
+    weights.every((weight, index) => weight === node.weights[index])
+    ? node
+    : { ...node, children, weights };
 }
 
 /**
- * Redistribute the combined weight of the named panes equally, wherever two
- * or more of them are leaves of the same split. Panes outside the group keep
- * their exact shares; named panes that are missing or not siblings are left
- * untouched.
+ * Share the named panes' combined weight equally wherever two or more of
+ * them are leaves of one split. Other panes keep their exact shares.
  */
 export function equalizeViewportPanes(
   layout: ViewportLayout,
   paneIds: readonly string[],
 ): ViewportLayout {
   if (paneIds.length < 2 || layout.root === null) return layout;
-  const root = equalizePanesInNode(layout.root, new Set(paneIds));
-  return root === layout.root ? layout : { ...layout, root };
+  return withRoot(layout, equalizePanesInNode(layout.root, new Set(paneIds)));
 }

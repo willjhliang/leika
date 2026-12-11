@@ -1,39 +1,31 @@
 import type { CSSProperties } from "react";
 import type { DividerGeometry, GridRect, GridSpec } from "./gridLayout";
 
-/** Panes are cards with a `--leika-pane-gap` strip of window chrome between
- * neighbours and around the canvas edge. The compact pane style sets the gap
- * to zero, which makes the same geometry tile the canvas edge to edge.
- *
- * The gap lives outside the grid math. The workspace pads the canvas by half
- * a gap, and each card sits half a gap inside its grid slot, so a grid line
- * runs down the middle of every gap, equal splits still make equal cards, and
- * the outer edge gets the same gap as a seam. */
+// Panes are cards with a `--leika-pane-gap` strip of chrome between them and
+// around the canvas; compact panes set the gap to zero. A grid line runs down
+// the middle of each gap: the workspace pads the canvas by half a gap, and
+// each card sits half a gap inside its grid slot, so equal splits make equal
+// cards.
 export const WORKSPACE_PADDING = "calc(var(--leika-pane-gap) / 2)";
 const HALF_GAP = "var(--leika-pane-gap) / 2";
-/** A divider is at least this thick to grab, centred on its grid line, even
- * where the gap is narrower. */
+/** A divider is at least this thick to grab, even where the gap is narrower. */
 const DIVIDER_HIT = "max(var(--leika-pane-gap), 8px)";
 
-/** Where a grid line falls on screen, snapped to a whole pixel.
- *
- * Each axis's cell size is rarely integral, so raw `line * cellSize` puts
- * edges on fractions of a pixel, which renders blurred. Every edge goes
- * through here, so two panes that share a grid line stay exactly one gap
- * apart. */
+/** Where a grid line falls on screen. Every edge snaps to a whole pixel, or
+ * fractional cell sizes would blur it, and two panes sharing a line stay
+ * exactly one gap apart. */
 export function gridLinePx(line: number, cellSize: number): number {
   return Math.round(line * cellSize);
 }
 
-/** A grid slot's whole-pixel box within the canvas. */
+/** A grid slot's whole-pixel box within the canvas, sized from its far edge
+ * so rounding cannot change the gap to its neighbours. */
 export function paneSlotPx(
   rect: GridRect,
   { cellWidth, cellHeight }: GridSpec,
 ): { left: number; top: number; width: number; height: number } {
   const left = gridLinePx(rect.x, cellWidth);
   const top = gridLinePx(rect.y, cellHeight);
-  // Sized from the far edge rather than the span, so rounding cannot change
-  // the gap between neighbours.
   return {
     left,
     top,
@@ -48,20 +40,19 @@ export function panePositionStyle(
   grid: GridSpec,
 ): CSSProperties {
   const { left, top, width, height } = paneSlotPx(rect, grid);
-  const { cellWidth, cellHeight } = grid;
   return {
     position: "absolute",
     left: `calc(${left}px + ${HALF_GAP})`,
     top: `calc(${top}px + ${HALF_GAP})`,
     width: `calc(${width}px - var(--leika-pane-gap))`,
     height: `calc(${height}px - var(--leika-pane-gap))`,
-    visibility: cellWidth > 0 && cellHeight > 0 ? "visible" : "hidden",
+    visibility:
+      grid.cellWidth > 0 && grid.cellHeight > 0 ? "visible" : "hidden",
   };
 }
 
-/** A divider's hit area: the gap strip between the cards on either side of
- * its grid line, widened to a grabbable minimum, and running the length of
- * their shared edge. */
+/** A divider's hit area: the gap strip centred on its grid line, running the
+ * length of the cards on either side. */
 export function dividerStripStyle(
   divider: DividerGeometry,
   { cellWidth, cellHeight }: GridSpec,

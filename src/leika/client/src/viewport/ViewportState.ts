@@ -1,6 +1,5 @@
 import React from "react";
 
-import { ImageFit } from "../ClientSettings";
 import { createStore, Store } from "../store";
 import {
   ViewportLayout,
@@ -14,117 +13,63 @@ import {
   sameViewportLayout,
 } from "./layoutModel";
 import { parseBoundedPersistedJson } from "../persistenceLimits";
-import type { Message } from "../WebsocketMessages";
+import type {
+  ViewportEmptyMessage,
+  ViewportImageMessage,
+  ViewportMatplotlibMessage,
+  ViewportPaneMessage,
+  ViewportPlotlyMessage,
+  ViewportVideoMessage,
+  ViewportViserMessage,
+} from "../WebsocketMessages";
 
-interface RefreshableProps {
-  _refresh_controls?: readonly string[];
-  _refresh_revision?: number;
-  _refresh_requests?: readonly string[];
-}
-
-interface RefreshablePane {
-  refreshPending?: { requestId: string | null; minimumRevision: number };
-}
-
-export interface ViewportEmptyProps extends RefreshableProps {
-  title: string;
-  visible: boolean;
-  loading: boolean | string;
-}
-
-export interface ViewportEmptyPane extends RefreshablePane {
-  kind: "empty";
+/** A server-declared pane. Updates from GUI inputs bound to it add the
+ * `_refresh_*` props; `refreshPending` marks content older than this
+ * browser's latest such input. */
+interface PaneOf<Kind extends string, Props> {
+  kind: Kind;
   paneId: string;
-  props: ViewportEmptyProps;
+  props: Props & {
+    _refresh_controls?: readonly string[];
+    _refresh_revision?: number;
+    _refresh_requests?: readonly string[];
+  };
+  refreshPending?: { requestId: string; minimumRevision: number };
 }
 
-export interface ViewportImageProps extends RefreshableProps {
-  _data: Uint8Array<ArrayBuffer> | null;
-  _format: "jpeg" | "png";
-  title: string;
-  visible: boolean;
-  loading: boolean | string;
-  /** `null` defers to the viewer's own "Image fit" setting. */
-  fit: ImageFit | null;
-}
+export type ViewportEmptyPane = PaneOf<"empty", ViewportEmptyMessage["props"]>;
+export type ViewportImagePane = PaneOf<"image", ViewportImageMessage["props"]>;
+export type ViewportMatplotlibPane = PaneOf<
+  "matplotlib",
+  ViewportMatplotlibMessage["props"]
+>;
+export type ViewportPlotlyPane = PaneOf<
+  "plotly",
+  ViewportPlotlyMessage["props"]
+>;
+export type ViewportVideoPane = PaneOf<"video", ViewportVideoMessage["props"]>;
+export type ViewportViserPane = PaneOf<"viser", ViewportViserMessage["props"]>;
 
-export interface ViewportMatplotlibProps extends RefreshableProps {
-  /** Figure SVG source, rendered as-is and scaled to the pane. */
-  _svg: string;
-  title: string;
-  visible: boolean;
-  loading: boolean | string;
-}
-
-export interface ViewportPlotlyProps extends RefreshableProps {
-  _plotly_json_str: string;
-  /** JSON string with "light"/"dark" template definitions, applied when the
-   * figure does not specify a template. */
-  _theme_templates: string;
-  title: string;
-  visible: boolean;
-  loading: boolean | string;
-}
-
-export interface ViewportVideoProps extends RefreshableProps {
-  _url: string;
-  autoplay: boolean;
-  loop: boolean;
-  muted: boolean;
-  controls: boolean;
-  sync_group: string | null;
-  fps: number | null;
-  title: string;
-  visible: boolean;
-  loading: boolean | string;
-}
-
-export interface ViewportViserProps extends RefreshableProps {
-  /** Same-origin proxy path or absolute embed URL, rendered near-verbatim. */
-  _url: string;
-  title: string;
-  visible: boolean;
-  loading: boolean | string;
-}
-
-export interface ViewportImagePane extends RefreshablePane {
-  kind: "image";
-  paneId: string;
-  props: ViewportImageProps;
-}
-
-export interface ViewportMatplotlibPane extends RefreshablePane {
-  kind: "matplotlib";
-  paneId: string;
-  props: ViewportMatplotlibProps;
-}
-
-export interface ViewportPlotlyPane extends RefreshablePane {
-  kind: "plotly";
-  paneId: string;
-  props: ViewportPlotlyProps;
-}
-
-export interface ViewportVideoPane extends RefreshablePane {
-  kind: "video";
-  paneId: string;
-  props: ViewportVideoProps;
-}
-
-export interface ViewportViserPane extends RefreshablePane {
-  kind: "viser";
-  paneId: string;
-  props: ViewportViserProps;
-}
-
-/** A server-declared pane and its content. */
 export type ViewportPane =
   | ViewportEmptyPane
   | ViewportImagePane
   | ViewportMatplotlibPane
   | ViewportPlotlyPane
-  | ViewportViserPane
-  | ViewportVideoPane;
+  | ViewportVideoPane
+  | ViewportViserPane;
+
+/** The wire messages that declare a pane or replace its content. */
+export type ViewportPaneCreateMessage =
+  | ViewportPaneMessage
+  | ViewportEmptyMessage
+  | ViewportImageMessage
+  | ViewportMatplotlibMessage
+  | ViewportPlotlyMessage
+  | ViewportVideoMessage
+  | ViewportViserMessage;
+
+/** Partial props of one pane kind; `Partial` distributes over the union. */
+export type ViewportPaneUpdates = Partial<ViewportPane["props"]>;
 
 export interface ViewportPageState {
   pageId: string;
@@ -133,10 +78,13 @@ export interface ViewportPageState {
   panes: Record<string, ViewportPane>;
   layout: ViewportLayout;
 }
+
 export interface ViewportPageStream {
   pageId: string;
   generation: number;
+  /** Pane messages of this generation apply. */
   accepting: boolean;
+  /** The generation is complete. */
   ready: boolean;
 }
 
@@ -144,65 +92,62 @@ export interface ViewportState {
   pages: Record<string, ViewportPageState>;
   pageOrder: string[];
   activePageId: string | null;
+  /** The page on screen: the retained `transitionPage`, else the active page
+   * once its stream is ready. */
   displayPageId: string | null;
+  /** The last page shown, never the active one, kept so switching back
+   * shows it at once while it revalidates. */
   warmPage: ViewportPageState | null;
+  /** A snapshot kept on screen while the active page streams. */
   transitionPage: ViewportPageState | null;
   catalogReady: boolean;
   pageStream: ViewportPageStream | null;
+  /** Advances whenever a gesture's starting geometry may be gone. */
   interactionEpoch: number;
-  /** The pane each page has zoomed to fill its canvas, by page ID. Browser
-   * session state only: never persisted, and dropped once the pane leaves its
-   * page's layout (removed or hidden). */
+  /** Each page's zoomed pane, by page ID. Session state, never persisted. */
   zoomedPanes: Record<string, string>;
 }
 
 /** Whether the active page's complete live generation may accept interaction. */
 export function isViewportPageReady(state: ViewportState): boolean {
-  const pageId = state.displayPageId;
-  const stream = state.pageStream;
+  const { displayPageId, pageStream } = state;
   return (
-    pageId !== null &&
+    displayPageId !== null &&
     state.transitionPage === null &&
-    state.activePageId === pageId &&
-    stream !== null &&
-    stream.pageId === pageId &&
-    stream.ready
+    state.activePageId === displayPageId &&
+    pageStream !== null &&
+    pageStream.pageId === displayPageId &&
+    pageStream.ready
   );
 }
 
-/** The wire messages that declare a pane or replace its content. */
-export type ViewportPaneCreateMessage = Extract<
-  Message,
-  {
-    type:
-      | "ViewportPaneMessage"
-      | "ViewportEmptyMessage"
-      | "ViewportImageMessage"
-      | "ViewportMatplotlibMessage"
-      | "ViewportPlotlyMessage"
-      | "ViewportVideoMessage"
-      | "ViewportViserMessage";
-  }
->;
+/** The page on screen. An incomplete stream never shows partial content: the
+ * retained snapshot stays until the stream is ready. */
+export function displayedViewportPage(
+  state: ViewportState,
+): ViewportPageState | undefined {
+  if (state.transitionPage !== null) return state.transitionPage;
+  return isViewportPageReady(state)
+    ? state.pages[state.displayPageId!]
+    : undefined;
+}
 
-// A union of Partials rather than a Partial of an intersection, so that
-// same-named props with different types never collapse across pane kinds.
-export type ViewportPaneUpdates =
-  | Partial<ViewportEmptyProps>
-  | Partial<ViewportImageProps>
-  | Partial<ViewportMatplotlibProps>
-  | Partial<ViewportPlotlyProps>
-  | Partial<ViewportViserProps>
-  | Partial<ViewportVideoProps>;
+/** The displayed page's zoomed pane, while it is still in that page's layout. */
+export function zoomedViewportPaneId(state: ViewportState): string | null {
+  const page = displayedViewportPage(state);
+  if (page === undefined) return null;
+  const paneId = state.zoomedPanes[page.pageId];
+  return paneId !== undefined && hasViewportPane(page.layout, paneId)
+    ? paneId
+    : null;
+}
 
 export interface ViewportActions {
   /** Clear pane contents for a new connection while retaining browser layout. */
   resetPanes: () => void;
   /** Retain the displayed page while a connection replays its catalog. */
   reconnect: () => void;
-  /** Select the websocket server portion of the persistence namespace. */
   setPersistenceServer: (serverUrl: string) => void;
-  /** Restore the workspace-specific persisted layout. */
   setPersistenceWorkspace: (workspaceId: string) => void;
   addPage: (pageId: string, name: string, isDefault: boolean) => void;
   updatePage: (pageId: string, name: string) => void;
@@ -226,20 +171,17 @@ export interface ViewportActions {
   setZoomedPane: (paneId: string | null) => void;
 }
 
-export interface ViewportLayoutStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-const STORAGE_KEY_PREFIX = "leika.viewport.layout.v3:";
-const ACTIVE_PAGE_STORAGE_KEY_PREFIX = "leika.viewport.active-page.v1:";
+export type ViewportLayoutStorage = Pick<Storage, "getItem" | "setItem">;
 
 export function viewportLayoutStorageKey(
   serverUrl: string,
   workspaceId: string,
-  pageId = "default",
+  pageId: string,
 ): string {
-  return STORAGE_KEY_PREFIX + JSON.stringify([serverUrl, workspaceId, pageId]);
+  return (
+    "leika.viewport.layout.v3:" +
+    JSON.stringify([serverUrl, workspaceId, pageId])
+  );
 }
 
 export function activeViewportPageStorageKey(
@@ -247,12 +189,11 @@ export function activeViewportPageStorageKey(
   workspaceId: string,
 ): string {
   return (
-    ACTIVE_PAGE_STORAGE_KEY_PREFIX + JSON.stringify([serverUrl, workspaceId])
+    "leika.viewport.active-page.v1:" + JSON.stringify([serverUrl, workspaceId])
   );
 }
 
 function browserStorage(): ViewportLayoutStorage | null {
-  if (typeof window === "undefined") return null;
   try {
     return window.localStorage;
   } catch {
@@ -264,8 +205,14 @@ export function initialViewportLayout(): ViewportLayout {
   return { version: 1, root: null };
 }
 
-export function initialViewportPanes(): Record<string, ViewportPane> {
-  return Object.create(null) as Record<string, ViewportPane>;
+// Pane IDs are arbitrary strings, so pane records have no prototype.
+function paneRecord(
+  panes: Record<string, ViewportPane> = {},
+): Record<string, ViewportPane> {
+  return Object.assign(
+    Object.create(null) as Record<string, ViewportPane>,
+    panes,
+  );
 }
 
 function initialState(
@@ -297,73 +244,37 @@ function withZoomedPane(
   return next;
 }
 
-function copyPaneRecord(
-  panes: Record<string, ViewportPane>,
-): Record<string, ViewportPane> {
-  return Object.assign(
-    Object.create(null) as Record<string, ViewportPane>,
-    panes,
-  );
-}
-
 function paneFromMessage(message: ViewportPaneCreateMessage): ViewportPane {
+  const paneId = message.pane_id;
   switch (message.type) {
     case "ViewportPaneMessage":
     case "ViewportEmptyMessage":
-      return { kind: "empty", paneId: message.pane_id, props: message.props };
+      return { kind: "empty", paneId, props: message.props };
     case "ViewportImageMessage":
-      return { kind: "image", paneId: message.pane_id, props: message.props };
+      return { kind: "image", paneId, props: message.props };
     case "ViewportMatplotlibMessage":
-      return {
-        kind: "matplotlib",
-        paneId: message.pane_id,
-        props: message.props,
-      };
+      return { kind: "matplotlib", paneId, props: message.props };
     case "ViewportPlotlyMessage":
-      return { kind: "plotly", paneId: message.pane_id, props: message.props };
+      return { kind: "plotly", paneId, props: message.props };
     case "ViewportVideoMessage":
-      return { kind: "video", paneId: message.pane_id, props: message.props };
+      return { kind: "video", paneId, props: message.props };
     case "ViewportViserMessage":
-      return { kind: "viser", paneId: message.pane_id, props: message.props };
+      return { kind: "viser", paneId, props: message.props };
   }
 }
 
-function detachViewportPaneBinary(
+/** Copy new image bytes out of their websocket frame, which they would
+ * otherwise keep alive; bytes already copied are reused. */
+function detachImageBytes(
   pane: ViewportPane,
   previous?: ViewportPane,
 ): ViewportPane {
-  if (pane.kind !== "image" || pane.props._data === null) return pane;
-  // Reuse bytes already detached from their wire frame when only title,
-  // visibility, loading or fit changes. New incoming buffers still get copied.
-  if (previous?.kind === "image" && pane.props._data === previous.props._data)
+  if (
+    pane.kind !== "image" ||
+    (previous?.kind === "image" && pane.props._data === previous.props._data)
+  )
     return pane;
-  return {
-    ...pane,
-    props: { ...pane.props, _data: pane.props._data.slice() },
-  };
-}
-
-function retainedPaneIds(
-  layout: ViewportLayout,
-  panes: Record<string, ViewportPane>,
-  authoritativePaneIds: ReadonlySet<string> | null,
-): string[] {
-  return collectViewportPaneIds(layout).filter(
-    (paneId) =>
-      (panes[paneId]?.props.visible ?? true) &&
-      (authoritativePaneIds === null || authoritativePaneIds.has(paneId)),
-  );
-}
-
-function reconcilePaneLayout(
-  layout: ViewportLayout,
-  panes: Record<string, ViewportPane>,
-  authoritativePaneIds: ReadonlySet<string> | null,
-): ViewportLayout {
-  return reconcileViewportLayout(
-    layout,
-    retainedPaneIds(layout, panes, authoritativePaneIds),
-  );
+  return { ...pane, props: { ...pane.props, _data: pane.props._data.slice() } };
 }
 
 /** Per-viewer page catalog, pane registries, and browser-owned layout store. */
@@ -375,61 +286,71 @@ export function createViewportState(
 } {
   const store = createStore(initialState());
   let persistenceServer: string | null = null;
-  let persistenceWorkspace: string | null = null;
+  /** The server and workspace that namespace persisted state, once known. */
+  let scope: [server: string, workspace: string] | null = null;
   let preferredActivePageId: string | null = null;
+  // Each page's pane IDs from its latest snapshot; null until the first one.
   const authoritativePanesByPage = new Map<string, Set<string> | null>();
 
-  const layoutKey = (pageId: string): string | null => {
-    const server = persistenceServer;
-    const workspace = persistenceWorkspace;
-    return server === null || workspace === null
-      ? null
-      : viewportLayoutStorageKey(server, workspace, pageId);
-  };
-
-  const persistLayout = (pageId: string, layout: ViewportLayout): void => {
-    const key = layoutKey(pageId);
-    if (storage === null || key === null) return;
+  // Storage can be unavailable or full: persisted state is best-effort, and
+  // the session keeps working in memory.
+  const load = (key: string | null): string | null => {
+    if (storage === null || key === null) return null;
     try {
-      storage.setItem(key, JSON.stringify(layout));
+      return storage.getItem(key);
     } catch {
-      // Storage can be unavailable or full. Layout remains usable in memory.
+      return null;
     }
   };
+  const save = (key: string | null, value: string): void => {
+    if (storage === null || key === null) return;
+    try {
+      storage.setItem(key, value);
+    } catch {
+      // Best-effort.
+    }
+  };
+  const layoutKey = (pageId: string): string | null =>
+    scope === null ? null : viewportLayoutStorageKey(...scope, pageId);
 
   const readLayout = (pageId: string): ViewportLayout => {
-    const key = layoutKey(pageId);
-    if (storage === null || key === null) return initialViewportLayout();
+    const serialized = load(layoutKey(pageId));
+    if (serialized === null) return initialViewportLayout();
     try {
-      const serialized = storage.getItem(key);
-      return serialized === null
-        ? initialViewportLayout()
-        : normalizeViewportLayout(parseBoundedPersistedJson(serialized));
+      return normalizeViewportLayout(parseBoundedPersistedJson(serialized));
     } catch {
       return initialViewportLayout();
     }
   };
 
-  const persistActivePage = (pageId: string): void => {
-    const server = persistenceServer;
-    const workspace = persistenceWorkspace;
-    if (storage === null || server === null || workspace === null) return;
-    try {
-      storage.setItem(activeViewportPageStorageKey(server, workspace), pageId);
-    } catch {
-      // Selection persistence is best-effort, like layout persistence.
-    }
-  };
-
-  const clearCatalogPageModels = (
+  /** Empty every page's panes ahead of a new stream; layouts stay. */
+  const clearPageModels = (
     pages: Record<string, ViewportPageState>,
   ): Record<string, ViewportPageState> => {
     const cleared = Object.create(null) as Record<string, ViewportPageState>;
     for (const [pageId, page] of Object.entries(pages)) {
       authoritativePanesByPage.set(pageId, null);
-      cleared[pageId] = { ...page, panes: initialViewportPanes() };
+      cleared[pageId] = { ...page, panes: paneRecord() };
     }
     return cleared;
+  };
+
+  /** Keep the laid-out panes that are visible and, once a snapshot has
+   * arrived, in it. */
+  const reconcileLayout = (
+    pageId: string,
+    layout: ViewportLayout,
+    panes: Record<string, ViewportPane>,
+  ): ViewportLayout => {
+    const known = authoritativePanesByPage.get(pageId) ?? null;
+    return reconcileViewportLayout(
+      layout,
+      collectViewportPaneIds(layout).filter(
+        (paneId) =>
+          (panes[paneId]?.props.visible ?? true) &&
+          (known === null || known.has(paneId)),
+      ),
+    );
   };
 
   /** Store a page, dropping its zoom once the zoomed pane leaves the layout. */
@@ -447,18 +368,6 @@ export function createViewportState(
     });
   };
 
-  // Server-driven mutations change layouts in memory only. Persisting them
-  // would overwrite a user's arrangement during a visibility round-trip.
-  const commitPageLayout = (
-    page: ViewportPageState,
-    layout: ViewportLayout,
-    persist = false,
-  ): boolean => {
-    if (sameViewportLayout(layout, page.layout)) return false;
-    if (persist) persistLayout(page.pageId, layout);
-    return true;
-  };
-
   /** Pane messages apply only to the page stream this browser subscribed to,
    * so frames from a superseded page or generation are ignored. */
   const streamedPage = (pageId: string): ViewportPageState | undefined => {
@@ -468,465 +377,383 @@ export function createViewportState(
       : undefined;
   };
 
-  const addPane = (message: ViewportPaneCreateMessage): void => {
-    const page = streamedPage(message.page_id);
-    if (page === undefined) return;
-    const paneId = message.pane_id;
-    const pane = paneFromMessage(message);
-    const authoritativePaneIds =
-      authoritativePanesByPage.get(page.pageId) ?? null;
-    authoritativePaneIds?.add(paneId);
-    const panes = copyPaneRecord(page.panes);
-    panes[paneId] = detachViewportPaneBinary(pane, page.panes[paneId]);
-
-    let layout = page.layout;
-    if (!pane.props.visible) {
-      layout = removeViewportPane(layout, paneId);
-    } else if (!hasViewportPane(layout, paneId)) {
-      const savedLayout = readLayout(page.pageId);
-      if (hasViewportPane(savedLayout, paneId)) {
-        // A page declaration and its initial empty snapshot can reach an
-        // already-connected browser before Python declares that page's
-        // panes. Recover each arriving pane from the browser-owned layout
-        // instead of replacing that layout with creation-time hints.
-        layout = savedLayout;
-      } else {
-        layout = placeViewportPane(
-          layout,
-          paneId,
-          message.relative_to,
-          message.placement,
-        );
-        if (message.equalize_group.length > 0) {
-          layout = equalizeViewportPanes(layout, [
-            ...message.equalize_group,
-            paneId,
-          ]);
-        }
-      }
-    }
-    layout = reconcilePaneLayout(layout, panes, authoritativePaneIds);
-    replacePage({ ...page, panes, layout });
-  };
-
   const clearPages = (): void => {
     authoritativePanesByPage.clear();
     store.set(initialState(store.get().interactionEpoch + 1));
   };
 
-  const actions: ViewportActions = {
-    resetPanes: clearPages,
+  return {
+    store,
+    actions: {
+      resetPanes: clearPages,
 
-    reconnect: () => {
-      const state = store.get();
-      // Reuse the page-transition owner: one snapshot stays mounted until a
-      // complete stream replaces it. New workspace/server identities clear it.
-      const transitionPage =
-        state.transitionPage ??
-        (state.displayPageId !== null && state.pageStream?.ready
-          ? (state.pages[state.displayPageId] ?? null)
-          : null);
-      preferredActivePageId = state.activePageId ?? preferredActivePageId;
-      authoritativePanesByPage.clear();
-      const next = {
-        ...initialState(state.interactionEpoch + 1, state.zoomedPanes),
-        activePageId: state.activePageId,
-        displayPageId: transitionPage?.pageId ?? null,
-        transitionPage,
-      };
-      store.set(next);
-    },
+      reconnect: () => {
+        const state = store.get();
+        // One snapshot stays on screen until a complete stream replaces it.
+        const transitionPage = displayedViewportPage(state) ?? null;
+        preferredActivePageId = state.activePageId ?? preferredActivePageId;
+        authoritativePanesByPage.clear();
+        store.set({
+          ...initialState(state.interactionEpoch + 1, state.zoomedPanes),
+          activePageId: state.activePageId,
+          displayPageId: transitionPage?.pageId ?? null,
+          transitionPage,
+        });
+      },
 
-    setPersistenceServer: (serverUrl) => {
-      if (persistenceServer === serverUrl) return;
-      persistenceServer = serverUrl;
-      persistenceWorkspace = null;
-      preferredActivePageId = null;
-      clearPages();
-    },
+      setPersistenceServer: (serverUrl) => {
+        if (persistenceServer === serverUrl) return;
+        persistenceServer = serverUrl;
+        scope = null;
+        preferredActivePageId = null;
+        clearPages();
+      },
 
-    setPersistenceWorkspace: (workspaceId) => {
-      const serverUrl = persistenceServer;
-      if (serverUrl === null || persistenceWorkspace === workspaceId) return;
-      persistenceWorkspace = workspaceId;
-      preferredActivePageId = null;
-      if (storage !== null) {
-        try {
-          preferredActivePageId = storage.getItem(
-            activeViewportPageStorageKey(serverUrl, workspaceId),
-          );
-        } catch {
-          // Inaccessible storage simply starts on the default page.
-        }
-      }
-      clearPages();
-    },
+      setPersistenceWorkspace: (workspaceId) => {
+        if (persistenceServer === null || scope?.[1] === workspaceId) return;
+        scope = [persistenceServer, workspaceId];
+        preferredActivePageId = load(activeViewportPageStorageKey(...scope));
+        clearPages();
+      },
 
-    addPage: (pageId, name, isDefault) => {
-      const state = store.get();
-      const page: ViewportPageState = {
-        pageId,
-        name,
-        isDefault,
-        panes: initialViewportPanes(),
-        layout: readLayout(pageId),
-      };
-      authoritativePanesByPage.set(pageId, null);
-      store.set({
-        pages: { ...state.pages, [pageId]: page },
-        pageOrder: [...state.pageOrder, pageId],
-        catalogReady: false,
-      });
-    },
-
-    updatePage: (pageId, name) => {
-      const state = store.get();
-      const page = state.pages[pageId];
-      const pages =
-        page !== undefined && page.name !== name
-          ? { ...state.pages, [pageId]: { ...page, name } }
-          : state.pages;
-      const warmPage =
-        state.warmPage?.pageId === pageId
-          ? { ...state.warmPage, name }
-          : state.warmPage;
-      const transitionPage =
-        state.transitionPage?.pageId === pageId
-          ? { ...state.transitionPage, name }
-          : state.transitionPage;
-      if (
-        pages !== state.pages ||
-        warmPage !== state.warmPage ||
-        transitionPage !== state.transitionPage
-      )
-        store.set({ pages, warmPage, transitionPage });
-    },
-
-    finishPageCatalog: (pageIds) => {
-      const state = store.get();
-      const preferred = preferredActivePageId;
-      const defaultPageId = state.pageOrder.find(
-        (pageId) => state.pages[pageId]?.isDefault,
-      );
-      const activePageId =
-        preferred !== null && pageIds.includes(preferred)
-          ? preferred
-          : state.activePageId !== null && pageIds.includes(state.activePageId)
-            ? state.activePageId
-            : (defaultPageId ?? pageIds[0] ?? null);
-      const activeChanged = activePageId !== state.activePageId;
-      const pages = activeChanged
-        ? clearCatalogPageModels(state.pages)
-        : state.pages;
-      const warmPage = activeChanged ? null : state.warmPage;
-      const transitionPage = activeChanged ? null : state.transitionPage;
-      store.set({
-        pages,
-        activePageId,
-        displayPageId: activeChanged ? null : state.displayPageId,
-        warmPage,
-        transitionPage,
-        catalogReady: true,
-        pageStream: activeChanged ? null : state.pageStream,
-        interactionEpoch: activeChanged
-          ? state.interactionEpoch + 1
-          : state.interactionEpoch,
-      });
-    },
-
-    beginPageSubscription: (pageId, generation) => {
-      const state = store.get();
-      if (
-        state.activePageId !== pageId ||
-        state.pages[pageId] === undefined ||
-        (state.pageStream?.pageId === pageId &&
-          state.pageStream.generation === generation)
-      )
-        return;
-
-      let transitionPage = state.transitionPage;
-      let warmPage = state.warmPage;
-      if (
-        transitionPage === null &&
-        state.displayPageId === pageId &&
-        state.pageStream?.pageId === pageId &&
-        state.pageStream.ready
-      ) {
-        transitionPage = state.pages[pageId];
-        if (warmPage?.pageId === pageId) warmPage = null;
-      }
-      const pages = clearCatalogPageModels(state.pages);
-      const displayPageId = transitionPage?.pageId ?? null;
-      store.set({
-        pages,
-        displayPageId,
-        warmPage,
-        transitionPage,
-        pageStream: {
-          pageId,
-          generation,
-          accepting: false,
-          ready: false,
-        },
-        interactionEpoch: state.interactionEpoch + 1,
-      });
-    },
-
-    beginPageStream: (pageId, generation) => {
-      const state = store.get();
-      const stream = state.pageStream;
-      if (
-        state.activePageId !== pageId ||
-        stream === null ||
-        stream.pageId !== pageId ||
-        stream.generation !== generation ||
-        stream.accepting
-      )
-        return;
-      store.set({ pageStream: { ...stream, accepting: true } });
-    },
-
-    finishPageStream: (pageId, generation) => {
-      const state = store.get();
-      const stream = state.pageStream;
-      if (
-        state.activePageId !== pageId ||
-        stream === null ||
-        stream.pageId !== pageId ||
-        stream.generation !== generation ||
-        !stream.accepting
-      )
-        return;
-      let warmPage = state.warmPage;
-      if (
-        state.transitionPage !== null &&
-        state.transitionPage.pageId !== pageId
-      )
-        warmPage = state.transitionPage;
-      if (warmPage?.pageId === pageId) warmPage = null;
-      store.set({
-        displayPageId: pageId,
-        warmPage,
-        transitionPage: null,
-        pageStream: { ...stream, ready: true },
-        interactionEpoch: state.interactionEpoch + 1,
-      });
-    },
-
-    setActivePage: (pageId) => {
-      const state = store.get();
-      if (state.pages[pageId] === undefined || state.activePageId === pageId)
-        return;
-
-      const readyLivePage =
-        state.transitionPage === null &&
-        state.displayPageId === state.activePageId &&
-        state.activePageId !== null &&
-        state.pageStream?.pageId === state.activePageId &&
-        state.pageStream.ready
-          ? state.pages[state.activePageId]
-          : null;
-      const displayedPage =
-        state.transitionPage?.pageId === state.displayPageId
-          ? state.transitionPage
-          : readyLivePage?.pageId === state.displayPageId
-            ? readyLivePage
-            : null;
-      const targetSnapshot =
-        state.transitionPage?.pageId === pageId
-          ? state.transitionPage
-          : state.warmPage?.pageId === pageId
-            ? state.warmPage
-            : null;
-
-      let transitionPage: ViewportPageState | null;
-      let warmPage: ViewportPageState | null;
-      if (targetSnapshot !== null) {
-        transitionPage = targetSnapshot;
-        const candidates = [
-          displayedPage,
-          readyLivePage,
-          state.transitionPage,
-          state.warmPage,
-        ];
-        warmPage =
-          candidates.find(
-            (candidate) =>
-              candidate !== null &&
-              candidate !== targetSnapshot &&
-              candidate.pageId !== pageId,
-          ) ?? null;
-      } else {
-        transitionPage = displayedPage;
-        warmPage = null;
-      }
-
-      const pages = clearCatalogPageModels(state.pages);
-      const displayPageId = transitionPage?.pageId ?? null;
-      preferredActivePageId = pageId;
-      persistActivePage(pageId);
-      store.set({
-        pages,
-        activePageId: pageId,
-        displayPageId,
-        warmPage,
-        transitionPage,
-        pageStream: null,
-        interactionEpoch: state.interactionEpoch + 1,
-      });
-    },
-
-    addPane,
-
-    invalidateForInput: (uuid, requestId) => {
-      const state = store.get();
-      const page =
-        state.displayPageId === null
-          ? undefined
-          : state.pages[state.displayPageId];
-      if (page === undefined) return false;
-      const panes = copyPaneRecord(page.panes);
-      let changed = false;
-      for (const [paneId, pane] of Object.entries(panes)) {
-        if (!pane.props._refresh_controls?.includes(uuid)) continue;
-        panes[paneId] = {
-          ...pane,
-          refreshPending: {
-            requestId,
-            minimumRevision: pane.props._refresh_revision ?? 0,
+      addPage: (pageId, name, isDefault) => {
+        const state = store.get();
+        authoritativePanesByPage.set(pageId, null);
+        store.set({
+          pages: {
+            ...state.pages,
+            [pageId]: {
+              pageId,
+              name,
+              isDefault,
+              panes: paneRecord(),
+              layout: readLayout(pageId),
+            },
           },
-        };
-        changed = true;
-      }
-      if (changed) replacePage({ ...page, panes });
-      return changed;
-    },
+          pageOrder: [...state.pageOrder, pageId],
+          catalogReady: false,
+        });
+      },
 
-    updatePane: (pageId, paneId, updates) => {
-      const page = streamedPage(pageId);
-      const pane = page?.panes[paneId];
-      if (page === undefined || pane === undefined) return;
-      const revision = updates._refresh_revision ?? 0;
-      const pending = pane.refreshPending;
-      if (
-        (pending !== undefined &&
-          !updates._refresh_requests?.includes(pending.requestId!)) ||
-        revision <
-          (pending?.minimumRevision ?? pane.props._refresh_revision ?? 0)
-      )
-        return;
-      const hasContent = ["_data", "_svg", "_plotly_json_str", "_url"].some(
-        (key) => Object.hasOwn(updates, key),
-      );
-      if (
-        pending === undefined &&
-        Object.entries(updates).every(([key, value]) =>
-          Object.is(Reflect.get(pane.props, key), value),
-        )
-      )
-        return;
-      const panes = copyPaneRecord(page.panes);
-      const updatedPane = detachViewportPaneBinary(
-        {
-          ...pane,
-          props: { ...pane.props, ...updates },
-          refreshPending: hasContent ? undefined : pending,
-        } as ViewportPane,
-        pane,
-      );
-      panes[paneId] = updatedPane;
-      let layout = page.layout;
-      if (updatedPane.props.visible !== pane.props.visible) {
-        if (updatedPane.props.visible) {
-          const savedLayout = readLayout(page.pageId);
-          layout = hasViewportPane(savedLayout, paneId)
-            ? savedLayout
-            : placeViewportPane(layout, paneId, null, "right");
-        } else {
-          layout = removeViewportPane(layout, paneId);
-        }
-        layout = reconcilePaneLayout(
-          layout,
-          panes,
-          authoritativePanesByPage.get(pageId) ?? null,
+      updatePage: (pageId, name) => {
+        const state = store.get();
+        const renamed = (
+          page: ViewportPageState | null,
+        ): ViewportPageState | null =>
+          page?.pageId === pageId && page.name !== name
+            ? { ...page, name }
+            : page;
+        const page = renamed(state.pages[pageId] ?? null);
+        store.set({
+          pages:
+            page === null || page === state.pages[pageId]
+              ? state.pages
+              : { ...state.pages, [pageId]: page },
+          warmPage: renamed(state.warmPage),
+          transitionPage: renamed(state.transitionPage),
+        });
+      },
+
+      finishPageCatalog: (pageIds) => {
+        const state = store.get();
+        const defaultPageId = state.pageOrder.find(
+          (pageId) => state.pages[pageId]?.isDefault,
         );
-      }
-      replacePage({ ...page, panes, layout });
-    },
+        const activePageId =
+          [preferredActivePageId, state.activePageId].find(
+            (pageId) => pageId !== null && pageIds.includes(pageId),
+          ) ??
+          defaultPageId ??
+          pageIds[0] ??
+          null;
+        if (activePageId === state.activePageId) {
+          store.set({ catalogReady: true });
+          return;
+        }
+        store.set({
+          pages: clearPageModels(state.pages),
+          activePageId,
+          displayPageId: null,
+          warmPage: null,
+          transitionPage: null,
+          catalogReady: true,
+          pageStream: null,
+          interactionEpoch: state.interactionEpoch + 1,
+        });
+      },
 
-    removePane: (pageId, paneId) => {
-      const page = streamedPage(pageId);
-      if (page === undefined) return;
-      const panes = copyPaneRecord(page.panes);
-      delete panes[paneId];
-      authoritativePanesByPage.get(pageId)?.delete(paneId);
-      const layout = reconcilePaneLayout(
-        removeViewportPane(page.layout, paneId),
-        panes,
-        authoritativePanesByPage.get(pageId) ?? null,
-      );
-      replacePage({ ...page, panes, layout });
-    },
+      beginPageSubscription: (pageId, generation) => {
+        const state = store.get();
+        if (
+          state.activePageId !== pageId ||
+          state.pages[pageId] === undefined ||
+          (state.pageStream?.pageId === pageId &&
+            state.pageStream.generation === generation)
+        )
+          return;
+        // A ready page stays on screen while its new generation streams.
+        const transitionPage =
+          state.transitionPage ??
+          (isViewportPageReady(state) ? state.pages[pageId] : null);
+        store.set({
+          pages: clearPageModels(state.pages),
+          displayPageId: transitionPage?.pageId ?? null,
+          transitionPage,
+          pageStream: { pageId, generation, accepting: false, ready: false },
+          interactionEpoch: state.interactionEpoch + 1,
+        });
+      },
 
-    setPaneSnapshot: (pageId, paneIds) => {
-      const page = streamedPage(pageId);
-      if (page === undefined) return;
-      const firstSnapshot = authoritativePanesByPage.get(pageId) === null;
-      const ids = new Set(paneIds);
-      authoritativePanesByPage.set(pageId, ids);
-      const panes = copyPaneRecord(page.panes);
-      for (const paneId of Object.keys(panes)) {
-        if (!ids.has(paneId)) delete panes[paneId];
-      }
-      const layout = reconcilePaneLayout(page.layout, panes, ids);
-      // The first empty snapshot only establishes a newly declared page's
-      // baseline. Keep any saved arrangement available for panes that are
-      // declared immediately afterwards; later exact snapshots still prune
-      // layouts after real removals.
-      if (!(firstSnapshot && ids.size === 0)) persistLayout(pageId, layout);
-      replacePage({ ...page, panes, layout });
-    },
+      beginPageStream: (pageId, generation) => {
+        const state = store.get();
+        const stream = state.pageStream;
+        if (
+          state.activePageId !== pageId ||
+          stream?.pageId !== pageId ||
+          stream.generation !== generation ||
+          stream.accepting
+        )
+          return;
+        store.set({ pageStream: { ...stream, accepting: true } });
+      },
 
-    commitUserLayout: (rawLayout) => {
-      const state = store.get();
-      const pageId = state.activePageId;
-      if (pageId === null || !isViewportPageReady(state)) return;
-      const page = state.pages[pageId];
-      if (page === undefined) return;
-      const layout = reconcilePaneLayout(
-        normalizeViewportLayout(rawLayout),
-        page.panes,
-        authoritativePanesByPage.get(page.pageId) ?? null,
-      );
-      if (commitPageLayout(page, layout, true))
+      finishPageStream: (pageId, generation) => {
+        const state = store.get();
+        const stream = state.pageStream;
+        if (
+          state.activePageId !== pageId ||
+          stream?.pageId !== pageId ||
+          stream.generation !== generation ||
+          !stream.accepting
+        )
+          return;
+        // The outgoing page, if another, becomes the warm one.
+        const outgoing = state.transitionPage;
+        store.set({
+          displayPageId: pageId,
+          warmPage:
+            outgoing !== null && outgoing.pageId !== pageId
+              ? outgoing
+              : state.warmPage,
+          transitionPage: null,
+          pageStream: { ...stream, ready: true },
+          interactionEpoch: state.interactionEpoch + 1,
+        });
+      },
+
+      setActivePage: (pageId) => {
+        const state = store.get();
+        if (state.pages[pageId] === undefined || state.activePageId === pageId)
+          return;
+        // A recently shown target shows at once while it revalidates, and the
+        // page on screen becomes the warm one. Otherwise the page on screen
+        // stays until the target's stream is ready.
+        const displayed = displayedViewportPage(state) ?? null;
+        const cached =
+          [state.transitionPage, state.warmPage].find(
+            (page) => page?.pageId === pageId,
+          ) ?? null;
+        const transitionPage = cached ?? displayed;
+        const warmPage =
+          cached === null
+            ? null
+            : ([displayed, state.warmPage].find(
+                (page) => page !== null && page.pageId !== pageId,
+              ) ?? null);
+        preferredActivePageId = pageId;
+        save(scope && activeViewportPageStorageKey(...scope), pageId);
+        store.set({
+          pages: clearPageModels(state.pages),
+          activePageId: pageId,
+          displayPageId: transitionPage?.pageId ?? null,
+          warmPage,
+          transitionPage,
+          pageStream: null,
+          interactionEpoch: state.interactionEpoch + 1,
+        });
+      },
+
+      addPane: (message) => {
+        const page = streamedPage(message.page_id);
+        if (page === undefined) return;
+        const paneId = message.pane_id;
+        const pane = paneFromMessage(message);
+        authoritativePanesByPage.get(page.pageId)?.add(paneId);
+        const panes = paneRecord(page.panes);
+        panes[paneId] = detachImageBytes(pane, page.panes[paneId]);
+
+        let layout = page.layout;
+        if (!pane.props.visible) {
+          layout = removeViewportPane(layout, paneId);
+        } else if (!hasViewportPane(layout, paneId)) {
+          const savedLayout = readLayout(page.pageId);
+          if (hasViewportPane(savedLayout, paneId)) {
+            // A page's declaration and empty first snapshot can reach a
+            // connected browser before its panes do. Recover each arriving
+            // pane's saved place instead of the creation-time placement.
+            layout = savedLayout;
+          } else {
+            layout = placeViewportPane(
+              layout,
+              paneId,
+              message.relative_to,
+              message.placement,
+            );
+            layout = equalizeViewportPanes(layout, [
+              ...message.equalize_group,
+              paneId,
+            ]);
+          }
+        }
+        replacePage({
+          ...page,
+          panes,
+          layout: reconcileLayout(page.pageId, layout, panes),
+        });
+      },
+
+      invalidateForInput: (uuid, requestId) => {
+        const state = store.get();
+        const page =
+          state.displayPageId === null
+            ? undefined
+            : state.pages[state.displayPageId];
+        if (page === undefined) return false;
+        const panes = paneRecord(page.panes);
+        let changed = false;
+        for (const [paneId, pane] of Object.entries(panes)) {
+          if (!pane.props._refresh_controls?.includes(uuid)) continue;
+          panes[paneId] = {
+            ...pane,
+            refreshPending: {
+              requestId,
+              minimumRevision: pane.props._refresh_revision ?? 0,
+            },
+          };
+          changed = true;
+        }
+        if (changed) replacePage({ ...page, panes });
+        return changed;
+      },
+
+      updatePane: (pageId, paneId, updates) => {
+        const page = streamedPage(pageId);
+        const pane = page?.panes[paneId];
+        if (page === undefined || pane === undefined) return;
+        // While a refresh is pending, only content answering its request is
+        // current; otherwise no revision older than the last one applies.
+        const pending = pane.refreshPending;
+        if (
+          (pending !== undefined &&
+            !updates._refresh_requests?.includes(pending.requestId)) ||
+          (updates._refresh_revision ?? 0) <
+            (pending?.minimumRevision ?? pane.props._refresh_revision ?? 0)
+        )
+          return;
+        if (
+          pending === undefined &&
+          Object.entries(updates).every(([key, value]) =>
+            Object.is(Reflect.get(pane.props, key), value),
+          )
+        )
+          return;
+        const hasContent = ["_data", "_svg", "_plotly_json_str", "_url"].some(
+          (key) => Object.hasOwn(updates, key),
+        );
+        const panes = paneRecord(page.panes);
+        const updatedPane = detachImageBytes(
+          {
+            ...pane,
+            props: { ...pane.props, ...updates },
+            refreshPending: hasContent ? undefined : pending,
+          } as ViewportPane,
+          pane,
+        );
+        panes[paneId] = updatedPane;
+        let layout = page.layout;
+        if (updatedPane.props.visible !== pane.props.visible) {
+          if (updatedPane.props.visible) {
+            const savedLayout = readLayout(page.pageId);
+            layout = hasViewportPane(savedLayout, paneId)
+              ? savedLayout
+              : placeViewportPane(layout, paneId, null, "right");
+          } else {
+            layout = removeViewportPane(layout, paneId);
+          }
+          layout = reconcileLayout(pageId, layout, panes);
+        }
+        replacePage({ ...page, panes, layout });
+      },
+
+      removePane: (pageId, paneId) => {
+        const page = streamedPage(pageId);
+        if (page === undefined) return;
+        const panes = paneRecord(page.panes);
+        delete panes[paneId];
+        authoritativePanesByPage.get(pageId)?.delete(paneId);
+        replacePage({
+          ...page,
+          panes,
+          layout: reconcileLayout(
+            pageId,
+            removeViewportPane(page.layout, paneId),
+            panes,
+          ),
+        });
+      },
+
+      setPaneSnapshot: (pageId, paneIds) => {
+        const page = streamedPage(pageId);
+        if (page === undefined) return;
+        const firstSnapshot = authoritativePanesByPage.get(pageId) === null;
+        const ids = new Set(paneIds);
+        authoritativePanesByPage.set(pageId, ids);
+        const panes = paneRecord(page.panes);
+        for (const paneId of Object.keys(panes)) {
+          if (!ids.has(paneId)) delete panes[paneId];
+        }
+        const layout = reconcileLayout(pageId, page.layout, panes);
+        // A new page's empty first snapshot precedes its panes: keep the saved
+        // arrangement for them. Later snapshots prune it after real removals.
+        if (!(firstSnapshot && ids.size === 0))
+          save(layoutKey(pageId), JSON.stringify(layout));
+        replacePage({ ...page, panes, layout });
+      },
+
+      commitUserLayout: (rawLayout) => {
+        const state = store.get();
+        if (!isViewportPageReady(state)) return;
+        const page = state.pages[state.activePageId!];
+        const layout = reconcileLayout(
+          page.pageId,
+          normalizeViewportLayout(rawLayout),
+          page.panes,
+        );
+        if (sameViewportLayout(layout, page.layout)) return;
+        save(layoutKey(page.pageId), JSON.stringify(layout));
         replacePage({ ...page, layout });
-    },
+      },
 
-    setZoomedPane: (paneId) => {
-      const state = store.get();
-      const pageId = state.activePageId;
-      if (pageId === null || !isViewportPageReady(state)) return;
-      const page = state.pages[pageId];
-      if (page === undefined) return;
-      if (paneId !== null && !hasViewportPane(page.layout, paneId)) return;
-      if ((state.zoomedPanes[pageId] ?? null) === paneId) return;
-      // A new epoch cancels any rearrange or resize gesture in flight: the
-      // geometry it started from is no longer on screen.
-      store.set({
-        zoomedPanes: withZoomedPane(state.zoomedPanes, pageId, paneId),
-        interactionEpoch: state.interactionEpoch + 1,
-      });
+      setZoomedPane: (paneId) => {
+        const state = store.get();
+        if (!isViewportPageReady(state)) return;
+        const page = state.pages[state.activePageId!];
+        if (paneId !== null && !hasViewportPane(page.layout, paneId)) return;
+        if ((state.zoomedPanes[page.pageId] ?? null) === paneId) return;
+        // A new epoch cancels any gesture in flight: the geometry it started
+        // from is no longer on screen.
+        store.set({
+          zoomedPanes: withZoomedPane(state.zoomedPanes, page.pageId, paneId),
+          interactionEpoch: state.interactionEpoch + 1,
+        });
+      },
     },
   };
-
-  return { store, actions };
 }
 
 export type ViewportSession = ReturnType<typeof createViewportState>;
 
-/** Own one viewport session and its initial persistence adapter per viewer. */
-export function useViewportState(
-  storage: ViewportLayoutStorage | null = browserStorage(),
-): ViewportSession {
-  return React.useState(() => createViewportState(storage))[0];
+/** Own one viewport session per viewer. */
+export function useViewportState(): ViewportSession {
+  return React.useState(() => createViewportState())[0];
 }

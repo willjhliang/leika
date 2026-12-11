@@ -17,7 +17,28 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
-import type { PlaybackController } from "./playbackController";
+
+export interface PlaybackState {
+  time: number;
+  duration: number;
+  paused: boolean;
+  rate: number;
+  loop: boolean;
+  fps: number | null;
+  buffering: boolean;
+  error: boolean;
+}
+
+/** A clock the controls drive: a video group's, or one Python owns. */
+export interface PlaybackController {
+  state: () => PlaybackState;
+  play: () => void;
+  pause: () => void;
+  seek: (time: number) => void;
+  step: (direction: number) => void;
+  setRate: (rate: number) => void;
+  toggleLoop: () => void;
+}
 
 const PLAYBACK_RATES = [0.25, 0.5, 1, 1.5, 2];
 function formatTime(seconds: number): string {
