@@ -1,7 +1,9 @@
 import React from "react";
-import { Card, CardContent } from "../components/ui/card";
+import { LayoutGrid } from "lucide-react";
 import { useViewer } from "../ViewerContext";
+import { hotkeyMatches } from "../commandHotkeys";
 import { motionExceedsThreshold } from "../dragUtils";
+import { isFormElement } from "../utils/isFormElement";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { prefersReducedMotion } from "../utils/motion";
 import {
@@ -24,15 +26,31 @@ import {
   pointInsidePane,
   resizeLayoutAtGridLine,
 } from "./gridLayout";
-import { initialViewportLayout, isViewportPageReady } from "./ViewportState";
-import { panePositionStyle } from "./workspaceGeometry";
-import { ViewportPaneHost } from "./ViewportPaneHost";
+import {
+  initialViewportLayout,
+  isViewportPageReady,
+  type ViewportPane,
+} from "./ViewportState";
+import { WORKSPACE_PADDING, panePositionStyle } from "./workspaceGeometry";
+import { PaneKindIcon, ViewportPaneHost } from "./ViewportPaneHost";
 import { ViewportDivider } from "./ViewportDivider";
-import { displayedViewportPage } from "./viewportSelectors";
+import {
+  displayedViewportPage,
+  zoomedViewportPaneId,
+} from "./viewportSelectors";
 
 const EMPTY_VIEWPORT_LAYOUT = initialViewportLayout();
 
-const DRAG_INDICATOR_MAX_WIDTH_EM = 16;
+/** Toggles the zoom of the pane under the pointer or whose header has focus. */
+const ZOOM_HOTKEY = "mod+e";
+
+const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
+
+/** Compact panes are one surface: no gap between them and no rounding. */
+const COMPACT_PANE_TOKENS = {
+  "--leika-pane-gap": "0px",
+  "--leika-pane-radius": "0px",
+} as React.CSSProperties;
 
 interface DropHint {
   targetPaneId: string;
@@ -78,6 +96,7 @@ type WorkspaceGesture = PaneGesture | DividerGesture;
 interface PaneDragIndicator {
   paneId: string;
   title: string;
+  kind: ViewportPane["kind"];
 }
 
 const paneMoveDirectionFromKey: Partial<
@@ -92,8 +111,8 @@ const paneMoveDirectionFromKey: Partial<
 /** The workspace root's content box, which the pane grid divides.
  *
  * Distinct from `useElementSize`: the grid needs integer `clientWidth` /
- * `clientHeight` (padding box, scrollbars excluded), not the fractional
- * border-box rect, so that cell arithmetic lands on whole pixels. */
+ * `clientHeight` (scrollbars excluded) less the root's padding, not the
+ * fractional border-box rect, so that cell arithmetic lands on whole pixels. */
 function useWorkspaceSize(
   rootRef: React.RefObject<HTMLDivElement | null>,
 ): WorkspaceSize {
@@ -106,7 +125,17 @@ function useWorkspaceSize(
     const root = rootRef.current;
     if (root === null) return;
     const update = () => {
-      const next = { width: root.clientWidth, height: root.clientHeight };
+      const style = getComputedStyle(root);
+      const next = {
+        width:
+          root.clientWidth -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight),
+        height:
+          root.clientHeight -
+          parseFloat(style.paddingTop) -
+          parseFloat(style.paddingBottom),
+      };
       setSize((current) =>
         current.width === next.width && current.height === next.height
           ? current
@@ -124,16 +153,39 @@ function useWorkspaceSize(
 
 function geometryTransition(durationMs: number): string {
   return ["left", "top", "width", "height"]
-    .map((property) => property + " " + durationMs + "ms ease")
+    .map((property) => property + " " + durationMs + "ms ease-out")
     .join(", ");
 }
 
+// The indicator is at most 16rem wide (`max-w-64`) and 2rem tall (`h-8`).
 function dragIndicatorLeft(clientX: number): string {
-  return `clamp(8px, ${clientX + 12}px, calc(100vw - ${DRAG_INDICATOR_MAX_WIDTH_EM}em - 8px))`;
+  return `clamp(8px, ${clientX + 12}px, calc(100vw - 16rem - 8px))`;
 }
 
 function dragIndicatorTop(clientY: number): string {
-  return `clamp(8px, ${clientY + 12}px, calc(100vh - 2.4em - 8px))`;
+  return `clamp(8px, ${clientY + 12}px, calc(100vh - 2rem - 8px))`;
+}
+
+/** The pane a zoom hotkey means. After keyboard input, the one whose header
+ * has focus; after pointer input, the one under the pointer. Either falls
+ * back to the other. */
+function zoomHotkeyTarget(
+  root: HTMLElement,
+  keyboardLast: boolean,
+): string | null {
+  const focused =
+    document.activeElement?.closest<HTMLElement>(
+      "[data-viewport-pane-header]",
+    ) ?? null;
+  const focusedPane =
+    focused !== null && root.contains(focused)
+      ? (focused.dataset.viewportPaneHeader ?? null)
+      : null;
+  const hovered = root.querySelector<HTMLElement>("[data-viewport-pane]:hover");
+  const hoveredPane = hovered?.dataset.viewportPane ?? null;
+  return keyboardLast
+    ? (focusedPane ?? hoveredPane)
+    : (hoveredPane ?? focusedPane);
 }
 
 /** Auto-filling split workspace for native image, matplotlib, Plotly, and
@@ -148,6 +200,12 @@ export function ViewportWorkspace() {
   const interactionEpoch = viewer.useViewport(
     (state) => state.interactionEpoch,
   );
+  // Rearranging and resizing are off while a pane is zoomed: the tiled
+  // geometry they act on is not on screen.
+  const zoomedPaneId = viewer.useViewport(zoomedViewportPaneId);
+  const rearrangeable = interactive && zoomedPaneId === null;
+  const paneStyle = viewer.useSettings((state) => state.paneStyle);
+  const compact = paneStyle === "compact";
   const rootRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const workspaceSize = useWorkspaceSize(rootRef);
@@ -162,6 +220,7 @@ export function ViewportWorkspace() {
     kind: WorkspaceGesture["kind"];
     grid: GridSpec;
     startLayout: ViewportLayout;
+    dividerKey?: string;
   } | null>(null);
   const [dragIndicator, setDragIndicator] =
     React.useState<PaneDragIndicator | null>(null);
@@ -193,15 +252,18 @@ export function ViewportWorkspace() {
   const geometryRef = React.useRef(geometry);
   geometryRef.current = geometry;
 
+  const getPane = React.useCallback(
+    (paneId: string): ViewportPane | undefined =>
+      displayedViewportPage(viewer.useViewport.get())?.panes[paneId],
+    [viewer.useViewport],
+  );
+
   const getPaneTitle = React.useCallback(
     (paneId: string | null): string => {
-      if (paneId === null) return "viewport pane";
-      const pane = displayedViewportPage(viewer.useViewport.get())?.panes[
-        paneId
-      ];
+      const pane = paneId === null ? undefined : getPane(paneId);
       return pane === undefined ? "viewport pane" : pane.props.title;
     },
-    [viewer.useViewport],
+    [getPane],
   );
 
   const isGestureStale = React.useCallback(
@@ -250,6 +312,7 @@ export function ViewportWorkspace() {
         setDragIndicator({
           paneId: gesture.sourcePaneId,
           title: getPaneTitle(gesture.sourcePaneId),
+          kind: getPane(gesture.sourcePaneId)?.kind ?? "empty",
         });
       }
       const canvas = canvasRef.current;
@@ -314,7 +377,7 @@ export function ViewportWorkspace() {
       gesture.lastHint = hint;
       setDropHint(hint);
     },
-    [getPaneTitle, interactive, positionDragIndicator],
+    [getPane, getPaneTitle, interactive, positionDragIndicator],
   );
 
   const applyDividerPoint = React.useCallback(
@@ -401,9 +464,7 @@ export function ViewportWorkspace() {
         applyPaneDragPoint(gesture, event.clientX, event.clientY);
       }
       if (!gesture.dragStarted) {
-        const grip = gesture.grip;
         clearGesture();
-        if (!cancelled) grip.focus();
         return;
       }
       const candidate = gesture.lastCandidate;
@@ -449,7 +510,7 @@ export function ViewportWorkspace() {
   const beginPaneDrag = React.useCallback(
     (event: React.PointerEvent<HTMLElement>, paneId: string) => {
       if (
-        !interactive ||
+        !rearrangeable ||
         event.button !== 0 ||
         gestureRef.current !== null ||
         grid.cellWidth <= 0 ||
@@ -460,7 +521,9 @@ export function ViewportWorkspace() {
       // Lock the current grid for the gesture. Pane docking is preview-only,
       // so pointer-down must never rescale or rearrange the live workspace.
       const gestureGrid = grid;
-      event.preventDefault();
+      // The default stays: the browser focuses the handle as pointer focus,
+      // which shows no focus ring until a key is pressed. The header's
+      // `select-none` keeps the gesture from selecting text.
       event.stopPropagation();
       // Captured so the gesture keeps its moves over pane iframes.
       tryCapture(event.currentTarget, event.pointerId);
@@ -497,8 +560,8 @@ export function ViewportWorkspace() {
       finishPaneDrag,
       grid,
       interactionEpoch,
-      interactive,
       layout,
+      rearrangeable,
       updatePaneDrag,
       workspaceSize,
     ],
@@ -541,7 +604,7 @@ export function ViewportWorkspace() {
   const beginDividerResize = React.useCallback(
     (event: React.PointerEvent<HTMLElement>, divider: DividerGeometry) => {
       if (
-        !interactive ||
+        !rearrangeable ||
         event.button !== 0 ||
         gestureRef.current !== null ||
         grid.cellWidth <= 0 ||
@@ -578,14 +641,19 @@ export function ViewportWorkspace() {
         lastValidLayout: layout,
         lastGridLine: divider.coordinate,
       };
-      setGestureView({ kind: "divider", grid, startLayout: layout });
+      setGestureView({
+        kind: "divider",
+        grid,
+        startLayout: layout,
+        dividerKey: divider.key,
+      });
     },
     [
       finishDividerResize,
       grid,
       interactionEpoch,
-      interactive,
       layout,
+      rearrangeable,
       updateDividerResize,
       workspaceSize,
     ],
@@ -593,7 +661,7 @@ export function ViewportWorkspace() {
 
   const resizeDividerWithKeyboard = React.useCallback(
     (event: React.KeyboardEvent<HTMLElement>, divider: DividerGeometry) => {
-      if (!interactive || gestureRef.current !== null) return;
+      if (!rearrangeable || gestureRef.current !== null) return;
       const negativeKey = divider.direction === "row" ? "ArrowLeft" : "ArrowUp";
       const positiveKey =
         divider.direction === "row" ? "ArrowRight" : "ArrowDown";
@@ -617,14 +685,14 @@ export function ViewportWorkspace() {
           ".",
       );
     },
-    [getPaneTitle, interactive, layout, viewer.viewportActions],
+    [getPaneTitle, layout, rearrangeable, viewer.viewportActions],
   );
 
   const swapPaneWithKeyboard = React.useCallback(
     (event: React.KeyboardEvent<HTMLElement>, paneId: string) => {
       const direction = paneMoveDirectionFromKey[event.key];
       if (
-        !interactive ||
+        !rearrangeable ||
         !event.shiftKey ||
         direction === undefined ||
         gestureRef.current !== null
@@ -655,8 +723,57 @@ export function ViewportWorkspace() {
           ".",
       );
     },
-    [getPaneTitle, interactive, layout, viewer.viewportActions],
+    [getPaneTitle, layout, rearrangeable, viewer.viewportActions],
   );
+
+  const toggleZoom = React.useCallback(
+    (paneId: string) => {
+      const zoomed = zoomedViewportPaneId(viewer.useViewport.get());
+      viewer.viewportActions.setZoomedPane(zoomed === paneId ? null : paneId);
+    },
+    [viewer],
+  );
+
+  // Mod+E zooms a pane and restores it, and Escape restores it. Both are
+  // window-level like the command palette's hotkeys, and skip keystrokes typed
+  // into fields and any key an open popup, menu or dialog has already handled.
+  React.useEffect(() => {
+    // Whether the latest navigation input was the keyboard rather than the
+    // pointer. Modifiers and the hotkeys themselves do not count.
+    let keyboardLast = false;
+    const onPointer = () => {
+      keyboardLast = false;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const escape = hotkeyMatches(event, "escape");
+      const zoomKey = hotkeyMatches(event, ZOOM_HOTKEY);
+      if (!escape && !zoomKey) {
+        if (!MODIFIER_KEYS.has(event.key)) keyboardLast = true;
+        return;
+      }
+      const root = rootRef.current;
+      if (root === null || event.defaultPrevented) return;
+      if (isFormElement(event.target)) return;
+      const zoomed = zoomedViewportPaneId(viewer.useViewport.get());
+      if (zoomed !== null) {
+        event.preventDefault();
+        viewer.viewportActions.setZoomedPane(null);
+      } else if (zoomKey) {
+        const paneId = zoomHotkeyTarget(root, keyboardLast);
+        if (paneId === null) return;
+        event.preventDefault();
+        viewer.viewportActions.setZoomedPane(paneId);
+      }
+    };
+    window.addEventListener("pointermove", onPointer, { passive: true });
+    window.addEventListener("pointerdown", onPointer, { passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [viewer]);
 
   const canvasWidth = grid.columns * grid.cellWidth;
   const canvasHeight = grid.rows * grid.cellHeight;
@@ -667,10 +784,19 @@ export function ViewportWorkspace() {
     (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
   );
 
+  // The zoomed pane takes the whole grid; the rest keep their slots, hidden.
+  const zoomRect: GridRect = {
+    x: 0,
+    y: 0,
+    width: grid.columns,
+    height: grid.rows,
+  };
+
   return (
     <div
       ref={rootRef}
       data-viewport-workspace
+      data-viewport-pane-style={paneStyle}
       aria-busy={!interactive}
       style={{
         position: "relative",
@@ -680,6 +806,8 @@ export function ViewportWorkspace() {
         overflowX: "hidden",
         overflowY: "hidden",
         background: "var(--background)",
+        padding: WORKSPACE_PADDING,
+        ...(compact && COMPACT_PANE_TOKENS),
       }}
     >
       <div
@@ -693,12 +821,17 @@ export function ViewportWorkspace() {
           minWidth: "100%",
           minHeight: "100%",
           overflow: "hidden",
-          // The seams between panes; an empty workspace shows its background.
-          background: displayLayout.root === null ? undefined : "var(--border)",
+          // Compact panes share one card surface; comfortable ones sit on
+          // the chrome.
+          background:
+            compact && displayLayout.root !== null ? "var(--card)" : undefined,
         }}
       >
         {retainedPaneIds.map((paneId) => {
-          const rect = geometry.panes[paneId] ?? null;
+          const rect =
+            paneId === zoomedPaneId
+              ? zoomRect
+              : (geometry.panes[paneId] ?? null);
           return (
             <ViewportPaneHost
               key={`${displayPageId ?? "none"}:${paneId}`}
@@ -706,59 +839,81 @@ export function ViewportWorkspace() {
               paneId={paneId}
               rect={rect}
               grid={grid}
+              zoom={
+                zoomedPaneId === null
+                  ? "none"
+                  : zoomedPaneId === paneId
+                    ? "zoomed"
+                    : "hidden"
+              }
               geometryTransition={paneGeometryTransition}
               isDragging={dragIndicator?.paneId === paneId}
               motionEnabled={motionEnabled}
               onHeaderPointerDown={beginPaneDrag}
               onHeaderKeyDown={swapPaneWithKeyboard}
+              onToggleZoom={toggleZoom}
             />
           );
         })}
 
-        {geometry.dividers.map((divider) => (
-          <ViewportDivider
-            key={divider.key}
-            divider={divider}
-            grid={grid}
-            geometryTransition={paneGeometryTransition}
-            beforeTitle={getPaneTitle(divider.beforePaneId)}
-            afterTitle={getPaneTitle(divider.afterPaneId)}
-            onPointerDown={beginDividerResize}
-            onKeyDown={resizeDividerWithKeyboard}
-          />
-        ))}
+        {zoomedPaneId === null &&
+          geometry.dividers.map((divider) => (
+            <ViewportDivider
+              key={divider.key}
+              divider={divider}
+              grid={grid}
+              compact={compact}
+              active={gestureView?.dividerKey === divider.key}
+              geometryTransition={paneGeometryTransition}
+              beforeTitle={getPaneTitle(divider.beforePaneId)}
+              afterTitle={getPaneTitle(divider.afterPaneId)}
+              onPointerDown={beginDividerResize}
+              onKeyDown={resizeDividerWithKeyboard}
+            />
+          ))}
 
         {dropHint !== null && (
-          <Card
+          // Where the dragged pane would land, shaped like the card it
+          // would become.
+          <div
             data-viewport-drop-hint={
               dropHint.region === "center" ? "swap" : "split"
             }
-            className="pointer-events-none z-50"
+            className="pointer-events-none z-50 rounded-(--leika-pane-radius) bg-primary/10 inset-ring-1 inset-ring-primary/30"
             style={{
               ...panePositionStyle(dropHint.rect, dropHint.grid),
               transition: hintGeometryTransition,
-              opacity: 0.75,
             }}
           />
+        )}
+
+        {interactive && displayLayout.root === null && (
+          <div
+            data-viewport-empty
+            className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
+          >
+            <LayoutGrid aria-hidden="true" className="size-5 opacity-60" />
+            No panes on this page
+          </div>
         )}
       </div>
 
       {dragIndicator !== null && (
-        <Card
-          size="sm"
+        <div
           ref={dragIndicatorRef}
           data-viewport-drag-indicator
           data-viewport-pane-id={dragIndicator.paneId}
           aria-hidden="true"
-          className="fixed z-1000 w-max max-w-64 pointer-events-none"
+          className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center gap-1.5 rounded-lg bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
           style={{
             left: dragIndicatorLeft(dragIndicatorPositionRef.current.clientX),
             top: dragIndicatorTop(dragIndicatorPositionRef.current.clientY),
             cursor: "grabbing",
           }}
         >
-          <CardContent className="truncate">{dragIndicator.title}</CardContent>
-        </Card>
+          <PaneKindIcon kind={dragIndicator.kind} />
+          <span className="truncate">{dragIndicator.title}</span>
+        </div>
       )}
 
       <div

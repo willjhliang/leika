@@ -11,6 +11,7 @@ import {
   createViewportState,
   viewportLayoutStorageKey,
 } from "./ViewportState";
+import { zoomedViewportPaneId } from "./viewportSelectors";
 
 const DEFAULT_PAGE_ID = "default";
 
@@ -909,4 +910,107 @@ describe("replaceable pane content", () => {
     expect(getState().panes.a).not.toHaveProperty("props._url");
     expect(getState().panes.a).not.toHaveProperty("props._data");
   });
+});
+
+describe("pane zoom", () => {
+  function readyPages(storage: ViewportLayoutStorage | null = null) {
+    const { viewportActions: actions, getViewportState } =
+      createEmptyViewportHarness(storage);
+    actions.setPersistenceServer("ws://server");
+    actions.setPersistenceWorkspace("workspace");
+    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
+    actions.addPage("analysis", "Analysis", false);
+    actions.finishPageCatalog([DEFAULT_PAGE_ID, "analysis"]);
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
+    actions.addPane(imageDeclaration("left"));
+    actions.addPane(imageDeclaration("right"));
+    actions.finishPageStream(DEFAULT_PAGE_ID, 1);
+    const zoomed = () => zoomedViewportPaneId(getViewportState());
+    return { actions, getViewportState, zoomed };
+  }
+
+  it("zooms one pane of the displayed page and restores it", () => {
+    const { actions, getViewportState, zoomed } = readyPages();
+    expect(zoomed()).toBeNull();
+    const epoch = getViewportState().interactionEpoch;
+
+    actions.setZoomedPane("right");
+    expect(zoomed()).toBe("right");
+    // Gestures that started from the tiled geometry are cancelled.
+    expect(getViewportState().interactionEpoch).toBe(epoch + 1);
+    actions.setZoomedPane("left");
+    expect(zoomed()).toBe("left");
+    actions.setZoomedPane("absent");
+    expect(zoomed()).toBe("left");
+    actions.setZoomedPane(null);
+    expect(zoomed()).toBeNull();
+    // Zoom never changes the arrangement it is shown over.
+    expect(
+      collectViewportPaneIds(getViewportState().pages.default.layout),
+    ).toEqual(["left", "right"]);
+  });
+
+  it("ignores zoom until the page is interactive", () => {
+    const { viewportActions: actions, getViewportState } =
+      createEmptyViewportHarness();
+    actions.addPage(DEFAULT_PAGE_ID, "Main", true);
+    actions.finishPageCatalog([DEFAULT_PAGE_ID]);
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 1);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 1);
+    actions.addPane(imageDeclaration("only"));
+    actions.setZoomedPane("only");
+    expect(getViewportState().zoomedPanes).toEqual({});
+  });
+
+  it("keeps each page's zoom across switches and reconnects without persisting it", () => {
+    const storage = new MemoryStorage();
+    const { actions, getViewportState, zoomed } = readyPages(storage);
+    const stored = new Map(storage.values);
+    actions.setZoomedPane("right");
+    expect(storage.values).toEqual(stored);
+
+    actions.setActivePage("analysis");
+    actions.beginPageSubscription("analysis", 2);
+    actions.beginPageStream("analysis", 2);
+    actions.addPane(imageDeclaration("chart", { page_id: "analysis" }));
+    actions.finishPageStream("analysis", 2);
+    expect(zoomed()).toBeNull();
+
+    // The retained snapshot shows its zoom while the page replays.
+    actions.setActivePage(DEFAULT_PAGE_ID);
+    expect(getViewportState().transitionPage?.pageId).toBe(DEFAULT_PAGE_ID);
+    expect(zoomed()).toBe("right");
+    actions.beginPageSubscription(DEFAULT_PAGE_ID, 3);
+    actions.beginPageStream(DEFAULT_PAGE_ID, 3);
+    actions.addPane(imageDeclaration("left"));
+    actions.addPane(imageDeclaration("right"));
+    actions.finishPageStream(DEFAULT_PAGE_ID, 3);
+    expect(zoomed()).toBe("right");
+
+    actions.reconnect();
+    expect(zoomed()).toBe("right");
+
+    actions.setPersistenceWorkspace("different");
+    expect(getViewportState().zoomedPanes).toEqual({});
+  });
+
+  it.each(["removed", "hidden", "pruned"])(
+    "drops the zoom when the zoomed pane is %s",
+    (change) => {
+      const { actions, getViewportState, zoomed } = readyPages();
+      actions.setZoomedPane("right");
+      if (change === "removed") actions.removePane(DEFAULT_PAGE_ID, "right");
+      else if (change === "hidden")
+        actions.updatePane(DEFAULT_PAGE_ID, "right", { visible: false });
+      else actions.setPaneSnapshot(DEFAULT_PAGE_ID, ["left"]);
+      expect(zoomed()).toBeNull();
+      expect(getViewportState().zoomedPanes).toEqual({});
+
+      if (change === "hidden") {
+        actions.updatePane(DEFAULT_PAGE_ID, "right", { visible: true });
+        expect(zoomed()).toBeNull();
+      }
+    },
+  );
 });

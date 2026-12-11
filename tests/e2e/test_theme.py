@@ -155,7 +155,7 @@ def test_api_selection_replaces_a_stored_gui_choice(
     leika_server: leika.Server, page: Page, page_errors: list[str]
 ) -> None:
     page.add_init_script(
-        "localStorage.setItem('leika.settings.v2', JSON.stringify({darkMode: true}))"
+        "localStorage.setItem('leika.settings.v3', JSON.stringify({darkMode: true}))"
     )
     leika_server.gui.configure_theme(theme="light")
     open_page(page, leika_server, prefers="dark")

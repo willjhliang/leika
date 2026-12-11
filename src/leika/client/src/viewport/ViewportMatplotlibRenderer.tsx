@@ -19,7 +19,7 @@ export default function ViewportMatplotlibRenderer({
         position: "absolute",
         inset: 0,
         overflow: "hidden",
-        background: "var(--background)",
+        background: "var(--leika-media-background)",
       }}
     >
       {figureUrl === null ? null : (

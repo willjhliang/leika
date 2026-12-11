@@ -96,9 +96,9 @@ video.update(next_video_path)    # Restores the previous video settings.
 ```
 
 Clearing releases source data and renderer resources while keeping the pane's
-ID, layout, title, visibility, and input refresh bindings. An empty pane has
-only the workspace background and optional title/loading overlay. It belongs
-to no playback group. Replacing or clearing Viser unregisters its proxy route;
+ID, layout, title, visibility, and input refresh bindings. An empty pane shows
+only its card, header and optional loading overlay. It belongs to no playback
+group. Replacing or clearing Viser unregisters its proxy route;
 you still own the Viser server itself. Immutable HTTP assets remain subject to
 the server's bounded asset cache.
 
@@ -288,6 +288,13 @@ independent saved arrangement, and that arrangement wins on reload. Stable
 a Python restart; changing a display name or pane title does not change that
 identity.
 
+Each pane is a card with a header row: an icon for its kind of content, its
+title, and a zoom button. The header is the pane's handle. Drag it onto
+another pane to rearrange them: the target's center swaps the two, and an edge
+splits the target there. Or focus it and press Shift plus an arrow key to swap
+with the nearest pane in that direction. Drag the gap between two panes to
+resize them.
+
 Pane boundaries snap to a 60-column by 60-row grid that fills the workspace.
 Horizontal steps are 1/60 of its width and vertical steps are 1/60 of its
 height, so equal full-axis splits into two through six panes align at any
@@ -295,6 +302,29 @@ aspect ratio. Focus a divider and use the arrow keys to move one step, or
 Shift plus an arrow key to move four. Dense layouts expand the affected axis
 in multiples of 60 when needed to keep every pane at least four columns wide
 and three rows tall.
+
+Two pane styles are offered in each browser's settings. Comfortable, the
+default, draws separate rounded cards with an 8px strip of window chrome
+between them and around the canvas, and 32px headers. Compact joins the panes
+into one square-cornered surface that fills the canvas, divided by hairlines,
+with 24px headers. Turning pane titles off hides the header row: a header then
+overlays the top of its content, and appears while the pointer is over it or
+it has keyboard focus.
+
+### Zoom
+
+Zoom fills the page's canvas with one pane. Click the zoom button in its
+header, double-click the header, or press ⌘E (Ctrl+E on other systems) with
+the pointer over the pane or, after keyboard navigation, its header focused.
+Any of these, or Escape, restores the layout; an open menu, popup or dialog
+takes Escape first. While a pane is zoomed the others stay mounted but
+hidden, so Viser scenes and Plotly views keep their state; hidden videos
+pause like offscreen ones and catch up when shown. Rearranging and resizing
+wait until the zoom ends.
+
+Zoom belongs to the browser and to one page: each page keeps its own while
+the viewer switches pages, it is never saved, and removing or hiding the
+zoomed pane ends it.
 
 Page layouts are saved in the browser, keyed by server URL, `workspace_id`,
 and `page_id`. A page without a saved layout starts from its placement hints.

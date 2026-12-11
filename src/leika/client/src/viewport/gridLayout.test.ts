@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { ViewportLayout } from "./layoutModel";
-import { panePositionStyle } from "./workspaceGeometry";
+import {
+  dividerStripStyle,
+  panePositionStyle,
+  paneSlotPx,
+} from "./workspaceGeometry";
 import {
   computeLayoutGeometry,
   directionalPaneTarget,
@@ -60,13 +64,13 @@ describe("viewport 60 x 60 grid geometry", () => {
         Number.isInteger(divider.coordinate),
       ),
     ).toBe(true);
-    expect(panePositionStyle(geometry.panes.video, grid)).toMatchObject({
+    expect(paneSlotPx(geometry.panes.video, grid)).toMatchObject({
       left: workspace.width / 2,
       top: 0,
       width: workspace.width / 2,
       height: workspace.height / 2,
     });
-    expect(panePositionStyle(geometry.panes.plot, grid)).toMatchObject({
+    expect(paneSlotPx(geometry.panes.plot, grid)).toMatchObject({
       left: workspace.width / 2,
       top: workspace.height / 2,
       width: workspace.width / 2,
@@ -135,9 +139,9 @@ describe("viewport 60 x 60 grid geometry", () => {
         expect(rect.width).toBeGreaterThanOrEqual(4);
         expect(rect.height).toBeGreaterThanOrEqual(3);
       }
-      const lastPane = panePositionStyle(geometry.panes["pane-20"], grid);
-      expect(Number(lastPane.left) + Number(lastPane.width)).toBe(960);
-      expect(Number(lastPane.top) + Number(lastPane.height)).toBe(700);
+      const lastPane = paneSlotPx(geometry.panes["pane-20"], grid);
+      expect(lastPane.left + lastPane.width).toBe(960);
+      expect(lastPane.top + lastPane.height).toBe(700);
     });
   });
 
@@ -164,19 +168,43 @@ describe("viewport 60 x 60 grid geometry", () => {
       grid.columns,
       grid.rows,
     );
-    const primary = panePositionStyle(panes.primary, grid);
-    const video = panePositionStyle(panes.video, grid);
-    const plot = panePositionStyle(panes.plot, grid);
+    const primary = paneSlotPx(panes.primary, grid);
+    const video = paneSlotPx(panes.video, grid);
+    const plot = paneSlotPx(panes.plot, grid);
     expect(primary.width).toBe(video.left);
     expect(video.left).toBe(plot.left);
     expect(video.height).toBe(plot.top);
-    expect(Number(plot.left) + Number(plot.width)).toBe(961);
-    expect(Number(plot.top) + Number(plot.height)).toBe(701);
+    expect(plot.left + plot.width).toBe(961);
+    expect(plot.top + plot.height).toBe(701);
     for (const rect of [primary, video, plot]) {
       for (const value of [rect.left, rect.top, rect.width, rect.height]) {
         expect(Number.isInteger(value)).toBe(true);
       }
     }
+  });
+
+  it("insets each card by half the pane gap, leaving a whole gap on each seam", () => {
+    const grid = gridSpecForLayout(nestedLayout, { width: 960, height: 700 });
+    const { panes, dividers } = computeLayoutGeometry(
+      nestedLayout.root,
+      grid.columns,
+      grid.rows,
+    );
+    expect(panePositionStyle(panes.video, grid)).toMatchObject({
+      left: "calc(480px + var(--leika-pane-gap) / 2)",
+      top: "calc(0px + var(--leika-pane-gap) / 2)",
+      width: "calc(480px - var(--leika-pane-gap))",
+      height: "calc(350px - var(--leika-pane-gap))",
+    });
+    // The root divider's strip is centred on its grid line and runs the
+    // length of the cards beside it.
+    const root = dividers.find((divider) => divider.path.length === 0)!;
+    expect(dividerStripStyle(root, grid)).toMatchObject({
+      left: "calc(480px - max(var(--leika-pane-gap), 8px) / 2)",
+      top: "calc(0px + var(--leika-pane-gap) / 2)",
+      width: "max(var(--leika-pane-gap), 8px)",
+      height: "calc(700px - var(--leika-pane-gap))",
+    });
   });
 
   it("snaps divider updates to grid lines and clamps subtree minima", () => {

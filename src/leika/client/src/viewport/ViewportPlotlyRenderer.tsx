@@ -40,7 +40,7 @@ export function ViewportPlotlyRenderer({ pane }: { pane: ViewportPlotlyPane }) {
         position: "absolute",
         inset: 0,
         overflow: "hidden",
-        background: "var(--background)",
+        background: "var(--card)",
       }}
     >
       <div ref={plotRef} />
@@ -55,7 +55,7 @@ export function ViewportPlotlyRenderer({ pane }: { pane: ViewportPlotlyPane }) {
             justifyContent: "center",
             color: "var(--muted-foreground)",
             fontSize: "var(--text-sm)",
-            background: "var(--background)",
+            background: "var(--card)",
             zIndex: 1,
           }}
         >

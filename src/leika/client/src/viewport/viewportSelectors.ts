@@ -1,3 +1,4 @@
+import { hasViewportPane } from "./layoutModel";
 import type { ViewportPageState, ViewportState } from "./ViewportState";
 
 /** The only page snapshot safe to display for this stream generation.
@@ -19,4 +20,14 @@ export function displayedViewportPage(
   )
     return undefined;
   return state.pages[pageId];
+}
+
+/** The displayed page's zoomed pane, while it is still in that page's layout. */
+export function zoomedViewportPaneId(state: ViewportState): string | null {
+  const page = displayedViewportPage(state);
+  if (page === undefined) return null;
+  const paneId = state.zoomedPanes[page.pageId];
+  return paneId !== undefined && hasViewportPane(page.layout, paneId)
+    ? paneId
+    : null;
 }

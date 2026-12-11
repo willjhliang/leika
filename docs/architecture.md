@@ -229,7 +229,7 @@ content first.
 Python owns page existence and names, pane existence and content, visibility,
 and each pane's initial placement hint. The browser owns the selected page and
 the user's arrangement within every page after that: splits, swaps, resizes,
-floating state, and minimized panes. Selection is per viewer; changing it does
+and the pane each page has zoomed. Selection is per viewer; changing it does
 not change what another viewer sees. It sends only an internal transport
 subscription so the server can route pane payloads; it does not dispatch a
 Python application event or callback.

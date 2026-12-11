@@ -150,6 +150,10 @@ export interface ViewportState {
   catalogReady: boolean;
   pageStream: ViewportPageStream | null;
   interactionEpoch: number;
+  /** The pane each page has zoomed to fill its canvas, by page ID. Browser
+   * session state only: never persisted, and dropped once the pane leaves its
+   * page's layout (removed or hidden). */
+  zoomedPanes: Record<string, string>;
 }
 
 /** Whether the active page's complete live generation may accept interaction. */
@@ -217,6 +221,9 @@ export interface ViewportActions {
   removePane: (pageId: string, paneId: string) => void;
   setPaneSnapshot: (pageId: string, paneIds: readonly string[]) => void;
   commitUserLayout: (layout: ViewportLayout) => void;
+  /** Zoom one pane of the active page to fill its canvas, or restore it with
+   * `null`. Ignored until the page is interactive. */
+  setZoomedPane: (paneId: string | null) => void;
 }
 
 export interface ViewportLayoutStorage {
@@ -261,7 +268,10 @@ export function initialViewportPanes(): Record<string, ViewportPane> {
   return Object.create(null) as Record<string, ViewportPane>;
 }
 
-function initialState(interactionEpoch = 0): ViewportState {
+function initialState(
+  interactionEpoch = 0,
+  zoomedPanes: Record<string, string> = {},
+): ViewportState {
   return {
     pages: Object.create(null) as Record<string, ViewportPageState>,
     pageOrder: [],
@@ -272,7 +282,19 @@ function initialState(interactionEpoch = 0): ViewportState {
     catalogReady: false,
     pageStream: null,
     interactionEpoch,
+    zoomedPanes,
   };
+}
+
+function withZoomedPane(
+  zoomedPanes: Record<string, string>,
+  pageId: string,
+  paneId: string | null,
+): Record<string, string> {
+  const next = { ...zoomedPanes };
+  if (paneId === null) delete next[pageId];
+  else next[pageId] = paneId;
+  return next;
 }
 
 function copyPaneRecord(
@@ -410,9 +432,19 @@ export function createViewportState(
     return cleared;
   };
 
+  /** Store a page, dropping its zoom once the zoomed pane leaves the layout. */
   const replacePage = (page: ViewportPageState): void => {
     const state = store.get();
-    store.set({ pages: { ...state.pages, [page.pageId]: page } });
+    const zoomed = state.zoomedPanes[page.pageId];
+    const pages = { ...state.pages, [page.pageId]: page };
+    if (zoomed === undefined || hasViewportPane(page.layout, zoomed)) {
+      store.set({ pages });
+      return;
+    }
+    store.set({
+      pages,
+      zoomedPanes: withZoomedPane(state.zoomedPanes, page.pageId, null),
+    });
   };
 
   // Server-driven mutations change layouts in memory only. Persisting them
@@ -497,7 +529,7 @@ export function createViewportState(
       preferredActivePageId = state.activePageId ?? preferredActivePageId;
       authoritativePanesByPage.clear();
       const next = {
-        ...initialState(state.interactionEpoch + 1),
+        ...initialState(state.interactionEpoch + 1, state.zoomedPanes),
         activePageId: state.activePageId,
         displayPageId: transitionPage?.pageId ?? null,
         transitionPage,
@@ -868,6 +900,22 @@ export function createViewportState(
       );
       if (commitPageLayout(page, layout, true))
         replacePage({ ...page, layout });
+    },
+
+    setZoomedPane: (paneId) => {
+      const state = store.get();
+      const pageId = state.activePageId;
+      if (pageId === null || !isViewportPageReady(state)) return;
+      const page = state.pages[pageId];
+      if (page === undefined) return;
+      if (paneId !== null && !hasViewportPane(page.layout, paneId)) return;
+      if ((state.zoomedPanes[pageId] ?? null) === paneId) return;
+      // A new epoch cancels any rearrange or resize gesture in flight: the
+      // geometry it started from is no longer on screen.
+      store.set({
+        zoomedPanes: withZoomedPane(state.zoomedPanes, pageId, paneId),
+        interactionEpoch: state.interactionEpoch + 1,
+      });
     },
   };
 

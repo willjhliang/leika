@@ -288,17 +288,17 @@ def test_a_scheme_choice_survives_a_reload(
     assert page_errors == []
 
 
-def test_pane_titles_reveal_over_the_bar_and_pin_above_the_content(
+def test_pane_titles_pin_above_the_content_or_reveal_over_the_bar(
     leika_server: leika.Server,
     leika_page: Page,
     page_errors: list[str],
 ) -> None:
-    """Hidden titles reveal only when the pointer is over the bar's own strip
-    (not the pane at large); the setting pins every bar and slides the content
-    down beneath it.
+    """Titles are on by default: every header is a row above its content.
+    Turned off, a header overlays its content and reveals only when the
+    pointer is over its own strip (not the pane at large).
 
-    The label fades over 250ms, so these read through Playwright's retrying
-    assertions rather than sampling the computed style once.
+    The header fades, so these read through Playwright's retrying assertions
+    rather than sampling the computed style once.
     """
     row = leika_server.panes.add_row()
     row.add_image(np.zeros((24, 32, 3), dtype=np.uint8), pane_id="left", title="Left")
@@ -306,44 +306,51 @@ def test_pane_titles_reveal_over_the_bar_and_pin_above_the_content(
     hovered = leika_page.locator('[data-viewport-pane-title="left"]')
     other = leika_page.locator('[data-viewport-pane-title="right"]')
     expect(hovered).to_have_count(1, timeout=5_000)
-
-    # A pointer on the bar's strip reveals that pane's title alone...
-    leika_page.mouse.move(4, 4)
-    expect(hovered).to_have_css("opacity", "1")
-    expect(other).to_have_css("opacity", "0")
-
-    # ...and one on the pane's body, below the strip, reveals nothing at all.
     pane_box = box(leika_page, '[data-viewport-pane="left"]')
+    bar_point = (pane_box["x"] + 40, pane_box["y"] + 8)
     body_point = (
         pane_box["x"] + pane_box["width"] / 2,
         pane_box["y"] + pane_box["height"] / 2,
     )
-    leika_page.mouse.move(*body_point)
-    expect(hovered).to_have_css("opacity", "0")
-    expect(other).to_have_css("opacity", "0")
 
-    settings = open_settings(leika_page)
-    switch = settings.get_by_role("switch", name="Pane titles")
-    expect(switch).to_have_attribute("aria-checked", "false")
-    switch.click()
-    close_settings(leika_page)
     leika_page.mouse.move(*body_point)
     expect(hovered).to_have_css("opacity", "1")
     expect(other).to_have_css("opacity", "1")
-    # Pinned, the bar is a real top bar: the content starts beneath it rather
-    # than underneath it.
     bar = box(leika_page, '[data-viewport-pane-title="left"]')
     content = box(leika_page, '[data-viewport-pane-content="left"]')
     assert abs(content["y"] - (bar["y"] + bar["height"])) < 1
 
     settings = open_settings(leika_page)
-    settings.get_by_role("switch", name="Pane titles").click()
+    switch = settings.get_by_role("switch", name="Pane titles")
+    expect(switch).to_have_attribute("aria-checked", "true")
+    switch.click()
     close_settings(leika_page)
     leika_page.mouse.move(*body_point)
     expect(hovered).to_have_css("opacity", "0")
-    # Hidden again, the bar goes back to overlaying the content.
+    expect(other).to_have_css("opacity", "0")
+    # Hidden, the header overlays the content instead.
     content = box(leika_page, '[data-viewport-pane-content="left"]')
     assert abs(content["y"] - pane_box["y"]) < 1
+
+    # A pointer on the header's strip reveals that pane's header alone.
+    leika_page.mouse.move(*bar_point)
+    expect(hovered).to_have_css("opacity", "1")
+    expect(other).to_have_css("opacity", "0")
+
+    # A click's focus does not hold the header open once the pointer leaves;
+    # keyboard focus within it does.
+    leika_page.locator('[data-viewport-pane-handle="left"]').click()
+    leika_page.mouse.move(*body_point)
+    expect(hovered).to_have_css("opacity", "0")
+    leika_page.keyboard.press("Tab")
+    expect(hovered).to_have_css("opacity", "1")
+
+    settings = open_settings(leika_page)
+    settings.get_by_role("switch", name="Pane titles").click()
+    close_settings(leika_page)
+    leika_page.mouse.move(*body_point)
+    expect(hovered).to_have_css("opacity", "1")
+    expect(other).to_have_css("opacity", "1")
     assert page_errors == []
 
 
@@ -432,7 +439,7 @@ def test_image_fit_applies_to_panes_that_did_not_ask_for_one(
     pinned_handle.fit = None
     expect(pinned).to_have_css("object-fit", "fill")
 
-    stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v2')")
+    stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v3')")
     assert '"imageFit":"stretch"' in stored
     assert page_errors == []
 

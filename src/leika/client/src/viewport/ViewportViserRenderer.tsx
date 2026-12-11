@@ -34,7 +34,7 @@ export function ViewportViserRenderer({ pane }: { pane: ViewportViserPane }) {
         position: "absolute",
         inset: 0,
         overflow: "hidden",
-        background: "var(--background)",
+        background: "var(--card)",
       }}
     >
       <ViewportViserFrame key={src} src={src} title={pane.props.title} />
@@ -69,7 +69,7 @@ export function ViewportViserFrame({
           height: "100%",
           border: 0,
           display: "block",
-          background: "var(--background)",
+          background: "var(--card)",
         }}
       />
       {loaded ? null : (
@@ -83,7 +83,7 @@ export function ViewportViserFrame({
             gap: "0.5rem",
             color: "var(--muted-foreground)",
             fontSize: "var(--text-sm)",
-            background: "var(--background)",
+            background: "var(--card)",
           }}
         >
           <Spinner />

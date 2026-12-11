@@ -33,7 +33,8 @@ const PANE_STYLES: readonly PaneStyle[] = ["comfortable", "compact"];
 export interface ClientSettings {
   /** `null` is Auto and follows the browser's OS preference. */
   darkMode: boolean | null;
-  /** Pin every pane's corner title open instead of revealing it on hover. */
+  /** Give every pane a header row above its content. Off, the header
+   * overlays the content and appears only on hover or focus. */
   showPaneTitles: boolean;
   /** CSS color replacing the theme's near-black accent, or `null` for stock. */
   accentColor: string | null;
@@ -61,11 +62,12 @@ export interface ClientSettingsStorage {
  * key carries neither the server URL nor the workspace: one browser, one set of
  * preferences.
  *
- * v2 retires v1's image-fit vocabulary, which was the CSS keywords. Reading a
- * v1 payload under the new names would have silently turned a saved "fill"
- * from filling the pane into stretching it, so the whole key is retired
- * instead -- the other three preferences are cheap to set again. */
-export const CLIENT_SETTINGS_STORAGE_KEY = "leika.settings.v2";
+ * A payload is written whole, defaults included, so a stored value cannot tell
+ * a choice from the default of its day. When a field's meaning or default
+ * changes, the version goes up and the old key is retired whole rather than
+ * migrated: these preferences are cheap to set again, and a stale default must
+ * not pass for a choice. */
+export const CLIENT_SETTINGS_STORAGE_KEY = "leika.settings.v3";
 export const MAX_CLIENT_SETTINGS_JSON_CODE_UNITS = 4_096;
 export const MAX_ACCENT_COLOR_CODE_UNITS = 128;
 
@@ -74,7 +76,7 @@ export function defaultClientSettings(): ClientSettings {
   // crops nothing and distorts nothing.
   return {
     darkMode: null,
-    showPaneTitles: false,
+    showPaneTitles: true,
     accentColor: null,
     imageFit: "fit",
     paneStyle: "comfortable",

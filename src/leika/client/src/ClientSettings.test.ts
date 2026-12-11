@@ -53,10 +53,10 @@ function createSettingsHarness(storage: ClientSettingsStorage | null): {
 }
 
 describe("readClientSettings", () => {
-  it("defaults to following the browser with no accent and hidden titles", () => {
+  it("defaults to following the browser with no accent and pane headers shown", () => {
     expect(readClientSettings(new MemoryStorage())).toEqual({
       darkMode: null,
-      showPaneTitles: false,
+      showPaneTitles: true,
       accentColor: null,
       imageFit: "fit",
       paneStyle: "comfortable",
@@ -68,14 +68,14 @@ describe("readClientSettings", () => {
     const storage = new MemoryStorage();
     stored(storage, {
       darkMode: true,
-      showPaneTitles: true,
+      showPaneTitles: false,
       accentColor: "rgb(10, 20, 30)",
       imageFit: "fill",
       paneStyle: "compact",
     });
     expect(readClientSettings(storage)).toEqual({
       darkMode: true,
-      showPaneTitles: true,
+      showPaneTitles: false,
       accentColor: "rgb(10, 20, 30)",
       imageFit: "fill",
       paneStyle: "compact",
@@ -84,10 +84,10 @@ describe("readClientSettings", () => {
 
   it("keeps the fields a partial payload does carry", () => {
     const storage = new MemoryStorage();
-    stored(storage, { showPaneTitles: true });
+    stored(storage, { showPaneTitles: false });
     expect(readClientSettings(storage)).toEqual({
       darkMode: null,
-      showPaneTitles: true,
+      showPaneTitles: false,
       accentColor: null,
       imageFit: "fit",
       paneStyle: "comfortable",
@@ -113,7 +113,7 @@ describe("readClientSettings", () => {
     stored(storage, { darkMode: true, accentColor: "chartreuse-ish" });
     expect(readClientSettings(storage)).toEqual({
       darkMode: true,
-      showPaneTitles: false,
+      showPaneTitles: true,
       accentColor: null,
       imageFit: "fit",
       paneStyle: "comfortable",
@@ -154,6 +154,15 @@ describe("readClientSettings", () => {
     expect(readClientSettings(storage)).toEqual(defaultClientSettings());
   });
 
+  it("ignores the retired v2 key, whose stored titles setting was usually its old default", () => {
+    const storage = new MemoryStorage();
+    storage.values.set(
+      "leika.settings.v2",
+      JSON.stringify({ darkMode: true, showPaneTitles: false }),
+    );
+    expect(readClientSettings(storage)).toEqual(defaultClientSettings());
+  });
+
   it("falls back when reading throws", () => {
     expect(readClientSettings(new ThrowingStorage())).toEqual(
       defaultClientSettings(),
@@ -167,14 +176,14 @@ describe("useClientSettings", () => {
     const { actions, getState } = createSettingsHarness(storage);
 
     actions.setDarkMode(true);
-    actions.setShowPaneTitles(true);
+    actions.setShowPaneTitles(false);
     actions.setAccentColor("rgb(255, 0, 0)");
     actions.setImageFit("fill");
     actions.setPaneStyle("compact");
 
     expect(getState()).toEqual({
       darkMode: true,
-      showPaneTitles: true,
+      showPaneTitles: false,
       accentColor: "rgb(255, 0, 0)",
       imageFit: "fill",
       paneStyle: "compact",
@@ -211,8 +220,8 @@ describe("useClientSettings", () => {
   it("stays usable when storage is absent or refuses writes", () => {
     for (const storage of [null, new ThrowingStorage()]) {
       const { actions, getState } = createSettingsHarness(storage);
-      actions.setShowPaneTitles(true);
-      expect(getState().showPaneTitles).toBe(true);
+      actions.setShowPaneTitles(false);
+      expect(getState().showPaneTitles).toBe(false);
     }
   });
 });

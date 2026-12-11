@@ -1,20 +1,23 @@
 import React from "react";
-import { Button } from "../components/ui/button";
-import { Separator } from "../components/ui/separator";
+import { cn } from "../lib/utils";
 import {
   GRID_EPSILON,
   type DividerGeometry,
   type GridSpec,
 } from "./gridLayout";
-import { gridLinePx } from "./workspaceGeometry";
+import { dividerStripStyle } from "./workspaceGeometry";
 
-const DIVIDER_HIT_SIZE_PX = 24;
-/** Draw the line after its grid boundary to keep it on a whole pixel. */
-const DIVIDER_LINE_SIZE_PX = 1;
-
+/** The resize handle between two panes.
+ *
+ * Between comfortable cards it is the chrome gap itself, which draws nothing
+ * at rest; hover, focus or a drag shows a short bar centred in it. Compact
+ * panes abut, so there the divider draws their seam: one hairline on the grid
+ * line, which hover, focus or a drag darkens. */
 export function ViewportDivider({
   divider,
   grid,
+  compact,
+  active,
   geometryTransition,
   beforeTitle,
   afterTitle,
@@ -23,6 +26,9 @@ export function ViewportDivider({
 }: {
   divider: DividerGeometry;
   grid: GridSpec;
+  compact: boolean;
+  /** A drag on this divider is in progress. */
+  active: boolean;
   geometryTransition: string | undefined;
   beforeTitle: string;
   afterTitle: string;
@@ -35,7 +41,6 @@ export function ViewportDivider({
     divider: DividerGeometry,
   ) => void;
 }) {
-  const { cellWidth, cellHeight } = grid;
   const vertical = divider.direction === "row";
   const index = divider.dividerIndex;
   const minimum = Math.ceil(
@@ -50,25 +55,14 @@ export function ViewportDivider({
       divider.childMinimums[index + 1] +
       GRID_EPSILON,
   );
-  const lineStyle: React.CSSProperties = {
-    position: "absolute",
-    // On the grid line, not centred in the hit area: the hit area is an even
-    // 24px, so centring a 1px line inside it lands on a half pixel.
-    left: vertical ? DIVIDER_HIT_SIZE_PX / 2 : 0,
-    top: vertical ? 0 : DIVIDER_HIT_SIZE_PX / 2,
-    width: vertical ? DIVIDER_LINE_SIZE_PX : "100%",
-    height: vertical ? "100%" : DIVIDER_LINE_SIZE_PX,
-    pointerEvents: "none",
-  };
 
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
+    <div
       role="separator"
+      tabIndex={0}
       data-viewport-divider={divider.key}
       data-viewport-divider-direction={divider.direction}
+      data-active={active || undefined}
       aria-label={"Resize " + beforeTitle + " and " + afterTitle + " panes"}
       aria-orientation={vertical ? "vertical" : "horizontal"}
       aria-valuemin={minimum}
@@ -82,58 +76,46 @@ export function ViewportDivider({
       }
       onPointerDown={(event) => onPointerDown(event, divider)}
       onKeyDown={(event) => onKeyDown(event, divider)}
-      // An invisible 24px grab strip. It drops Button's transparent border,
-      // because the line inside is positioned against the PADDING box and that
-      // 1px border offset it from the grid line and trimmed both ends. The
-      // ghost variant's hover fill is dropped too: hovering recolours the
-      // divider itself rather than painting a band the width of the strip.
-      //
-      // Crossing dividers overlap by a pixel, and the one painted last wins.
-      // Raising the active one keeps its highlight unbroken along its whole
-      // length instead of notched wherever another divider crosses it. The
-      // z-index lives here rather than in `style` so the hover variant can
-      // reach it; inline styles would outrank it.
-      className="group/divider z-30 border-0 hover:z-40 hover:bg-transparent focus-visible:z-40 dark:hover:bg-transparent"
+      className="group/divider z-30 flex items-center justify-center outline-none"
       style={{
-        position: "absolute",
-        left: vertical
-          ? gridLinePx(divider.coordinate, cellWidth) - DIVIDER_HIT_SIZE_PX / 2
-          : gridLinePx(divider.nodeRect.x, cellWidth),
-        top: vertical
-          ? gridLinePx(divider.nodeRect.y, cellHeight)
-          : gridLinePx(divider.coordinate, cellHeight) -
-            DIVIDER_HIT_SIZE_PX / 2,
-        width: vertical
-          ? DIVIDER_HIT_SIZE_PX
-          : gridLinePx(divider.nodeRect.x + divider.nodeRect.width, cellWidth) -
-            gridLinePx(divider.nodeRect.x, cellWidth),
-        height: vertical
-          ? gridLinePx(
-              divider.nodeRect.y + divider.nodeRect.height,
-              cellHeight,
-            ) - gridLinePx(divider.nodeRect.y, cellHeight)
-          : DIVIDER_HIT_SIZE_PX,
+        ...dividerStripStyle(divider, grid),
         cursor: vertical ? "col-resize" : "row-resize",
         touchAction: "none",
         transition: geometryTransition,
       }}
     >
-      {/* Backdrop and line share one rect: the line's tokens are translucent
-          in dark mode, so without an opaque layer beneath it the divider would
-          tint whatever pane content sits behind it and read as a different
-          colour over every pane. Two elements rather than stacking the token
-          as a background image over a background colour, because only
-          background-COLOR can transition. */}
-      <span aria-hidden="true" className="bg-background" style={lineStyle} />
-      <Separator
-        aria-hidden="true"
-        orientation={vertical ? "vertical" : "horizontal"}
-        // The same two tokens an input's border uses: `--input` at rest,
-        // `--ring` once the divider is hovered or focused. Keyboard resizing
-        // needs the focus half, since the strip itself draws nothing.
-        className="bg-input transition-colors group-hover/divider:bg-ring group-focus-visible/divider:bg-ring"
-        style={lineStyle}
-      />
-    </Button>
+      {compact ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bg-(--leika-hairline) transition-colors duration-150 ease-out group-hover/divider:bg-foreground/20 group-focus-visible/divider:bg-ring group-data-active/divider:bg-foreground/20"
+          // On the grid line, the strip's centre. Where the strip starts at a
+          // crossing seam, it starts a pixel later so the two never overlap.
+          style={
+            vertical
+              ? {
+                  left: "50%",
+                  width: 1,
+                  top: divider.nodeRect.y > 0 ? 1 : 0,
+                  bottom: 0,
+                }
+              : {
+                  top: "50%",
+                  height: 1,
+                  left: divider.nodeRect.x > 0 ? 1 : 0,
+                  right: 0,
+                }
+          }
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none rounded-full bg-foreground/15 opacity-0 transition-opacity duration-150 ease-out",
+            "group-hover/divider:opacity-100 group-focus-visible/divider:bg-ring group-focus-visible/divider:opacity-100 group-data-active/divider:opacity-100",
+            vertical ? "h-8 max-h-full w-[3px]" : "h-[3px] w-8 max-w-full",
+          )}
+        />
+      )}
+    </div>
   );
 }

@@ -283,7 +283,12 @@ def test_gui_plots_and_panes_share_theme_template_handling(server: leika.Server)
 
     for props in (gui_themed, pane_themed):
         assert "template" not in json.loads(props._plotly_json_str)["layout"]
-        assert set(json.loads(props._theme_templates)) == {"light", "dark"}
+        templates = json.loads(props._theme_templates)
+        assert set(templates) == {"light", "dark"}
+        for template in templates.values():
+            # Figures sit on the surface of whatever shows them.
+            assert template["layout"]["paper_bgcolor"] == "rgba(0,0,0,0)"
+            assert template["layout"]["plot_bgcolor"] == "rgba(0,0,0,0)"
     for props in (gui_explicit, pane_explicit):
         assert "template" in json.loads(props._plotly_json_str)["layout"]
     assert gui_themed._plotly_json_str == pane_themed._plotly_json_str

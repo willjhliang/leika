@@ -3,6 +3,7 @@ import { useViewer } from "../ViewerContext";
 import { PlaybackControls } from "./PlaybackControls";
 import { videoPlaybackKey } from "./videoPlayback";
 import type { ViewportVideoPane } from "./ViewportState";
+import { zoomedViewportPaneId } from "./viewportSelectors";
 
 const Video = memo(function Video({ pane }: { pane: ViewportVideoPane }) {
   const viewer = useViewer();
@@ -13,21 +14,35 @@ const Video = memo(function Video({ pane }: { pane: ViewportVideoPane }) {
   const playerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   const { paneId, props: options } = pane;
-  const visible = useRef(options.visible);
-  visible.current = options.visible;
+  // A player hidden behind another pane's zoom pauses like an offscreen one,
+  // and catches up when the zoom ends.
+  const hiddenByZoom = viewer.useViewport((state) => {
+    const zoomed = zoomedViewportPaneId(state);
+    return zoomed !== null && zoomed !== paneId;
+  });
+  const shown = useRef(false);
+  shown.current = options.visible && !hiddenByZoom;
+  const intersecting = useRef(false);
+  const binding = useRef<ReturnType<typeof playback.attach> | null>(null);
   useEffect(() => viewer.videoPlayback.retain(key), [viewer, key]);
   useEffect(() => {
     const video = ref.current!;
-    const binding = playback.attach(paneId, video);
+    const attached = playback.attach(paneId, video);
+    binding.current = attached;
     const observer = new IntersectionObserver(([entry]) => {
-      binding.visible(entry.isIntersecting && visible.current);
+      intersecting.current = entry.isIntersecting;
+      attached.visible(entry.isIntersecting && shown.current);
     });
     observer.observe(video);
     return () => {
       observer.disconnect();
-      binding.remove();
+      binding.current = null;
+      attached.remove();
     };
   }, [playback, paneId]);
+  useEffect(() => {
+    binding.current?.visible(intersecting.current && shown.current);
+  }, [hiddenByZoom]);
   return (
     <div
       ref={playerRef}

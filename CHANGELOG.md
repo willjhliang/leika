@@ -34,6 +34,13 @@ versioning.
   top of the canvas in place of the panel header's page menu, and the command
   palette opens from a button in the panel header rather than from Settings.
 - Viewer: Settings gain a Pane style choice, Comfortable or Compact.
+- Workspace: panes are cards in the style of the Rex terminal app, each with a
+  header row (an icon for its content, its title and a zoom button) that is
+  now shown by default. Zoom fills the page with one pane from its header
+  button, a header double-click or ⌘E/Ctrl+E, and Escape restores the layout.
+  A Compact pane style joins the panes into one surface divided by hairlines.
+  Browser display settings move to a new storage key, so each browser's saved
+  theme, accent, image fit and pane-title choices reset once.
 - GUI (breaking): overlapping controls are merged into one each.
   `add_list(..., mark="check" | "radio")` replaces `add_checklist()` and
   `add_radio_list()`, with `handle.marked` in place of `checked` and

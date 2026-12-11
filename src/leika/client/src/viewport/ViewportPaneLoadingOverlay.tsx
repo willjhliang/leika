@@ -1,5 +1,7 @@
 import { Spinner } from "../components/ui/spinner";
 
+/** Covers a pane's content on its own card surface while it loads, with a
+ * muted spinner and the optional status text. */
 export function ViewportPaneLoadingOverlay({
   loading,
 }: {
@@ -14,22 +16,9 @@ export function ViewportPaneLoadingOverlay({
       aria-live="polite"
       aria-atomic="true"
       aria-label={label}
-      style={{
-        position: "absolute",
-        inset: 0,
-        zIndex: 10,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: "0.5rem",
-        padding: "1rem",
-        color: "var(--muted-foreground)",
-        fontSize: "var(--text-sm)",
-        textAlign: "center",
-        background: "var(--background)",
-      }}
+      className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-card p-4 text-center text-sm text-muted-foreground"
     >
-      <Spinner aria-hidden="true" />
+      <Spinner aria-hidden="true" className="size-3.5" />
       {typeof loading === "string" ? <span>{loading}</span> : null}
     </div>
   );
