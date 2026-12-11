@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import socket
 import time
+from pathlib import Path
 
 from playwright.sync_api import Locator, Page
+
+CLIP = Path(__file__).parent / "assets" / "video.mp4"
+READY = '[data-viewport-workspace][aria-busy="false"]'
 
 
 def find_free_port() -> int:
@@ -12,12 +16,27 @@ def find_free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def open_leika(page: Page, url: str) -> Page:
+    """Load a Leika page and wait until its workspace is connected and ready."""
+    page.goto(url)
+    page.wait_for_selector(READY, timeout=15_000)
+    return page
+
+
 def wait_until(predicate, timeout: float = 2.0) -> None:
     """Poll a Python-side predicate until it holds, then assert that it does."""
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert predicate()
+
+
+def wait_for_scheme(page: Page, scheme: str) -> None:
+    page.wait_for_function(
+        "dark => document.documentElement.classList.contains('dark') === dark",
+        arg=scheme == "dark",
+        timeout=10_000,
+    )
 
 
 def find_gui_row(page: Page, label: str) -> Locator:
@@ -29,9 +48,9 @@ def find_gui_input(page: Page, label: str) -> Locator:
     return find_gui_row(page, label).locator("input:not([type='hidden'])").first
 
 
-def box(page: Page, selector: str) -> dict[str, float]:
-    value = page.locator(selector).bounding_box()
-    assert value is not None, selector
+def box(locator: Locator) -> dict[str, float]:
+    value = locator.bounding_box()
+    assert value is not None, locator
     return value
 
 
@@ -53,9 +72,7 @@ Point = tuple[float, float]
 
 
 def center(locator: Locator) -> Point:
-    """Center of a locator's bounding box, as mouse coordinates."""
-    bounds = locator.bounding_box()
-    assert bounds is not None, "element has no bounding box"
+    bounds = box(locator)
     return (bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
 
 

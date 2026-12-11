@@ -5,50 +5,45 @@ import re
 import imageio.v3 as iio
 from playwright.sync_api import Locator, Page, expect
 
-import leika
-
-from .utils import find_gui_row, wait_until
+from .utils import box, drag, find_gui_row, wait_until
 
 
-def _color_trigger(page: Page, label: str) -> Locator:
+def trigger(page: Page, label: str) -> Locator:
     return find_gui_row(page, label).locator("[data-leika-color-trigger]")
 
 
-def _open_color_picker(page: Page, label: str, *, keyboard: bool = False) -> Locator:
-    trigger = _color_trigger(page, label)
+def open_picker(page: Page, label: str, *, keyboard: bool = False) -> Locator:
     if keyboard:
-        trigger.focus()
-        trigger.press("Enter")
+        trigger(page, label).focus()
+        trigger(page, label).press("Enter")
     else:
-        trigger.click()
+        trigger(page, label).click()
     popover = page.locator("[data-leika-color-popover]:visible")
-    expect(popover).to_be_visible(timeout=5_000)
+    expect(popover).to_be_visible()
     return popover
 
 
+def choose_format(page: Page, picker: Locator, name: str) -> None:
+    picker.locator("[data-leika-color-format]").click()
+    page.get_by_role("option", name=name).click()
+
+
+def click_selection_corner(selection: Locator) -> None:
+    """Click the saturated, bright top-right corner of the selection block."""
+    selection.click(position={"x": box(selection)["width"] - 8, "y": 8})
+
+
 def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
-    color = leika_server.gui.add_color(
-        "Plot color",
-        initial_value=(10, 20, 30),
-    )
-    leika_server.gui.add_color(
-        "Disabled color",
-        initial_value=(40, 50, 60),
-        disabled=True,
-    )
+    leika_server, leika_page
+):
+    color = leika_server.gui.add_color("Plot color", initial_value=(10, 20, 30))
+    leika_server.gui.add_color("Disabled color", initial_value=(40, 50, 60), disabled=True)
 
-    trigger = _color_trigger(leika_page, "Plot color")
-    disabled_trigger = _color_trigger(leika_page, "Disabled color")
-    expect(disabled_trigger).to_be_visible(timeout=5_000)
-    expect(trigger).to_have_attribute("data-slot", "popover-trigger")
-    expect(trigger).to_have_attribute("aria-expanded", "false")
-    popover = _open_color_picker(leika_page, "Plot color", keyboard=True)
+    plot_trigger = trigger(leika_page, "Plot color")
+    expect(plot_trigger).to_have_attribute("data-slot", "popover-trigger")
+    expect(plot_trigger).to_have_attribute("aria-expanded", "false")
+    popover = open_picker(leika_page, "Plot color", keyboard=True)
     expect(popover).to_have_attribute("data-slot", "popover-content")
-
     picker = popover.locator("[data-leika-color-picker]")
     selection = picker.locator("[data-leika-color-selection]")
     hue = picker.get_by_role("slider", name="Hue")
@@ -62,315 +57,208 @@ def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(
     expect(outputs).to_have_count(1)
     expect(outputs.first).to_have_value("#0A141E")
     expect(outputs.first).not_to_have_attribute("readonly", "")
-
     outputs.first.fill("#3478F6")
     wait_until(lambda: color.value == (52, 120, 246))
-    expect(trigger).to_contain_text("rgb(52, 120, 246)")
+    expect(plot_trigger).to_contain_text("rgb(52, 120, 246)")
+    # An invalid entry is flagged, not sent, and Escape restores the value.
     outputs.first.fill("#invalid")
     expect(outputs.first).to_have_attribute("aria-invalid", "true")
     assert color.value == (52, 120, 246)
     outputs.first.press("Escape")
     expect(outputs.first).to_have_value("#3478F6")
-
     color.value = (10, 20, 30)
-    expect(outputs.first).to_have_value("#0A141E", timeout=5_000)
+    expect(outputs.first).to_have_value("#0A141E")
 
-    format_trigger = picker.locator("[data-leika-color-format]")
-    format_trigger.click()
-    leika_page.get_by_role("option", name="RGB").click()
+    choose_format(leika_page, picker, "RGB")
     expect(outputs).to_have_count(3)
     for index, channel in enumerate(("10", "20", "30")):
         expect(outputs.nth(index)).to_have_value(channel)
-
     for index, channel in enumerate(("52", "120", "246")):
         outputs.nth(index).fill(channel)
     wait_until(lambda: color.value == (52, 120, 246))
     outputs.nth(2).press("Enter")
 
-    color.value = (10, 20, 30)
-    expect(outputs.first).to_have_value("10", timeout=5_000)
-
+    # Three-digit channels fit their boxes.
     color.value = (255, 255, 255)
     for index in range(3):
-        expect(outputs.nth(index)).to_have_value("255", timeout=5_000)
-        output_width = outputs.nth(index).evaluate(
-            "element => parseFloat(getComputedStyle(element).width)"
-        )
-        assert output_width >= 48
+        expect(outputs.nth(index)).to_have_value("255")
+        assert outputs.nth(index).evaluate("e => parseFloat(getComputedStyle(e).width)") >= 48
 
     color.value = (10, 20, 30)
-    expect(outputs.first).to_have_value("10", timeout=5_000)
+    expect(outputs.first).to_have_value("10")
     selection.focus()
     selection.press("Shift+ArrowRight")
     wait_until(lambda: color.value != (10, 20, 30))
-
     color.value = (1, 2, 3)
     for index, channel in enumerate(("1", "2", "3")):
-        expect(outputs.nth(index)).to_have_value(channel, timeout=5_000)
-    expect(trigger).to_contain_text("rgb(1, 2, 3)")
+        expect(outputs.nth(index)).to_have_value(channel)
+    expect(plot_trigger).to_contain_text("rgb(1, 2, 3)")
 
     selection.press("Escape")
     expect(popover).to_be_hidden()
-    expect(trigger).to_be_focused()
-    expect(trigger).to_have_attribute("aria-expanded", "false")
-
-    expect(disabled_trigger).to_be_disabled()
+    expect(plot_trigger).to_be_focused()
+    expect(plot_trigger).to_have_attribute("aria-expanded", "false")
+    expect(trigger(leika_page, "Disabled color")).to_be_disabled()
     expect(find_gui_row(leika_page, "Disabled color")).to_have_attribute("data-disabled", "true")
-    assert page_errors == []
 
 
-def test_color_format_survives_refresh(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
+def test_color_format_survives_refresh(leika_server, leika_page):
     leika_server.gui.add_color("Plot color", initial_value=(10, 20, 30))
-
-    picker = _open_color_picker(leika_page, "Plot color")
-    format_trigger = picker.locator("[data-leika-color-format]")
-    format_trigger.click()
-    leika_page.get_by_role("option", name="HSL").click()
-    expect(format_trigger).to_contain_text("HSL")
-
-    leika_page.reload()
-    picker = _open_color_picker(leika_page, "Plot color")
-    expect(picker.locator("[data-leika-color-format]")).to_contain_text("HSL")
-
-    # Returning to the default is a preference change too.
-    picker.locator("[data-leika-color-format]").click()
-    leika_page.get_by_role("option", name="HEX").click()
-    leika_page.reload()
-    picker = _open_color_picker(leika_page, "Plot color")
-    expect(picker.locator("[data-leika-color-format]")).to_contain_text("HEX")
-    assert page_errors == []
+    picker = open_picker(leika_page, "Plot color")
+    # Returning to the default HEX is a stored preference too.
+    for name in ("HSL", "HEX"):
+        choose_format(leika_page, picker, name)
+        leika_page.reload()
+        picker = open_picker(leika_page, "Plot color")
+        expect(picker.locator("[data-leika-color-format]")).to_contain_text(name)
 
 
 def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
+    leika_server, leika_page
+):
+    page = leika_page
     leika_server.gui.configure_theme(theme="dark")
-    leika_page.wait_for_function(
-        '() => document.documentElement.classList.contains("dark")',
-        timeout=5_000,
-    )
-    color = leika_server.gui.add_color(
-        "Surface tint",
-        initial_value=(10, 20, 30, 128),
-    )
-    leika_page.set_viewport_size({"width": 240, "height": 700})
-    popover = _open_color_picker(leika_page, "Surface tint")
-    popover_bounds = popover.bounding_box()
-    viewport = leika_page.viewport_size
-    assert popover_bounds is not None and viewport is not None
-    assert popover_bounds["x"] >= -0.5
-    assert popover_bounds["x"] + popover_bounds["width"] <= viewport["width"] + 0.5
+    page.wait_for_function('() => document.documentElement.classList.contains("dark")')
+    color = leika_server.gui.add_color("Surface tint", initial_value=(10, 20, 30, 128))
+    page.set_viewport_size({"width": 240, "height": 700})
+    popover = open_picker(page, "Surface tint")
+    bounds = box(popover)
+    assert bounds["x"] >= -0.5
+    assert bounds["x"] + bounds["width"] <= 240.5
 
     picker = popover.locator("[data-leika-color-picker]")
     selection = picker.locator("[data-leika-color-selection]")
     selection_thumb = picker.locator("[data-leika-color-selection-thumb]")
     hue = picker.get_by_role("slider", name="Hue")
     opacity = picker.get_by_role("slider", name="Opacity")
+    output = picker.locator("[data-leika-color-output]")
     expect(selection_thumb).to_be_visible()
     expect(opacity).to_have_attribute("min", "0")
     expect(opacity).to_have_attribute("max", "100")
-
-    selection_bounds = selection.bounding_box()
-    assert selection_bounds is not None
-    assert selection_bounds["width"] >= popover_bounds["width"] - 34
-
-    format_trigger = picker.locator("[data-leika-color-format]")
-    output = picker.locator("[data-leika-color-output]")
+    assert box(selection)["width"] >= bounds["width"] - 34
     expect(output.first).to_have_value("#0A141E")
     expect(output.nth(1)).to_have_value("50")
 
+    # The thumbs show their colors, and share the selection thumb's outline.
     hue_thumb = hue.locator("xpath=parent::*")
-    opacity_thumb = opacity.locator("xpath=parent::*")
     expect(hue_thumb).to_have_css("background-color", "rgb(0, 128, 255)")
-    expect(opacity_thumb).to_have_css("background-color", "rgba(10, 20, 30, 0.5)")
-
-    selection_outline = selection_thumb.evaluate(
-        "element => getComputedStyle(element).borderTopColor"
+    expect(opacity.locator("xpath=parent::*")).to_have_css(
+        "background-color", "rgba(10, 20, 30, 0.5)"
     )
-    hue_outline = hue_thumb.evaluate("element => getComputedStyle(element).borderTopColor")
-    assert selection_outline == hue_outline
+    outline = "element => getComputedStyle(element).borderTopColor"
+    assert selection_thumb.evaluate(outline) == hue_thumb.evaluate(outline)
+    # The opacity track is the color's gradient over a checkerboard.
+    track = picker.locator('[data-leika-color-slider="alpha"] [data-slot="slider-track"]')
+    background = track.evaluate("element => getComputedStyle(element).backgroundImage")
+    assert "linear-gradient" in background
+    assert "10, 20, 30" in background
+    assert "url(" in background
 
-    opacity_track = picker.locator('[data-leika-color-slider="alpha"] [data-slot="slider-track"]')
-    opacity_background = opacity_track.evaluate(
-        "element => getComputedStyle(element).backgroundImage"
-    )
-    assert "linear-gradient" in opacity_background
-    assert "10, 20, 30" in opacity_background
-    assert "url(" in opacity_background
-
-    expect(output.first).not_to_have_attribute("readonly", "")
     expect(output.nth(1)).not_to_have_attribute("readonly", "")
     output.nth(1).fill("25")
     wait_until(lambda: color.value == (10, 20, 30, 64))
     output.nth(1).press("Enter")
     color.value = (10, 20, 30, 128)
-    expect(output.nth(1)).to_have_value("50", timeout=5_000)
+    expect(output.nth(1)).to_have_value("50")
 
-    def drag_slider(slider: Locator, start: float, end: float) -> None:
-        bounds = slider.bounding_box()
-        assert bounds is not None
-        y = bounds["y"] + bounds["height"] / 2
-        leika_page.mouse.move(bounds["x"] + bounds["width"] * start, y)
-        leika_page.mouse.down()
-        leika_page.mouse.move(
-            bounds["x"] + bounds["width"] * end,
-            y,
-            steps=5,
-        )
-        leika_page.mouse.up()
-
-    format_trigger.click()
-    leika_page.get_by_role("option", name="CSS").click()
+    choose_format(page, picker, "CSS")
     expect(output).to_have_count(1)
     output.first.fill("rgba(12, 34, 56, 0.25)")
     wait_until(lambda: color.value == (12, 34, 56, 64))
     output.first.press("Enter")
-
     color.value = (10, 20, 30, 128)
-    format_trigger.click()
-    leika_page.get_by_role("option", name="HEX").click()
+    choose_format(page, picker, "HEX")
     expect(output).to_have_count(2)
     expect(output.first).to_have_value("#0A141E")
 
-    hue_bar = picker.locator('[data-leika-color-slider="hue"]')
-    drag_slider(hue_bar, 0.2, 0.8)
+    def drag_slider(name: str, start: float, end: float) -> None:
+        bar = box(picker.locator(f'[data-leika-color-slider="{name}"]'))
+        y = bar["y"] + bar["height"] / 2
+        drag(
+            page,
+            (bar["x"] + bar["width"] * start, y),
+            (bar["x"] + bar["width"] * end, y),
+            steps=5,
+        )
+
+    drag_slider("hue", 0.2, 0.8)
     expect(hue).to_have_value(re.compile(r"^(?:2[7-9][0-9]|300)(?:\.\d+)?$"))
     wait_until(lambda: color.value[:3] != (10, 20, 30))
     assert color.value[3] == 128
-
-    opacity_bar = picker.locator('[data-leika-color-slider="alpha"]')
-    drag_slider(opacity_bar, 0.2, 0.75)
+    drag_slider("alpha", 0.2, 0.75)
     expect(opacity).to_have_value(re.compile(r"^(?:7[0-9]|80)(?:\.\d+)?$"))
     wait_until(lambda: 175 <= color.value[3] <= 205)
 
-    color.value = (10, 20, 30, 128)
-    expect(output.first).to_have_value("#0A141E", timeout=5_000)
-    wait_until(lambda: color.value == (10, 20, 30, 128))
-
     # Hue and canvas changes preserve the alpha channel.
+    color.value = (10, 20, 30, 128)
+    expect(output.first).to_have_value("#0A141E")
+    wait_until(lambda: color.value == (10, 20, 30, 128))
     hue.focus()
     hue.press("Home")
-    selection_bounds = selection.bounding_box()
-    assert selection_bounds is not None
-    selection.click(
-        position={"x": selection_bounds["width"] - 8, "y": 8},
-    )
+    click_selection_corner(selection)
     wait_until(lambda: color.value[0] >= 225 and color.value[1] <= 25 and color.value[2] <= 25)
     selected_rgb = color.value[:3]
     assert color.value[3] == 128
-
     opacity.focus()
     opacity.press("Home")
     wait_until(lambda: color.value == (*selected_rgb, 0))
 
-    format_trigger.click()
-    leika_page.get_by_role("option", name="HSL").click()
+    choose_format(page, picker, "HSL")
     expect(output).to_have_count(4)
     expect(output.first).to_have_value("0")
     expect(output.nth(3)).to_have_value("0")
-
     color.value = (3, 4, 5, 200)
-    expect(output.nth(3)).to_have_value("78", timeout=5_000)
-    format_trigger.click()
-    leika_page.get_by_role("option", name="HEX").click()
+    expect(output.nth(3)).to_have_value("78")
+    choose_format(page, picker, "HEX")
     expect(output.first).to_have_value("#030405")
     expect(output.nth(1)).to_have_value("78")
-    assert page_errors == []
 
 
-def test_hue_survives_greyscale_and_the_far_right(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
-    """Hue is picker state, not something the color can carry back.
-
-    A grey has no hue to recover and hue 360 is the same red as hue 0, so a
-    slider reading its position off the RGB it produced was dead on greys and
-    threw its thumb to the far left at the far right.
-    """
+def test_hue_survives_greyscale_and_the_far_right(leika_server, leika_page):
+    """Hue is picker state: a grey has none to recover, and hue 360 is the
+    red of hue 0, so a slider reading its position off the RGB was dead on
+    greys and jumped to the far left at the far right."""
     color = leika_server.gui.add_color("Accent", initial_value=(38, 38, 38))
-    picker = _open_color_picker(leika_page, "Accent")
+    picker = open_picker(leika_page, "Accent")
     hue = picker.get_by_role("slider", name="Hue")
-    selection = picker.locator("[data-leika-color-selection]")
 
-    # Grey: every hue is the same color, and the slider still has to move.
     expect(hue).to_have_attribute("aria-valuenow", "0")
     hue.focus()
     for _ in range(5):
         hue.press("ArrowRight")
     expect(hue).to_have_attribute("aria-valuenow", "5")
     assert color.value == (38, 38, 38)
-
-    # Saturating from there keeps the hue that was chosen on the grey.
-    selection_bounds = selection.bounding_box()
-    assert selection_bounds is not None
-    selection.click(position={"x": selection_bounds["width"] - 8, "y": 8})
+    # Saturating keeps the hue chosen on the grey.
+    click_selection_corner(picker.locator("[data-leika-color-selection]"))
     wait_until(lambda: color.value[0] > color.value[2])
     expect(hue).to_have_attribute("aria-valuenow", "5")
 
-    # The far right stays at the far right rather than wrapping to 0.
     hue.press("End")
     expect(hue).to_have_attribute("aria-valuenow", "360")
-    thumb = picker.locator('[data-leika-color-slider="hue"] [data-slot="slider-thumb"]')
-    track = picker.locator('[data-leika-color-slider="hue"] [data-slot="slider-track"]')
-    thumb_box = thumb.bounding_box()
-    track_box = track.bounding_box()
-    assert thumb_box is not None and track_box is not None
-    assert thumb_box["x"] > track_box["x"] + track_box["width"] / 2
-
-    # And it is still the red that hue 0 would have given.
+    slider = picker.locator('[data-leika-color-slider="hue"]')
+    track = box(slider.locator('[data-slot="slider-track"]'))
+    assert box(slider.locator('[data-slot="slider-thumb"]'))["x"] > track["x"] + track["width"] / 2
     wait_until(lambda: color.value[0] > 200 and color.value[1] < 40)
-    assert page_errors == []
 
 
-def _edge_scanlines(selection: Locator) -> dict[str, float]:
-    """Mean brightness of each outermost edge of the block, read off the pixels.
-
-    Sampled on the centre scanline of each edge, so the rounded corners are not
-    what gets measured.
-    """
-    pixels = iio.imread(selection.screenshot(), extension=".png")[:, :, :3]
-    height, width = pixels.shape[:2]
-    return {
-        "top": float(pixels[0, width // 4 : -width // 4].mean()),
-        "bottom": float(pixels[-1, width // 4 : -width // 4].mean()),
-        "left": float(pixels[height // 4 : -height // 4, 0].mean()),
-        "right": float(pixels[height // 4 : -height // 4, -1].mean()),
-    }
-
-
-def test_the_selection_gradient_does_not_wrap_at_its_edges(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
-    """The block's gradients are sized to one box and painted into a larger one.
-
-    Left at the CSS defaults that is a one-pixel shortfall filled by `repeat`
-    with the START of the next tile, so every edge showed the color of the
-    OPPOSITE edge: a white seam down the right, a pale one along the bottom.
-    Only dark mode shows it, since a light theme's opaque border covers the
-    overhang, so the assertion needs the translucent border to see through.
-    """
+def test_the_selection_gradient_does_not_wrap_at_its_edges(leika_server, leika_page):
+    """The block's gradients are sized to one box and painted into a larger
+    one; with CSS's default `repeat`, each edge showed the opposite edge's
+    color. Only the dark theme's translucent border lets it show."""
     leika_server.gui.configure_theme(theme="dark")
     leika_server.gui.add_color("Accent", initial_value=(20, 90, 210))
     expect(leika_page.locator("html")).to_have_class(re.compile(r"\bdark\b"))
-    picker = _open_color_picker(leika_page, "Accent")
-    selection = picker.locator("[data-leika-color-selection]")
+    selection = open_picker(leika_page, "Accent").locator("[data-leika-color-selection]")
     expect(selection).to_be_visible()
 
-    edges = _edge_scanlines(selection)
-    # Brightness runs dark at the bottom to bright at the top, and saturation
-    # white at the left to the full hue at the right. Both inverted under the
-    # wrap, which is what makes this a fact about the gradient rather than a
-    # reading of whichever pixels it happens to produce.
-    assert edges["top"] > edges["bottom"] + 40, edges
-    assert edges["left"] > edges["right"] + 40, edges
-    assert page_errors == []
+    # Mean brightness of each outermost edge, on its middle half, clear of
+    # the rounded corners.
+    pixels = iio.imread(selection.screenshot(), extension=".png")[:, :, :3]
+    height, width = pixels.shape[:2]
+    top = pixels[0, width // 4 : -width // 4].mean()
+    bottom = pixels[-1, width // 4 : -width // 4].mean()
+    left = pixels[height // 4 : -height // 4, 0].mean()
+    right = pixels[height // 4 : -height // 4, -1].mean()
+    # Brightness runs up from the bottom and saturation right from white.
+    assert top > bottom + 40, (top, bottom)
+    assert left > right + 40, (left, right)

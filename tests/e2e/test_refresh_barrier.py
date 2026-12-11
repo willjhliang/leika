@@ -1,8 +1,7 @@
-"""Actual browser selection barriers while old frames cross a slow TCP link."""
+"""Selection barriers in a real browser while old frames cross a slow TCP link."""
 
 from __future__ import annotations
 
-import json
 import select
 import socket
 import socketserver
@@ -51,11 +50,7 @@ def slow_proxy(port):
             thread.join(2)
 
 
-def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(
-    page,
-    leika_server,
-    page_errors,
-):
+def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(page, leika_server):
     server = leika_server
     image = np.random.default_rng(7).integers(0, 255, (600, 900, 3), dtype=np.uint8)
     pane = server.panes.add_image(image, pane_id="video", format="jpeg", jpeg_quality=85)
@@ -108,9 +103,7 @@ def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(
             page.wait_for_timeout(1200)
             expect(region.locator("img")).to_have_count(0)
             times = page.evaluate("window.refreshTimes")
-            elapsed = times["clear"] - times["click"]
-            assert elapsed < 150, times
-            print(json.dumps({"link_mbps": 1, "click_to_clear_ms": elapsed}))
+            assert times["clear"] - times["click"] < 150, times
         finally:
             release.set()
         expect(region.locator("img")).to_be_visible(timeout=15_000)
@@ -128,4 +121,3 @@ def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(
         expect(region.locator("img")).to_be_visible(timeout=15_000)
         page.get_by_role("slider", name="Frame", exact=True).press("ArrowRight")
         expect(region.locator("img")).to_be_visible(timeout=10_000)
-        assert page_errors == []

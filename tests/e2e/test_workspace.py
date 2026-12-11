@@ -4,13 +4,17 @@ import re
 
 import numpy as np
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
-import leika
+from .utils import box, center, drag, find_gui_row, open_leika
 
-from .utils import box, find_gui_row
 
-CANVAS = "[data-viewport-grid-canvas]"
+def pane(page: Page, pane_id: str, part: str = "") -> Locator:
+    return page.locator(f'[data-viewport-pane{part}="{pane_id}"]')
+
+
+def canvas(page: Page) -> dict[str, float]:
+    return box(page.locator("[data-viewport-grid-canvas]"))
 
 
 def pane_gap(page: Page) -> float:
@@ -20,89 +24,64 @@ def pane_gap(page: Page) -> float:
     )
 
 
-def test_image_panes_tile_resize_persist_and_update(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
+def test_image_panes_tile_resize_persist_and_update(leika_server, leika_page):
+    page = leika_page
     row = leika_server.panes.add_row()
     left = row.add_image(np.zeros((24, 32, 3), dtype=np.uint8), pane_id="left", title="Left")
     row.add_image(np.full((24, 32, 3), 255, dtype=np.uint8), pane_id="right", title="Right")
-    left_selector = '[data-viewport-pane="left"]'
-    right_selector = '[data-viewport-pane="right"]'
-    expect(leika_page.locator(left_selector)).to_be_visible(timeout=5_000)
-    expect(leika_page.locator(right_selector)).to_be_visible(timeout=5_000)
-    assert leika_page.locator('[data-viewport-pane="scene"]').count() == 0
+    expect(pane(page, "right")).to_be_visible()
+    assert pane(page, "scene").count() == 0
 
-    left_box = box(leika_page, left_selector)
-    right_box = box(leika_page, right_selector)
-    gap = pane_gap(leika_page)
+    left_box, right_box = box(pane(page, "left")), box(pane(page, "right"))
+    gap = pane_gap(page)
     assert gap == 8
     assert abs(left_box["y"] - right_box["y"]) < 2
     assert abs(left_box["height"] - right_box["height"]) < 2
     assert abs(right_box["x"] - (left_box["x"] + left_box["width"]) - gap) < 2
     # The same gap separates the cards from the edge of the canvas.
-    canvas = box(leika_page, CANVAS)
-    assert abs(left_box["x"] - canvas["x"] - gap / 2) < 1
+    assert abs(left_box["x"] - canvas(page)["x"] - gap / 2) < 1
 
-    image = leika_page.locator(left_selector).locator("img")
+    # An update replaces the image's source, not its element.
+    image = pane(page, "left").locator("img")
+    renderer_images = page.locator(
+        '[data-viewport-pane-content="left"] > [data-viewport-pane-renderer] > img'
+    )
     expect(image).to_have_attribute("src", re.compile(r"^blob:"))
-    expect(
-        leika_page.locator(
-            '[data-viewport-pane-content="left"] > [data-viewport-pane-renderer] > img'
-        )
-    ).to_have_count(1)
+    expect(renderer_images).to_have_count(1)
     old_source = image.get_attribute("src")
     image.evaluate("element => { element.dataset.leikaImageIdentity = 'kept'; }")
     left.title = "Updated left"
     left.fit = "fill"
     left.update(np.full((24, 32, 3), 127, dtype=np.uint8))
-    expect(leika_page.locator('[data-viewport-pane-title="left"]')).to_have_text("Updated left")
+    expect(pane(page, "left", "-title")).to_have_text("Updated left")
     expect(image).to_have_css("object-fit", "cover")
     expect(image).not_to_have_attribute("src", old_source or "")
-    expect(
-        leika_page.locator(
-            '[data-viewport-pane-content="left"] > [data-viewport-pane-renderer] > img'
-        )
-    ).to_have_count(1)
+    expect(renderer_images).to_have_count(1)
     expect(image).to_have_attribute("data-leika-image-identity", "kept")
 
-    divider = leika_page.locator('[data-viewport-divider-direction="row"]').first
-    divider_bounds = divider.bounding_box()
-    assert divider_bounds is not None
-    before = box(leika_page, left_selector)["width"]
-    x = divider_bounds["x"] + divider_bounds["width"] / 2
-    y = divider_bounds["y"] + divider_bounds["height"] / 2
-    leika_page.mouse.move(x, y)
-    leika_page.mouse.down()
-    leika_page.mouse.move(x + 70, y, steps=8)
-    leika_page.mouse.up()
-    after = box(leika_page, left_selector)["width"]
+    # A dragged divider's layout survives a reload.
+    x, y = center(page.locator('[data-viewport-divider-direction="row"]').first)
+    before = box(pane(page, "left"))["width"]
+    drag(page, (x, y), (x + 70, y), steps=8)
+    after = box(pane(page, "left"))["width"]
     assert after > before + 20
-
-    leika_page.reload()
-    expect(leika_page.locator(left_selector)).to_be_visible(timeout=10_000)
-    restored = box(leika_page, left_selector)["width"]
-    assert abs(restored - after) < 3
+    page.reload()
+    expect(pane(page, "left")).to_be_visible(timeout=10_000)
+    assert abs(box(pane(page, "left"))["width"] - after) < 3
 
     left.visible = False
-    expect(leika_page.locator(left_selector)).to_have_count(0)
+    expect(pane(page, "left")).to_have_count(0)
     left.visible = True
-    expect(leika_page.locator(left_selector)).to_be_visible(timeout=5_000)
+    expect(pane(page, "left")).to_be_visible()
     left.remove()
-    expect(leika_page.locator(left_selector)).to_have_count(0)
-    assert page_errors == []
+    expect(pane(page, "left")).to_have_count(0)
 
 
 @pytest.mark.parametrize("direction", ["row", "column"])
 @pytest.mark.parametrize("viewport", [(960, 700), (1200, 520), (650, 950)])
 def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-    direction: str,
-    viewport: tuple[int, int],
-) -> None:
+    leika_server, leika_page, direction, viewport
+):
     page = leika_page
     page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
     container = (
@@ -110,20 +89,18 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
     )
     container.add_pane(pane_id="first", title="First")
     container.add_pane(pane_id="second", title="Second")
-    first = '[data-viewport-pane="first"]'
-    second = '[data-viewport-pane="second"]'
-    expect(page.locator(second)).to_be_visible()
+    expect(pane(page, "second")).to_be_visible()
     divider = page.locator(f'[data-viewport-divider-direction="{direction}"]')
     expect(divider).to_have_attribute("aria-valuenow", "30")
-    workspace = box(page, CANVAS)
+    workspace = canvas(page)
     dimension = "width" if direction == "row" else "height"
     gap = pane_gap(page)
 
     def first_slot() -> float:
         # A card is its grid slot less half a gap on each side.
-        return box(page, first)[dimension] + gap
+        return box(pane(page, "first"))[dimension] + gap
 
-    assert abs(box(page, first)[dimension] - box(page, second)[dimension]) <= 1
+    assert abs(box(pane(page, "first"))[dimension] - box(pane(page, "second"))[dimension]) <= 1
     assert abs(first_slot() - workspace[dimension] / 2) <= 1
 
     divider.focus()
@@ -134,112 +111,64 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
     expect(divider).to_have_attribute("aria-valuenow", "27")
     assert abs(first_slot() - workspace[dimension] * 27 / 60) <= 1
 
-    # Hover waits for the divider's CSS transition to settle before measuring
-    # the grab point for the subsequent raw mouse gesture.
+    # Hovering lets the divider's transition settle before the grab point is
+    # measured. The grab is off-center, inside the gap, and resizing keeps the
+    # pointer's offset from the line.
     divider.hover()
-    bounds = divider.bounding_box()
-    assert bounds is not None
-    x = bounds["x"] + bounds["width"] / 2
-    y = bounds["y"] + bounds["height"] / 2
-    # Grab off-center, inside the gap: resizing must preserve the pointer's
-    # offset from the line.
+    x, y = center(divider)
     if direction == "row":
-        x += 2
-        target_x, target_y = workspace["x"] + workspace["width"] * 0.75 + 2, y
+        start, target = (x + 2, y), (workspace["x"] + workspace["width"] * 0.75 + 2, y)
     else:
-        y += 2
-        target_x, target_y = x, workspace["y"] + workspace["height"] * 0.75 + 2
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(target_x, target_y, steps=8)
-    page.mouse.up()
+        start, target = (x, y + 2), (x, workspace["y"] + workspace["height"] * 0.75 + 2)
+    drag(page, start, target, steps=8)
     expect(divider).to_have_attribute("aria-valuenow", "45")
     assert abs(first_slot() - workspace[dimension] * 0.75) <= 1
-    assert page_errors == []
 
 
-def test_row_below_a_pane_divides_equally(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
+def test_row_below_a_pane_divides_equally(leika_server, leika_page):
     leika_server.panes.add_pane(pane_id="scene", title="Scene")
     row = leika_server.panes.add_row(relative_to="scene", placement="bottom")
     for index in range(3):
         row.add_pane(pane_id=f"camera-{index}", title=f"Camera {index}")
-    cameras = [f'[data-viewport-pane="camera-{index}"]' for index in range(3)]
-    expect(leika_page.locator(cameras[-1])).to_be_visible()
-    scene = box(leika_page, '[data-viewport-pane="scene"]')
-    boxes = [box(leika_page, camera) for camera in cameras]
+    expect(pane(leika_page, "camera-2")).to_be_visible()
+    scene = box(pane(leika_page, "scene"))
     gap = pane_gap(leika_page)
-    assert all(abs(b["y"] - scene["y"] - scene["height"] - gap) < 3 for b in boxes)
-    # Each card is a third of the scene's slot, less the gap.
-    assert all(abs(b["width"] - (scene["width"] + gap) / 3 + gap) < 3 for b in boxes)
-    assert page_errors == []
+    for index in range(3):
+        camera = box(pane(leika_page, f"camera-{index}"))
+        assert abs(camera["y"] - scene["y"] - scene["height"] - gap) < 3
+        # Each card is a third of the scene's slot, less the gap.
+        assert abs(camera["width"] - (scene["width"] + gap) / 3 + gap) < 3
 
 
-def test_pane_drop_preview_matches_committed_vertical_split(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
+def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_page):
     page = leika_page
     row = leika_server.panes.add_row()
     row.add_pane(pane_id="first", title="First")
     row.add_pane(pane_id="second", title="Second")
-    expect(page.locator('[data-viewport-pane="second"]')).to_be_visible()
-    header = box(page, '[data-viewport-pane-header="first"]')
-    target = box(page, '[data-viewport-pane="second"]')
-    page.mouse.move(header["x"] + header["width"] / 2, header["y"] + header["height"] / 2)
+    expect(pane(page, "second")).to_be_visible()
+    target = box(pane(page, "second"))
+    page.mouse.move(*center(pane(page, "first", "-header")))
     page.mouse.down()
     page.mouse.move(
-        target["x"] + target["width"] / 2,
-        target["y"] + target["height"] * 0.9,
-        steps=8,
+        target["x"] + target["width"] / 2, target["y"] + target["height"] * 0.9, steps=8
     )
-    hint = '[data-viewport-drop-hint="split"]'
-    expect(page.locator(hint)).to_be_visible()
-    preview = box(page, hint)
-    workspace = box(page, CANVAS)
+    hint = page.locator('[data-viewport-drop-hint="split"]')
+    expect(hint).to_be_visible()
+    preview = box(hint)
+    workspace = canvas(page)
     gap = pane_gap(page)
-    # The preview is the card the pane would become: its slot is the lower
-    # half of the canvas, less half a gap all round.
+    # The preview is the card the pane would become: the lower half of the
+    # canvas, less half a gap all round.
     assert abs(preview["y"] - workspace["y"] - workspace["height"] / 2 - gap / 2) <= 1
     assert abs(preview["height"] - workspace["height"] / 2 + gap) <= 1
     page.mouse.up()
-    expect(page.locator(hint)).to_have_count(0)
-    actual = box(page, '[data-viewport-pane="first"]')
+    expect(hint).to_have_count(0)
+    actual = box(pane(page, "first"))
     for key in ["x", "y", "width", "height"]:
         assert abs(actual[key] - preview[key]) <= 1
-    assert page_errors == []
 
 
-@pytest.mark.plotly
-def test_plotly_pane_updates_without_remount(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
-    go = pytest.importorskip("plotly.graph_objects")
-    handle = leika_server.panes.add_plotly(
-        go.Figure(go.Scatter(y=[1, 2, 1])), pane_id="plot", title="Plot"
-    )
-    pane = leika_page.locator('[data-viewport-pane="plot"]')
-    expect(pane).to_be_visible(timeout=10_000)
-    plot = pane.locator(".js-plotly-plot")
-    expect(plot).to_be_visible(timeout=10_000)
-    plot.evaluate("element => { element.dataset.leikaIdentity = 'kept'; }")
-
-    handle.update(go.Figure(go.Bar(y=[3, 1, 2])))
-    expect(plot).to_have_attribute("data-leika-identity", "kept", timeout=10_000)
-    assert page_errors == []
-
-
-def test_zoom_fills_the_canvas_and_restores(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
+def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     """Zoom is browser-local: the header button, a header double-click and
     Mod+E toggle it, and Escape restores unless a popup takes the key."""
     page = leika_page
@@ -247,45 +176,37 @@ def test_zoom_fills_the_canvas_and_restores(
     row = leika_server.panes.add_row()
     first = row.add_pane(pane_id="first", title="First")
     row.add_pane(pane_id="second", title="Second")
-    first_pane = page.locator('[data-viewport-pane="first"]')
-    second_pane = page.locator('[data-viewport-pane="second"]')
-    expect(second_pane).to_be_visible()
-    tiled = box(page, '[data-viewport-pane="first"]')
+    expect(pane(page, "second")).to_be_visible()
+    tiled = box(pane(page, "first"))
     dividers = page.locator("[data-viewport-divider]")
     expect(dividers).to_have_count(1)
 
-    def expect_zoomed(pane: str, other: str) -> None:
-        zoomed = page.locator(f'[data-viewport-pane="{pane}"]')
+    def expect_zoomed(zoomed_id: str, other_id: str) -> None:
+        zoomed = pane(page, zoomed_id)
         expect(zoomed).to_have_attribute("data-viewport-pane-zoomed", "true")
-        expect(page.locator(f'[data-viewport-pane="{other}"]')).to_be_hidden()
-        expect(page.locator(f'[data-viewport-pane-zoom="{pane}"]')).to_have_attribute(
-            "aria-pressed", "true"
-        )
+        expect(pane(page, other_id)).to_be_hidden()
+        expect(pane(page, zoomed_id, "-zoom")).to_have_attribute("aria-pressed", "true")
         expect(dividers).to_have_count(0)
-        canvas = box(page, CANVAS)
-        rect = zoomed.bounding_box()
-        assert rect is not None
-        gap = pane_gap(page)
+        area, rect, gap = canvas(page), box(zoomed), pane_gap(page)
         for key in ["x", "y"]:
-            assert abs(rect[key] - canvas[key] - gap / 2) <= 1
+            assert abs(rect[key] - area[key] - gap / 2) <= 1
         for key in ["width", "height"]:
-            assert abs(rect[key] - canvas[key] + gap) <= 1
+            assert abs(rect[key] - area[key] + gap) <= 1
 
     def expect_tiled() -> None:
         expect(page.locator("[data-viewport-pane-zoomed]")).to_have_count(0)
-        expect(first_pane).to_be_visible()
-        expect(second_pane).to_be_visible()
+        expect(pane(page, "first")).to_be_visible()
+        expect(pane(page, "second")).to_be_visible()
         expect(dividers).to_have_count(1)
-        restored = box(page, '[data-viewport-pane="first"]')
+        restored = box(pane(page, "first"))
         for key in ["x", "y", "width", "height"]:
             assert abs(restored[key] - tiled[key]) <= 1
 
-    # The header button, then Escape. (The floating control panel covers the
-    # right pane's header buttons.)
-    page.locator('[data-viewport-pane-zoom="first"]').click()
+    # The floating control panel covers the right pane's header buttons.
+    pane(page, "first", "-zoom").click()
     expect_zoomed("first", "second")
     # Rearranging is off while zoomed: a header drag previews nothing.
-    header = box(page, '[data-viewport-pane-header="first"]')
+    header = box(pane(page, "first", "-header"))
     page.mouse.move(header["x"] + 40, header["y"] + header["height"] / 2)
     page.mouse.down()
     page.mouse.move(header["x"] + 40, header["y"] + 300, steps=8)
@@ -295,22 +216,20 @@ def test_zoom_fills_the_canvas_and_restores(
     page.keyboard.press("Escape")
     expect_tiled()
 
-    # A double-click on the header toggles it both ways.
-    page.locator('[data-viewport-pane-header="second"]').dblclick(position={"x": 60, "y": 10})
+    pane(page, "second", "-header").dblclick(position={"x": 60, "y": 10})
     expect_zoomed("second", "first")
-    page.locator('[data-viewport-pane-header="second"]').dblclick(position={"x": 60, "y": 10})
+    pane(page, "second", "-header").dblclick(position={"x": 60, "y": 10})
     expect_tiled()
 
-    # Mod+E acts on the pane under the pointer...
-    target = box(page, '[data-viewport-pane="first"]')
-    page.mouse.move(target["x"] + target["width"] / 2, target["y"] + target["height"] / 2)
+    # Mod+E acts on the pane under the pointer, unless the keyboard was used
+    # last and a pane's header has focus.
+    page.mouse.move(*center(pane(page, "first")))
     page.keyboard.press("ControlOrMeta+e")
     expect_zoomed("first", "second")
     page.keyboard.press("ControlOrMeta+e")
     expect_tiled()
-    # ...unless the keyboard was used last and a pane's header has focus.
     page.keyboard.press("Tab")
-    page.locator('[data-viewport-pane-handle="second"]').focus()
+    pane(page, "second", "-handle").focus()
     page.keyboard.press("ControlOrMeta+e")
     expect_zoomed("second", "first")
     # A held key's repeats leave the zoom alone.
@@ -320,7 +239,7 @@ def test_zoom_fills_the_canvas_and_restores(
     )
     expect_zoomed("second", "first")
 
-    # Escape closes an open popup first and leaves the zoom alone.
+    # Escape closes an open popup first.
     find_gui_row(page, "Choice").get_by_role("combobox").click()
     popup = page.locator('[data-slot="select-content"]')
     expect(popup).to_be_visible()
@@ -331,33 +250,25 @@ def test_zoom_fills_the_canvas_and_restores(
     expect_tiled()
 
     # Hiding the zoomed pane drops its zoom for good.
-    page.locator('[data-viewport-pane-zoom="first"]').click()
+    pane(page, "first", "-zoom").click()
     expect_zoomed("first", "second")
     first.visible = False
-    expect(first_pane).to_have_count(0)
-    expect(second_pane).to_be_visible()
+    expect(pane(page, "first")).to_have_count(0)
+    expect(pane(page, "second")).to_be_visible()
     first.visible = True
-    expect(first_pane).to_be_visible()
+    expect(pane(page, "first")).to_be_visible()
     expect(page.locator("[data-viewport-pane-zoomed]")).to_have_count(0)
-    assert page_errors == []
 
 
-def test_header_focus_ring_shows_only_for_the_keyboard(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
-    """A click focuses a header like any pointer focus, without a ring; using
-    the keyboard on it then shows one."""
+def test_header_focus_ring_shows_only_for_the_keyboard(leika_server, leika_page):
     page = leika_page
     row = leika_server.panes.add_row()
     row.add_pane(pane_id="first", title="First")
     row.add_pane(pane_id="second", title="Second")
-    header = page.locator('[data-viewport-pane-header="first"]')
+    header = pane(page, "first", "-header")
     zoomed = page.locator('[data-viewport-pane-zoomed="true"]')
-    expect(page.locator('[data-viewport-pane="second"]')).to_be_visible()
-    # Left of the floating control panel, which covers the right of the
-    # canvas's top edge.
+    expect(pane(page, "second")).to_be_visible()
+    # Left of the floating control panel, which covers the canvas's top right.
     grip = {"x": 60, "y": 16}
 
     def focus() -> list[object]:
@@ -370,18 +281,15 @@ def test_header_focus_ring_shows_only_for_the_keyboard(
 
     header.click(position=grip)
     assert focus() == ["first", False]
-    header.dblclick(position=grip)
-    expect(zoomed).to_have_count(1)
-    assert focus() == ["first", False]
-    header.dblclick(position=grip)
-    expect(zoomed).to_have_count(0)
-    assert focus() == ["first", False]
-    page.locator('[data-viewport-pane-zoom="first"]').click()
-    expect(zoomed).to_have_count(1)
-    assert focus() == ["first", False]
-    header.dblclick(position=grip)
-    expect(zoomed).to_have_count(0)
-    assert focus() == ["first", False]
+    for toggle, zoomed_count in (
+        (lambda: header.dblclick(position=grip), 1),
+        (lambda: header.dblclick(position=grip), 0),
+        (lambda: pane(page, "first", "-zoom").click(), 1),
+        (lambda: header.dblclick(position=grip), 0),
+    ):
+        toggle()
+        expect(zoomed).to_have_count(zoomed_count)
+        assert focus() == ["first", False]
 
     # Shift plus an arrow swaps the clicked pane and shows where focus is.
     header.click(position=grip)
@@ -390,109 +298,85 @@ def test_header_focus_ring_shows_only_for_the_keyboard(
         "Swapped First with Second."
     )
     assert focus() == ["first", True]
-    # Tab moves on to the pane's zoom button, ring and all.
     page.keyboard.press("Tab")
     assert focus() == ["first", True]
     assert page.evaluate("document.activeElement.hasAttribute('data-viewport-pane-zoom')")
-    assert page_errors == []
 
 
 @pytest.mark.plotly
-def test_zoom_keeps_hidden_renderers_mounted(
-    leika_server: leika.Server,
-    leika_page: Page,
-    page_errors: list[str],
-) -> None:
-    """Panes hidden behind a zoom keep their Plotly plot and Viser iframe."""
+def test_plotly_and_viser_renderers_survive_updates_and_zoom(leika_server, leika_page):
+    """A Plotly update and a zoom that hides panes keep the plot and the Viser
+    iframe mounted."""
     go = pytest.importorskip("plotly.graph_objects")
     page = leika_page
     row = leika_server.panes.add_row()
-    row.add_plotly(go.Figure(go.Scatter(y=[1, 2, 1])), pane_id="plot", title="Plot")
-    # Hermetic: the Viser target is this Leika server, so the iframe is
-    # same-origin and its window can carry a marker.
+    plotly = row.add_plotly(go.Figure(go.Scatter(y=[1, 2, 1])), pane_id="plot", title="Plot")
+    # Hermetic: a same-origin Viser target, whose window can carry a marker.
     row.add_viser(leika_server.url, pane_id="scene", title="Scene")
     row.add_pane(pane_id="other", title="Other")
-    plot = page.locator('[data-viewport-pane="plot"] .js-plotly-plot')
+    plot = pane(page, "plot").locator(".js-plotly-plot")
     expect(plot).to_be_visible(timeout=10_000)
     plot.evaluate("element => { element.dataset.leikaIdentity = 'kept'; }")
-    iframe = page.locator('[data-viewport-pane-content="scene"] iframe')
+    iframe = pane(page, "scene", "-content").locator("iframe")
     expect(iframe).to_have_count(1)
     frame = iframe.element_handle().content_frame()
     assert frame is not None
     frame.wait_for_load_state()
     frame.evaluate("() => { window.leikaMarker = 'kept'; }")
 
-    other = box(page, '[data-viewport-pane="other"]')
-    page.mouse.move(other["x"] + other["width"] / 2, other["y"] + other["height"] / 2)
+    plotly.update(go.Figure(go.Bar(y=[3, 1, 2])))
+    page.mouse.move(*center(pane(page, "other")))
     page.keyboard.press("ControlOrMeta+e")
-    expect(page.locator('[data-viewport-pane="plot"]')).to_be_hidden()
+    expect(pane(page, "plot")).to_be_hidden()
     page.keyboard.press("Escape")
-    expect(page.locator('[data-viewport-pane="plot"]')).to_be_visible()
-    page.locator('[data-viewport-pane-zoom="plot"]').click()
-    expect(page.locator('[data-viewport-pane="scene"]')).to_be_hidden()
+    expect(pane(page, "plot")).to_be_visible()
+    pane(page, "plot", "-zoom").click()
+    expect(pane(page, "scene")).to_be_hidden()
     page.keyboard.press("Escape")
 
-    expect(plot).to_have_attribute("data-leika-identity", "kept")
+    expect(plot).to_have_attribute("data-leika-identity", "kept", timeout=10_000)
     assert frame.evaluate("() => window.leikaMarker") == "kept"
-    assert page_errors == []
 
 
-def test_compact_panes_share_one_surface(
-    leika_server: leika.Server,
-    page: Page,
-    page_errors: list[str],
-) -> None:
+def test_compact_panes_share_one_surface(leika_server, page):
     """Compact panes tile the canvas with no gap or inset; a hairline divider
     draws each seam, and zoom fills the whole canvas."""
     page.add_init_script(
         "localStorage.setItem('leika.settings.v3', JSON.stringify({paneStyle: 'compact'}))"
     )
-    page.goto(leika_server.url)
-    page.wait_for_selector('[data-viewport-workspace][aria-busy="false"]', timeout=15_000)
+    open_leika(page, leika_server.url)
     row = leika_server.panes.add_row()
     row.add_pane(pane_id="left", title="Left")
     row.add_pane(pane_id="top", title="Top")
     leika_server.panes.add_column(relative_to="top").add_pane(pane_id="bottom", title="Bottom")
-    expect(page.locator('[data-viewport-pane="bottom"]')).to_be_visible()
+    expect(pane(page, "bottom")).to_be_visible()
     expect(page.locator("[data-viewport-workspace]")).to_have_attribute(
         "data-viewport-pane-style", "compact"
     )
     assert pane_gap(page) == 0
 
-    canvas = box(page, CANVAS)
-    workspace = box(page, "[data-viewport-workspace]")
-    left = box(page, '[data-viewport-pane="left"]')
-    top = box(page, '[data-viewport-pane="top"]')
-    bottom = box(page, '[data-viewport-pane="bottom"]')
-    # No outer inset: the surface fills the workspace edge to edge...
-    assert canvas == workspace
-    assert left["x"] == canvas["x"] and left["y"] == canvas["y"]
-    assert top["x"] + top["width"] == canvas["x"] + canvas["width"]
-    assert bottom["y"] + bottom["height"] == canvas["y"] + canvas["height"]
-    # ...and neighbours abut, with no gap.
+    area = canvas(page)
+    left, top, bottom = (box(pane(page, name)) for name in ("left", "top", "bottom"))
+    # No outer inset, and neighbours abut.
+    assert area == box(page.locator("[data-viewport-workspace]"))
+    assert left["x"] == area["x"] and left["y"] == area["y"]
+    assert top["x"] + top["width"] == area["x"] + area["width"]
+    assert bottom["y"] + bottom["height"] == area["y"] + area["height"]
     assert left["x"] + left["width"] == top["x"]
     assert top["y"] + top["height"] == bottom["y"]
-    # A square-cornered, shadowless pane on the shared card surface.
-    left_pane = page.locator('[data-viewport-pane="left"]')
-    expect(left_pane).to_have_css("border-radius", "0px")
-    # Tailwind always composes its ring and shadow layers; all of them are empty.
-    shadows = left_pane.evaluate(
+    # Square-cornered and shadowless; Tailwind composes empty shadow layers.
+    expect(pane(page, "left")).to_have_css("border-radius", "0px")
+    shadows = pane(page, "left").evaluate(
         "e => getComputedStyle(e).boxShadow.split(/,(?![^(]*\\))/).map(s => s.trim())"
     )
     assert all(shadow.endswith("0px 0px 0px 0px") for shadow in shadows), shadows
-    assert box(page, '[data-viewport-pane-header="left"]')["height"] == 24
-
+    assert box(pane(page, "left", "-header"))["height"] == 24
     # Each seam is one hairline, on its grid line.
-    seam = page.locator('[data-viewport-divider-direction="row"] > span')
-    seam_box = seam.bounding_box()
-    assert seam_box is not None
-    assert seam_box["width"] == 1 and seam_box["x"] == top["x"]
+    seam = box(page.locator('[data-viewport-divider-direction="row"] > span'))
+    assert seam["width"] == 1 and seam["x"] == top["x"]
 
-    page.locator('[data-viewport-pane-zoom="left"]').click()
-    zoomed = page.locator('[data-viewport-pane="left"]')
-    expect(zoomed).to_have_attribute("data-viewport-pane-zoomed", "true")
-    rect = zoomed.bounding_box()
-    assert rect is not None
+    pane(page, "left", "-zoom").click()
+    expect(pane(page, "left")).to_have_attribute("data-viewport-pane-zoomed", "true")
+    rect = box(pane(page, "left"))
     for key in ["x", "y", "width", "height"]:
-        assert abs(rect[key] - canvas[key]) <= 1
-    assert page_errors == []
+        assert abs(rect[key] - area[key]) <= 1

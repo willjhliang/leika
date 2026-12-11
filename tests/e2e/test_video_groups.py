@@ -1,11 +1,8 @@
-from pathlib import Path
-
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import expect
 
-import leika
+from .utils import CLIP, box
 
-CLIP = Path(__file__).parent / "assets" / "video.mp4"
 VIDEOS = "[...document.querySelectorAll('video')]"
 
 
@@ -15,7 +12,19 @@ def at_frame(frame: int) -> str:
     return f"{VIDEOS}.every(v => !v.seeking && Math.floor(v.currentTime * 10) === {frame})"
 
 
-def setup_group(server: leika.Server):
+def wait_for_videos(page, count: int, condition: str) -> None:
+    page.wait_for_function(f"{VIDEOS}.length === {count} && {VIDEOS}.every(v => {condition})")
+
+
+def seek_to_frame_5(page, seek) -> None:
+    seek.focus()
+    seek.press("Home")
+    for _ in range(5):
+        seek.press("ArrowRight")
+    page.wait_for_function(at_frame(5))
+
+
+def setup_group(server):
     controls = server.gui.add_video_controls(sync_group="episode")
     grid = server.panes.add_grid(columns=2)
     panes = [
@@ -24,23 +33,42 @@ def setup_group(server: leika.Server):
     return controls, panes
 
 
-def test_shared_dock_controls_seek_step_rate_and_fullscreen(
-    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
-) -> None:
+def assert_fits(bar) -> None:
+    """The bar's controls fit its row with even gaps and a usable slider."""
+    geometry = bar.evaluate("""el => {
+        const row = el.getBoundingClientRect();
+        const slider = el.querySelector('[data-slot="slider"]').getBoundingClientRect();
+        const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+        const contents = [...el.querySelectorAll(
+            '[data-slot="button"], [data-slot="slider"], span.tabular-nums, [data-slot="select-trigger"]'
+        )].map(item => {
+            const content = item.querySelector(
+                '[data-slot="slider-track"], [data-slot="select-value"], svg'
+            );
+            if (content) return content.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(item);
+            return range.getBoundingClientRect();
+        });
+        return {sliderWidth: slider.width,
+            gaps: contents.slice(1).map((item, i) => item.left - contents[i].right),
+            fits: buttons.every(b => b.left >= row.left && b.right <= row.right &&
+                b.top >= row.top && b.bottom <= row.bottom)};
+    }""")
+    assert geometry["sliderWidth"] >= 40, geometry
+    assert geometry["fits"], geometry
+    assert geometry["gaps"] == pytest.approx([12] * len(geometry["gaps"]), abs=0.5)
+
+
+def test_shared_dock_controls_seek_step_rate_and_fullscreen(leika_page, leika_server):
     setup_group(leika_server)
     page = leika_page
-    page.wait_for_function(
-        f"{VIDEOS}.length === 4 && {VIDEOS}.every(v => v.currentTime > .1 && !v.paused)"
-    )
+    wait_for_videos(page, 4, "v.currentTime > .1 && !v.paused")
     expect(page.get_by_role("button", name="Pause Camera 0", exact=True)).to_have_count(0)
     page.get_by_role("button", name="Pause Playback", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
     seek = page.get_by_role("slider", name="Seek Playback", exact=True)
-    seek.focus()
-    seek.press("Home")
-    for _ in range(5):
-        seek.press("ArrowRight")
-    page.wait_for_function(at_frame(5))
+    seek_to_frame_5(page, seek)
     page.get_by_role("button", name="Next frame Playback", exact=True).click()
     page.wait_for_function(at_frame(6))
     page.get_by_role("button", name="Previous frame Playback", exact=True).click()
@@ -55,15 +83,12 @@ def test_shared_dock_controls_seek_step_rate_and_fullscreen(
     page.wait_for_function(at_frame(6))
     page.get_by_role("button", name="Exit fullscreen Camera 0", exact=True).click()
     expect(seek).to_have_attribute("aria-valuenow", "0.6")
-    assert not page_errors
 
 
-def test_group_visibility_replacement_loop_and_client_isolation(
-    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
-) -> None:
+def test_group_visibility_replacement_loop_and_client_isolation(leika_page, leika_server):
     controls, panes = setup_group(leika_server)
     page = leika_page
-    page.wait_for_function(f"{VIDEOS}.length === 4 && {VIDEOS}.every(v => v.currentTime > .1)")
+    wait_for_videos(page, 4, "v.currentTime > .1")
     # Hiding the dock control does not own or stop playback.
     controls.visible = False
     page.wait_for_timeout(200)
@@ -72,17 +97,15 @@ def test_group_visibility_replacement_loop_and_client_isolation(
     page.wait_for_function(f"{VIDEOS}[1].paused && !{VIDEOS}[0].paused")
     page.wait_for_timeout(150)
     panes[1].visible = True
-    page.wait_for_function(
-        f"{VIDEOS}.every(v => !v.paused) && Math.max(...{VIDEOS}.map(v => v.currentTime)) - Math.min(...{VIDEOS}.map(v => v.currentTime)) < .08"
-    )
+    page.wait_for_function(f"""{VIDEOS}.every(v => !v.paused) &&
+        Math.max(...{VIDEOS}.map(v => v.currentTime)) -
+        Math.min(...{VIDEOS}.map(v => v.currentTime)) < .08""")
     controls.visible = True
     page.get_by_role("button", name="Pause Playback", exact=True).click()
     other = page.context.new_page()
     try:
         other.goto(leika_server.url)
-        other.wait_for_function(
-            f"{VIDEOS}.length === 4 && {VIDEOS}.every(v => v.currentTime > .1 && !v.paused)"
-        )
+        wait_for_videos(other, 4, "v.currentTime > .1 && !v.paused")
         assert page.evaluate(f"{VIDEOS}.every(v => v.paused)")
     finally:
         other.close()
@@ -101,20 +124,18 @@ def test_group_visibility_replacement_loop_and_client_isolation(
     )
     page.get_by_role("button", name="Loop Playback", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused && v.currentTime >= v.duration - .08)")
-    assert not page_errors
 
 
-def test_loading_barrier_dock_collapse_and_membership_updates(
-    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
-) -> None:
+def test_loading_barrier_dock_collapse_and_membership_updates(leika_page, leika_server):
     controls, panes = setup_group(leika_server)
     page = leika_page
-    page.wait_for_function(f"{VIDEOS}.length === 4 && {VIDEOS}.every(v => !v.paused)")
+    wait_for_videos(page, 4, "!v.paused")
     panes[2].loading = "Preparing next camera"
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
-    time = float(page.get_by_role("slider", name="Seek Playback", exact=True).input_value())
+    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    time = float(seek.input_value())
     page.wait_for_timeout(200)
-    assert abs(float(page.get_by_role("slider", name="Seek Playback").input_value()) - time) < 0.02
+    assert abs(float(seek.input_value()) - time) < 0.02
     panes[2].loading = False
     page.wait_for_function(f"{VIDEOS}.every(v => !v.paused)")
     header = page.get_by_test_id("control-panel").locator("[data-leika-panel-header]")
@@ -137,55 +158,24 @@ def test_loading_barrier_dock_collapse_and_membership_updates(
     expect(page.get_by_role("button", name="Play Playback", exact=True)).to_be_disabled()
     controls.remove()
     expect(page.get_by_role("group", name="Playback playback", exact=True)).to_have_count(0)
-    assert not page_errors
 
 
 def test_dock_label_selects_standard_row_layout_without_resetting_playback(
-    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
-) -> None:
+    leika_page, leika_server
+):
     controls, _ = setup_group(leika_server)
     leika_server.gui.add_text("Reference", "x")
     page = leika_page
-    page.wait_for_function(f"{VIDEOS}.length === 4 && {VIDEOS}.every(v => v.readyState >= 3)")
+    wait_for_videos(page, 4, "v.readyState >= 3")
     full = page.get_by_role("group", name="Playback playback", exact=True)
     full.get_by_role("button", name="Pause Playback", exact=True).click()
-    seek = full.get_by_role("slider")
-    seek.focus()
-    seek.press("Home")
-    for _ in range(5):
-        seek.press("ArrowRight")
-    page.wait_for_function(at_frame(5))
+    seek_to_frame_5(page, full.get_by_role("slider"))
     full.get_by_role("combobox").click()
     page.get_by_role("option", name="1.5×", exact=True).click()
     full.get_by_role("button", name="Loop Playback", exact=True).click()
     expect(full.locator("span.tabular-nums")).to_have_text("0:00")
     expect(full.get_by_role("button", name="Next frame Playback", exact=True)).to_be_visible()
-    assert full.bounding_box()["height"] == 32
-
-    def assert_fits(bar):
-        geometry = bar.evaluate("""el => {
-            const row = el.getBoundingClientRect();
-            const slider = el.querySelector('[data-slot="slider"]').getBoundingClientRect();
-            const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
-            const contents = [...el.querySelectorAll(
-                '[data-slot="button"], [data-slot="slider"], span.tabular-nums, [data-slot="select-trigger"]'
-            )].map(item => {
-                const content = item.querySelector(
-                    '[data-slot="slider-track"], [data-slot="select-value"], svg'
-                );
-                if (content) return content.getBoundingClientRect();
-                const range = document.createRange();
-                range.selectNodeContents(item);
-                return range.getBoundingClientRect();
-            });
-            return {sliderWidth: slider.width,
-                gaps: contents.slice(1).map((item, i) => item.left - contents[i].right),
-                fits: buttons.every(b => b.left >= row.left && b.right <= row.right &&
-                    b.top >= row.top && b.bottom <= row.bottom)};
-        }""")
-        assert geometry["sliderWidth"] >= 40, geometry
-        assert geometry["fits"], geometry
-        assert geometry["gaps"] == pytest.approx([12] * len(geometry["gaps"]), abs=0.5)
+    assert box(full)["height"] == 32
 
     assert_fits(full)
     controls.label = "Timeline"
@@ -198,9 +188,8 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
         "aria-pressed", "false"
     )
     labelled_row = compact.locator("xpath=ancestor::*[@data-leika-gui-row]")
-    assert labelled_row.bounding_box()["height"] == 24
-    reference = page.get_by_role("textbox", name="Reference")
-    assert compact.bounding_box()["x"] == reference.bounding_box()["x"]
+    assert box(labelled_row)["height"] == 24
+    assert box(compact)["x"] == box(page.get_by_role("textbox", name="Reference"))["x"]
     assert_fits(compact)
     compact.get_by_role("slider").focus()
     compact.get_by_role("slider").press("ArrowRight")
@@ -210,21 +199,18 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     expect(full.get_by_role("button", name="Next frame Playback", exact=True)).to_be_visible()
     expect(full.locator('[data-slot="select-value"]')).to_have_text("1.5×")
     expect(full.get_by_role("slider")).to_have_attribute("aria-valuenow", "0.6")
-    assert full.bounding_box()["height"] == 32
-    assert not page_errors
+    assert box(full)["height"] == 32
 
 
-def test_timeline_reports_each_browsers_presented_frames(
-    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
-) -> None:
+def test_timeline_reports_each_browsers_presented_frames(leika_page, leika_server):
     controls = leika_server.gui.add_video_controls(sync_group="episode")
     grid = leika_server.panes.add_grid(columns=2)
     for i in range(2):
         grid.add_video(CLIP, title=f"Camera {i}", sync_group="episode", fps=30)
-    events: list[leika.VideoTimelineEvent] = []
+    events = []
     controls.on_timeline(events.append)
     page = leika_page
-    page.wait_for_function(f"{VIDEOS}.length === 2 && {VIDEOS}.every(v => v.currentTime > .5)")
+    wait_for_videos(page, 2, "v.currentTime > .5")
     playing = [e for e in events if e.playing and e.time > 0]
     assert len({e.client_id for e in events}) == 1
     assert len(playing) > 5 and all(e.duration == 2 and e.rate == 1 for e in playing)
@@ -251,7 +237,7 @@ def test_timeline_reports_each_browsers_presented_frames(
     other = page.context.new_page()
     try:
         other.goto(leika_server.url)
-        other.wait_for_function(f"{VIDEOS}.length === 2 && {VIDEOS}.every(v => v.currentTime > .3)")
+        wait_for_videos(other, 2, "v.currentTime > .3")
         assert any(e.client_id != events[0].client_id and e.playing for e in events)
         controls.remove_timeline_callback()
         other.wait_for_timeout(200)
@@ -260,16 +246,13 @@ def test_timeline_reports_each_browsers_presented_frames(
         assert len(events) == count
     finally:
         other.close()
-    assert not page_errors
 
 
-def test_frame_steps_present_consecutive_frames(
-    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
-) -> None:
+def test_frame_steps_present_consecutive_frames(leika_page, leika_server):
     leika_server.gui.add_video_controls(sync_group="episode")
     leika_server.panes.add_video(CLIP, title="Camera", sync_group="episode", fps=30)
     page = leika_page
-    page.wait_for_function(f"{VIDEOS}.length === 1 && {VIDEOS}[0].currentTime > .1")
+    wait_for_videos(page, 1, "v.currentTime > .1")
     page.get_by_role("button", name="Pause Playback", exact=True).click()
     seek = page.get_by_role("slider", name="Seek Playback", exact=True)
     seek.focus()
@@ -290,9 +273,6 @@ def test_frame_steps_present_consecutive_frames(
     for _ in range(30):
         count = page.evaluate("window.presented.length")
         step.click()
-        page.wait_for_function(
-            f"window.presented.length > {count} && !{VIDEOS}[0].seeking", timeout=5000
-        )
+        page.wait_for_function(f"window.presented.length > {count} && !{VIDEOS}[0].seeking")
         shown.append(page.evaluate("window.presented.at(-1)"))
     assert shown == list(range(1, 31))
-    assert not page_errors

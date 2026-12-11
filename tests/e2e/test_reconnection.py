@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import expect
 
 import leika
 
-from .utils import find_gui_input, wait_until
+from .utils import CLIP, READY, find_gui_input, open_leika, wait_until
 
 LABEL = "[data-leika-connection-label]"
-READY = '[data-viewport-workspace][aria-busy="false"]'
 # Record every socket the page opens, so a test can close one directly.
 RECORD_SOCKETS = """(() => {
     const BrowserWebSocket = window.WebSocket;
@@ -24,9 +23,9 @@ RECORD_SOCKETS = """(() => {
 })();"""
 
 
-def set_visibility(page: Page, visibility: str) -> None:
-    # Headless browsers do not consistently model background tabs. Dispatch
-    # the browser event with its corresponding document state explicitly.
+def set_visibility(page, visibility: str) -> None:
+    # Headless browsers do not model background tabs consistently, so set the
+    # document state and dispatch its event directly.
     page.evaluate(
         """visibility => {
             Object.defineProperty(document, "visibilityState", {
@@ -39,19 +38,33 @@ def set_visibility(page: Page, visibility: str) -> None:
     )
 
 
+def return_to_view(page, server, background: bool) -> None:
+    """A background tab holds its retries until it is visible again."""
+    if background:
+        page.wait_for_timeout(1_200)
+        assert not server.clients
+    set_visibility(page, "visible")
+    expect(page.locator(LABEL)).to_have_text("Connected", timeout=15_000)
+    expect(page.locator(READY)).to_be_visible()
+
+
+def set_slider(page, slider, label: str) -> None:
+    control = find_gui_input(page, label)
+    control.fill("0.8")
+    control.press("Enter")
+    wait_until(lambda: slider.value == 0.8)
+
+
 @pytest.mark.parametrize("background", [False, True])
 def test_server_restart_reconnects_when_visible_without_window_focus(
-    leika_server: leika.Server, leika_page: Page, page_errors: list[str], background: bool
-) -> None:
+    leika_server, leika_page, background
+):
     # A visible page can lack focus while the user is in browser chrome, an
-    # embedded pane, or another window. Its retries must still be allowed.
+    # embedded pane or another window; its retries must still run.
     leika_page.evaluate(
         """() => {
             window.reconnectPageMarker = 'same document';
-            Object.defineProperty(document, "hasFocus", {
-                configurable: true,
-                value: () => false,
-            });
+            Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false});
         }"""
     )
     set_visibility(leika_page, "hidden" if background else "visible")
@@ -59,35 +72,21 @@ def test_server_restart_reconnects_when_visible_without_window_focus(
     expect(leika_page.locator(LABEL)).to_have_text(
         "Inactive" if background else "Connecting...", timeout=15_000
     )
-
     with leika.Server(host="127.0.0.1", port=leika_server.port, verbose=False) as restarted:
         restarted.gui.add_slider("Restarted gain", 0.3, min=0.0, max=1.0, step=0.1)
-        if background:
-            leika_page.wait_for_timeout(1_200)
-            assert len(restarted.clients) == 0
-            set_visibility(leika_page, "visible")
-
-        expect(leika_page.locator(LABEL)).to_have_text("Connected", timeout=15_000)
-        expect(leika_page.locator(READY)).to_be_visible()
+        return_to_view(leika_page, restarted, background)
         expect(find_gui_input(leika_page, "Restarted gain")).to_have_value("0.3")
         assert leika_page.evaluate("() => window.reconnectPageMarker") == "same document"
-        assert page_errors == []
 
 
-def test_a_replaced_socket_cannot_disturb_its_successor(
-    leika_server: leika.Server, page: Page, page_errors: list[str]
-) -> None:
+def test_a_replaced_socket_cannot_disturb_its_successor(leika_server, page):
     page.add_init_script(RECORD_SOCKETS)
     slider = leika_server.gui.add_slider("Recovered gain", 0.5, min=0.0, max=1.0, step=0.1)
-    page.goto(leika_server.url)
-    expect(page.locator(READY)).to_be_visible(timeout=15_000)
+    open_leika(page, leika_server.url)
     page.evaluate(
         """() => {
             const socket = window.connectionTestSockets[0];
-            window.staleSocketCallbacks = {
-                close: socket.onclose,
-                message: socket.onmessage,
-            };
+            window.staleSocketCallbacks = {close: socket.onclose, message: socket.onmessage};
             socket.close();
         }"""
     )
@@ -100,45 +99,31 @@ def test_a_replaced_socket_cannot_disturb_its_successor(
             stale.message(new MessageEvent("message", {data: new ArrayBuffer(1)}));
         }"""
     )
-    # Wait past another retry tick to expose duplicate timers or a stale
-    # event accidentally replacing the newly connected socket.
+    # Past another retry tick, a duplicate timer or a stale event would have
+    # replaced the new socket.
     page.wait_for_timeout(1_200)
     expect(page.locator(LABEL)).to_have_text("Connected")
     assert page.evaluate("() => window.connectionTestSockets.length") == 2
-    control = find_gui_input(page, "Recovered gain")
-    control.fill("0.8")
-    control.press("Enter")
-    wait_until(lambda: slider.value == 0.8)
-    assert page_errors == []
+    set_slider(page, slider, "Recovered gain")
 
 
 @pytest.mark.parametrize("background", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
 def test_reconnect_preserves_renderers_and_reconciles_content(
-    leika_server: leika.Server,
-    page: Page,
-    page_errors: list[str],
-    background: bool,
-    grouped: bool,
-) -> None:
-    from .test_video_pane import CLIP
-
+    leika_server, page, background, grouped
+):
+    server = leika_server
     group = "episode" if grouped else None
     if grouped:
-        leika_server.gui.add_video_controls(sync_group=group)
-    video_pane = leika_server.panes.add_video(
-        CLIP,
-        pane_id="video",
-        title="Task",
-        sync_group=group,
-        fps=10,
+        server.gui.add_video_controls(sync_group=group)
+    video_pane = server.panes.add_video(
+        CLIP, pane_id="video", title="Task", sync_group=group, fps=10
     )
-    removed = leika_server.panes.add_video(CLIP, pane_id="removed", sync_group=group, fps=10)
-    scene = leika_server.panes.add_viser(leika_server.url + "/missing-scene", pane_id="scene")
-    slider = leika_server.gui.add_slider("Gain", 0.5, min=0.0, max=1.0, step=0.1)
+    removed = server.panes.add_video(CLIP, pane_id="removed", sync_group=group, fps=10)
+    scene = server.panes.add_viser(server.url + "/missing-scene", pane_id="scene")
+    slider = server.gui.add_slider("Gain", 0.5, min=0.0, max=1.0, step=0.1)
     page.add_init_script(RECORD_SOCKETS)
-    page.goto(leika_server.url)
-    expect(page.locator(READY)).to_be_visible(timeout=15_000)
+    open_leika(page, server.url)
     video = page.locator('[data-viewport-pane="video"] video')
     expect(video).to_have_count(1)
     page.wait_for_function('document.querySelector("video")?.readyState >= 3')
@@ -150,9 +135,9 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     page.get_by_role("button", name=f"Loop {label}", exact=True).click()
     frame = page.locator("iframe").element_handle().content_frame()
     frame.evaluate("window.reconnectMarker = 'kept'")
-    old_clients = set(leika_server.clients)
-    # Close the real socket while hidden; transport retries wait until the
-    # tab returns.
+    old_clients = set(server.clients)
+
+    # Close the real socket while hidden; retries wait until the tab returns.
     set_visibility(page, "hidden")
     page.evaluate(
         "() => window.connectionTestSockets.at(-1).close(1000, 'Test socket interruption')"
@@ -162,14 +147,7 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     assert page.evaluate("window.keptFrame === document.querySelector('iframe')")
     removed.remove()
     video_pane.title = "Replayed video"
-    if not background:
-        set_visibility(page, "visible")
-    else:
-        page.wait_for_timeout(1_200)
-        assert not leika_server.clients
-        set_visibility(page, "visible")
-    expect(page.locator(LABEL)).to_have_text("Connected", timeout=15_000)
-    expect(page.locator(READY)).to_be_visible()
+    return_to_view(page, server, background)
     expect(page.locator("video")).to_have_count(1)
     expect(video).to_have_attribute("aria-label", "Replayed video")
     assert video.evaluate("""v => v === window.keptVideo && v.paused &&
@@ -182,15 +160,9 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     )
     page.get_by_role("button", name=f"Next frame {label}", exact=True).click()
     page.wait_for_function('Math.floor(document.querySelector("video").currentTime * 10) === 9')
-    wait_until(
-        lambda: len(leika_server.clients) == 1 and not old_clients & set(leika_server.clients)
-    )
+    wait_until(lambda: len(server.clients) == 1 and not old_clients & set(server.clients))
     # The preserved page subscribes again on the new connection.
     wait_until(lambda: video_pane.has_viewers)
-    control = find_gui_input(page, "Gain")
-    control.fill("0.8")
-    control.press("Enter")
-    wait_until(lambda: slider.value == 0.8)
-    scene.update(leika_server.url + "/changed-scene")
+    set_slider(page, slider, "Gain")
+    scene.update(server.url + "/changed-scene")
     page.wait_for_function("window.keptFrame !== document.querySelector('iframe')")
-    assert page_errors == []

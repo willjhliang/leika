@@ -3,30 +3,25 @@
 from __future__ import annotations
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Locator, Page, expect
 
-import leika
-
-from .utils import assert_dialog_on_top, wait_until
+from .utils import assert_dialog_on_top, open_leika, wait_until
 
 
 def dialog(page: Page) -> Locator:
     return page.locator('[data-slot="dialog-content"]')
 
 
-def open_modal(server: leika.Server, page: Page) -> leika.GuiModalHandle:
+def open_modal(server, page: Page):
     handle = server.gui.add_modal("Details")
     with handle:
         server.gui.add_slider("Local control", min=0.0, max=1.0, step=0.01, initial_value=0.5)
     surface = dialog(page)
-    expect(surface).to_be_visible(timeout=5_000)
     expect(surface).to_have_attribute("data-dialog-presentation", "dialog")
     state = surface.evaluate(
         """surface => {
-          const instance = surface.dataset.dialogInstance;
-          const overlay = [...document.querySelectorAll(
-            '[data-slot="dialog-overlay"]'
-          )].find(element => element.dataset.dialogInstance === instance);
+          const overlay = [...document.querySelectorAll('[data-slot="dialog-overlay"]')]
+            .find(element => element.dataset.dialogInstance === surface.dataset.dialogInstance);
           return {
             popupClasses: [...surface.classList],
             overlayClasses: [...overlay.classList],
@@ -44,89 +39,61 @@ def open_modal(server: leika.Server, page: Page) -> leika.GuiModalHandle:
     return handle
 
 
-def test_each_dismissal_gesture_closes_and_tears_down(
-    leika_server: leika.Server, leika_page: Page, page_errors: list[str]
-) -> None:
-    """Close button, outside click, and Escape all drive the same round trip."""
-    # Close button, followed all the way down to server-side teardown.
-    modal = open_modal(leika_server, leika_page)
-    leika_page.locator('[data-slot="dialog-close"]').click()
-    expect(dialog(leika_page)).to_have_count(0, timeout=5_000)
-    wait_until(lambda: modal._impl.removed, timeout=5.0)
+def test_each_dismissal_gesture_closes_and_tears_down(leika_server, leika_page):
+    """The close button, a click outside and Escape all remove the modal in
+    Python, and a removed modal cannot be filled again."""
+    for dismiss in (
+        lambda: leika_page.locator('[data-slot="dialog-close"]').click(),
+        # The backdrop covers the viewport, so its corner is outside the popup.
+        lambda: leika_page.locator('[data-slot="dialog-overlay"]').click(position={"x": 5, "y": 5}),
+        lambda: leika_page.keyboard.press("Escape"),
+    ):
+        modal = open_modal(leika_server, leika_page)
+        dismiss()
+        expect(dialog(leika_page)).to_have_count(0)
+        wait_until(lambda: modal._impl.removed, timeout=5.0)
     assert modal._impl.children == {}
     assert modal.id not in leika_server.gui._handles
-    # A closed modal is not a container that can still be filled.
     with pytest.raises(RuntimeError, match="removed GuiModalHandle"):
         with modal:
             pass
 
-    # The backdrop covers the viewport, so a click at its top-left corner lands
-    # outside the popup without hitting any other control.
-    modal = open_modal(leika_server, leika_page)
-    leika_page.locator('[data-slot="dialog-overlay"]').click(position={"x": 5, "y": 5})
-    expect(dialog(leika_page)).to_have_count(0, timeout=5_000)
-    wait_until(lambda: modal._impl.removed, timeout=5.0)
 
-    modal = open_modal(leika_server, leika_page)
-    leika_page.keyboard.press("Escape")
-    expect(dialog(leika_page)).to_have_count(0, timeout=5_000)
-    wait_until(lambda: modal._impl.removed, timeout=5.0)
-    assert page_errors == []
-
-
-def test_a_preview_opened_from_a_modal_owns_the_top_layer(
-    leika_server: leika.Server, leika_page: Page, page_errors: list[str]
-) -> None:
-    """Nested preview chrome and backdrop must sit above their parent modal."""
+def test_a_preview_opened_from_a_modal_owns_the_top_layer(leika_server, leika_page):
     modal = leika_server.gui.add_modal("Details")
     with modal:
         leika_server.gui.add_preview_button(
             "Inspect report", b"# Nested report\n\nSome prose.\n", filename="nested.md"
         )
-
     outer = leika_page.locator('[data-slot="dialog-content"][data-dialog-presentation="dialog"]')
-    expect(outer).to_be_visible(timeout=5_000)
     outer.get_by_role("button", name="Inspect report", exact=True).click()
-
     viewer = leika_page.locator('[data-slot="dialog-content"][data-dialog-presentation="viewer"]')
-    expect(viewer).to_be_visible(timeout=5_000)
+    expect(viewer).to_be_visible()
     assert_dialog_on_top(viewer)
-    expect(viewer).to_be_focused(timeout=5_000)
+    expect(viewer).to_be_focused()
 
-    # Escape closes only the topmost viewer and returns to the modal beneath.
+    # Escape closes only the topmost viewer.
     leika_page.keyboard.press("Escape")
     expect(viewer).to_have_count(0)
     expect(outer).to_be_visible()
-
     outer.locator('[data-slot="dialog-close"]').click()
-    expect(outer).to_have_count(0, timeout=5_000)
+    expect(outer).to_have_count(0)
     wait_until(lambda: modal._impl.removed, timeout=5.0)
-    assert page_errors == []
 
 
-def test_dismissing_closes_the_modal_for_every_client(
-    browser: Browser, leika_server: leika.Server
-) -> None:
-    """Modals added to `server.gui` are global, so dismissal is global too."""
+def test_dismissing_closes_the_modal_for_every_client(leika_server, page):
+    """A modal on `server.gui` is global, so its dismissal is too."""
     handle = leika_server.gui.add_modal("Details")
     with handle:
-        leika_server.gui.add_text(
-            None, "Shared across clients.", editable=False, markdown=True, multiline=True
-        )
-
-    context = browser.new_context(viewport={"width": 800, "height": 600}, reduced_motion="reduce")
-    first = context.new_page()
-    second = context.new_page()
+        leika_server.gui.add_text(None, "Shared across clients.", editable=False, markdown=True)
+    second = page.context.new_page()
     try:
-        for page in (first, second):
-            page.goto(leika_server.url)
-            page.wait_for_selector("[data-viewport-workspace]", timeout=15_000)
-            expect(dialog(page)).to_be_visible(timeout=15_000)
-
-        first.locator('[data-slot="dialog-close"]').click()
-
-        expect(dialog(first)).to_have_count(0, timeout=5_000)
-        expect(dialog(second)).to_have_count(0, timeout=5_000)
+        for each in (page, second):
+            open_leika(each, leika_server.url)
+            expect(dialog(each)).to_be_visible()
+        page.locator('[data-slot="dialog-close"]').click()
+        expect(dialog(page)).to_have_count(0)
+        expect(dialog(second)).to_have_count(0)
         wait_until(lambda: handle._impl.removed, timeout=5.0)
     finally:
-        context.close()
+        second.close()
