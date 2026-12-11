@@ -1,11 +1,7 @@
-"""Markdown image rewriting: local images become registered HTTP assets.
-
-This layer prepares document content independently of GUI handle state.
-"""
+"""Markdown image rewriting: local images become registered HTTP assets."""
 
 from __future__ import annotations
 
-import dataclasses
 import re
 import warnings
 from collections.abc import Callable, Iterator
@@ -19,17 +15,6 @@ if TYPE_CHECKING:
 
 _MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_[\]{}()#+\-.!<> ])")
 _MARKDOWN_FENCE = re.compile(r"^[ \t]{0,3}([`~]{3,})(.*)$")
-
-
-@dataclasses.dataclass(frozen=True)
-class _MarkdownImageDestination:
-    start: int
-    end: int
-    value: str
-
-
-def _markdown_unescape(value: str) -> str:
-    return _MARKDOWN_ESCAPE.sub(r"\1", value)
 
 
 def _fenced_markdown_ranges(markdown: str) -> list[tuple[int, int]]:
@@ -61,8 +46,9 @@ def _fenced_markdown_ranges(markdown: str) -> list[tuple[int, int]]:
     return ranges
 
 
-def _markdown_image_destinations(markdown: str) -> Iterator[_MarkdownImageDestination]:
-    """Yield destination spans for inline images outside code constructs."""
+def _markdown_image_destinations(markdown: str) -> Iterator[tuple[int, int, str]]:
+    """Yield ``(start, end, unescaped destination)`` for each inline image
+    outside code spans and fences."""
     fenced = _fenced_markdown_ranges(markdown)
     fence_index = 0
     index = 0
@@ -187,24 +173,20 @@ def _markdown_image_destinations(markdown: str) -> Iterator[_MarkdownImageDestin
             index += 2
             continue
 
-        raw_destination = markdown[destination_start:destination_end]
-        yield _MarkdownImageDestination(
-            destination_start,
-            destination_end,
-            _markdown_unescape(raw_destination),
-        )
+        destination = markdown[destination_start:destination_end]
+        yield destination_start, destination_end, _MARKDOWN_ESCAPE.sub(r"\1", destination)
         index = cursor + 1
 
 
 def _rewrite_markdown_images(markdown: str, rewrite: Callable[[str], str | None]) -> str:
     pieces: list[str] = []
     cursor = 0
-    for destination in _markdown_image_destinations(markdown):
-        replacement = rewrite(destination.value)
+    for start, end, destination in _markdown_image_destinations(markdown):
+        replacement = rewrite(destination)
         if replacement is None:
             continue
-        pieces.extend((markdown[cursor : destination.start], replacement))
-        cursor = destination.end
+        pieces.extend((markdown[cursor:start], replacement))
+        cursor = end
     if not pieces:
         return markdown
     pieces.append(markdown[cursor:])
@@ -235,15 +217,10 @@ def _link_markdown_assets(
 ) -> str:
     """Point a document's relative images at server URLs of their own.
 
-    Registering images (:meth:`Server.register_http_asset`) leaves the document
-    the size of its writing, and the browser fetches the images alongside it.
-
-    Web addresses, fragments, protocol-relative destinations, and every URI
-    scheme are already self-contained and pass through untouched. A local
-    image that cannot be read keeps its original reference, so the document
-    renders with the same broken figure it would show anywhere else.
-    ``on_asset`` receives each unique resolved destination immediately, in
-    document order, without waiting for later image snapshots.
+    URLs, fragments and every URI scheme pass through untouched, as does a
+    local image that cannot be read, which then renders broken as it would
+    anywhere else. ``on_asset`` receives each unique resolved destination as
+    soon as it is registered, in document order.
     """
 
     linked_urls: dict[str, str] = {}

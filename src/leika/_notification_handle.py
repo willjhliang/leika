@@ -21,25 +21,11 @@ _MAX_AUTO_CLOSE_SECONDS = 2_147_483.647
 """The longest delay a browser timer accepts."""
 
 
-def validate_auto_close_seconds(value: object) -> float | None:
-    """Validate and normalize a notification timeout."""
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError("auto_close_seconds must be a number or None.")
-    normalized = float(value)
-    if not math.isfinite(normalized) or not 0.0 <= normalized <= _MAX_AUTO_CLOSE_SECONDS:
-        raise ValueError("auto_close_seconds must be within [0, 2147483.647] seconds or None.")
-    return normalized
-
-
 class NotificationHandle(_Removable[None], NotificationProps):
-    """Synchronize and permanently retire a scoped notification.
+    """Handle for a notification.
 
-    The server keeps the browser's auto-close deadline too, so a notification
-    that has closed itself is not replayed to browsers that connect later.
-    Each update restarts that deadline. Loading notifications, and timeouts of
-    None or 0, remain until a later update or explicit removal.
+    Each update restarts its auto-close deadline. Loading notifications, and
+    timeouts of None or 0, stay until a later update or removal.
     """
 
     _message_type = _messages.NotificationShowMessage
@@ -49,8 +35,16 @@ class NotificationHandle(_Removable[None], NotificationProps):
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
-        auto_close_seconds = validate_auto_close_seconds(props.auto_close_seconds)
-        return dataclasses.replace(props, auto_close_seconds=auto_close_seconds), value
+        seconds = props.auto_close_seconds
+        if seconds is not None:
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+                raise TypeError("auto_close_seconds must be a number or None.")
+            seconds = float(seconds)
+            if not math.isfinite(seconds) or not 0.0 <= seconds <= _MAX_AUTO_CLOSE_SECONDS:
+                raise ValueError(
+                    "auto_close_seconds must be within [0, 2147483.647] seconds or None."
+                )
+        return dataclasses.replace(props, auto_close_seconds=seconds), value
 
     @override
     def _update_message(self, updates: dict[str, Any], props: Any) -> _messages.Message:
@@ -82,9 +76,9 @@ class NotificationHandle(_Removable[None], NotificationProps):
         self._restart_expiry()
 
     def _restart_expiry(self) -> None:
-        """Replace the deadline mirroring the browser's toast timer; a removed,
-        loading, or persistent notification has none. The timer holds this
-        handle only weakly."""
+        """Replace the deadline that mirrors the browser's timer, so a closed
+        notification is not replayed to browsers that connect later. The timer
+        holds this handle weakly."""
         self._expiry_generation += 1
         generation = self._expiry_generation
         props = self._impl.props

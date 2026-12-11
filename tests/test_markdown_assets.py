@@ -9,7 +9,7 @@ from leika._markdown import _link_markdown_assets
 from leika._transport._http_assets import HttpAsset
 
 
-@pytest.mark.parametrize("reference", ["../figure.png", "absolute", "symlink"])
+@pytest.mark.parametrize("reference", ["../figure.png", "../figure%2Epng", "absolute", "symlink"])
 def test_markdown_assets_resolve_paths_outside_the_document_directory(
     tmp_path: Path, reference: str
 ) -> None:
@@ -28,20 +28,6 @@ def test_markdown_assets_resolve_paths_outside_the_document_directory(
 
     assert linked == "![figure](/asset/figure?w=4&h=3)"
     register.assert_called_once_with(figure.resolve())
-
-
-@pytest.mark.parametrize("reference", ["../figure.png", "../figure%2Epng"])
-def test_markdown_loads_parent_directory_images(tmp_path: Path, reference: str) -> None:
-    docs = tmp_path / "docs"
-    docs.mkdir()
-    figure = tmp_path / "figure.png"
-    figure.write_bytes(b"image")
-    register = Mock(return_value=HttpAsset("/asset/figure", None))
-
-    linked = _link_markdown_assets(f"![figure]({reference})", docs, register)
-
-    assert linked == "![figure](/asset/figure)"
-    assert register.call_args.args[0] == figure.resolve()
 
 
 @pytest.mark.parametrize("failure", [FileNotFoundError("missing"), ValueError("too large")])

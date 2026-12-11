@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from leika._validation import utf16_code_unit_length_exceeds, validate_unicode_string
+from leika._validation import validate_layout_id, validate_unicode_string
 
 
-@pytest.mark.parametrize("text", ["", "ASCII café 😀", "x" * 65_535 + "😀é" * 65_537])
-def test_utf16_measurement_matches_wire_units_across_chunk_boundaries(text: str) -> None:
-    expected = len(text.encode("utf-16-le")) // 2
-    assert not utf16_code_unit_length_exceeds(text, expected)
-    assert utf16_code_unit_length_exceeds(text, expected - 1)
+def test_layout_ids_are_measured_in_utf16_code_units() -> None:
+    assert validate_layout_id("😀" * 512, "id") == "😀" * 512
+    with pytest.raises(ValueError, match="1024 UTF-16"):
+        validate_layout_id("😀" * 512 + "x", "id")
 
 
 @pytest.mark.parametrize("text", ["abc\ud800", "😀\udfffxyz"])

@@ -5,7 +5,6 @@ import contextlib
 import contextvars
 import dataclasses
 import math
-import os
 import threading
 import time
 from asyncio import AbstractEventLoop
@@ -152,72 +151,35 @@ class _Upload:
 
 
 def _compute_step(x: float | None) -> float:
-    """For number inputs: compute an increment size from some number.
-
-    Example inputs/outputs:
-        100 => 1
-        12 => 1
-        12.1 => 0.1
-        12.02 => 0.01
-        0.004 => 0.001
-    """
+    """The increment of a number's last decimal digit: 12 -> 1, 12.02 -> 0.01."""
     return 1.0 if x is None else 10.0 ** (-_compute_precision_digits(x))
 
 
 def _compute_precision_digits(x: float) -> int:
-    """For number inputs: compute digits of precision from some number.
-
-    Example inputs/outputs:
-        100 => 0
-        12 => 0
-        12.1 => 1
-        10.2 => 1
-        0.007 => 3
-    """
+    """Decimal digits a number uses, up to 7: 12 -> 0, 0.007 -> 3."""
     digits = 0
     while x != round(x, ndigits=digits) and digits < 7:
         digits += 1
     return digits
 
 
-def _infer_vector_step(
-    value: Iterable[float],
-    min: Iterable[float] | None,
-    max: Iterable[float] | None,
-) -> float:
-    """Pick a default step for a vector input from its value/min/max components."""
-    components = [*value, *(min or ()), *(max or ())]
-    return float(np.min([_compute_step(float(x)) for x in components]))
-
-
-def _page_gui_root(page_id: str) -> str:
-    """The container holding a page's top-level controls and naming its commands.
-
-    The browser derives the same ID from its selected page.
-    """
-    return f"page:{page_id}"
-
-
 class GuiApi:
-    """Interface for working with the 2D GUI in Leika.
+    """Adds controls to a control panel.
 
     Each page has one, :attr:`Page.gui`, whose controls every client sees on
-    that page's control panel; :attr:`Server.gui` is the default page's. Each
-    client handle has one too, adding controls only to that client's view of
-    the default page. Containers place the elements created inside their
-    ``with`` block into themselves.
+    that page; :attr:`Server.gui` is the default page's. Each client's
+    :attr:`ClientHandle.gui` adds controls to that client's view of the default
+    page only. Containers place the elements created inside their ``with``
+    block into themselves.
     """
 
     _container_stack: contextvars.ContextVar[tuple[str, ...]]
-    """Containers the current execution context is inside, innermost last.
-
-    ``ContextVar`` isolates both worker threads and interleaved asyncio tasks.
-    Its immutable tuple keeps copied task contexts isolated.
-    """
+    """Containers the current context is inside, innermost last. A ContextVar
+    isolates threads and interleaved asyncio tasks."""
 
     def __init__(
         self,
-        owner: Server | ClientHandle,  # Who do I belong to?
+        owner: Server | ClientHandle,
         thread_executor: ThreadPoolExecutor,
         event_loop: AbstractEventLoop,
         *,
@@ -226,9 +188,9 @@ class GuiApi:
         from ._server import Server
 
         self._owner = owner
-        """Entity that owns this API."""
-        self._root = _page_gui_root(page_id)
-        """Container of this API's top-level controls: its page's panel."""
+        # The browser derives the same root, which also scopes commands, from
+        # its selected page.
+        self._root = f"page:{page_id}"
         self._lock = threading.RLock()
         """Linearizes registries, handle state, lifecycle, and wire order."""
         self._container_stack = contextvars.ContextVar(
@@ -244,7 +206,6 @@ class GuiApi:
         self._websock_interface = (
             owner._websock_server if isinstance(owner, Server) else owner._websock_connection
         )
-        """Interface for sending and listening to messages."""
 
         self._terminal = False
         self._handles: dict[str, _GuiHandle[Any]] = {}
@@ -289,15 +250,18 @@ class GuiApi:
         *,
         parent: str | None,
         icon: IconName | None = None,
-        **attributes: Any,
+        attributes: Mapping[str, Any] | None = None,
     ) -> THandle:
-        """Validate, register and publish a new handle inside ``parent``."""
+        """Validate, register and publish a new handle inside ``parent``.
+
+        ``attributes`` are the handle's private state, set before validation.
+        """
         if icon is not None:
             props = dataclasses.replace(props, _icon_html=svg_from_icon(icon))
         with self._lock:
             self._check_active_locked()
             handle = handle_type(_GuiHandleState(_make_uuid(), self, props, value, parent, icon))
-            for name, attribute in attributes.items():
+            for name, attribute in (attributes or {}).items():
                 object.__setattr__(handle, name, attribute)
             impl = handle._impl
             impl.props, impl.value = handle._validate(props, value)
@@ -314,34 +278,29 @@ class GuiApi:
                 siblings[impl.uuid] = handle
         return handle
 
-    def _add_input(
+    def _add_control(
         self,
         handle_type: type[THandle],
-        value: Any,
+        value: Any = None,
+        /,
         *,
-        label: str | None,
-        hint: str | None,
-        disabled: bool,
-        visible: bool,
         order: float | None,
+        icon: IconName | None = None,
+        attributes: Mapping[str, Any] | None = None,
         **props: Any,
     ) -> THandle:
-        """Add an input whose props start with the fields every input shares."""
+        """Add a panel control to the current container, built from its props
+        dataclass (the handle's base) and its order."""
         props_type = next(
             base for base in handle_type.__mro__ if "__dataclass_fields__" in vars(base)
         )
         return self._add(
             handle_type,
-            props_type(
-                order=self._apply_default_order(order),
-                label=label,
-                hint=hint,
-                disabled=disabled,
-                visible=visible,
-                **props,
-            ),
+            props_type(order=self._apply_default_order(order), **props),
             value,
             parent=self._get_container_uuid(),
+            icon=icon,
+            attributes=attributes,
         )
 
     def _children(self, container_uuid: str) -> dict[str, _GuiHandle[Any]]:
@@ -429,19 +388,15 @@ class GuiApi:
         return float(_validate_number(order, "order"))
 
     def _resolve_client(self, client_id: ClientId) -> ClientHandle | None:
-        """Resolve the ClientHandle for a given client_id. Returns None when
-        the client has disconnected between queuing and dispatch -- callers
-        should early-return."""
-        # Runtime import to break the circular edge with `_server`.
+        """The client that sent a message, or None if it has disconnected since."""
         from ._client_handle import ClientHandle
         from ._server import Server
 
         with self._server._client_lock:
             connected = self._server._connected_clients.get(client_id)
             if isinstance(self._owner, ClientHandle):
-                # A client-local GUI must only accept messages from the exact
-                # live connection that owns it. The object can outlive its
-                # websocket long enough for an already-queued handler to run.
+                # A client GUI accepts only its own live connection, which an
+                # already-queued handler can outlive.
                 return self._owner if connected is self._owner else None
             if isinstance(self._owner, Server):
                 return connected
@@ -474,8 +429,7 @@ class GuiApi:
                 client_id, _messages.GuiUpdateMessage(message.uuid, message.updates)
             )
         finally:
-            # A no-op or rejected value must also settle local invalidation.
-            # The barrier and snapshot share the broadcast producer's ordering.
+            # A no-op or rejected value must also settle the panes' refresh.
             for page in self._server.pages:
                 page.panes._ack_refresh(message.uuid, message.request_id, client_id)
 
@@ -595,7 +549,6 @@ class GuiApi:
     async def _handle_gui_button_hold(
         self, client_id: ClientId, message: _messages.GuiButtonHoldMessage
     ) -> None:
-        """Callback for handling button hold messages."""
         client = self._resolve_client(client_id)
         if client is None:
             return
@@ -610,14 +563,8 @@ class GuiApi:
     def _preview_button_for(
         self, uuid: str, client_id: ClientId
     ) -> tuple[GuiPreviewButtonHandle, ClientHandle] | None:
-        """The button a preview message names, and the client that sent it.
-
-        None for every mismatch -- a stale uuid, another kind of button, a
-        button that takes no input now, a client gone between queueing and
-        dispatch -- so each preview message can be a quiet return: the browser
-        asks on its own account about a file it was already sent, and nobody is
-        waiting on an error.
-        """
+        """The preview button a message names and the client that sent it, or
+        None for any mismatch, which the browser does not wait on."""
         client = self._resolve_client(client_id)
         if client is None:
             return None
@@ -635,17 +582,12 @@ class GuiApi:
         handle: GuiPreviewButtonHandle,
         run: Callable[[], None],
     ) -> bool:
-        """Admit preview work, returning whether it was queued.
+        """Queue preview work, returning whether it was admitted.
 
-        File resolution and transfer happen in the callback pool, but a shared
-        pool alone does not preserve submission order. A slow warm or reload
-        could otherwise finish after a newer press and replace the browser's
-        newer contents. One worker drains one FIFO per ``(client, source)``.
-
-        Warm and watch requests are advisory. At most one is useful while no
-        user-requested work is pending; a press or explicit reload supersedes
-        any advisory item that has not started. Presses and reloads are never
-        coalesced, so two reload clicks still resolve the source twice.
+        One worker drains one FIFO per ``(client, source)``, so a slow warm or
+        reload cannot finish after a newer press and replace newer contents.
+        Warm and watch are advisory: dropped while other work is pending, and
+        superseded by a press or reload. Presses and reloads always run.
         """
         item = _PreviewWorkItem(kind, client_id, client, handle, run)
         key = (client_id, handle._impl.uuid)
@@ -673,7 +615,7 @@ class GuiApi:
             return True
 
     def _run_preview_work(self, key: tuple[ClientId, str], state: _PreviewWorkState) -> None:
-        """Drain one preview FIFO. Called by exactly one pool worker."""
+        """Drain one preview FIFO, on exactly one pool worker."""
         while True:
             with self._preview_work_lock:
                 if self._preview_work_from_key.get(key) is not state:
@@ -685,20 +627,16 @@ class GuiApi:
                 state.active_kind = item.kind
 
             try:
-                # A queued item can become stale while an earlier file is being
-                # read. Revalidate both halves of its identity immediately
-                # before entering user code or touching the connection buffer.
+                # An item can go stale while an earlier one runs.
                 if (
                     not item.handle._impl.removed
                     and self._resolve_client(item.client_id) is item.client
                 ):
                     item.run()
             except BaseException as error:
-                # One failure is reported without preventing later work.
                 print_async_exception(error)
                 if item.kind == "preview":
-                    # The click already opened a local loading popup. A
-                    # provider/preparation failure has no transfer to abort.
+                    # Close the loading dialog the click opened.
                     with contextlib.suppress(Exception):
                         item.client._websock_connection.queue_message(
                             _messages.GuiPreviewCancelMessage(item.handle._impl.uuid)
@@ -739,13 +677,10 @@ class GuiApi:
                 if state.worker is not None:
                     workers.append(state.worker)
 
-        # A worker that has not started can be removed from the executor too.
-        # Running Python code cannot be terminated safely; after it returns,
-        # the missing state above makes it stop before the next queued item.
+        # A running worker stops before its next item, its state being gone.
         for worker in workers:
             worker.cancel()
-        # Discarded presses never reach the worker's release, so release them
-        # here, outside the preview lock, since release takes the GUI lock.
+        # Release discarded presses outside the preview lock: it takes the GUI lock.
         for handle in discarded_presses:
             handle._finish_press()
 
@@ -754,7 +689,7 @@ class GuiApi:
     ) -> None:
         if self._preview_button_for(message.uuid, client_id) is None:
             return
-        # Keep the normal press's busy state, ordering, and on_click callbacks.
+        # A press, with its busy state, ordering and on_click callbacks.
         await self._handle_gui_updates(
             client_id,
             _messages.GuiUpdateMessage(message.uuid, {"value": True}),
@@ -764,7 +699,7 @@ class GuiApi:
     async def _handle_gui_preview_warm(
         self, client_id: ClientId, message: _messages.GuiPreviewWarmMessage
     ) -> None:
-        """A preview button has scrolled into view; start its press's transfer."""
+        """A preview button scrolled into view: send its file ahead of a press."""
         found = self._preview_button_for(message.uuid, client_id)
         if found is None:
             return
@@ -774,11 +709,7 @@ class GuiApi:
     async def _handle_gui_preview_reload(
         self, client_id: ClientId, message: _messages.GuiPreviewReloadMessage
     ) -> None:
-        """A reader has asked an open preview for the file again.
-
-        Off the event loop, like a press: resolving the contents may run the
-        caller's function or read a large file.
-        """
+        """A reader asked an open preview for the file again."""
         found = self._preview_button_for(message.uuid, client_id)
         if found is None:
             return
@@ -789,8 +720,7 @@ class GuiApi:
     async def _handle_gui_preview_watch(
         self, client_id: ClientId, message: _messages.GuiPreviewWatchMessage
     ) -> None:
-        """An open preview is asking whether its file has moved on: one `stat`,
-        off the event loop, and usually a return."""
+        """An open preview asks whether its file has changed."""
         found = self._preview_button_for(message.uuid, client_id)
         if found is None:
             return
@@ -829,7 +759,7 @@ class GuiApi:
             found[0].reset_form()
 
     def _queue_to_client(self, client_id: ClientId, message: _messages.Message) -> bool:
-        """Send upload flow control only to its originating browser."""
+        """Send upload flow control to the uploading browser only."""
         client = self._resolve_client(client_id)
         return client is not None and client._websock_connection.queue_message(message) is not False
 
@@ -843,12 +773,10 @@ class GuiApi:
     ) -> Coroutine[Any, Any, None] | None:
         transfer_uuid = message.transfer_uuid
         if not _valid_protocol_identifier(transfer_uuid):
-            # There is no safe identifier with which to correlate an abort.
-            return None
+            return None  # Not even an abort can name this transfer.
         with self._lock:
             handle = self._handles.get(message.source_component_uuid)
-            # Incoming messages are dispatched to both global and client-local
-            # GUI APIs. Only the API that owns this component may respond.
+            # Every GUI API receives the message; only the owner responds.
             if not isinstance(handle, GuiUploadButtonHandle):
                 return None
             try:
@@ -901,9 +829,7 @@ class GuiApi:
         self, client_id: ClientId, transfer_uuid: str, upload: _Upload
     ) -> Coroutine[Any, Any, None] | None:
         """Acknowledge an upload's progress, committing its value once complete.
-
-        The upload is the button's next value, so it proceeds only while the
-        button accepts input: disabling or hiding it aborts the transfer."""
+        Disabling or hiding the button aborts the upload."""
         if not upload.handle._accepts_input():
             self._uploads.pop((client_id, transfer_uuid), None)
             self._abort_upload(client_id, transfer_uuid, "Upload target unavailable.")
@@ -1000,17 +926,9 @@ class GuiApi:
     async def _handle_gui_close_modal(
         self, client_id: ClientId, message: _messages.GuiCloseModalMessage
     ) -> None:
-        """Callback for a client dismissing a modal.
-
-        Teardown runs here rather than on the client so that the contained GUI
-        components are removed exactly once, by the side that owns them. Closing
-        broadcasts the same message back, which is what actually takes the modal
-        off screen -- for every connected client, not just the one that
-        dismissed it.
-        """
+        """A client dismissed a modal: close it for every client. Absent when
+        it was already closed."""
         del client_id
-        # Absent when the server closed the modal first, or when a second client
-        # dismissed it in the same instant. Either way it is already gone.
         with self._lock:
             handle = self._handles.get(message.uuid)
             if isinstance(handle, GuiModalHandle) and not handle._impl.removed:
@@ -1054,35 +972,20 @@ class GuiApi:
         control_layout: Literal["floating", "left", "right"] = "left",
         theme: Literal["auto", "light", "dark"] | None = None,
     ) -> None:
-        """Configures the visual appearance of the Leika front-end. The
-        settings are workspace-wide, whichever page's GUI sets them.
+        """Configure the viewer's appearance, for the whole workspace.
 
         Args:
-            control_layout: Where the control panel starts. The default,
-                            ``"left"``, docks it to the left edge as a
-                            full-height sidebar, and ``"right"`` docks it to the
-                            right; ``"floating"`` puts it in a window over the
-                            canvas. This is a starting position, not a
-                            constraint: in every mode the viewer can drag the
-                            panel out or to an edge, and collapse it by clicking
-                            its header. On a phone the controls are a bottom
-                            sheet and the value is ignored.
-            theme: Selects ``"auto"``, ``"light"``, or ``"dark"`` in the
-                   viewer's Theme setting. The default, ``None``, is equivalent
-                   to ``"auto"`` and follows each browser's OS preference,
-                   including changes during the session. This sets the current
-                   selection; viewers can change it afterwards in Settings.
+            control_layout: Where the control panel starts: docked to the
+                ``"left"`` or ``"right"`` edge, or ``"floating"`` over the
+                canvas. Viewers can still move or collapse it, and phones
+                always show it as a bottom sheet.
+            theme: The viewer's starting Theme setting, which viewers can
+                change. ``None`` or ``"auto"`` follows each browser's OS.
         """
-
-        if type(control_layout) is not str or control_layout not in (
-            "floating",
-            "left",
-            "right",
-        ):
+        if type(control_layout) is not str or control_layout not in ("floating", "left", "right"):
             raise ValueError("control_layout must be 'floating', 'left', or 'right'.")
         if theme is not None and (type(theme) is not str or theme not in ("auto", "light", "dark")):
             raise ValueError("theme must be None, 'auto', 'light', or 'dark'.")
-
         self._websock_interface.queue_message_or_raise(
             _messages.ThemeConfigurationMessage(
                 control_layout=control_layout,
@@ -1099,16 +1002,16 @@ class GuiApi:
         with_close_button: bool = True,
         auto_close_seconds: float | None = 5.0,
     ) -> NotificationHandle:
-        """Show a notification for every client in this GUI API's scope, on
-        whichever page each has selected.
+        """Show a notification to every client in this scope, on whichever page
+        each has selected.
 
         Args:
-            title: Title to display on the notification.
-            body: Message to display on the notification body.
-            loading: Whether the notification shows a loading icon.
-            with_close_button: Whether the notification can be manually closed.
-            auto_close_seconds: Time before the notification closes on its own;
-                ``None`` or ``0`` keeps it up until dismissed, removed, or updated to a positive timeout.
+            title: Title of the notification.
+            body: Body text.
+            loading: Whether to show a loading indicator.
+            with_close_button: Whether the viewer can close it.
+            auto_close_seconds: Delay before it closes itself; ``None`` or ``0``
+                keeps it until it is dismissed, removed or updated.
         """
         with self._lock:
             handle = self._add(
@@ -1136,43 +1039,22 @@ class GuiApi:
         icon: IconName | None = None,
         disabled: bool = False,
     ) -> CommandHandle:
-        """Register a command for the command palette.
-
-        Scope follows this :class:`GuiApi`, matching the rest of the GUI
-        API: a page's ``gui.add_command(...)`` registers the command for
-        every connected client (and any that connect later), listed in the
-        palette and bound to its hotkey while that page is selected;
-        ``client.gui.add_command(...)`` registers it only for that client,
-        on the default page.
-
-        (Experimental) The command palette API may change in future
-        releases.
+        """Register a command in the command palette, for this scope's clients
+        while this page is selected. Experimental: this API may change.
 
         Args:
-            label: Label displayed in the command palette.
-            callback: Optional shorthand for a single no-argument trigger
-                handler. Equivalent to :meth:`CommandHandle.on_trigger`, which
-                should be preferred when the handler needs the event.
-            description: Optional description displayed below the label.
-            hotkey: Optional hotkey key, e.g. ``"K"`` or ``"R"``. ``None``
-                disables the hotkey.
-            modifier: Modifier-combo to require with the hotkey, as a
-                canonically ordered ``"+"``-separated string like
-                ``"cmd/ctrl"``, ``"shift"``, or ``"cmd/ctrl+shift"``.
-                ``None`` matches "no modifiers held". ``cmd/ctrl``
-                matches whenever either Cmd or Ctrl is held. Must be
-                ``None`` when ``hotkey`` is ``None``; passing a
-                modifier without a hotkey raises ``ValueError``. The
-                browser's own shortcuts -- Cmd/Ctrl+K and Cmd/Ctrl+Shift+P
-                for the palette, Cmd/Ctrl+E and Escape for pane zoom -- are
-                reserved and raise ``ValueError`` too.
-            icon: Optional icon to display next to the command label.
-            disabled: If True, the command is visible but not triggerable.
-
-        Returns:
-            A handle that can be used to attach callbacks via
-            :meth:`CommandHandle.on_trigger`, update properties, or remove the
-            command.
+            label: Label shown in the palette.
+            callback: Optional function of no arguments to run when the command
+                is triggered; :meth:`CommandHandle.on_trigger` passes the event.
+            description: Optional text shown below the label.
+            hotkey: Optional key that triggers the command, such as ``"K"``.
+            modifier: Modifiers the hotkey requires: ``"cmd/ctrl"`` (either
+                key), ``"shift"``, ``"cmd/ctrl+shift"`` and so on; ``None``
+                requires none. Needs ``hotkey``. The viewer's own shortcuts,
+                Cmd/Ctrl+K, Cmd/Ctrl+Shift+P, Cmd/Ctrl+E and Escape, are
+                reserved.
+            icon: Optional icon shown beside the label.
+            disabled: Whether the command is listed but cannot be triggered.
         """
         if callback is not None and not callable(callback):
             raise TypeError("callback must be callable or None")
@@ -1202,33 +1084,24 @@ class GuiApi:
         popup: bool = False,
         visible: bool = True,
     ) -> GuiFolderHandle:
-        """Add a folder, and return a handle that can be used to populate it.
+        """Add a folder; fill it inside ``with folder:``.
 
         Args:
-            label: Label to display on the folder. If ``None``, the folder is
-                rendered without a header or collapse control, which is useful for pure
-                layout grouping.
-            order: Optional ordering, smallest values will be displayed first.
-            expand_by_default: Open the folder by default. Set to False to collapse it by
-                default. Ignored when ``label`` is ``None`` or ``popup`` is set.
+            label: Folder header, or None for a headerless group.
+            order: Optional ordering, smallest values first.
+            expand_by_default: Whether the folder starts open. Ignored without
+                a label or with ``popup``.
             popup: Draw the folder as one labelled row whose children open in a
-                popout, keeping them out of the panel until the viewer opens
-                it. Needs a label.
-            visible: Whether the component is visible.
-
-        Returns:
-            A handle that can be used as a context to populate the folder.
+                popout. Needs a label.
+            visible: Whether the folder is visible.
         """
-        return self._add(
+        return self._add_control(
             GuiFolderHandle,
-            _messages.GuiFolderProps(
-                order=self._apply_default_order(order),
-                label=label,
-                expand_by_default=expand_by_default,
-                popup=popup,
-                visible=visible,
-            ),
-            parent=self._get_container_uuid(),
+            order=order,
+            label=label,
+            expand_by_default=expand_by_default,
+            popup=popup,
+            visible=visible,
         )
 
     def add_form(
@@ -1239,26 +1112,8 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiFormHandle:
-        """Add a form, and return a handle that can be used to populate it.
-
-        See :class:`GuiFormHandle` for usage and semantics.
-
-        Args:
-            label: Label shown beside the form's row, opposite the button that
-                opens it. If ``None``, that button takes the whole row, the
-                same rule a labelless :meth:`add_button` follows. Ignored for a
-                mini form.
-            mini: Wrap a single field instead: the same commit semantics in the
-                space of one row, drawn as the field's own row with a send
-                button on the end of it, and no popout or Reset. Exactly one
-                direct, editable field goes inside; a sibling row, nested
-                container, or second field raises :class:`ValueError` before it
-                is published.
-            order: Optional ordering, smallest values will be displayed first.
-            visible: Whether the component is visible.
-
-        Returns:
-            A handle that can be used as a context to populate the form.
+        """Add a form, whose fields are submitted together; see
+        :class:`GuiFormHandle`. Fill it inside ``with form:``.
 
         Example::
 
@@ -1268,20 +1123,22 @@ class GuiApi:
             @ask.on_submit
             def _(event):
                 run_search(query.value)
+
+        Args:
+            label: Label beside the button that opens the form. Without one,
+                the button takes the whole row. Ignored for a mini form.
+            mini: Wrap exactly one direct editable field, drawn as that field's
+                row with a send button and no popout or Reset. Anything else
+                added inside raises :class:`ValueError`.
+            order: Optional ordering, smallest values first.
+            visible: Whether the form is visible.
         """
         # Nested <form> elements are invalid HTML. Modals render in a separate
         # portal, where the walk stops and a fresh <form> is well-formed.
         if self._ancestor_form(self._get_container_uuid()) is not None:
-            raise ValueError(
-                "Nested forms are not supported: add_form() was called "
-                "inside an existing form's context."
-            )
-        return self._add(
-            GuiFormHandle,
-            _messages.GuiFormProps(
-                order=self._apply_default_order(order), label=label, visible=visible, mini=mini
-            ),
-            parent=self._get_container_uuid(),
+            raise ValueError("Nested forms are not supported.")
+        return self._add_control(
+            GuiFormHandle, order=order, label=label, visible=visible, mini=mini
         )
 
     def add_modal(
@@ -1290,23 +1147,18 @@ class GuiApi:
         *,
         order: float | None = None,
     ) -> GuiModalHandle:
-        """Show a modal window, which can be useful for popups and messages, then return
-        a handle that can be used to populate it. A modal is an overlay: it shows
-        whichever page a viewer has selected.
+        """Show a modal window over whichever page each viewer has selected;
+        fill it inside ``with modal:``.
 
         Args:
-            title: Title to display on the modal.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used as a context to populate the modal.
+            title: Title of the modal.
+            order: Optional ordering, smallest values first.
         """
         return self._add(
             GuiModalHandle,
             None,
             parent=None,
-            _order=self._apply_default_order(order),
-            _title=title,
+            attributes={"_order": self._apply_default_order(order), "_title": title},
         )
 
     def add_tab_group(
@@ -1315,20 +1167,13 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiTabGroupHandle:
-        """Add a tab group.
+        """Add a tab group; add tabs with :meth:`GuiTabGroupHandle.add_tab`.
 
         Args:
-            order: Optional ordering, smallest values will be displayed first.
-            visible: Whether the component is visible.
-
-        Returns:
-            A handle that can be used as a context to populate the tab group.
+            order: Optional ordering, smallest values first.
+            visible: Whether the tab group is visible.
         """
-        return self._add(
-            GuiTabGroupHandle,
-            _messages.GuiTabGroupProps(order=self._apply_default_order(order), visible=visible),
-            parent=self._get_container_uuid(),
-        )
+        return self._add_control(GuiTabGroupHandle, order=order, visible=visible)
 
     def add_html(
         self,
@@ -1337,28 +1182,17 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiHtmlHandle:
-        """Add trusted, server-authored raw HTML to the GUI.
+        """Add trusted raw HTML.
 
-        The browser injects this content without sanitizing it. HTML event
-        attributes, resource loads, and similar active content can act with the
-        page's authority. Never pass untrusted user input unless the caller has
-        sanitized it for this exact use.
+        The browser injects it unsanitized, so it can act with the page's
+        authority: never pass untrusted input without sanitizing it.
 
         Args:
-            content: Trusted raw HTML to display.
-            order: Optional ordering, smallest values will be displayed first.
-            visible: Whether the component is visible.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            content: Trusted HTML to display.
+            order: Optional ordering, smallest values first.
+            visible: Whether the HTML is visible.
         """
-        return self._add(
-            GuiHtmlHandle,
-            _messages.GuiHtmlProps(
-                order=self._apply_default_order(order), content=content, visible=visible
-            ),
-            parent=self._get_container_uuid(),
-        )
+        return self._add_control(GuiHtmlHandle, order=order, content=content, visible=visible)
 
     def add_playback(
         self,
@@ -1375,39 +1209,42 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiPlaybackHandle:
-        """Add play/pause, seek, speed, loop and optional frame-step controls
-        for a timeline that Python owns.
+        """Add play, pause, seek, speed and loop controls for a timeline that
+        Python owns; see :class:`GuiPlaybackHandle`. For videos, whose clock the
+        browser owns, use :meth:`add_video_controls`.
 
-        Pass ``duration`` in seconds. Python owns the clock and receives
-        browser commands through ``handle.on_update``. Publish actual progress
-        with ``handle.time = seconds``, or call ``handle.advance(elapsed_seconds)``
-        in your render loop. No automatic background work runs. For videos,
-        whose clock the browser owns, use :meth:`add_video_controls`.
+        Browser commands reach ``handle.on_update``. Publish progress with
+        ``handle.time = seconds`` or ``handle.advance(elapsed_seconds)``. State
+        is shared on a page's ``gui`` and private on ``client.gui``.
 
-        ``fps`` enables frame stepping. ``buffering`` indicates that content is
-        being prepared without disabling pause or seek. ``duration=0`` disables
-        transport until content is ready. All time values are seconds.
-
-        With ``label=None`` the full row includes previous/next frame and time;
-        a label selects the compact row. State of Python-controlled playback
-        follows the GUI scope: shared on ``server.gui``, private on ``client.gui``.
+        Args:
+            label: Label for a compact row, or None for a full row that also
+                has frame steps and the time.
+            duration: Length in seconds; 0 disables the controls until content
+                is ready.
+            time: Starting time in seconds.
+            playing: Whether the timeline starts playing.
+            speed: Playback rate.
+            loop: Whether playback wraps at the end.
+            fps: Frame rate, which enables frame stepping.
+            buffering: Whether content is being prepared; pause and seek still work.
+            disabled: Whether the controls are disabled.
+            order: Optional ordering, smallest values first.
+            visible: Whether the controls are visible.
         """
-        return self._add(
+        return self._add_control(
             GuiPlaybackHandle,
-            _messages.GuiPlaybackProps(
-                order=self._apply_default_order(order),
-                label=label,
-                visible=visible,
-                disabled=disabled,
-                time=time,
-                duration=duration,
-                playing=playing,
-                speed=speed,
-                loop=loop,
-                fps=fps,
-                buffering=buffering,
-            ),
-            parent=self._get_container_uuid(),
+            order=order,
+            label=label,
+            visible=visible,
+            disabled=disabled,
+            time=time,
+            duration=duration,
+            playing=playing,
+            speed=speed,
+            loop=loop,
+            fps=fps,
+            buffering=buffering,
         )
 
     def add_video_controls(
@@ -1418,31 +1255,28 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiVideoControlsHandle:
-        """Add shared video playback controls.
+        """Add playback controls for a group of videos.
 
-        Without a label, a full-width 32px row contains play/pause, frame
-        stepping, seeking, elapsed time, speed and looping. With a label, a
-        standard 24px labelled row contains play/pause, seeking, speed and
-        looping. Set ``label=None`` to switch back to the full layout.
-
-        Videos join by passing the same ``sync_group`` to ``add_video``.
         Playback belongs to each browser, independently of Python and other
-        viewers; :meth:`GuiVideoControlsHandle.on_timeline` reports each
-        browser's timeline to Python. Hiding or removing this component does
-        not stop its videos.
-        Frame stepping requires an equal, known ``fps`` on all group members.
-        Group names follow the same nonempty 1,024 UTF-16-unit limit as pane IDs.
+        viewers; :meth:`GuiVideoControlsHandle.on_timeline` reports it to
+        Python. Hiding or removing the controls does not stop the videos.
+
+        Args:
+            label: Label for a compact row of play, seek, speed and loop, or
+                None for a full row that also has frame steps and the time.
+                Frame steps need every video to declare the same ``fps``.
+            sync_group: The group, which videos join by passing the same
+                ``sync_group``; nonempty, at most 1,024 UTF-16 units.
+            order: Optional ordering, smallest values first.
+            visible: Whether the controls are visible.
         """
-        return self._add(
+        return self._add_control(
             GuiVideoControlsHandle,
-            _messages.GuiVideoControlsProps(
-                order=self._apply_default_order(order),
-                label=label,
-                sync_group=sync_group,
-                visible=visible,
-                _timeline=False,
-            ),
-            parent=self._get_container_uuid(),
+            order=order,
+            label=label,
+            sync_group=sync_group,
+            visible=visible,
+            _timeline=False,
         )
 
     def add_divider(
@@ -1451,20 +1285,13 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiDividerHandle:
-        """Add a horizontal divider line to the GUI.
+        """Add a horizontal divider line.
 
         Args:
-            order: Optional ordering, smallest values will be displayed first.
-            visible: Whether the component is visible.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            order: Optional ordering, smallest values first.
+            visible: Whether the divider is visible.
         """
-        return self._add(
-            GuiDividerHandle,
-            _messages.GuiDividerProps(order=self._apply_default_order(order), visible=visible),
-            parent=self._get_container_uuid(),
-        )
+        return self._add_control(GuiDividerHandle, order=order, visible=visible)
 
     def add_image(
         self,
@@ -1476,34 +1303,27 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiImageHandle:
-        """Add an image element to the GUI.
+        """Add an image.
 
         Args:
-            image: A numpy array representing the image to display.
-            label: Label to display on the image element.
-            format: Format to transport and display the image using. 'auto' will use PNG for RGBA images and JPEG for RGB.
-            jpeg_quality: Quality of the jpeg image (if jpeg format is used).
-            order: Order of the element for sorting.
-            visible: Whether the image element is visible initially.
-
-        Returns:
-            Handle for manipulating the image element.
+            image: Image array.
+            label: Optional label.
+            format: Transport format; ``"auto"`` uses PNG for RGBA images and
+                JPEG for RGB.
+            jpeg_quality: JPEG quality, when JPEG is used.
+            order: Optional ordering, smallest values first.
+            visible: Whether the image is visible.
         """
         _validate_image_encoding_options(format, jpeg_quality)
         snapshot, resolved_format, data = prepare_image(image, format, jpeg_quality)
-        return self._add(
+        return self._add_control(
             GuiImageHandle,
-            _messages.GuiImageProps(
-                order=self._apply_default_order(order),
-                label=label,
-                _data=data,
-                _format=resolved_format,
-                visible=visible,
-            ),
-            parent=self._get_container_uuid(),
-            _image=snapshot,
-            _jpeg_quality=jpeg_quality,
-            _user_format=format,
+            order=order,
+            label=label,
+            _data=data,
+            _format=resolved_format,
+            visible=visible,
+            attributes={"_image": snapshot, "_jpeg_quality": jpeg_quality, "_user_format": format},
         )
 
     def add_plotly(
@@ -1515,41 +1335,29 @@ class GuiApi:
         order: float | None = None,
         visible: bool = True,
     ) -> GuiPlotlyHandle:
-        """Add a Plotly figure to the GUI. Requires the `plotly` package to be
-        installed.
+        """Add a Plotly figure. Requires the ``plotly`` package.
 
         Args:
-            figure: Plotly figure to snapshot and display. The handle does
-                not retain this mutable object; its ``figure`` getter rebuilds
-                an independent copy from the serialized JSON. A figure without
-                a template, or with Plotly's stock default, follows the
-                viewer's light or dark theme.
-            config: Plotly config dict merged into the figure JSON. Controls
-                display options like ``{"displayModeBar": False}``. Values
-                must be JSON-serializable. See
+            figure: Figure to display. The handle keeps a JSON snapshot, not
+                this object. A figure without a template, or with Plotly's
+                default, follows the viewer's light or dark theme.
+            config: Plotly config, such as ``{"displayModeBar": False}``; see
                 https://plotly.com/javascript/configuration-options/
-            aspect: Width-to-height ratio for the plot in the control panel.
-                1.0 creates a square plot, values > 1.0 create wider plots.
-            order: Optional ordering, smallest values will be displayed first.
-            visible: Whether the component is visible.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            aspect: Width-to-height ratio of the plot.
+            order: Optional ordering, smallest values first.
+            visible: Whether the plot is visible.
         """
         config = plotly_config(config)
         json_str = plotly_json(figure, config)
         self._server._ensure_plotly_runtime()
-        return self._add(
+        return self._add_control(
             GuiPlotlyHandle,
-            _messages.GuiPlotlyProps(
-                order=self._apply_default_order(order),
-                _plotly_json_str=json_str,
-                _theme_templates=plotly_theme_templates(),
-                aspect=aspect,
-                visible=visible,
-            ),
-            parent=self._get_container_uuid(),
-            _config=config,
+            order=order,
+            _plotly_json_str=json_str,
+            _theme_templates=plotly_theme_templates(),
+            aspect=aspect,
+            visible=visible,
+            attributes={"_config": config},
         )
 
     @overload
@@ -1569,9 +1377,7 @@ class GuiApi:
 
     @overload
     def add_button(
-        # A list or a tuple rather than `Sequence[str]`, which `str` satisfies:
-        # the two overloads would then overlap on every single button and a
-        # type checker could not tell which handle it was getting.
+        # A list or tuple rather than `Sequence[str]`, which `str` satisfies too.
         self,
         text: list[str] | tuple[str, ...],
         *,
@@ -1598,75 +1404,47 @@ class GuiApi:
         icon: IconName | None = None,
         order: float | None = None,
     ) -> GuiButtonHandle | GuiButtonGroupHandle:
-        """Add a button, or a group of them, to the GUI.
+        """Add a button, or a row of them.
 
-        One face or several: passing a string gives a single button, whose
-        value is set to ``True`` every time it is clicked (set it back to
-        ``False`` to detect the next click), and passing a sequence of strings
-        gives a row of them, whose value is the option last pressed.
-
-        A row of them is buttons, not a choice between them: nothing stays
-        pressed, and pressing the same option twice fires the callback twice.
-        Read ``value`` to see which was pressed. They are one method because
-        they are one control with one option or many -- same label rule, same
-        colorways, same height.
+        A single button's value becomes True on each press. A row's value is
+        the option last pressed; nothing stays pressed, so pressing an option
+        twice fires ``on_click`` twice.
 
         Args:
-            text: Text on the button's face. A sequence gives a group with one
-                button per entry, and its value starts on the first.
-            label: Optional label for the row. Left unset, the button takes the
-                whole width of the panel, which is what a button that says what
-                it does needs; given one, the label takes the left column and
-                the button sits beside it, like every other labelled control.
-            color: Colorway. ``"default"`` is raised off the panel, which is
-                what most buttons want (in a merged row it rests flat on the
-                row's track and rises under the pointer); ``"inverse"`` fills
-                with the accent instead, for the one action a panel is really
-                about. A single role answers
-                for every button in a row; a sequence answers one button at a
-                time, so ``color=("default", "inverse")`` puts the accent
-                behind the second of a pair and not the first.
-            merge: Whether neighbouring buttons in a row share one segmented
-                track or stand apart as separate buttons, parted by a gap. A single bool
-                answers for the whole row; a sequence answers one gap at a
-                time, so ``merge=(True, False)`` joins the first two buttons
-                and parts the third from them. Ignored for a single button,
-                which has no neighbours.
-            visible: Whether the button is visible.
+            text: Text on the button, or a sequence for a row with one button
+                per entry, whose value starts on the first.
+            label: Optional row label. Without one, the button takes the
+                panel's whole width.
+            color: ``"default"`` is raised off the panel (in a merged row it
+                rests flat until hovered); ``"inverse"`` fills with the accent,
+                for a panel's main action. A row takes one role, or a sequence
+                with one per button.
             disabled: Whether the button is disabled.
-            hint: Optional hint to display on hover.
-            icon: Optional icon to display on the button. Single buttons only:
-                a group has one face per option and no room to say which of
-                them an icon belongs to.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            visible: Whether the button is visible.
+            hint: Optional hint shown on hover.
+            merge: Whether neighbouring buttons in a row share one segmented
+                track. A row takes one bool, or a sequence with one per gap.
+            icon: Optional icon, for a single button.
+            order: Optional ordering, smallest values first.
         """
         if not isinstance(text, str):
             if icon is not None:
-                raise ValueError(
-                    "icon= is for a single button; a group of buttons has one face per"
-                    " option and nowhere to say which of them the icon belongs to."
-                )
+                raise ValueError("icon= is for a single button, not a row.")
             options = tuple(text)
-            return self._add_input(
+            return self._add_control(
                 GuiButtonGroupHandle,
                 options[0] if options else None,
+                order=order,
                 label=label,
                 hint=hint,
                 disabled=disabled,
                 visible=visible,
-                order=order,
                 color=color,
                 options=options,
                 merge=merge,
             )
         if not isinstance(merge, bool) or not isinstance(color, str):
-            raise ValueError(
-                "color= and merge= take one value for a single button, which has no row"
-                " of faces or gaps to give them per option."
-            )
+            raise ValueError("color= and merge= take one value for a single button.")
         return self._add_button(
             GuiButtonHandle,
             text,
@@ -1692,28 +1470,25 @@ class GuiApi:
         icon: IconName | None,
         order: float | None,
         prefetch: bool = False,
-        **attributes: Any,
+        attributes: Mapping[str, Any] | None = None,
     ) -> THandle:
         """A single button, or a file button built on one."""
-        return self._add(
+        return self._add_control(
             handle_type,
-            _messages.GuiButtonProps(
-                order=self._apply_default_order(order),
-                label=label,
-                hint=hint,
-                visible=visible,
-                disabled=disabled,
-                text=text,
-                color=color,
-                _icon_html=None,
-                _hold_callback_freqs=(),
-                _prefetch=prefetch,
-                _busy=False,
-            ),
             False,
-            parent=self._get_container_uuid(),
+            order=order,
             icon=icon,
-            **attributes,
+            attributes=attributes,
+            label=label,
+            hint=hint,
+            visible=visible,
+            disabled=disabled,
+            text=text,
+            color=color,
+            _icon_html=None,
+            _hold_callback_freqs=(),
+            _prefetch=prefetch,
+            _busy=False,
         )
 
     def add_upload_button(
@@ -1731,43 +1506,34 @@ class GuiApi:
     ) -> GuiUploadButtonHandle:
         """Add a button that uploads a file from the browser.
 
-        The handle's ``value`` is the last uploaded :class:`UploadedFile`, and
-        ``on_upload`` callbacks run once each upload completes. Files are
-        limited to 64 MiB, and disabling or hiding the button aborts an upload
-        in progress.
+        The value is the last :class:`UploadedFile`, and ``on_upload``
+        callbacks run once each upload completes. Files are limited to 64 MiB;
+        disabling or hiding the button aborts an upload in progress.
 
         Args:
-            text: Text to display on the button itself.
-            label: Optional label for the row; see :meth:`add_button`.
-            color: Colorway for the button. ``"default"`` is raised off the
-                panel, which is what most buttons want; ``"inverse"`` fills with the accent
-                instead, for the one action a panel is really about.
-            visible: Whether the button is visible.
+            text: Text on the button.
+            label: Optional row label; see :meth:`add_button`.
+            color: ``"default"`` or ``"inverse"``; see :meth:`add_button`.
             disabled: Whether the button is disabled.
-            hint: Optional hint to display on hover.
-            icon: Optional icon to display on the button.
-            mime_type: Optional MIME type to filter the files that can be uploaded.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            visible: Whether the button is visible.
+            hint: Optional hint shown on hover.
+            icon: Optional icon.
+            mime_type: MIME type filter for the files offered.
+            order: Optional ordering, smallest values first.
         """
-        return self._add(
+        return self._add_control(
             GuiUploadButtonHandle,
-            _messages.GuiUploadButtonProps(
-                order=self._apply_default_order(order),
-                label=label,
-                hint=hint,
-                visible=visible,
-                disabled=disabled,
-                text=text,
-                color=color,
-                _icon_html=None,
-                mime_type=mime_type,
-            ),
             UploadedFile("", b""),
-            parent=self._get_container_uuid(),
+            order=order,
             icon=icon,
+            label=label,
+            hint=hint,
+            visible=visible,
+            disabled=disabled,
+            text=text,
+            color=color,
+            _icon_html=None,
+            mime_type=mime_type,
         )
 
     def add_download_button(
@@ -1784,40 +1550,26 @@ class GuiApi:
         icon: IconName | None = None,
         order: float | None = None,
     ) -> GuiDownloadButtonHandle:
-        """Add a button that sends a file to the client that presses it.
+        """Add a button that saves a file on the client that presses it.
 
-        A button wired to :meth:`ClientHandle.send_file_download`, which is the
-        wiring worth having done for you: the file goes to the one client that
-        pressed rather than to everyone connected, the browser saves it as soon
-        as it arrives, and the button stays busy until the transfer is out,
-        so a slow export cannot be started twice. Sending a file at a moment
-        that is not a click -- when a job finishes, on a timer -- is what the
-        underlying method is for, and it can offer the file as a link instead.
+        The button stays busy until the file is out, so one press sends one
+        file. To send a file at another moment, or as a link, use
+        :meth:`ClientHandle.send_file_download`.
 
         Args:
-            text: Text on the button's face.
-            content: What to send. Bytes are sent as they are; a
-                :class:`~pathlib.Path` is read when the button is pressed and
-                streamed a chunk at a time, so the file may change, or outgrow
-                memory, after the button is made. A function is called on each
-                press with the click event and returns either. Providers must
-                be synchronous callables; they run in the callback thread
-                pool. Note that a `str` is neither: text has to be encoded,
-                and a path has to be a Path.
-            filename: Name the file is saved under. Optional only when the
-                contents come from a path, whose own name is then used.
-            label: Optional label for the row; see :meth:`add_button`.
-            color: Colorway for the button. ``"default"`` is raised off the
-                panel, which is what most buttons want; ``"inverse"`` fills with the accent
-                instead, for the one action a panel is really about.
-            visible: Whether the button is visible.
+            text: Text on the button.
+            content: Bytes; a :class:`~pathlib.Path`, read and streamed on
+                each press; or a synchronous function of the click event
+                returning either, run in the callback thread pool.
+            filename: Name to save under; optional only for a path, whose
+                name is the default.
+            label: Optional row label; see :meth:`add_button`.
+            color: ``"default"`` or ``"inverse"``; see :meth:`add_button`.
             disabled: Whether the button is disabled.
-            hint: Optional hint to display on hover.
-            icon: Optional icon to display on the button.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            visible: Whether the button is visible.
+            hint: Optional hint shown on hover.
+            icon: Optional icon.
+            order: Optional ordering, smallest values first.
         """
         return self._add_button(
             GuiDownloadButtonHandle,
@@ -1829,8 +1581,7 @@ class GuiApi:
             hint=hint,
             icon=icon,
             order=order,
-            _content=_file_content(content, filename, "add_download_button()"),
-            _filename=filename,
+            attributes={"_content": _file_content(content, filename), "_filename": filename},
         )
 
     def add_preview_button(
@@ -1848,72 +1599,30 @@ class GuiApi:
         max_bytes: int = PREVIEW_MAX_BYTES,
         order: float | None = None,
     ) -> GuiPreviewButtonHandle:
-        """Add a button that opens a file in a dialog on the client that presses it.
+        """Add a button that shows a file in a dialog on the client that
+        presses it.
 
-        The download button's twin, shown rather than saved. Which viewer the
-        dialog reaches for follows from the file's type: text as itself,
-        markdown rendered, images, audio and video in players, PDFs in a frame,
-        and anything else as a card naming the file and offering to download it
-        instead. The type is read off `filename`, so an extension is worth
-        having even when the contents are bytes.
-
-        Writing gets a reading dialog: markdown and plain text are set in a
-        column about 65 characters wide, at a size meant for paragraphs rather
-        than for labels, in a frame as tall as the window allows. Everything
-        else opens in a fixed frame, since a picture or a player is fitted into
-        one rather than scrolled through. Either way the dialog is the same
-        size whatever the file turns out to hold.
-
-        A markdown file with headings to list them is shown with its own
-        contents in the margin beside it, where the window is wide enough to
-        hold a column of them without narrowing the writing.
-
-        Local Markdown images resolve relative to the document directory,
-        including parent-directory paths and symlinks. Absolute local paths
-        also work; the directory is a base path, not a filesystem boundary.
-
-        Recent completed Markdown previews are retained in a bounded browser
-        cache. Reopening shows the cached document immediately while the server
-        rechecks the source and its linked images. Identical prepared contents
-        reuse that document without another transfer or parse. A callable is
-        still run on every press; the reload button always requests a fresh copy.
-
-        An open preview follows its file. Where `content` is a path, the
-        dialog checks about once a second whether what is on disk is still
-        what it is showing, and takes the new copy when it is not -- so a
-        document being rewritten, or a log being appended to, can be watched
-        from the browser without pressing anything. It keeps its place in the
-        document while it does. Contents given as bytes cannot change, and
-        contents given as a function are not run on a timer: for those, the
-        dialog's reload button asks, and a press is what runs your code.
+        The viewer follows the type of ``filename``: text, Markdown (rendered
+        as GitHub renders it, with a table of contents when wide enough),
+        images, audio, video, PDF, or else a card offering a download. Local
+        Markdown images resolve relative to the document's directory. A path's
+        dialog follows the file as it changes on disk, keeping its place; the
+        dialog's reload button fetches bytes or a function's result again.
 
         Args:
-            text: Text on the button's face.
-            content: What to show, as in :meth:`add_download_button`: bytes, a
-                :class:`~pathlib.Path` read when the button is pressed, or a
-                synchronous function of the click event returning either.
-            filename: Name the file is shown under. Optional only when the
-                contents come from a path, whose own name is then used.
-            label: Optional label for the row; see :meth:`add_button`.
-            color: Colorway for the button. ``"default"`` is raised off the
-                panel, which is what most buttons want; ``"inverse"`` fills with the accent
-                instead, for the one action a panel is really about.
-            visible: Whether the button is visible.
+            text: Text on the button.
+            content: What to show, as in :meth:`add_download_button`.
+            filename: Name to show it under, whose extension picks the viewer;
+                optional only for a path, whose name is the default.
+            label: Optional row label; see :meth:`add_button`.
+            color: ``"default"`` or ``"inverse"``; see :meth:`add_button`.
             disabled: Whether the button is disabled.
-            hint: Optional hint to display on hover.
-            icon: Optional icon to display on the button.
-            max_bytes: Size past which the file is not sent at all and the
-                client is told why; showing a file means holding it whole in
-                the browser. Defaults to 64 MiB.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Note:
-            Markdown is rendered the way :meth:`add_text` renders it: as
-            GitHub renders it, with nothing in the document evaluated. A file
-            previews the same whether you wrote it or found it.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            visible: Whether the button is visible.
+            hint: Optional hint shown on hover.
+            icon: Optional icon.
+            max_bytes: Size past which the file is not sent and the viewer is
+                told why.
+            order: Optional ordering, smallest values first.
         """
         _validate_nonnegative_integer(max_bytes, "max_bytes")
         return self._add_button(
@@ -1927,9 +1636,11 @@ class GuiApi:
             icon=icon,
             order=order,
             prefetch=True,
-            _content=_file_content(content, filename, "add_preview_button()"),
-            _filename=filename,
-            _max_bytes=max_bytes,
+            attributes={
+                "_content": _file_content(content, filename),
+                "_filename": filename,
+                "_max_bytes": max_bytes,
+            },
         )
 
     def add_toggle(
@@ -1947,42 +1658,27 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiToggleGroupHandle:
-        """Add a row of toggles to the GUI.
+        """Add a row of toggles: buttons that stay pressed.
 
-        A toggle is a button that stays pressed: same faces, same colorways,
-        same label rule and heights as :meth:`add_button`, but it holds its
-        state instead of firing and returning to rest. Every run of toggles
-        sits in a segmented track, even a run of one. Off, a toggle lies flat on
-        the track with its words a step back; on, a ``"default"`` toggle is
-        raised off the track and an ``"inverse"`` one is filled with the
-        accent.
-        The value is the tuple of options currently on. For one true/false
+        The value is the tuple of options that are on. For one true/false
         value, use :meth:`add_checkbox`.
 
         Args:
-            text: The options, one toggle per entry.
-            initial_value: What starts on: one option's text or a sequence of
-                them. Left unset, a required row starts on its first option
-                and any other row starts empty.
-            label: Optional label for the row; see :meth:`add_button`.
+            text: The options, one toggle each.
+            initial_value: The option or options that start on. Unset, a
+                required row starts on its first option and others start empty.
+            label: Optional row label; see :meth:`add_button`.
             color: Colorway; see :meth:`add_button`.
-            multiple: Whether more than one option may be on at once. Off by
-                default, which makes the row a choice between its options:
+            multiple: Whether several options may be on at once. Without it,
                 turning one on turns the others off.
-            required: Whether one option must always be on, so the toggle that
-                is on cannot be turned off. Left unset, a row behaves like the
-                control it resembles: one at a time requires a choice, the way
-                a radio group does, and a ``multiple`` row does not, the way
-                checkboxes do not.
-            merge: Whether neighbouring toggles are joined or parted; see
-                :meth:`add_button`.
+            required: Whether one option must stay on. Unset, a single-choice
+                row requires one, like a radio group, and a ``multiple`` row
+                does not, like checkboxes.
+            merge: Whether neighbouring toggles share a track; see :meth:`add_button`.
             disabled: Whether the toggles are disabled.
             visible: Whether the toggles are visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
         if isinstance(text, str):
             raise ValueError(
@@ -1990,20 +1686,17 @@ class GuiApi:
                 " use add_checkbox()."
             )
         options = tuple(text)
-        # A row behaves like the control it resembles unless told otherwise: a
-        # choice between options is required the way a radio group is, and a row
-        # of independent switches is not, the way checkboxes are not.
         required = (not multiple) if required is None else required
         if initial_value is None:
             initial_value = options[:1] if required else ()
-        return self._add_input(
+        return self._add_control(
             GuiToggleGroupHandle,
             initial_value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             color=color,
             options=options,
             multiple=multiple,
@@ -2021,27 +1714,24 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiCheckboxHandle:
-        """Add a checkbox to the GUI.
+        """Add a checkbox.
 
         Args:
-            label: Label to display on the checkbox.
-            initial_value: Initial value of the checkbox.
+            label: Label beside the checkbox.
+            initial_value: Whether it starts checked.
             disabled: Whether the checkbox is disabled.
             visible: Whether the checkbox is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
-        return self._add_input(
+        return self._add_control(
             GuiCheckboxHandle,
             initial_value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
         )
 
     def add_text(
@@ -2059,69 +1749,48 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiTextHandle:
-        r"""Add text to the GUI, for the viewer to read or to edit.
+        """Add text for the viewer to edit or read.
 
-        Editable, it is a text box and its value is whatever has been typed into
-        it. Read-only, it is that value shown rather than asked for: no box to
-        click into, a tinted surface to say as much, and markdown drawn as
-        markdown if ``markdown`` is set. Prose in a panel is the read-only,
-        markdown, unlabelled case::
+        Prose in a panel is read-only, unlabelled Markdown::
 
             server.gui.add_text(None, "## Notes", editable=False, markdown=True)
 
-        Markdown is GitHub's: CommonMark plus GFM's tables, task lists,
-        strikethrough and autolinks, and the same subset of inline HTML GitHub
-        keeps -- ``<br>`` and ``<sub>`` work, ``<script>`` and event handlers
-        are dropped. Nothing in the document is evaluated, so a file renders
-        here the way it renders on GitHub and a page cannot be a program.
+        Markdown renders as GitHub renders it (CommonMark with GFM tables,
+        task lists, strikethrough and autolinks, and GitHub's subset of inline
+        HTML); nothing in it is evaluated.
 
         Args:
-            label: Label to display beside the text, or None for text that fills
-                the row on its own.
-            initial_value: Initial value of the text.
-            editable: Whether the viewer can type in it.
-            markdown: Whether the value is drawn as markdown rather than as the
-                characters it is made of. Only for text that is not editable: what
-                is edited is the source, so an editable field shows it. A document
-                is blocks and takes the lines it needs, so ``multiline`` says
-                nothing about it.
-            multiline: Whether the text runs to several lines, delimited with the \n
-                character. One line otherwise, ending in an ellipsis if it does not
-                fit. Ignored when ``markdown`` is set.
-            rows: Height in lines, or None to leave it to the field. Given, it is the
-                height the box keeps, scrolling its own text rather than growing.
-                Left out, an editable box is three lines and a read-only one fits
-                itself to the text it holds. Ignored unless ``multiline``.
-            image_root: Optional base directory for relative Markdown image paths.
-                Parent-directory paths, absolute paths, and symlinks follow normal
-                filesystem resolution.
+            label: Label beside the text, or None for text filling the row.
+            initial_value: The text.
+            editable: Whether the viewer can edit it.
+            markdown: Whether to render the text as Markdown; read-only text only.
+            multiline: Whether the text runs to several lines; otherwise one
+                line is shown, ending in an ellipsis. Ignored for Markdown.
+            rows: Fixed height in lines, which then scrolls; None lets an
+                editable box take three lines and read-only text fit itself.
+                Only with ``multiline``.
+            image_root: Optional base directory for relative Markdown images.
             disabled: Whether an editable box is disabled.
             visible: Whether the text is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
         if image_root is not None and not isinstance(image_root, Path):
             raise TypeError("image_root must be a pathlib.Path or None.")
-        return self._add(
+        return self._add_control(
             GuiTextHandle,
-            _messages.GuiTextProps(
-                order=self._apply_default_order(order),
-                label=label,
-                hint=hint,
-                visible=visible,
-                disabled=disabled,
-                multiline=multiline,
-                rows=rows,
-                editable=editable,
-                markdown=markdown,
-                _source="",
-            ),
             initial_value,
-            parent=self._get_container_uuid(),
-            _image_root=None if image_root is None else Path(os.fspath(image_root)),
+            order=order,
+            label=label,
+            hint=hint,
+            visible=visible,
+            disabled=disabled,
+            multiline=multiline,
+            rows=rows,
+            editable=editable,
+            markdown=markdown,
+            _source="",
+            attributes={"_image_root": image_root},
         )
 
     @overload
@@ -2164,51 +1833,36 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiListHandle[Any]:
-        """Add an editable list of text rows to the GUI, each optionally marked.
+        """Add an editable list of text rows, each optionally marked.
 
-        A stack of text boxes rather than one. A viewer can edit any row, add
-        one, remove one, or drag one to another place in the list, and every
-        one of those reports the whole tuple, so ``on_update`` sees the list as
-        it now reads.
-
-        Without a mark, the value is a tuple of strings. With
-        ``mark="check"``, each row carries a box to tick, and with
-        ``mark="radio"`` a radio of which at most one is selected; the value is
-        then one ``(text, marked)`` pair per row, and a row given as a bare
-        string starts unmarked::
+        Viewers can edit, add, remove and drag rows; each change reports the
+        whole tuple. With a mark, the value holds one ``(text, marked)`` pair
+        per row::
 
             items = server.gui.add_list("Preflight", ["Fuel", ("Doors", True)], mark="check")
             items.marked  # ("Doors",)
 
         Args:
-            label: Optional label for the row. Left unset, the list takes the
-                whole width of the panel, which a stack of boxes usually wants;
-                given one, the label takes the left column and the rows sit
-                beside it, like every other labelled control.
-            initial_value: The rows the list starts with: strings, or with a
-                mark strings and ``(text, marked)`` pairs. An empty list is a
-                list with nothing in it yet, not an error.
-            mark: What each row carries: nothing, ``"check"``, or ``"radio"``.
-            frozen: Fix the rows' number and order, and with a mark their
-                words too, which are then drawn as text so the viewer only
-                marks them. Without a mark the entries can still be edited. Use
-                ``disabled`` to stop all editing.
+            label: Optional row label. Without one, the list takes the panel's
+                whole width.
+            initial_value: The rows: strings, or with a mark also
+                ``(text, marked)`` pairs, where a bare string is unmarked.
+            mark: What each row carries: nothing, a ``"check"`` box, or a
+                ``"radio"`` button of which at most one is selected.
+            frozen: Fix the rows' number and order, and with a mark their text.
             disabled: Whether the list is disabled.
             visible: Whether the list is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
-        return self._add_input(
+        return self._add_control(
             GuiListHandle,
             initial_value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             mark=mark,
             frozen=frozen,
         )
@@ -2226,22 +1880,18 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiNumberHandle[IntOrFloat]:
-        """Add a number input to the GUI, with user-specifiable bound and precision parameters.
+        """Add a number input.
 
         Args:
-            label: Label to display on the number input.
-            initial_value: Initial value of the number input.
-            min: Optional minimum value of the number input.
-            max: Optional maximum value of the number input.
-            step: Optional step size of the number input. Computed automatically if not
-                specified.
-            disabled: Whether the number input is disabled.
-            visible: Whether the number input is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            label: Label beside the input.
+            initial_value: Starting value.
+            min: Optional minimum.
+            max: Optional maximum.
+            step: Step size; inferred from the other numbers when unset.
+            disabled: Whether the input is disabled.
+            visible: Whether the input is visible.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
         value = _validate_number(initial_value, "initial_value")
         # Browser edits are cast to the type of the stored value, so an int
@@ -2253,14 +1903,14 @@ class GuiApi:
                 IntOrFloat,
                 builtins.min(_compute_step(value), _compute_step(min), _compute_step(max)),
             )
-        return self._add_input(
+        return self._add_control(
             GuiNumberHandle,
             value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             precision=_compute_precision_digits(step),
             step=step,
             min=min,
@@ -2325,40 +1975,40 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiVectorHandle[Any]:
-        """Add a vector input of two or three components to the GUI.
+        """Add an input for a vector of two or three components.
 
         Args:
-            label: Label to display on the vector input.
-            initial_value: Initial value, whose length (2 or 3) the vector keeps.
-            min: Optional minimum value of each component.
-            max: Optional maximum value of each component.
-            step: Optional step size of the vector input. Computed automatically if not
-                specified.
-            disabled: Whether the vector input is disabled.
-            visible: Whether the vector input is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            label: Label beside the input.
+            initial_value: Starting value, whose length the vector keeps.
+            min: Optional minimum of each component.
+            max: Optional maximum of each component.
+            step: Step size; inferred from the other numbers when unset.
+            disabled: Whether the input is disabled.
+            visible: Whether the input is visible.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
         if step is None:
-            step = _infer_vector_step(initial_value, min, max)
-        return self._add_input(
+            components = [
+                *initial_value,
+                *(() if min is None else min),
+                *(() if max is None else max),
+            ]
+            step = builtins.min(_compute_step(float(x)) for x in components)
+        return self._add_control(
             GuiVectorHandle,
             initial_value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             min=min,
             max=max,
             step=step,
             precision=_compute_precision_digits(step),
         )
 
-    # See add_dropdown for notes on overloads.
     @overload
     def add_dropdown(
         self,
@@ -2398,34 +2048,29 @@ class GuiApi:
         searchable: bool = False,
         hint: str | None = None,
         order: float | None = None,
-    ) -> GuiDropdownHandle[Any]:  # Output type is specified in overloads.
-        """Add a dropdown to the GUI.
+    ) -> GuiDropdownHandle[Any]:
+        """Add a dropdown.
 
         Args:
-            label: Label to display on the dropdown.
-            options: Sequence of options to display in the dropdown.
-            initial_value: Initial value of the dropdown; the first option when
-                left unset.
+            label: Label beside the dropdown.
+            options: Options to choose from.
+            initial_value: Starting option; the first when unset.
             disabled: Whether the dropdown is disabled.
             visible: Whether the dropdown is visible.
-            searchable: Whether the open dropdown offers a search box to filter
-                the options. Off by default, which keeps the selected option
-                under the cursor when the list opens; turn it on for lists too
-                long to scan by eye.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            searchable: Whether the open dropdown has a search box, for lists
+                too long to scan. Without one, the open list keeps the selected
+                option under the cursor.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
-        return self._add_input(
+        return self._add_control(
             GuiDropdownHandle,
             initial_value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             options=options,
             searchable=searchable,
         )
@@ -2438,27 +2083,21 @@ class GuiApi:
         animated: bool = False,
         order: float | None = None,
     ) -> GuiProgressBarHandle:
-        """Add a progress bar to the GUI.
+        """Add a progress bar.
 
         Args:
-            initial_value: Initial value of the progress bar, from 0 to 100.
-                Assign the handle's ``value`` to move it.
-            visible: Whether the progress bar is visible.
-            animated: Whether the progress bar is in an animated loading state.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            initial_value: Starting percentage, from 0 to 100; assign the
+                handle's ``value`` to move it.
+            visible: Whether the bar is visible.
+            animated: Whether the bar shows an animated loading state.
+            order: Optional ordering, smallest values first.
         """
-        return self._add(
+        return self._add_control(
             GuiProgressBarHandle,
-            _messages.GuiProgressBarProps(
-                order=self._apply_default_order(order),
-                value=initial_value,
-                animated=animated,
-                visible=visible,
-            ),
-            parent=self._get_container_uuid(),
+            order=order,
+            value=initial_value,
+            animated=animated,
+            visible=visible,
         )
 
     def add_slider(
@@ -2476,41 +2115,35 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiSliderHandle[IntOrFloat]:
-        """Add a slider to the GUI. Types of the min, max, step, and initial value should match.
+        """Add a slider.
 
         Args:
-            label: Label to display on the slider.
-            initial_value: Initial value of the slider.
-            min: Minimum value of the slider.
-            max: Maximum value of the slider.
-            step: Step size of the slider.
-            marks: tuple of marks to display below the slider. Each mark should
-                either be a numerical or a (number, label) tuple, where the
-                label is provided as a string.
-            show_value: Whether to place an editable number box beside the
-                slider. Off by default, which leaves the slider the full width
-                of the row; the marks below it still name the range.
+            label: Label beside the slider.
+            initial_value: Starting value.
+            min: Minimum value.
+            max: Maximum value.
+            step: Step size.
+            marks: Optional marks below the slider, each a number or a
+                ``(number, label)`` pair.
+            show_value: Whether to show an editable number box beside the slider.
             disabled: Whether the slider is disabled.
             visible: Whether the slider is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
         value = initial_value
         # Browser edits are cast to the type of the stored value, so an int
         # value with float bounds would truncate every edit. Promote it.
         if type(value) is int and float in (type(min), type(max), type(step)):
             value = float(value)
-        return self._add_input(
+        return self._add_control(
             GuiSliderHandle,
             value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             min=min,
             max=max,
             step=step,
@@ -2535,40 +2168,35 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiMultiSliderHandle[IntOrFloat]:
-        """Add a multi slider to the GUI. Types of the min, max, step, and initial value should match.
+        """Add a slider with several thumbs.
 
         Args:
-            label: Label to display on the slider.
-            min: Minimum value of the slider.
-            max: Maximum value of the slider.
-            step: Step size of the slider.
-            initial_value: Initial values of the slider.
-            min_range: Optional minimum difference between two values of the slider.
-            fixed_endpoints: Whether the endpoints of the slider are fixed.
-            marks: tuple of marks to display below the slider. Each mark should
-                either be a numerical or a (number, label) tuple, where the
-                label is provided as a string.
+            label: Label beside the slider.
+            initial_value: Starting values, in ascending order.
+            min: Minimum value.
+            max: Maximum value.
+            step: Step size.
+            min_range: Optional minimum distance between neighbouring values.
+            fixed_endpoints: Whether the first and last thumbs are fixed.
+            marks: Optional marks below the slider, each a number or a
+                ``(number, label)`` pair.
             disabled: Whether the slider is disabled.
             visible: Whether the slider is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
         values = tuple(_validate_number(value, "initial_value entries") for value in initial_value)
-        # Browser edits are cast to the type of the stored values; any float
-        # argument makes them floats.
+        # As in add_slider, any float argument makes the values floats.
         if float in (type(min), type(max), type(step), type(min_range)):
             values = tuple(float(value) for value in values)
-        return self._add_input(
+        return self._add_control(
             GuiMultiSliderHandle,
             values,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
             min=min,
             max=max,
             step=step,
@@ -2612,28 +2240,23 @@ class GuiApi:
         hint: str | None = None,
         order: float | None = None,
     ) -> GuiColorHandle[Any]:
-        """Add a color picker to the GUI: RGB for three channels, RGBA for four.
-
-        Integer channels are in [0, 255]; float channels in [0, 1] are scaled to
-        match (matplotlib convention), so ``1.0`` is white or opaque.
+        """Add a color picker: RGB for three channels, RGBA for four.
 
         Args:
-            label: Label to display on the color picker.
-            initial_value: Initial value, whose channel count the color keeps.
-            disabled: Whether the color picker is disabled.
-            visible: Whether the color picker is visible.
-            hint: Optional hint to display on hover.
-            order: Optional ordering, smallest values will be displayed first.
-
-        Returns:
-            A handle that can be used to interact with the GUI element.
+            label: Label beside the picker.
+            initial_value: Starting color, whose channel count the picker
+                keeps: integers in [0, 255], or floats in [0, 1] scaled to match.
+            disabled: Whether the picker is disabled.
+            visible: Whether the picker is visible.
+            hint: Optional hint shown on hover.
+            order: Optional ordering, smallest values first.
         """
-        return self._add_input(
+        return self._add_control(
             GuiColorHandle,
             initial_value,
+            order=order,
             label=label,
             hint=hint,
             disabled=disabled,
             visible=visible,
-            order=order,
         )

@@ -13,6 +13,15 @@ from leika._transport._websocket import ClientId
 from .utils import queued_messages
 
 
+def _queued_updates(server: leika.Server, uuid: str) -> list[dict]:
+    """The coalesced updates waiting to be sent for one component."""
+    return [
+        message.updates
+        for message in queued_messages(server._websock_server.get_message_buffer()).values()
+        if isinstance(message, _messages.GuiUpdateMessage) and message.uuid == uuid
+    ]
+
+
 def test_playback_clock_pause_loop_and_buffering(server: leika.Server) -> None:
     bar = server.gui.add_playback(duration=2, fps=20, loop=False)
     assert bar.advance(1).time == 0
@@ -124,11 +133,7 @@ def test_playback_retains_one_valid_state_when_duration_changes(server: leika.Se
     bar.update(duration=0, time=0, buffering=True)
     bar.update(duration=0.85, time=0, buffering=False)
     bar.label = "Simulation"
-    updates = [
-        message.updates
-        for message in queued_messages(server._websock_server.get_message_buffer()).values()
-        if isinstance(message, _messages.GuiUpdateMessage) and message.uuid == bar.id
-    ]
+    updates = _queued_updates(server, bar.id)
     assert len(updates) == 1
     assert updates[0]["time"] == 0 and updates[0]["duration"] == 0.85
     assert updates[0]["label"] == "Simulation" and not updates[0]["buffering"]
@@ -147,18 +152,11 @@ def test_video_timeline_reports_only_while_a_callback_is_registered(
         )
         asyncio.run(server.gui._handle_video_timeline(ClientId(3), message))
 
-    def reporting() -> bool:
-        return any(
-            isinstance(message, _messages.GuiUpdateMessage)
-            and message.uuid == controls.id
-            and message.updates.get("_timeline")
-            for message in queued_messages(server._websock_server.get_message_buffer()).values()
-        )
-
     assert not controls._timeline
     timeline(0.5)
     assert controls.on_timeline(events.append) == events.append
-    assert controls._timeline and reporting()
+    assert controls._timeline
+    assert any(update.get("_timeline") for update in _queued_updates(server, controls.id))
     timeline(0.5)
     for invalid in ((-1, 2, 1), (0.5, float("inf"), 1), (0.5, 2, 0), (float("nan"), 2, 1)):
         timeline(*invalid)

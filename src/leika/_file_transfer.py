@@ -64,7 +64,7 @@ def validate_file_send(
 
 
 def format_bytes(count: int) -> str:
-    """A byte count as something to read in a notification."""
+    """A byte count for a person to read."""
     size = float(count)
     for unit in ("B", "KiB", "MiB"):
         if size < 1024.0:
@@ -79,8 +79,7 @@ def _read_parts(file: BinaryIO, size_bytes: int, chunk_size: int, path: Path) ->
         expected = min(chunk_size, size_bytes - offset)
         part = file.read(expected)
         if len(part) != expected:
-            # The transfer announced its length before the first byte went
-            # out and the browser waits for exactly that many.
+            # The browser waits for exactly the length announced.
             raise OSError(f"{path} shrank while it was being sent.")
         yield part
 
@@ -89,8 +88,8 @@ def _read_parts(file: BinaryIO, size_bytes: int, chunk_size: int, path: Path) ->
 def file_parts(content: bytes | Path, chunk_size: int) -> Iterator[tuple[int, Iterator[bytes]]]:
     """The size of a file to send and its parts, from memory or from disk.
 
-    A path is opened once and its size taken from the open file, so a file
-    replaced mid-send -- a rotated log, say -- is still sent whole.
+    The size comes from the open file, so a file replaced mid-send (a rotated
+    log) is still sent whole.
     """
     if isinstance(content, bytes):
         yield (

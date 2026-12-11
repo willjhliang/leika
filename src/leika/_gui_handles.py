@@ -1,9 +1,8 @@
 """GUI handles: synchronized state, validation, callbacks and removal.
 
-Every handle keeps its state in one ``_GuiHandleState``. A change goes through
-one path: the handle's ``_validate`` normalizes a candidate state, the change is
-queued as one message, and only then is the state committed, so a failed queue
-leaves the handle unchanged.
+Every change goes through one path: ``_validate`` normalizes a candidate state,
+the change is queued as one message, and only then is the state committed, so a
+failed queue leaves the handle unchanged.
 """
 
 from __future__ import annotations
@@ -449,20 +448,23 @@ class _GuiHandle(Generic[T]):
         if self._impl.removed:
             raise RuntimeError(f"Cannot update a removed {type(self).__name__}.")
 
-    def _add_callback(self, func: Any) -> Any:
+    def _add_callback(self, func: Any, callbacks: list[Callable[..., Any]] | None = None) -> Any:
+        """Register ``func`` in ``callbacks``, by default the handle's main list."""
         if not callable(func):
             raise TypeError("callback must be callable")
         with self._impl.gui_api._lock:
             self._check_live()
-            self._impl.callbacks.append(func)
+            (self._impl.callbacks if callbacks is None else callbacks).append(func)
         return func
 
-    def _remove_callback(self, callback: Literal["all"] | Callable[..., Any] = "all") -> None:
+    def _remove_callback(
+        self,
+        callback: Literal["all"] | Callable[..., Any],
+        callbacks: list[Callable[..., Any]] | None = None,
+    ) -> None:
         with self._impl.gui_api._lock:
-            if callback == "all":
-                self._impl.callbacks.clear()
-            else:
-                self._impl.callbacks[:] = [cb for cb in self._impl.callbacks if cb != callback]
+            callbacks = self._impl.callbacks if callbacks is None else callbacks
+            callbacks[:] = [] if callback == "all" else [cb for cb in callbacks if cb != callback]
 
 
 class _HasIcon:
@@ -493,8 +495,7 @@ class _Removable(_GuiHandle[T]):
 class GuiContainer(_GuiHandle[None]):
     """A handle whose ``with`` block places new GUI elements inside it.
 
-    If the block raises, the container and everything built in it is removed,
-    so a failed construction leaves no partial subtree behind.
+    If the block raises, the container and everything built in it is removed.
     """
 
     def __enter__(self) -> Self:
@@ -519,23 +520,20 @@ class GuiContainer(_GuiHandle[None]):
 
 
 class GuiInputHandle(_Removable[T], Generic[T]):
-    """A handle is created for each GUI element that is added in `Leika`.
-    Handles can be used to read and write state.
+    """A control with a value.
 
-    When a GUI element is added via a page's :attr:`Page.gui` (such as
-    :attr:`Server.gui`), state is synchronized between all connected clients.
-    When a GUI element is added via :attr:`ClientHandle.gui`, state is local to
-    a specific client.
+    Added through a page's :attr:`Page.gui`, its state is shared by every
+    client; added through :attr:`ClientHandle.gui`, it is local to that client.
     """
 
     @property
     def value(self) -> T:
-        """Value of the GUI input. Synchronized automatically when assigned.
+        """Value of the input. Synchronized automatically when assigned.
 
         :meta private:
         """
-        # Private for Sphinx, which cannot resolve the TypeVar readably; the
-        # docs declare these attributes manually instead.
+        # Private for Sphinx, which cannot render the TypeVar; each handle's
+        # docstring declares its value instead.
         return self._impl.value
 
     @value.setter
@@ -544,28 +542,23 @@ class GuiInputHandle(_Removable[T], Generic[T]):
 
     @property
     def update_timestamp(self) -> float:
-        """Read-only timestamp when this input was last updated."""
+        """Time the value was last set."""
         return self._impl.update_timestamp
 
     def on_update(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
-        """Attach a function to call when a GUI input is updated.
+        """Call ``func`` when the value changes, from a browser or from Python
+        (then ``event.client`` is None).
 
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-
-        Using async functions can be useful for reducing race conditions.
+        Regular functions run in a thread pool; async functions run on the
+        server's event loop, which avoids races between callbacks. Every other
+        ``on_*`` registration runs its callbacks the same way.
         """
         return self._add_callback(func)
 
     def remove_update_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove update callbacks from the GUI input.
-
-        Args:
-            callback: Either "all" to remove all callbacks, or a specific callback function to remove.
-        """
+        """Remove one update callback, or ``"all"`` of them."""
         self._remove_callback(callback)
 
     def _accepts_input(self) -> bool:
@@ -593,12 +586,10 @@ class GuiInputHandle(_Removable[T], Generic[T]):
 
 
 class GuiCheckboxHandle(GuiInputHandle[bool], GuiCheckboxProps):
-    """Handle for checkbox inputs.
+    """Handle for a checkbox.
 
     .. attribute:: value
        :type: bool
-
-       Value of the input. Synchronized automatically when assigned.
     """
 
     _message_type = _messages.GuiCheckboxMessage
@@ -614,11 +605,8 @@ class GuiToggleGroupHandle(GuiInputHandle[Tuple[str, ...]], GuiToggleGroupProps)
     .. attribute:: value
        :type: tuple[str, ...]
 
-       The options currently on, in the order they were declared. A tuple in
-       both modes, so reading a group does not depend on how it was
-       configured: with ``multiple=False`` it simply never holds more than one.
-       Assigning turns exactly those options on and the rest off; one option's
-       text names that option alone.
+       The options that are on, in declared order; at most one unless
+       ``multiple``. Assign a tuple, or one option's text.
     """
 
     _message_type = _messages.GuiToggleGroupMessage
@@ -680,29 +668,21 @@ TRows = TypeVar("TRows", Tuple[str, ...], Tuple[Tuple[str, bool], ...])
 
 
 class GuiListHandle(GuiInputHandle[TRows], Generic[TRows], GuiListProps):
-    """Handle for an editable list of text rows, each optionally with a mark.
+    """Handle for an editable list of text rows, each optionally marked.
 
     .. attribute:: value
        :type: tuple[str, ...] | tuple[tuple[str, bool], ...]
 
-       Without a mark, the entries in the order they are shown. With a mark,
-       one ``(text, marked)`` pair per row, so ``for text, checked in
-       handle.value`` reads a checklist as it stands. Editing a row, adding
-       one, removing one, or dragging one somewhere else reports the whole
-       tuple, and a row's mark travels with its text. Assigning sets the list
-       to exactly those rows, which is how Python adds, removes and reorders:
-       ``handle.value += ("next",)``. With a mark, a bare string among them is
-       an unmarked row.
+       The rows in order: strings, or with a mark ``(text, marked)`` pairs.
+       Assigning replaces the rows, e.g. ``handle.value += ("next",)``; with a
+       mark, a bare string is an unmarked row.
     """
 
     _message_type = _messages.GuiListMessage
 
     @property
     def marked(self) -> Tuple[str, ...]:
-        """The text of the marked rows, in the order they are shown.
-
-        For a checklist these are the ticked items; for a radio list, the one
-        selected choice, if any."""
+        """The text of the marked rows, in order."""
         if self._impl.props.mark is None:
             return ()
         return tuple(text for text, marked in self._impl.value if marked)
@@ -729,9 +709,6 @@ class GuiTextHandle(GuiInputHandle[str], GuiTextProps):
 
     .. attribute:: value
        :type: str
-
-       The text itself, whether it is being edited or only read. Synchronized
-       automatically when assigned.
     """
 
     _message_type = _messages.GuiTextMessage
@@ -745,9 +722,8 @@ class GuiTextHandle(GuiInputHandle[str], GuiTextProps):
             raise ValueError("markdown text must be read-only (editable=False).")
         if props.rows is not None and (type(props.rows) is not int or props.rows < 1):
             raise ValueError("rows= is a height in lines and must be a positive integer or None.")
-        # Rendered Markdown points its relative images at server URLs; other
-        # text shows its value and needs no second copy. Linking reads every
-        # image, so it runs only when what is rendered changes.
+        # Rendered Markdown points its relative images at server URLs. Linking
+        # reads every image, so it runs only when what is rendered changes.
         old = self._impl.props
         if not props.markdown:
             source = ""
@@ -765,12 +741,10 @@ IntOrFloat = TypeVar("IntOrFloat", int, float)
 
 
 class GuiNumberHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiNumberProps):
-    """Handle for number inputs.
+    """Handle for a number input.
 
     .. attribute:: value
        :type: IntOrFloat
-
-       Value of the input. Synchronized automatically when assigned.
     """
 
     _message_type = _messages.GuiNumberMessage
@@ -799,12 +773,10 @@ def _check_slider_range(props: Any) -> Any:
 
 
 class GuiSliderHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiSliderProps):
-    """Handle for slider inputs.
+    """Handle for a slider.
 
     .. attribute:: value
        :type: IntOrFloat
-
-       Value of the input. Synchronized automatically when assigned.
     """
 
     _message_type = _messages.GuiSliderMessage
@@ -821,12 +793,10 @@ class GuiSliderHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiSlider
 class GuiMultiSliderHandle(
     GuiInputHandle[Tuple[IntOrFloat, ...]], Generic[IntOrFloat], GuiMultiSliderProps
 ):
-    """Handle for multi-slider inputs.
+    """Handle for a slider with several thumbs.
 
     .. attribute:: value
        :type: tuple[IntOrFloat, ...]
-
-       Value of the input. Synchronized automatically when assigned.
     """
 
     _message_type = _messages.GuiMultiSliderMessage
@@ -856,14 +826,12 @@ TColor = TypeVar("TColor", bound=Tuple[int, ...])
 
 
 class GuiColorHandle(GuiInputHandle[TColor], Generic[TColor], GuiColorProps):
-    """Handle for color inputs, RGB or RGBA.
+    """Handle for an RGB or RGBA color picker.
 
     .. attribute:: value
        :type: tuple[int, int, int] | tuple[int, int, int, int]
 
-       Channels in [0, 255], as many as the color was created with.
-       Synchronized automatically when assigned; float channels in [0, 1] are
-       scaled to match.
+       Channels in [0, 255]; assigned float channels in [0, 1] are scaled.
     """
 
     _message_type = _messages.GuiColorMessage
@@ -887,13 +855,10 @@ TVector = TypeVar("TVector", bound=Tuple[float, ...])
 
 
 class GuiVectorHandle(GuiInputHandle[TVector], Generic[TVector], GuiVectorProps):
-    """Handle for vector inputs of two or three components.
+    """Handle for a vector input of two or three components.
 
     .. attribute:: value
        :type: tuple[float, float] | tuple[float, float, float]
-
-       Components, as many as the vector was created with. Synchronized
-       automatically when assigned.
     """
 
     _message_type = _messages.GuiVectorMessage
@@ -920,12 +885,12 @@ StringType = TypeVar("StringType", bound=str)
 
 
 class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDropdownProps):
-    """Handle for a dropdown-style GUI input in our visualizer.
+    """Handle for a dropdown.
 
     .. attribute:: value
        :type: StringType
 
-       Value of the input. Represents the currently selected option in the dropdown.
+       The selected option.
     """
 
     _message_type = _messages.GuiDropdownMessage
@@ -937,40 +902,18 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
     def on_open(
         self, func: Callable[[GuiEvent[GuiDropdownHandle[StringType]]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[GuiDropdownHandle[StringType]]], NoneOrCoroutine]:
-        """Call ``func`` whenever a browser opens this dropdown, including by keyboard.
-
-        Use this to refresh ``options`` from disk or another changing source.
-        Opening does not change the selection or call ``on_update``. Assigning
-        options preserves the selection if it is still present; otherwise the
-        usual programmatic update selects the first option. Sync and async
-        callbacks run as described by :meth:`GuiInputHandle.on_update`.
-        """
-        if not callable(func):
-            raise TypeError("callback must be callable")
-        with self._impl.gui_api._lock:
-            self._check_live()
-            self._open_callbacks.append(func)
-        return func
+        """Call ``func`` whenever a browser opens this dropdown, so it can
+        refresh ``options``. Opening alone does not call ``on_update``."""
+        return self._add_callback(func, self._open_callbacks)
 
     def remove_open_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove one open callback, or all open callbacks."""
-        with self._impl.gui_api._lock:
-            if callback == "all":
-                self._open_callbacks.clear()
-            else:
-                self._open_callbacks[:] = [cb for cb in self._open_callbacks if cb != callback]
+        """Remove one open callback, or ``"all"`` of them."""
+        self._remove_callback(callback, self._open_callbacks)
 
     @property
     def options(self) -> tuple[StringType, ...]:
-        """Options for our dropdown. Synchronized automatically when assigned.
-
-        Assigning options without the current value selects the first option.
-
-        For projects that care about typing: the static type of `options` should be
-        consistent with the `StringType` associated with a handle. Literal types will be
-        inferred where possible when handles are instantiated; for the most flexibility,
-        we can declare handles as `GuiDropdownHandle[str]`.
-        """
+        """Options to choose from. Assigning options without the current value
+        selects the first option."""
         return cast("tuple[StringType, ...]", self._impl.props.options)
 
     @options.setter
@@ -994,30 +937,26 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
 
 @dataclasses.dataclass(frozen=True)
 class GuiEvent(Generic[TGuiHandle]):
-    """Information associated with a GUI event, such as an update or click.
-
-    Passed as input to callback functions. ``value`` is the value at the time
-    of the event, not a live read from ``target``; overlapping clients therefore
-    cannot change what an earlier async callback observes after it awaits.
-    """
+    """A GUI update or click, as passed to callbacks."""
 
     client: ClientHandle | None
-    """Client that triggered this event."""
+    """Client that triggered this event, or None for a change made in Python."""
     client_id: int | None
-    """ID of client that triggered this event."""
+    """ID of that client, or None."""
     target: TGuiHandle
     """GUI element that was affected."""
     value: Any = dataclasses.field(default=None, repr=False)
-    """Value at event creation, or None when the handle has no value."""
+    """The value when the event happened, which later updates do not change;
+    None for a handle without a value."""
 
 
 class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
-    """Handle for a button input in our visualizer.
+    """Handle for a button.
 
     .. attribute:: value
        :type: bool
 
-       Value of the button. Set to `True` when the button is pressed. Can be manually set back to `False`.
+       True once pressed; set it back to False to detect the next press.
     """
 
     _message_type = _messages.GuiButtonMessage
@@ -1042,17 +981,9 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     def on_click(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
-        """Attach a function to call when a button is pressed.
-
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-
-        Using async functions can be useful for reducing race conditions.
-        """
+        """Call ``func`` when the button is pressed."""
         return self._add_callback(func)
 
-    # Type alias for button hold callbacks.
     _HoldCallback = Callable[["GuiEvent[GuiButtonHandle]"], "None | Coroutine"]
 
     @overload
@@ -1074,32 +1005,13 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
         func: _HoldCallback | None = None,
         callback_hz: float = 10.0,
     ) -> Callable[[_HoldCallback], _HoldCallback] | _HoldCallback:
-        """Attach a function to call repeatedly while a button is held down.
-
-        The callback will be triggered immediately when the button is pressed,
-        and then repeatedly at the specified frequency until released.
-
-        Can be used as a decorator with or without arguments:
-            @button.on_hold
-            def callback(event): ...
-
-            @button.on_hold(callback_hz=30.0)
-            def callback(event): ...
-
-        Or called directly:
-            button.on_hold(callback)
-            button.on_hold(callback, callback_hz=30.0)
+        """Call ``func`` when the button is pressed, then repeatedly until it
+        is released. Use as ``@button.on_hold`` or
+        ``@button.on_hold(callback_hz=30.0)``, or call directly.
 
         Args:
-            func: The callback function to attach. If None, returns a decorator.
-            callback_hz: The frequency in Hz at which to call the callback while
-                the button is held, at most 60. Defaults to 10.0 Hz.
-
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-
-        Using async functions can be useful for reducing race conditions.
+            func: The callback; None returns a decorator.
+            callback_hz: Calls per second while held, at most 60.
         """
         callback_hz = float(_positive_number(callback_hz, "callback_hz"))
         if callback_hz > 60.0:
@@ -1147,14 +1059,12 @@ class UploadedFile:
 
 
 class GuiUploadButtonHandle(_HasIcon, GuiInputHandle[UploadedFile], GuiUploadButtonProps):
-    """Handle for an upload file button in our visualizer.
-
-    The `.value` attribute will be updated with the contents of uploaded files.
+    """Handle for an upload button.
 
     .. attribute:: value
        :type: UploadedFile
 
-       Value of the input. Contains information about the uploaded file.
+       The last uploaded file.
     """
 
     _message_type = _messages.GuiUploadButtonMessage
@@ -1174,14 +1084,7 @@ class GuiUploadButtonHandle(_HasIcon, GuiInputHandle[UploadedFile], GuiUploadBut
     def on_upload(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
-        """Attach a function to call when a file is uploaded.
-
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-
-        Using async functions can be useful for reducing race conditions.
-        """
+        """Call ``func`` when a file has been uploaded."""
         return self._add_callback(func)
 
 
@@ -1190,7 +1093,7 @@ FileContent = Union[bytes, Path, Callable[["GuiEvent[Any]"], Union[bytes, Path]]
 a synchronous function called at click time returning either."""
 
 
-def _file_content(content: object, filename: str | None, factory: str) -> FileContent:
+def _file_content(content: object, filename: str | None) -> FileContent:
     """Check a file button's contents and name before they are used."""
     if filename is not None:
         validate_file_display_name(filename)
@@ -1204,28 +1107,17 @@ def _file_content(content: object, filename: str | None, factory: str) -> FileCo
             "content providers must be synchronous callables; async providers are not supported"
         )
     if filename is None and type(content) is bytes:
-        raise ValueError(
-            f"filename= is required when the contents are bytes, which carry"
-            f" no name of their own. Passed to {factory}."
-        )
+        raise ValueError("filename= is required when the contents are bytes.")
     return cast(FileContent, content)
 
 
 class _GuiFileButtonHandle(GuiButtonHandle):
     """A button that hands one file to the client that pressed it.
 
-    Subclasses say what becomes of the file; everything before that -- what to
-    send, what to call it, and not sending it twice at once -- is the same
-    whether the browser saves it or shows it. While the file is produced the
-    button is busy, which the browser draws as disabled without touching the
-    caller's own ``disabled``.
+    The button is busy while the file is produced, which the browser draws as
+    disabled without touching the caller's own ``disabled``.
     """
 
-    #: Named in the errors this raises, so each subclass points at the method
-    #: the caller actually used.
-    _factory = "add_download_button()"
-    #: Completes "A <verb> of bytes has no name...".
-    _noun = "download"
     _content: FileContent
     _filename: str | None
 
@@ -1239,7 +1131,7 @@ class _GuiFileButtonHandle(GuiButtonHandle):
     def content(self, content: FileContent) -> None:
         with self._impl.gui_api._lock:
             self._check_live()
-            self._content = _file_content(content, self._filename, self._factory)
+            self._content = _file_content(content, self._filename)
 
     @property
     def filename(self) -> str | None:
@@ -1251,7 +1143,7 @@ class _GuiFileButtonHandle(GuiButtonHandle):
     def filename(self, filename: str | None) -> None:
         with self._impl.gui_api._lock:
             self._check_live()
-            _file_content(self._content, filename, self._factory)
+            _file_content(self._content, filename)
             self._filename = filename
 
     def _resolve(self, event: GuiEvent[Any]) -> Tuple[str, bytes | Path]:
@@ -1271,12 +1163,8 @@ class _GuiFileButtonHandle(GuiButtonHandle):
             return self._filename, content
         if isinstance(content, Path):
             return validate_file_display_name(content.name), content
-        # Bytes name nothing. Raised at press time because a callable's return
-        # type is only known once it has run.
-        raise ValueError(
-            f"A {self._noun} of bytes has no name to save under; pass filename="
-            f" to {self._factory}, or return a Path to take the name from."
-        )
+        # Raised at press time: a callable's return type is known only then.
+        raise ValueError("Bytes have no name to save under; pass filename=, or return a Path.")
 
     def _finish_press(self) -> None:
         with self._impl.gui_api._lock:
@@ -1285,19 +1173,12 @@ class _GuiFileButtonHandle(GuiButtonHandle):
 
 
 class GuiDownloadButtonHandle(_GuiFileButtonHandle):
-    """Handle for a download button in our visualizer.
-
-    A button that sends a file to the client that pressed it. The press is an
-    ordinary one -- the handle is a :class:`GuiButtonHandle`, and `on_click`
-    still works -- so what this adds is the sending: the file goes to the one
-    client that asked for it rather than to every connected browser, the
-    browser saves it on arrival, and the button stays busy while the contents
-    are produced, so a slow export cannot be started twice over.
+    """Handle for a button that saves a file on the client that presses it.
 
     .. attribute:: value
        :type: bool
 
-       Value of the button. Set to `True` when the button is pressed. Can be manually set back to `False`.
+       True once pressed; set it back to False to detect the next press.
     """
 
     def _send(self, event: GuiEvent[Any]) -> None:
@@ -1305,28 +1186,25 @@ class GuiDownloadButtonHandle(_GuiFileButtonHandle):
         try:
             if event.client is not None:
                 filename, content = self._resolve(event)
-                # A press is already the ask, so the file saves rather than
-                # arriving as a link to press again.
                 event.client.send_file_download(filename, content, save_immediately=True)
         finally:
             self._finish_press()
 
 
-class GuiPreviewButtonHandle(_GuiFileButtonHandle):
-    """Handle for a preview button in our visualizer.
+def _is_markdown(filename: str) -> bool:
+    return Path(filename).suffix.lower() in (".md", ".markdown")
 
-    The download button's twin, shown rather than saved: the file goes to the
-    client that pressed and opens there in a dialog, in whichever viewer its
-    type calls for.
+
+class GuiPreviewButtonHandle(_GuiFileButtonHandle):
+    """Handle for a button that shows a file in a dialog on the client that
+    presses it.
 
     .. attribute:: value
        :type: bool
 
-       Value of the button. Set to `True` when the button is pressed. Can be manually set back to `False`.
+       True once pressed; set it back to False to detect the next press.
     """
 
-    _factory = "add_preview_button()"
-    _noun = "preview"
     _max_bytes: int
 
     def _send_text_stream(
@@ -1362,17 +1240,11 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     ) -> bytes | Path:
         """The contents as the browser should receive them.
 
-        A path-backed document knows where its relative images live, but the
-        browser receives it as an isolated blob with no base URL to resolve
-        them against. Each image is registered with the server instead and the
-        document keeps only its URL, so the text arrives on its own and the
-        browser fills the figures in as they load. Bytes have no corresponding
-        directory and are left exactly as the caller supplied them.
+        The browser receives a document as a blob without a base URL, so a
+        path-backed Markdown file's relative images are registered with the
+        server and linked by URL. Bytes have no directory and pass unchanged.
         """
-        if not isinstance(content, Path) or Path(filename).suffix.lower() not in (
-            ".md",
-            ".markdown",
-        ):
+        if not isinstance(content, Path) or not _is_markdown(filename):
             return content
         limit = min(self._max_bytes, MARKDOWN_RENDER_MAX_BYTES)
         with open(content, "rb") as file:
@@ -1403,13 +1275,9 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         return linked if len(linked) <= MARKDOWN_RENDER_MAX_BYTES else content
 
     def _version(self) -> str | None:
-        """What the watched file is right now, as a stamp to compare against.
-
-        Modification time and size together: the pair a build, an editor's
-        save and an append all move. ``None`` for contents that are not a path,
-        and for a file that has gone missing -- a preview of a file being
-        rewritten in place should not blink out and back.
-        """
+        """The watched file's modification time and size, or None for contents
+        that are not a path or a file that is missing (as while it is rewritten
+        in place, which should not blank the preview)."""
         if not isinstance(self._content, Path):
             return None
         try:
@@ -1430,9 +1298,8 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     ) -> None:
         """Send one file to one client's dialog, opening it or refilling it.
 
-        The version is read *before* the contents, so a file written to while
-        this is sending is left looking newer than what went out, and the next
-        watch sends it again.
+        The version is read before the contents, so a file written during the
+        send looks newer than what went out and the next watch resends it.
         """
         version = self._version()
         stream_uuid = None
@@ -1445,7 +1312,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         if (
             isinstance(prepared, bytes)
             and len(prepared) <= MARKDOWN_RENDER_MAX_BYTES
-            and Path(filename).suffix.lower() in (".md", ".markdown")
+            and _is_markdown(filename)
         ):
             cache_key = hashlib.sha256(filename.encode() + b"\0" + prepared).hexdigest()
         reused = cached_key is not None and cached_key == cache_key
@@ -1481,19 +1348,15 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         )
 
     def _reload(self, event: GuiEvent[Any]) -> None:
-        """Send the file again because the reader asked, resolving it the way a
-        press does, and land it in the dialog that is already open."""
+        """Resolve the file as a press does and refill the open dialog."""
         if event.client is None:
             return
         filename, content = self._resolve(event)
         self._show(event.client, filename, content, "reload")
 
     def _watch(self, client: ClientHandle, version: str | None) -> None:
-        """Send the file again if it is no longer what the reader is holding.
-
-        Advisory and quiet: an unwatchable source, an unchanged file, or one
-        grown past the limit is a return, because nobody asked.
-        """
+        """Resend the file if it changed since ``version``; quietly nothing
+        for an unwatchable, unchanged or oversized file."""
         current = self._version()
         if current is None or current == version or not isinstance(self._content, Path):
             return
@@ -1504,15 +1367,14 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
                 return
             self._show(client, filename, path, "reload")
         except (OSError, ValueError):
-            # Read out from under us between the stat and the send; the next
-            # watch will find it.
+            # Changed between the stat and the send; the next watch finds it.
             return
 
     def _warm(self, client: ClientHandle) -> None:
-        """Begin the press's transfer before the press, held rather than shown.
+        """Send a path's file ahead of a press, held rather than shown.
 
-        Only a path warms: a callable is the caller's code, run on a press, and
-        bytes have no stable revision to address a warmed copy by.
+        A callable runs only on a press, and bytes have no revision to address
+        a warmed copy by.
         """
         content = self._content
         if not isinstance(content, Path):
@@ -1537,12 +1399,12 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
 
 
 class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
-    """Handle for a button group input in our visualizer.
+    """Handle for a row of buttons.
 
     .. attribute:: value
        :type: str
 
-       Value of the input. Represents the currently selected button in the group.
+       The option last pressed.
     """
 
     _message_type = _messages.GuiButtonGroupMessage
@@ -1551,14 +1413,7 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
     def on_click(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
-        """Attach a function to call when a button in the group is clicked.
-
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-
-        Using async functions can be useful for reducing race conditions.
-        """
+        """Call ``func`` when any button in the row is pressed."""
         return self._add_callback(func)
 
     @override
@@ -1574,12 +1429,12 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
 
 
 class GuiTabGroupHandle(_Removable[None], GuiTabGroupProps):
-    """Handle for a tab group. Call :meth:`add_tab()` to add a tab."""
+    """Handle for a tab group."""
 
     _message_type = _messages.GuiTabGroupMessage
 
     def add_tab(self, label: str, icon: IconName | None = None) -> GuiTabHandle:
-        """Add a tab. Returns a handle we can use to add GUI elements to it."""
+        """Add a tab, and return a handle to fill it with."""
         return self._impl.gui_api._add(
             GuiTabHandle, GuiTabProps(label=label, _icon_html=None), parent=self.id, icon=icon
         )
@@ -1600,11 +1455,7 @@ class GuiTabHandle(_HasIcon, GuiContainer, _Removable[None], GuiTabProps):
 
 
 class GuiFolderHandle(GuiContainer, _Removable[None], GuiFolderProps):
-    """Use as a context to place GUI elements into a folder.
-
-    With ``popup`` set, the folder is one labelled panel row, and its children
-    appear in a popout opened from that row.
-    """
+    """Use as a context to place GUI elements into a folder."""
 
     _message_type = _messages.GuiFolderMessage
 
@@ -1615,38 +1466,13 @@ class GuiFolderHandle(GuiContainer, _Removable[None], GuiFolderProps):
         return props, value
 
 
-def _fields_within(container: _GuiHandle[Any]) -> Iterator[GuiInputHandle[Any]]:
-    """The fields a form holds, through any folders and tabs inside it."""
-    for child in container._descendants():
-        if isinstance(child, GuiInputHandle) and child._impl.initial_value is not None:
-            yield child
-
-
 class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
-    """Use as a context to place GUI elements into a form.
+    """Use as a context to place fields whose answers are submitted together.
 
-    A form is a container whose children's values can be committed together by
-    calling :meth:`submit_form` (typically from a button's ``on_click`` handler) or
-    by pressing Enter in a single-line text input inside the form.
-
-    It takes ONE row in the panel: its ``label``, and a button that opens the
-    fields in a popout, keeping them apart from the live controls around them.
-    The popout ends in a Reset and a Submit, drawn by the browser, which call
-    :meth:`reset_form` and submit the form.
-
-    A form added with ``mini=True`` holds exactly one direct, editable field and
-    is drawn as that field's own row with a send button on the end of it -- no
-    popout, no sibling rows or nested containers, and no Reset.
-
-    Children of a form behave exactly like children of a folder. ``on_update``
-    callbacks on individual inputs continue to fire on every keystroke; the
-    form's :meth:`on_submit` callback fires only when the form is submitted.
-    Register one or both depending on whether you want live or commit
-    semantics.
-
-    Forms cannot be nested. Calling :meth:`GuiApi.add_form` inside an
-    existing form's context will raise :class:`ValueError`, because nested
-    ``<form>`` elements are invalid HTML on the client.
+    A form takes one panel row: its label and a button opening the fields in a
+    popout, which ends in a Reset and a Submit. Fields' ``on_update`` still
+    fires on every edit; :meth:`on_submit` fires on Submit, on Enter in a
+    single-line text field, or on :meth:`submit_form`. Forms cannot be nested.
 
     Example::
 
@@ -1693,41 +1519,23 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
         self,
         func: Callable[[GuiEvent[GuiFormHandle]], NoneOrCoroutine],
     ) -> Callable[[GuiEvent[GuiFormHandle]], NoneOrCoroutine]:
-        """Attach a function to call when the form is submitted.
-
-        ``on_submit`` is independent from ``on_update`` callbacks on child
-        inputs: child ``on_update`` callbacks fire on every keystroke (as
-        normal), and the form's ``on_submit`` fires when commit happens (via
-        ``form.submit_form()`` or Enter in a single-line text input).
-
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-        """
+        """Call ``func`` when the form is submitted."""
         return self._add_callback(func)
 
     def remove_submit_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove submit callbacks from the form.
-
-        Args:
-            callback: Either "all" to remove all callbacks, or a specific callback function to remove.
-        """
+        """Remove one submit callback, or ``"all"`` of them."""
         self._remove_callback(callback)
 
     def reset_form(self) -> None:
-        """Put every field in this form back to the value it was declared with.
-
-        Fields inside folders or tabs within the form are reset too; buttons
-        are not fields and are left alone. Assigning those values fires each
-        field's ``on_update``, as any other assignment from Python does. The
-        form's own ``on_submit`` does not fire: nothing has been submitted.
-        """
+        """Set every field in the form, nested ones included, back to the value
+        it was declared with. Each change fires that field's ``on_update``."""
         gui_api = self._impl.gui_api
         with gui_api._lock:
             self._check_live()
             changes = [
                 (field, change)
-                for field in _fields_within(self)
+                for field in self._descendants()
+                if isinstance(field, GuiInputHandle) and field._impl.initial_value is not None
                 if (change := field._prepare({"value": field._impl.initial_value})) is not None
             ]
             messages = [
@@ -1747,18 +1555,13 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
             gui_api._schedule_callbacks(callbacks, event)
 
     def submit_form(self) -> None:
-        """Programmatically submit this form.
-
-        Fires all registered ``on_submit`` callbacks, and closes the form's
-        popout on every client: the question has been answered, whoever
-        answered it.
-        """
+        """Submit the form: run ``on_submit`` callbacks and close its popout on
+        every client."""
         self._impl.gui_api._schedule_callbacks(self._submit(), GuiEvent(None, None, self))
 
     def _submit(self) -> tuple[Callable[..., Any], ...]:
-        """Publish a submit, which closes the popout everywhere, and return the
-        callbacks to run. Published before user code, so a raising callback
-        cannot leave a popout open."""
+        """Publish a submit and return the callbacks to run. Publishing first
+        means a raising callback cannot leave a popout open."""
         gui_api = self._impl.gui_api
         with gui_api._lock:
             self._check_live()
@@ -1788,8 +1591,7 @@ class GuiModalHandle(GuiContainer):
 
 
 class GuiProgressBarHandle(_Removable[None], GuiProgressBarProps):
-    """Handle for updating and removing progress bars. Display only: ``value``
-    is a percentage that Python sets."""
+    """Handle for a progress bar, whose ``value`` is a percentage."""
 
     _message_type = _messages.GuiProgressBarMessage
 
@@ -1801,12 +1603,7 @@ class GuiProgressBarHandle(_Removable[None], GuiProgressBarProps):
 
 
 class GuiHtmlHandle(_Removable[None], GuiHtmlProps):
-    """Handle for trusted raw HTML.
-
-    ``content`` is injected by the browser without sanitization and may act with
-    the page's authority. Sanitize any untrusted input before assigning it or
-    passing it to :meth:`GuiApi.add_html`.
-    """
+    """Handle for trusted raw HTML, which the browser injects unsanitized."""
 
     _message_type = _messages.GuiHtmlMessage
 
@@ -1838,17 +1635,12 @@ class PlaybackEvent:
 
 
 class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
-    """Playback controls with an application-owned clock.
+    """Playback controls for a clock that Python owns.
 
     Assign ``time``, ``playing``, ``speed``, ``loop``, ``duration``, ``fps`` or
-    ``buffering``, or use ``update(...)`` to publish several together. These
-    assignments do not invoke callbacks. Browser commands update the handle
-    first, then call :meth:`on_update` with an immutable state snapshot.
-
-    No background clock or simulator is started. Call :meth:`advance` from
-    your render loop, or publish the actual time of a simulator yourself.
-    A server GUI shares state across browsers; a client GUI keeps it private.
-    Hiding the control does not pause application work.
+    ``buffering``, or ``update(...)`` several, without invoking callbacks.
+    Nothing runs in the background: call :meth:`advance` from your render loop
+    or publish the time yourself.
     """
 
     _message_type = _messages.GuiPlaybackMessage
@@ -1867,16 +1659,12 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
     def on_update(
         self, func: Callable[[PlaybackEvent], NoneOrCoroutine]
     ) -> Callable[[PlaybackEvent], NoneOrCoroutine]:
-        """Register a browser-command callback. Programmatic updates are silent.
-
-        Regular functions run in the callback pool; async functions run in
-        the event loop. Use ``event.state`` to read the accepted command's
-        snapshot, rather than a handle that another thread may have advanced.
-        """
+        """Call ``func`` after a browser command has updated the handle. Read
+        ``event.state`` rather than the handle, which may have advanced since."""
         return self._add_callback(func)
 
     def remove_update_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove one callback, or all callbacks."""
+        """Remove one update callback, or ``"all"`` of them."""
         self._remove_callback(callback)
 
     @override
@@ -1897,11 +1685,9 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
         return GuiUpdateMessage(self._impl.uuid, dataclasses.asdict(props))
 
     def advance(self, seconds: float) -> PlaybackState:
-        """Advance by elapsed wall time × speed, respecting pause, buffering and loop.
-
-        Returns the resulting state. At the end, a non-looping timeline stops
-        on its final frame. A looping timeline wraps. This does not call
-        callbacks; render the returned time from your application loop.
+        """Advance by elapsed wall time × speed, respecting pause, buffering and
+        loop, and return the resulting state. A non-looping timeline stops at
+        its end; a looping one wraps. Callbacks are not called.
         """
         _finite_number(seconds, "seconds")
         if seconds < 0:
@@ -1958,18 +1744,14 @@ class VideoTimelineEvent:
     rate: float
     loop: bool
     changed: bool
-    """Whether this browser's timeline changed, as in the first report after
-    it connects or its page becomes visible, a play, pause, rate, loop or
-    duration change, or the frame presented after a seek or new source. False
-    for a frame presented by playback itself."""
+    """Whether this browser's timeline changed, as in its first report after it
+    connects or its page becomes visible, a play, pause, rate, loop or duration
+    change, or the frame presented after a seek or new source. False for a
+    frame that playback presented on its own."""
 
 
 class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
-    """Dock controls for a browser-local video group.
-
-    Playback belongs to each browser. :meth:`on_timeline` reports each
-    browser's timeline to Python.
-    """
+    """Controls for a video group whose playback belongs to each browser."""
 
     _message_type = _messages.GuiVideoControlsMessage
 
@@ -1983,34 +1765,23 @@ class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
     ) -> Callable[[VideoTimelineEvent], NoneOrCoroutine]:
         """Call ``func`` with each browser's timeline for this group.
 
-        While a callback is registered, every browser showing the group
-        reports, whether or not these controls are visible:
-
-        - each frame its leading video (the group's first visible video)
-          presents, paused or playing, at most ``fps`` times a second when
-          every video declares the same ``fps``; the frame shown after a
-          seek is always reported;
-        - each play, pause, rate, loop or duration change, with the time of
-          the last presented frame;
-        - once when it starts reporting and when its page becomes visible.
-
-        A hidden page, or one showing none of the group's videos, reports
-        nothing. ``event.changed`` separates a change of a browser's timeline
-        from playback presenting its next frame, so a scene shared by several
-        browsers can follow the browser that changed its timeline most
-        recently. ``event.time`` is the presented frame's media time:
-        ``round(event.time * fps)`` is its frame index. Callbacks for one
-        browser run in order, each before that browser's next event is
-        handled, so keep them short. Sync and async callbacks run as
-        described by :meth:`GuiInputHandle.on_update`.
+        While a callback is registered, every browser showing one of the
+        group's videos reports, visible controls or not: each frame its leading
+        (first visible) video presents, at most ``fps`` times a second when all
+        videos share one ``fps``; each play, pause, seek, rate, loop or
+        duration change; and once when it starts reporting or its page becomes
+        visible. ``round(event.time * fps)`` is the presented frame's index.
+        A shared scene can follow the browser whose last ``event.changed``
+        report is the latest. One browser's callbacks run in order, each
+        before its next event is handled, so keep them short.
         """
         self._add_callback(func)
         self._update({"_timeline": True})
         return func
 
     def remove_timeline_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove one timeline callback, or all of them; browsers stop reporting
-        once none remain."""
+        """Remove one timeline callback, or ``"all"`` of them; browsers stop
+        reporting once none remain."""
         with self._impl.gui_api._lock:
             self._remove_callback(callback)
             if not self._impl.callbacks and not self._impl.removed:
@@ -2018,17 +1789,17 @@ class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
 
 
 class GuiDividerHandle(_Removable[None], GuiDividerProps):
-    """Handle for updating and removing dividers."""
+    """Handle for a divider."""
 
     _message_type = _messages.GuiDividerMessage
 
 
 class GuiPlotlyHandle(_Removable[None], GuiPlotlyProps):
-    """Handle backed only by serialized JSON, never by the caller's mutable Figure."""
+    """Handle for a Plotly figure, kept as JSON rather than the caller's Figure."""
 
     _message_type = _messages.GuiPlotlyMessage
     _config: dict[str, Any] | None
-    """The private Plotly config every serialization of this plot carries."""
+    """The Plotly config every serialization of this plot carries."""
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
@@ -2046,7 +1817,7 @@ class GuiPlotlyHandle(_Removable[None], GuiPlotlyProps):
 
 
 class GuiImageHandle(_Removable[None], GuiImageProps):
-    """Handle for updating and removing images."""
+    """Handle for an image."""
 
     _message_type = _messages.GuiImageMessage
     _image: np.ndarray
@@ -2056,7 +1827,7 @@ class GuiImageHandle(_Removable[None], GuiImageProps):
 
     @property
     def image(self) -> np.ndarray:
-        """Current content of this image element. Synchronized automatically when assigned."""
+        """A copy of the image. Synchronized automatically when assigned."""
         return self._image.copy()
 
     @image.setter
@@ -2097,16 +1868,12 @@ class GuiImageHandle(_Removable[None], GuiImageProps):
 
 @dataclasses.dataclass(frozen=True)
 class CommandEvent:
-    """Information associated with a command trigger from the command palette.
+    """A command trigger from a browser, as passed to callbacks."""
 
-    Passed as input to callback functions. Every command trigger originates
-    from a browser client, so ``client`` and ``client_id`` are always populated
-    when a callback runs, despite being typed as Optional."""
-
-    client: ClientHandle | None
+    client: ClientHandle
     """Client that triggered this command."""
-    client_id: int | None
-    """ID of client that triggered this command."""
+    client_id: int
+    """ID of that client."""
     target: CommandHandle
     """Command handle that was triggered."""
 
@@ -2120,12 +1887,8 @@ _RESERVED_HOTKEYS = {
 
 
 class CommandHandle(_HasIcon, _Removable[None], CommandProps):
-    """Handle for a command registered in the command palette.
-
-    Commands are shown in a command palette (Ctrl/Cmd+K, also Ctrl/Cmd+Shift+P
-    on non-Firefox browsers) and can optionally be triggered via hotkeys.
-
-    (Experimental) The command palette API may change in future releases."""
+    """Handle for a command in the command palette (Ctrl/Cmd+K), optionally
+    bound to a hotkey. Experimental: this API may change."""
 
     _message_type = _messages.RegisterCommandMessage
 
@@ -2157,12 +1920,5 @@ class CommandHandle(_HasIcon, _Removable[None], CommandProps):
     def on_trigger(
         self, func: Callable[[CommandEvent], NoneOrCoroutine]
     ) -> Callable[[CommandEvent], NoneOrCoroutine]:
-        """Attach a function to call when this command is triggered.
-
-        Note:
-        - If `func` is a regular function (defined with `def`), it will be executed in a thread pool.
-        - If `func` is an async function (defined with `async def`), it will be executed in the event loop.
-
-        Using async functions can be useful for reducing race conditions.
-        """
+        """Call ``func`` when the command is triggered."""
         return self._add_callback(func)

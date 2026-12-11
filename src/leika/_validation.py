@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator
 from typing import cast
 
 
@@ -13,8 +12,8 @@ def validate_finite_number(value: object, name: str = "value") -> int | float:
         raise ValueError(f"{name} must be a number, not {type(value).__name__}.")
     number = cast(int | float, value)
     try:
-        finite = math.isfinite(float(number))
-    except OverflowError:
+        finite = math.isfinite(number)
+    except OverflowError:  # An int too large for a float.
         finite = False
     if not finite:
         raise ValueError(f"{name} must be finite.")
@@ -38,50 +37,22 @@ def validate_nonnegative_integer(value: object, name: str) -> None:
         raise ValueError(f"{name} must be a non-negative integer.")
 
 
-_UTF16_CHUNK_SIZE = 64 * 1024
 _SURROGATE_PATTERN = re.compile("[\\ud800-\\udfff]")
-
-
-def _utf16_extra_units(value: str) -> Iterator[int]:
-    """Count supplementary code points in native code with bounded scratch space."""
-    for start in range(0, len(value), _UTF16_CHUNK_SIZE):
-        chunk = value[start : start + _UTF16_CHUNK_SIZE]
-        # A surrogate code point itself still counts as one unit. Validation
-        # of wire-representable Unicode is a separate responsibility.
-        yield len(chunk.encode("utf-16-le", errors="surrogatepass")) // 2 - len(chunk)
-
-
-def utf16_code_unit_length_exceeds(value: str, limit: int) -> bool:
-    """Whether JavaScript String.length exceeds a limit, with early exit."""
-    units = len(value)
-    if units > limit:
-        return True
-    if units * 2 <= limit or value.isascii():
-        return False
-    for extra in _utf16_extra_units(value):
-        units += extra
-        if units > limit:
-            return True
-    return False
-
-
 _LAYOUT_ID_MAX_UTF16_CODE_UNITS = 1_024
 _LAYOUT_ID_RESERVED = frozenset({"__proto__", "prototype", "constructor"})
 
 
 def validate_layout_id(value: object, name: str) -> str:
     """Return one browser-persisted layout ID within the wire contract."""
-    if type(value) is not str:
-        raise TypeError(f"{name} must be a string.")
+    value = validate_unicode_string(value, name)
     if not value:
         raise ValueError(f"{name} must not be empty.")
     if value in _LAYOUT_ID_RESERVED:
         raise ValueError(f"{name} uses a reserved browser object identifier.")
-    validate_unicode_string(value, name)
-    if utf16_code_unit_length_exceeds(value, _LAYOUT_ID_MAX_UTF16_CODE_UNITS):
-        raise ValueError(
-            f"{name} must not exceed {_LAYOUT_ID_MAX_UTF16_CODE_UNITS} UTF-16 code units."
-        )
+    limit = _LAYOUT_ID_MAX_UTF16_CODE_UNITS
+    # JavaScript measures strings in UTF-16 code units.
+    if len(value) > limit or len(value.encode("utf-16-le")) // 2 > limit:
+        raise ValueError(f"{name} must not exceed {limit} UTF-16 code units.")
     return value
 
 

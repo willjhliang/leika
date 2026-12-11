@@ -7,13 +7,9 @@ Handles are returned by the ``leika.GuiApi.add_*`` methods. Input handles carry
 a ``value`` and support ``on_update`` callbacks; container handles can be used
 as context managers to scope the controls added inside them.
 
-Assigning a property or calling ``update(...)`` validates the new state and
-publishes it in one message; Python commits it only once that message is
-queued. Removal is terminal: updates and new callback registrations raise
-``RuntimeError``, while reads return the last state. Removing a container
-removes every descendant. Repeating an explicit removal emits a warning and is
-otherwise a harmless no-op. The same lifecycle applies to commands, modals, and
-notifications.
+Assigning a property or calling ``update(...)`` publishes the change in one
+message. Removal is terminal and removes every descendant; removing twice
+warns. Commands, modals and notifications follow the same lifecycle.
 
 Dynamic dropdowns
 -----------------
@@ -34,10 +30,8 @@ changing source when the menu opens, with ``on_update`` to apply a selection::
         if event.client is not None and event.value != "Choose a checkpoint":
             load_checkpoint(run_dir / event.value)
 
-Opening alone does not fire ``on_update``. Replacing options keeps the selected
-value while it remains available; removing it selects the first option and
-fires a programmatic update (``event.client is None``). Refresh callbacks may be
-synchronous or asynchronous, just like update callbacks.
+When new options drop the selected value, the first option is selected and
+``on_update`` fires with ``event.client`` set to ``None``.
 
 Inputs
 ------
