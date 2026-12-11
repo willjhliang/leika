@@ -1,8 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-/* shadcn/typeset, vendored verbatim so a newer copy can replace it: the
-   pinned `shadcn` registry does not carry it. */
+/* shadcn/typeset, trimmed to what the Markdown sanitizer emits; the pinned
+   `shadcn` registry does not carry it. */
 @import "./typeset.css";
 @import "@fontsource-variable/geist";
 

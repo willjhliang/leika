@@ -1,60 +1,38 @@
-import type { RootContent } from "hast";
 import {
   MARKDOWN_RENDER_MAX_SOURCE_BYTES,
   parseMarkdown,
   type DocumentHeading,
+  type MarkdownBlock,
 } from "./markdown";
 
 export type MarkdownStreamInput =
   | { type: "source"; source: string; complete: boolean; images: boolean }
   | { type: "next" };
-export interface MarkdownBlock {
-  index: number;
-  node: RootContent;
-  signature: string;
-}
+
+/** Changed blocks from one parse. Its last patch also carries the block count
+ * and headings, and the source once the prepared document is complete. */
 export interface MarkdownPatch {
-  type: "patch";
   blocks: MarkdownBlock[];
   count?: number;
   headings?: DocumentHeading[];
   renderedChars: number;
   complete: boolean;
-  /** Exact fully prepared source for a reusable completed document. */
   source?: string;
 }
 
-/** Positions change when image URLs are rewritten, but the visible blocks do not. */
-export function markdownBlocks(source: string, images: boolean) {
-  const parsed = parseMarkdown(source);
-  const blocks = parsed.tree.children.map((node, index): MarkdownBlock => {
-    const json = JSON.stringify(node, (key, value) =>
-      key === "position" ? undefined : value,
-    );
-    const hasImage = json.includes('"tagName":"img"');
-    return {
-      index,
-      node: JSON.parse(json) as RootContent,
-      signature: (hasImage && images ? "images:" : "text:") + json,
-    };
-  });
-  return { blocks, headings: parsed.headings };
-}
+/** The most blocks one patch, or one frame of mounting, adds to the page. */
+export const MARKDOWN_PATCH_BLOCKS = 96;
 
-/** Parse growing documents off-thread and send only changed/new blocks.
+/** Parse a growing document off the main thread, sending only changed blocks,
+ * one patch per acknowledgement so DOM work stays bounded.
  *
- * CommonMark references and open tables/lists can change earlier syntax, so
- * each stage uses the real whole-document parser. Doubling the parse window
- * bounds aggregate parsing to less than three full parses, rather than
- * reparsing an ever-growing prefix for every network chunk. Unchanged blocks
- * keep their identity. UI acknowledgements bound outstanding DOM work.
- */
+ * Each stage reparses the whole prefix, since references and open tables or
+ * lists can change earlier syntax, but the window doubles: however small the
+ * network chunks, all stages together cost under three full parses. */
 export class ProgressiveMarkdownParser {
   private desired: Extract<MarkdownStreamInput, { type: "source" }> | null =
     null;
-  private renderedSource = "";
-  private renderedImages = false;
-  private renderedComplete = false;
+  private rendered = { source: "", images: false, complete: false };
   private signatures: string[] = [];
   private pending: MarkdownPatch[] = [];
   private waiting = false;
@@ -62,73 +40,59 @@ export class ProgressiveMarkdownParser {
   constructor(private readonly publish: (patch: MarkdownPatch) => void) {}
 
   accept(message: MarkdownStreamInput): void {
-    if (message.type === "source") {
-      if (message.source.length > MARKDOWN_RENDER_MAX_SOURCE_BYTES)
-        throw new Error("Markdown render limit exceeded");
-      this.desired = message;
-    } else {
-      this.waiting = false;
+    if (message.type === "next") this.waiting = false;
+    else if (message.source.length > MARKDOWN_RENDER_MAX_SOURCE_BYTES)
+      throw new Error("Markdown render limit exceeded");
+    else this.desired = message;
+    if (!this.waiting && (this.pending.length > 0 || this.parseNextStage())) {
+      this.waiting = true;
+      this.publish(this.pending.shift()!);
     }
-    this.pump();
   }
 
-  private pump(): void {
-    if (this.waiting || this.desired === null) return;
-    if (this.pending.length === 0) {
-      const { source, images, complete } = this.desired;
-      if (
-        source === this.renderedSource &&
-        images === this.renderedImages &&
-        complete === this.renderedComplete
-      )
-        return;
-      const extending =
-        !this.renderedComplete ||
-        (images === this.renderedImages &&
-          source.startsWith(this.renderedSource));
-      // Slow or tiny network chunks must not trigger quadratic reparsing.
-      // The final chunk always flushes the remaining partial window.
-      const nextWindow = Math.max(16 * 1024, this.renderedSource.length * 2);
-      if (
-        extending &&
-        this.renderedSource.length > 0 &&
-        !complete &&
-        source.length < nextWindow
-      )
-        return;
-      const target = extending
-        ? Math.min(source.length, nextWindow)
-        : source.length;
-      const prefix = source.slice(0, target);
-      const parsed = markdownBlocks(prefix, images);
-      const changed = parsed.blocks.filter(
-        (block) => this.signatures[block.index] !== block.signature,
-      );
-      const done = complete && target === source.length;
-      // A patch is a small commit, even when the worker has the whole file,
-      // and an unchanged parse still sends one to report its count.
-      let offset = 0;
-      do {
-        this.pending.push({
-          type: "patch",
-          blocks: changed.slice(offset, offset + 96),
-          renderedChars: target,
-          complete: false,
-        });
-        offset += 96;
-      } while (offset < changed.length);
-      Object.assign(this.pending[this.pending.length - 1], {
-        count: parsed.blocks.length,
-        headings: parsed.headings,
-        complete: done,
-        source: done && images ? source : undefined,
+  /** Queue the next stage's patches, if there is a stage to parse. */
+  private parseNextStage(): boolean {
+    if (this.desired === null) return false;
+    const { source, images, complete } = this.desired;
+    const rendered = this.rendered;
+    if (
+      source === rendered.source &&
+      images === rendered.images &&
+      complete === rendered.complete
+    )
+      return false;
+    const extending =
+      !rendered.complete ||
+      (images === rendered.images && source.startsWith(rendered.source));
+    const window = Math.max(16 * 1024, rendered.source.length * 2);
+    // The final chunk always flushes the remaining partial window.
+    if (extending && rendered.source && !complete && source.length < window)
+      return false;
+    const target = extending ? Math.min(source.length, window) : source.length;
+    const prefix = source.slice(0, target);
+    const { blocks, headings } = parseMarkdown(prefix);
+    const changed = blocks.filter(
+      (block) => this.signatures[block.index] !== block.signature,
+    );
+    const done = complete && target === source.length;
+    // An unchanged parse still sends one patch, to report its count.
+    let offset = 0;
+    do {
+      this.pending.push({
+        blocks: changed.slice(offset, offset + MARKDOWN_PATCH_BLOCKS),
+        renderedChars: target,
+        complete: false,
       });
-      this.signatures = parsed.blocks.map((block) => block.signature);
-      this.renderedSource = prefix;
-      this.renderedImages = images;
-      this.renderedComplete = done;
-    }
-    this.waiting = true;
-    this.publish(this.pending.shift()!);
+      offset += MARKDOWN_PATCH_BLOCKS;
+    } while (offset < changed.length);
+    Object.assign(this.pending.at(-1)!, {
+      count: blocks.length,
+      headings,
+      complete: done,
+      source: done && images ? source : undefined,
+    });
+    this.signatures = blocks.map((block) => block.signature);
+    this.rendered = { source: prefix, images, complete: done };
+    return true;
   }
 }

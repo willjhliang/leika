@@ -1,6 +1,6 @@
 /*
- * shadcn/typeset
- * https://ui.shadcn.com/docs/typeset.
+ * Adapted from shadcn/typeset (https://ui.shadcn.com/docs/typeset), keeping
+ * only rules for what the Markdown sanitizer lets a document contain.
  */
 
 @layer components {
@@ -11,11 +11,15 @@
     --typeset-size: 1em;
     --typeset-leading: 1.75;
     --typeset-flow: 1.25em;
-  }
-}
+    --typeset-muted: var(
+      --color-muted-foreground,
+      color-mix(in oklab, currentColor 60%, transparent)
+    );
+    --typeset-rule: var(
+      --color-border,
+      color-mix(in oklab, currentColor 20%, transparent)
+    );
 
-@layer components {
-  .typeset {
     font-family: var(--typeset-font-body);
     font-size: calc(var(--typeset-size) * 1.125);
     line-height: var(--typeset-leading);
@@ -26,30 +30,12 @@
     @media (min-width: 48rem), print {
       font-size: var(--typeset-size);
     }
-
-    --typeset-muted: var(
-      --color-muted-foreground,
-      color-mix(in oklab, currentColor 60%, transparent)
-    );
-    --typeset-rule: var(
-      --color-border,
-      color-mix(in oklab, currentColor 20%, transparent)
-    );
   }
 
-  .typeset
-    *:not(
-      :where(
-        .not-typeset,
-        [data-not-typeset],
-        .not-typeset *,
-        [data-not-typeset] *
-      )
-    ) {
+  .typeset * {
     /* Paragraphs. */
     &:where(p) {
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
     }
 
     /* Headings. */
@@ -95,11 +81,9 @@
       color: var(--typeset-muted);
       margin-block-start: calc(var(--typeset-flow) / 0.8125);
     }
-    /* Anchors. */
     &:where([id]) {
       scroll-margin-block-start: var(--typeset-flow);
     }
-
     /* Headings own the space below them. */
     &:where(h1 + *, h2 + *, h3 + *, h4 + *, h5 + *, h6 + *) {
       margin-block-start: 1em;
@@ -131,25 +115,6 @@
     &:where(strong, b) {
       font-weight: 600;
     }
-    &:where(:is(h1, h2, h3, h4) :is(strong, b)) {
-      font-weight: 600;
-    }
-    &:where(mark) {
-      background-color: color-mix(
-        in oklab,
-        oklch(0.86 0.17 95) 40%,
-        transparent
-      );
-      color: inherit;
-      padding: 0.05em 0.15em;
-      border-radius: 0.2em;
-    }
-    &:where(abbr[title]) {
-      text-decoration-line: underline;
-      text-decoration-style: dotted;
-      text-underline-offset: 0.2em;
-      cursor: help;
-    }
     &:where(del, s) {
       color: var(--typeset-muted);
       text-decoration-line: line-through;
@@ -171,7 +136,7 @@
       font-weight: 500;
     }
 
-    /* Lists. */
+    /* Lists, GFM task lists among them. */
     &:where(ul) {
       list-style-type: disc;
     }
@@ -184,21 +149,8 @@
     &:where(ul ul ul) {
       list-style-type: square;
     }
-    &:where(ol[type="a" i]) {
-      list-style-type: lower-alpha;
-    }
-    &:where(ol[type="i" i]) {
-      list-style-type: lower-roman;
-    }
-    &:where(ol[type="A" s]) {
-      list-style-type: upper-alpha;
-    }
-    &:where(ol[type="I" s]) {
-      list-style-type: upper-roman;
-    }
     &:where(ul, ol) {
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
       padding-inline-start: 1.5em;
     }
     &:where(li) {
@@ -208,14 +160,9 @@
     &:where(li > p, li > ul, li > ol) {
       margin-block-start: 0.5em;
     }
-    &:where(ul > li)::marker {
+    &:where(ul > li, ol > li, summary)::marker {
       color: var(--typeset-muted);
     }
-    &:where(ol > li)::marker {
-      color: var(--typeset-muted);
-    }
-
-    /* GFM task lists. */
     &:where(ul.contains-task-list) {
       list-style-type: none;
       padding-inline-start: 0.25em;
@@ -228,15 +175,11 @@
 
     /* Disclosures. */
     &:where(details) {
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
     }
     &:where(summary) {
       cursor: pointer;
       font-weight: 500;
-    }
-    &:where(summary)::marker {
-      color: var(--typeset-muted);
     }
 
     /* Keyboard keys. */
@@ -252,8 +195,7 @@
 
     /* Definition lists. */
     &:where(dl) {
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
     }
     &:where(dt) {
       font-weight: 500;
@@ -269,7 +211,7 @@
       color: var(--typeset-muted);
     }
 
-    /* Inline code. */
+    /* Code. */
     &:where(:not(pre) > code) {
       background-color: var(
         --color-muted,
@@ -280,8 +222,6 @@
       border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
       padding: 0.125em 0.3em;
     }
-
-    /* Code blocks. */
     &:where(pre) {
       background-color: var(
         --color-muted,
@@ -295,8 +235,7 @@
       border-radius: var(--radius, 0.5em);
       padding: 0.75em 1em;
       overflow-x: auto;
-      margin-block-start: calc(var(--typeset-flow) / 0.875);
-      margin-block-end: 0;
+      margin-block: calc(var(--typeset-flow) / 0.875) 0;
     }
     &:where(pre code) {
       background-color: transparent;
@@ -306,21 +245,17 @@
       border-radius: 0;
     }
 
-    /* Blockquote. */
+    /* Blockquotes and dividers. */
     &:where(blockquote) {
       border-inline-start: 2px solid var(--typeset-rule);
       padding-inline-start: 1em;
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
       margin-inline: 0;
     }
-
-    /* Dividers. */
     &:where(hr) {
       border: 0;
       border-block-start: 1px solid var(--typeset-rule);
-      margin-block-start: calc(var(--typeset-flow) * 2.4);
-      margin-block-end: 0;
+      margin-block: calc(var(--typeset-flow) * 2.4) 0;
     }
     &:where(hr + h1, hr + h2, hr + h3, hr + h4) {
       margin-block-start: var(--typeset-flow);
@@ -335,43 +270,20 @@
       color: var(--typeset-muted);
     }
 
-    /* Math. */
-    &:where(math[display="block"]) {
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
-      overflow-x: auto;
-      overflow-y: hidden;
-      padding-block: 0.25em;
-    }
-
-    /* Media. */
-    &:where(img, video) {
+    /* Images. */
+    &:where(img) {
       border-radius: var(--radius, 0.5em);
       max-width: 100%;
       height: auto;
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
     }
     &:where(p img) {
       margin-block-start: 0;
     }
-    &:where(figure) {
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
-      margin-inline: 0;
-    }
-    &:where(figcaption, caption) {
-      color: var(--typeset-muted);
-      font-size: 0.875em;
-      text-align: center;
-      margin-block-start: calc(0.75em / 0.875);
-    }
-    &:where(caption) {
-      caption-side: bottom;
-    }
 
-    /* Tables. Separators sit on cells, not tr:last-child: append-safe.
-       Bare tables stay real tables (keep their semantics) and wrap to fit. */
+    /* Tables. Separators sit on cells, not tr:last-child, so appending is
+       safe. A wide table scrolls in `.typeset-scroll` at its full width
+       rather than compressing. */
     &:where(table) {
       max-width: 100%;
       font-size: 1em;
@@ -380,13 +292,8 @@
       border-collapse: separate;
       border-spacing: 0;
       border-block-end: 1px solid var(--typeset-rule);
-      margin-block-start: var(--typeset-flow);
-      margin-block-end: 0;
+      margin-block: var(--typeset-flow) 0;
     }
-
-    /* Horizontal scroll for any wide block. Wrap it and the wrapper owns the
-       flow margin. Tables shrink to fit, so widen the table to make it scroll
-       instead of compress. */
     &:where(.typeset-scroll) {
       overflow-x: auto;
       margin-block-start: var(--typeset-flow);
@@ -424,7 +331,7 @@
     }
 
     /* Blocks inside list items keep the list's tighter rhythm. */
-    &:where(li > blockquote, li > table, li > figure) {
+    &:where(li > blockquote, li > table) {
       margin-block-start: 0.5em;
     }
     &:where(li > pre) {
@@ -432,7 +339,7 @@
     }
 
     @media print {
-      &:where(pre, table, blockquote, figure) {
+      &:where(pre, table, blockquote) {
         break-inside: avoid;
       }
       &:where(h1, h2, h3, h4) {
@@ -448,42 +355,16 @@
     }
   }
 
-  /* First child adds no space above. Last so it wins ties. */
-  .typeset
-    > :where(:first-child):not(
-      :where(
-        .not-typeset,
-        [data-not-typeset],
-        .not-typeset *,
-        [data-not-typeset] *
-      )
-    ),
-  .typeset
-    > :where(:first-child)
-    > :where(:first-child):not(
-      :where(
-        .not-typeset,
-        [data-not-typeset],
-        .not-typeset *,
-        [data-not-typeset] *
-      )
-    ),
+  /* First children add no space above. Last, so it wins ties. */
+  .typeset > :where(:first-child),
+  .typeset > :where(:first-child) > :where(:first-child),
   .typeset
     :where(
       li > :first-child,
       blockquote > :first-child,
       td > :first-child,
       th > :first-child,
-      dd > :first-child,
-      figure > :first-child,
-      figure > picture > img
-    ):not(
-      :where(
-        .not-typeset,
-        [data-not-typeset],
-        .not-typeset *,
-        [data-not-typeset] *
-      )
+      dd > :first-child
     ) {
     margin-block-start: 0;
   }

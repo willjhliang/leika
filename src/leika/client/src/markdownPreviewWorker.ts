@@ -10,6 +10,6 @@ self.onmessage = (event: MessageEvent<MarkdownStreamInput>) => {
   try {
     parser.accept(event.data);
   } catch {
-    self.postMessage({ error: "The Markdown preview could not be rendered." });
+    self.postMessage({ error: true });
   }
 };

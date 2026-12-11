@@ -8,6 +8,7 @@ import * as React from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "../connectionStats";
 import { useThrottledMessageSender } from "../WebsocketUtils";
 import {
   beginFilePreviewScroll,
@@ -16,7 +17,6 @@ import {
   FILE_PREVIEW_LEAD_CHARS,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   finishFilePreviewScroll,
-  formatBytes,
   PreviewImageSourcesContext,
   previewKindFor,
   previewMemoryKey,
@@ -25,17 +25,12 @@ import {
   type FilePreview,
   type PreviewKind,
 } from "../filePreview";
+import { contentsOf, MARKDOWN_RENDER_MAX_SOURCE_BYTES } from "../markdown";
 import {
-  contentsOf,
-  MARKDOWN_RENDER_MAX_SOURCE_BYTES,
+  recallMarkdown,
+  rememberMarkdown,
   type RenderedDocument,
-} from "../markdown";
-import {
-  cachedPreviewText,
-  markdownRenderAllowed,
-  rememberPreviewText,
 } from "./markdownDocument";
-import { usePreviewMarkdown } from "./usePreviewMarkdown";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { MediaImage } from "./MediaImage";
 import { MediaPreview, PreviewCorner } from "./MediaPreview";
@@ -45,10 +40,22 @@ import {
   type MediaSize,
 } from "./mediaPreviewSize";
 import { usePreviewContents, usePreviewFullscreen } from "./previewFlags";
+import { usePreviewMarkdown } from "./usePreviewMarkdown";
 
-/** Read a textual blob once `enabled`. The caller enables it only after the
- * popup has painted: a transition alone does not keep synchronous Markdown
- * parsing from running before the loading state is drawn. */
+const MIB = 1024 * 1024;
+/** How long a pressed reload spins before giving up on an answer. */
+const RELOAD_GIVE_UP_MS = 10_000;
+/** How often an open preview asks whether its file changed. Asking from the
+ * browser means a closed or crashed tab simply stops. */
+const WATCH_INTERVAL_MS = 1000;
+/** Writing takes the window's height, the frame filling what the title
+ * leaves; a PDF or card gets a shorter fixed frame, and media none. */
+const READING_HEIGHT = "calc(100dvh - 2rem)";
+const DOCUMENT_WIDTH = "min(72rem, calc(100vw - 2rem))";
+
+/** A textual Blob's text, read once `enabled`. The caller enables it only
+ * after the popup has painted: a transition alone does not keep synchronous
+ * Markdown work from running before the spinner is drawn. */
 function useBlobText(
   blob: Blob | null,
   enabled: boolean,
@@ -58,24 +65,26 @@ function useBlobText(
   // its effect dependencies but skips the effects, so a cache filled
   // mid-life would make the next real render's dependencies look unchanged.
   const cached = React.useMemo(
-    () => (blob === null ? null : cachedPreviewText(blob)),
+    () => (blob === null ? null : (recallMarkdown(blob)?.source ?? null)),
     [blob],
   );
   const [read, setRead] = React.useState<{
     continuityKey: string;
     text: string;
   } | null>(null);
+  const readable =
+    enabled && blob !== null && blob.size <= FILE_TEXT_PREVIEW_MAX_BYTES;
   React.useEffect(() => {
     if (cached !== null) {
-      // Keep this text as the continuity fallback while a later Blob decodes.
+      // The continuity fallback while a later Blob decodes.
       setRead({ continuityKey, text: cached });
       return;
     }
-    if (!enabled || blob === null || blob.size > FILE_TEXT_PREVIEW_MAX_BYTES) {
+    if (blob === null || !readable) {
       setRead(null);
       return;
     }
-    // A new Blob for the same document keeps the old text until it decodes,
+    // A new Blob of the same document keeps the old text until it decodes,
     // preserving the frame's scroll range; another file or viewer cannot.
     setRead((current) =>
       current?.continuityKey === continuityKey ? current : null,
@@ -83,29 +92,19 @@ function useBlobText(
     let cancelled = false;
     void blob.text().then((text) => {
       if (cancelled) return;
-      rememberPreviewText(blob, text);
+      rememberMarkdown(blob, text);
       React.startTransition(() => setRead({ continuityKey, text }));
     });
     return () => {
       cancelled = true;
     };
-  }, [blob, cached, continuityKey, enabled]);
-  // Hides the old text synchronously if the dialog changes file or viewer.
+  }, [blob, cached, continuityKey, readable]);
   if (cached !== null) return cached;
-  return enabled &&
-    blob !== null &&
-    blob.size <= FILE_TEXT_PREVIEW_MAX_BYTES &&
-    read?.continuityKey === continuityKey
-    ? read.text
-    : null;
+  return readable && read?.continuityKey === continuityKey ? read.text : null;
 }
 
-/** Fallback for file types without an in-browser viewer. */
-function UnsupportedPreview({
-  filename,
-  mimeType,
-  sizeBytes,
-}: Pick<FilePreview, "filename" | "mimeType" | "sizeBytes">) {
+/** For file types without an in-browser viewer. */
+function UnsupportedPreview({ filename, mimeType, sizeBytes }: FilePreview) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <FileIcon className="text-muted-foreground size-10" />
@@ -123,25 +122,32 @@ function UnsupportedPreview({
   );
 }
 
-/** Reload, which spins while the answer is on its way: a reload of an
- * unchanged file otherwise looks like nothing happening. An answer lets the
- * current turn finish (`animationiteration`) rather than stopping mid-turn. */
+/** Reload, spinning while the answer is on its way (a reload of an unchanged
+ * file otherwise looks like nothing happening) and finishing its turn. The
+ * spin lasts until the contents it was pressed on are replaced. */
 function ReloadCorner({
-  disabled,
-  reloading,
+  contents,
   onReload,
 }: {
-  disabled: boolean;
-  reloading: boolean;
+  contents: FileContents | null;
   onReload: () => void;
 }) {
+  const [asked, setAsked] = React.useState<FileContents | null>(null);
   const [turning, setTurning] = React.useState(false);
+  const reloading = asked !== null && asked === contents;
+  React.useEffect(() => {
+    if (!reloading) return;
+    // A button removed while its preview is open never answers.
+    const timer = window.setTimeout(() => setAsked(null), RELOAD_GIVE_UP_MS);
+    return () => window.clearTimeout(timer);
+  }, [reloading]);
   return (
     <PreviewCorner
       hint="Reload"
       offset="right-26"
-      disabled={disabled}
+      disabled={contents === null}
       onClick={() => {
+        setAsked(contents);
         setTurning(true);
         onReload();
       }}
@@ -149,19 +155,22 @@ function ReloadCorner({
     >
       <RefreshCwIcon
         className={cn(turning && "animate-spin")}
-        onAnimationIteration={() => {
-          if (!reloading) setTurning(false);
-        }}
+        onAnimationIteration={() => setTurning(reloading)}
       />
     </PreviewCorner>
   );
 }
 
-/** How long a pressed reload spins before giving up on an answer. */
-const RELOAD_GIVE_UP_MS = 10_000;
+/** The wait for the file, or for a document read out of it. */
+function PendingBody() {
+  return (
+    <div className="flex h-full min-h-40 items-center justify-center">
+      <Spinner className="text-muted-foreground size-6" />
+    </div>
+  );
+}
 
-/** The reading column: a 65ch measure the document's blocks keep to (tables
- * may take the full width), at 15px, since a preview has no inputs to line up
+/** Writing in a 65ch measure at 15px: a preview has no inputs to line up
  * with. Markdown sizes everything in `em` from here. */
 function ReadingColumn({ children }: { children: React.ReactNode }) {
   return (
@@ -174,60 +183,27 @@ function ReadingColumn({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The wait for the file, or for a document to be read out of it. Carries
- * its own height where media has no frame. */
-function PendingBody() {
-  return (
-    <div className="flex h-full min-h-40 items-center justify-center">
-      <Spinner className="text-muted-foreground size-6" />
-    </div>
-  );
-}
-
-function PreviewLimit({
-  filename,
-  limit,
-}: {
-  filename: string;
-  limit: string;
-}) {
-  return (
-    <div
-      role="status"
-      className="flex h-full min-h-40 items-center justify-center px-6 text-center"
-    >
-      <p className="text-muted-foreground max-w-sm text-sm">
-        {filename} is over the {limit} limit. Download it with the button above
-        to read the complete file.
-      </p>
-    </div>
-  );
-}
-
-const MIB = 1024 * 1024;
-
-/** Render the file, in the frame a document gets and media does not. */
+/** The file, in the viewer its kind calls for. */
 function PreviewBody({
   kind,
   preview,
   text,
-  showContents,
   document,
+  showContents,
   imageSize,
   onImageSize,
 }: {
   kind: PreviewKind;
   preview: FilePreview;
-  /** The file as writing, or null while it is still being read. */
   text: string | null;
-  showContents: boolean;
   document: RenderedDocument | null;
+  showContents: boolean;
   imageSize: MediaSize | null;
   onImageSize: (size: MediaSize) => void;
 }) {
   const url = preview.contents?.url;
   const [fullscreen] = usePreviewFullscreen(previewMemoryKey(preview));
-
+  const media = previewMediaClassName(fullscreen);
   switch (kind) {
     case "image":
       return (
@@ -236,18 +212,12 @@ function PreviewBody({
           alt={preview.filename}
           width={imageSize?.width}
           height={imageSize?.height}
-          className={previewMediaClassName(fullscreen)}
+          className={media}
           onSize={onImageSize}
         />
       );
     case "video":
-      return (
-        <video
-          src={url}
-          controls
-          className={previewMediaClassName(fullscreen)}
-        />
-      );
+      return <video src={url} controls className={media} />;
     case "audio":
       return <audio src={url} controls className="block w-full" />;
     case "pdf":
@@ -256,7 +226,7 @@ function PreviewBody({
         <object
           data={url}
           type="application/pdf"
-          className="h-full w-full rounded-lg"
+          className="size-full rounded-lg"
         >
           <UnsupportedPreview {...preview} />
         </object>
@@ -272,7 +242,6 @@ function PreviewBody({
       if (text === null) return <PendingBody />;
       return (
         <ReadingColumn>
-          {/* Unrendered writing: monospace, wrapped, holding the measure. */}
           <pre className="mx-auto max-w-[var(--measure)] font-mono text-[0.85em] leading-[1.5] whitespace-pre-wrap">
             {text}
           </pre>
@@ -280,8 +249,8 @@ function PreviewBody({
       );
     case "text":
       if (text === null) return <PendingBody />;
+      // Data and source keep their lines, scrolling sideways.
       return (
-        // Data and source keep their lines, scrolling horizontally.
         <pre className="bg-muted/40 min-h-full w-full overflow-x-auto rounded-lg p-4 font-mono text-xs whitespace-pre">
           {text}
         </pre>
@@ -291,35 +260,26 @@ function PreviewBody({
   }
 }
 
-/** How often an open preview asks whether its file changed. Asking from the
- * browser means a closed or crashed tab simply stops; only a changed file
- * costs bytes. */
-const WATCH_INTERVAL_MS = 1000;
-
 /** Mount point for previews, one per app: turns the dialog's watching and
  * reloading into server messages. */
 export function FilePreviewHost() {
-  const preview = React.useSyncExternalStore(
-    filePreviewStore.subscribe,
-    filePreviewStore.snapshot,
-    filePreviewStore.snapshot,
-  );
+  const { subscribe, snapshot, watchedVersion } = filePreviewStore;
+  const preview = React.useSyncExternalStore(subscribe, snapshot, snapshot);
   const version = React.useSyncExternalStore(
-    filePreviewStore.subscribe,
-    filePreviewStore.watchedVersion,
-    filePreviewStore.watchedVersion,
+    subscribe,
+    watchedVersion,
+    watchedVersion,
   );
   const { send } = useThrottledMessageSender();
   const sourceUuid = preview?.sourceUuid ?? null;
 
   React.useEffect(() => {
-    // No version: bytes, or a function only a press may call again.
+    // No version: bytes, or a function only a press may run again.
     if (sourceUuid === null || version === null) return;
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      // The version is not advanced until the last answer lands, so asking
-      // now would fetch the same file twice.
-      if (reloadIsOnItsWay(sourceUuid)) return;
+      // Until a reload lands the version stays old, so asking would fetch
+      // the same file twice.
+      if (document.hidden || reloadIsOnItsWay(sourceUuid)) return;
       send({ type: "GuiPreviewWatchMessage", uuid: sourceUuid, version });
     }, WATCH_INTERVAL_MS);
     return () => window.clearInterval(timer);
@@ -328,7 +288,7 @@ export function FilePreviewHost() {
   if (preview === null) return null;
   return (
     <FilePreviewDialog
-      // Remount stateful media viewers for each transfer.
+      // Remount stateful viewers for each preview.
       key={preview.id}
       preview={preview}
       onClose={() => closeFilePreview(preview.id)}
@@ -346,16 +306,8 @@ export function FilePreviewHost() {
   );
 }
 
-/** A writing preview takes the window's height, with the frame filling what
- * the title leaves (a frame sized by hand-counted chrome came out a few
- * pixels off and made the dialog scroll too). Media has no frame; a PDF or
- * card gets a shorter fixed one. */
-const READING_HEIGHT = "calc(100dvh - 2rem)";
-const FITTED_FRAME_HEIGHT = "h-[70dvh]";
-const DOCUMENT_WIDTH = "min(72rem, calc(100vw - 2rem))";
-
-/** A file, in the popup its kind calls for: media at its own size, anything
- * else in a fixed frame. The kind is known from the first message, so the
+/** A file in the popup its kind calls for: media at its own size, anything
+ * else in a scrolling frame. The kind is known from the first message, so the
  * popup has its final shape from the click. */
 function FilePreviewDialog({
   preview,
@@ -369,23 +321,18 @@ function FilePreviewDialog({
 }) {
   const kind = previewKindFor(preview.mimeType, preview.filename);
   const memoryKey = previewMemoryKey(preview);
-  // Media opens at its own size; anything else (PDFs included) gets a frame.
   const media = kind === "image" || kind === "video" || kind === "audio";
-  // Only a picture reports a size; audio and video open at the floor.
+  const reading = kind === "markdown" || kind === "prose";
+  const textual = reading || kind === "text";
   const [imageSize, setImageSize] = React.useState<MediaSize | null>(null);
   const [fullscreen] = usePreviewFullscreen(memoryKey);
-  const [readingFrame, setReadingFrame] = React.useState<HTMLDivElement | null>(
-    null,
-  );
+  const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
-    const frame = readingFrame;
-    if (frame === null) return;
+    // `scrollend` does not bubble, so listen on the frame. One `scroll`
+    // listener per gesture keeps scroll frames out of JavaScript.
+    if (frame === null || !Reflect.has(frame, "onscrollend")) return;
     const id = preview.id;
-    // `scrollend` does not bubble, so listen on the scrolling frame. One
-    // `scroll` listener per gesture keeps scroll frames out of JavaScript.
-    if (!Reflect.has(frame, "onscrollend")) return;
-
     const start = () => beginFilePreviewScroll(id);
     const listen = () =>
       frame.addEventListener("scroll", start, { once: true, passive: true });
@@ -399,114 +346,101 @@ function FilePreviewDialog({
       frame.removeEventListener("scroll", start);
       frame.removeEventListener("scrollend", finish);
     };
-  }, [preview.id, readingFrame]);
+  }, [preview.id, frame]);
 
-  // Read here rather than in the body: the contents toggle in the corner
+  // The text is read here rather than in the body, since the contents corner
   // depends on what the document holds.
-  const textual = kind === "text" || kind === "prose" || kind === "markdown";
-  const textBlob = preview.contents?.blob ?? null;
-  const textContinuityKey = `${memoryKey}\0${preview.filename}\0${kind}`;
-  const [paintedTextKey, setPaintedTextKey] = React.useState<string | null>(
-    null,
-  );
+  const textKey = `${memoryKey}\0${preview.filename}\0${kind}`;
+  const [paintedKey, setPaintedKey] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!textual || readingFrame === null) return;
+    if (!textual || frame === null) return;
     // From the mounted portal (Base UI may mount it a commit later), two
     // frames give the browser a paint of the spinner before text work.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPaintedTextKey(textContinuityKey));
+    let request = requestAnimationFrame(() => {
+      request = requestAnimationFrame(() => setPaintedKey(textKey));
     });
-    return () => cancelAnimationFrame(frame);
-  }, [readingFrame, textual, textContinuityKey]);
+    return () => cancelAnimationFrame(request);
+  }, [frame, textual, textKey]);
+  const blob = preview.contents?.blob ?? null;
   const completeText = useBlobText(
-    textBlob,
+    blob,
     textual &&
-      paintedTextKey === textContinuityKey &&
+      paintedKey === textKey &&
       (kind !== "markdown" ||
-        (textBlob !== null && markdownRenderAllowed(textBlob.size))),
-    textContinuityKey,
+        (blob !== null && blob.size <= MARKDOWN_RENDER_MAX_SOURCE_BYTES)),
+    textKey,
   );
   const lead =
     preview.textLead ?? completeText?.slice(0, FILE_PREVIEW_LEAD_CHARS) ?? null;
   const stream = preview.textStream;
-  const streamedText =
-    stream !== undefined &&
-    (preview.transferId === null ||
-      stream.sourceVersion === preview.sourceVersion)
-      ? stream.text
-      : null;
-  const text = completeText ?? streamedText ?? lead;
-  const {
-    document,
-    error: markdownError,
-    finishMounting,
-  } = usePreviewMarkdown(
-    kind === "markdown" ? text : null,
-    kind === "markdown" ? lead : null,
-    textContinuityKey,
+  const streamed =
+    preview.transferId === null ||
+    stream?.sourceVersion === preview.sourceVersion
+      ? stream
+      : undefined;
+  const text = completeText ?? streamed?.text ?? lead;
+  const markdown = kind === "markdown";
+  const { document, failed, finishMounting } = usePreviewMarkdown(
+    markdown ? text : null,
+    markdown ? lead : null,
+    textKey,
     completeText !== null || stream?.complete === true,
     completeText !== null,
   );
+  const headings = document?.headings;
   const listed = React.useMemo(
-    () => (document === null ? [] : contentsOf(document.headings)),
-    [document],
+    () => (headings === undefined ? [] : contentsOf(headings)),
+    [headings],
   );
   const [contentsWanted, setContentsWanted] = usePreviewContents(memoryKey);
   // The remembered wish survives an edit that removes the headings.
   const showContents = contentsWanted && listed.length > 0;
 
-  // The spin lasts until the contents it was pressed on are replaced.
-  const [asked, setAsked] = React.useState<FileContents | null>(null);
-  const reloading = asked !== null && asked === preview.contents;
-  React.useEffect(() => {
-    if (!reloading) return;
-    // A button removed while its preview is open never answers.
-    const timer = window.setTimeout(() => setAsked(null), RELOAD_GIVE_UP_MS);
-    return () => window.clearTimeout(timer);
-  }, [reloading]);
-
-  const imageSources = streamedText === null ? undefined : stream?.imageSources;
+  const imageSources = streamed?.imageSources;
+  const pending = completeText === null;
   const imageContext = React.useMemo(
-    () => ({ sources: imageSources, pending: completeText === null }),
-    [imageSources, completeText],
+    () => ({ sources: imageSources, pending }),
+    [imageSources, pending],
   );
+  const limit =
+    markdown && preview.sizeBytes > MARKDOWN_RENDER_MAX_SOURCE_BYTES
+      ? `${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB in-browser markdown render`
+      : textual && preview.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES
+        ? `${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB in-browser text preview`
+        : null;
+  const notice =
+    limit !== null
+      ? `${preview.filename} is over the ${limit} limit. Download it with the button above to read the complete file.`
+      : failed
+        ? "The Markdown preview could not be rendered. Download the file to read the rest."
+        : null;
 
   const body =
     preview.contents === null && (!textual || text === null) ? (
       <PendingBody />
     ) : (
       <>
-        <PreviewImageSourcesContext.Provider value={imageContext}>
+        <PreviewImageSourcesContext value={imageContext}>
           <PreviewBody
             kind={kind}
             preview={preview}
             text={text}
-            showContents={showContents}
             document={document}
+            showContents={showContents}
             imageSize={imageSize}
             onImageSize={setImageSize}
           />
-        </PreviewImageSourcesContext.Provider>
-        {kind === "markdown" && !markdownRenderAllowed(preview.sizeBytes) ? (
-          <PreviewLimit
-            filename={preview.filename}
-            limit={`${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB in-browser markdown render`}
-          />
-        ) : textual && preview.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ? (
-          <PreviewLimit
-            filename={preview.filename}
-            limit={`${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB in-browser text preview`}
-          />
-        ) : markdownError !== null ? (
-          <p role="status" className="text-muted-foreground p-4 text-sm">
-            {markdownError}
-          </p>
-        ) : null}
+        </PreviewImageSourcesContext>
+        {notice !== null && (
+          <div
+            role="status"
+            className="flex h-full min-h-40 items-center justify-center px-6 text-center"
+          >
+            <p className="text-muted-foreground max-w-sm text-sm">{notice}</p>
+          </div>
+        )}
       </>
     );
-
-  // Writing gets the window's full height.
-  const reading = kind === "markdown" || kind === "prose";
   const url = preview.contents?.url ?? null;
 
   return (
@@ -520,17 +454,10 @@ function FilePreviewDialog({
       width={media ? mediaPreviewWidth(imageSize) : DOCUMENT_WIDTH}
       height={reading ? READING_HEIGHT : undefined}
     >
-      {/* The corner controls are in place from the first paint, disabled
-          until the complete file has arrived. */}
+      {/* The corners are in place from the first paint, disabled until the
+          complete file has arrived. */}
       {onReload !== undefined && (
-        <ReloadCorner
-          disabled={preview.contents === null}
-          reloading={reloading}
-          onReload={() => {
-            setAsked(preview.contents);
-            onReload();
-          }}
-        />
+        <ReloadCorner contents={preview.contents} onReload={onReload} />
       )}
       {listed.length > 0 && (
         <PreviewCorner
@@ -562,20 +489,18 @@ function FilePreviewDialog({
         body
       ) : (
         <div
-          ref={setReadingFrame}
+          ref={setFrame}
           data-slot="file-preview-reading-frame"
           onClickCapture={(event) => {
-            if (
-              event.target instanceof Element &&
-              event.target.closest('a[href^="#"]')
-            )
+            const target = event.target;
+            if (target instanceof Element && target.closest('a[href^="#"]'))
               finishMounting();
           }}
           className={cn(
             // `min-h-0` lets the frame scroll; `overscroll-contain` keeps the
             // end of the document from scrolling whatever is behind it.
             "isolate min-h-0 overflow-auto overscroll-contain bg-popover [scrollbar-gutter:stable_both-edges]",
-            fullscreen || reading ? "h-full" : FITTED_FRAME_HEIGHT,
+            fullscreen || reading ? "h-full" : "h-[70dvh]",
           )}
         >
           {body}

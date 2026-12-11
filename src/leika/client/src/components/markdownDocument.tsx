@@ -1,162 +1,152 @@
-// The renderer documents share, and its cache. Apart from MarkdownRenderer so
-// non-components can use it (fast refresh wants component files to export
-// only components).
+// The compiler every document shares, its cache, and image warming. Apart from
+// MarkdownRenderer so non-components can use it (fast refresh wants component
+// files to export only components).
+
+import { cloneElement, type ReactElement } from "react";
 
 import {
   createMarkdownCompiler,
-  MARKDOWN_RENDER_MAX_SOURCE_BYTES,
+  MARKDOWN_RENDER_MAX_SOURCE_BYTES as MAX_BYTES,
   parseMarkdown,
-  type MarkdownComponents,
-  type RenderedDocument,
+  type DocumentHeading,
+  type MarkdownBlock,
 } from "../markdown";
 import { MarkdownImage, MarkdownLink, MarkdownPicture } from "./MarkdownMedia";
 
-// typeset.css draws how documents look; components exist only for what a tag
-// does.
-const components: MarkdownComponents = {
-  // Links leave without a referrer.
+// typeset.css draws how documents look; components exist for what a tag does.
+const compile = createMarkdownCompiler({
   a: MarkdownLink,
-  // Images reserve their measured size, gate what may load, and expand.
   img: MarkdownImage,
   picture: MarkdownPicture,
-  // A wide table scrolls in typeset's wrapper rather than the whole document.
+  // A wide table scrolls in its own wrapper rather than the whole document.
   table: (props) => (
     <div className="typeset-scroll">
       <table {...props} />
     </div>
   ),
+});
+
+/** A drawn document: keyed blocks, which React extends without replacing
+ * earlier DOM, and its headings. */
+export interface RenderedDocument {
+  blocks: { signature: string; element: ReactElement }[];
+  headings: DocumentHeading[];
+}
+
+/** Apply one parse's changed blocks, keeping the elements of unchanged ones. */
+export function patchDocument(
+  document: RenderedDocument | null,
+  patch: {
+    blocks: MarkdownBlock[];
+    count?: number;
+    headings?: DocumentHeading[];
+  },
+): RenderedDocument {
+  const blocks = document?.blocks.slice() ?? [];
+  for (const { index, node, signature } of patch.blocks) {
+    if (blocks[index]?.signature === signature) continue;
+    blocks[index] = {
+      signature,
+      element: cloneElement(compile(node), { key: index }),
+    };
+  }
+  if (patch.count !== undefined) blocks.length = patch.count;
+  return { blocks, headings: patch.headings ?? document?.headings ?? [] };
+}
+
+/** Whether `source` is at most `limit` bytes as UTF-8, without encoding it. */
+export function utf8BytesWithin(source: string, limit: number): boolean {
+  let bytes = 0;
+  for (const char of source) {
+    const code = char.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (bytes > limit) return false;
+  }
+  return true;
+}
+
+const OVERSIZED: RenderedDocument = {
+  blocks: [
+    {
+      signature: "",
+      element: (
+        <p key="limit" role="status">
+          This document is over the 1 MiB in-browser markdown render limit.
+        </p>
+      ),
+    },
+  ],
+  headings: [],
 };
 
-export const compileMarkdown = createMarkdownCompiler(components);
-
-/** Documents the cache keeps: a session's worth of reopened reports. */
-const CACHE_LIMIT = 8;
-/** The cache's bound on held source, in UTF-16 code units. */
-export const MARKDOWN_CACHE_MAX_CHARS = 2 * MARKDOWN_RENDER_MAX_SOURCE_BYTES;
-export const MARKDOWN_WARM_MAX_BYTES = 512 * 1024;
-export const MARKDOWN_WARM_MAX_ASSETS = 128;
-
-/** Recently shown documents, least recently used first. A source keys its
- * parse; a Blob keys the text a preview read from it, so reopening a file
- * needs neither a read nor a reparse. Changed text (including a changed
- * image, whose URL is content-addressed) is a new key. */
-type CacheEntry = { source: string; document: RenderedDocument | null };
-const cache = new Map<string | Blob, CacheEntry>();
+/** Recently shown documents, least recently used first, bounded in entries
+ * and in held characters. A source keys its document; a Blob keys the text a
+ * preview read from it, so reopening a file needs neither a read nor a parse. */
+const cache = new Map<
+  string | Blob,
+  { source: string; document?: RenderedDocument }
+>();
+const CACHE_ENTRIES = 8;
+export const MARKDOWN_CACHE_MAX_CHARS = 2 * MAX_BYTES;
 let cachedChars = 0;
-let warmGeneration = 0;
+let generation = 0;
 
-function cached(key: string | Blob): CacheEntry | undefined {
+export function recallMarkdown(key: string | Blob) {
   const entry = cache.get(key);
   if (entry !== undefined) {
-    // Reinsert so the map's order stays the order of last use.
     cache.delete(key);
     cache.set(key, entry);
   }
   return entry;
 }
 
-function remember(key: string | Blob, entry: CacheEntry): void {
+export function rememberMarkdown(
+  key: string | Blob,
+  source: string,
+  document?: RenderedDocument,
+): void {
   const replaced = cache.get(key);
-  if (replaced !== undefined) cachedChars -= replaced.source.length;
   cache.delete(key);
+  if (replaced !== undefined) cachedChars -= replaced.source.length;
   // Text past the render limit would push out everything else.
-  if (entry.source.length > MARKDOWN_RENDER_MAX_SOURCE_BYTES) return;
-  cache.set(key, entry);
-  cachedChars += entry.source.length;
-  while (cache.size > CACHE_LIMIT || cachedChars > MARKDOWN_CACHE_MAX_CHARS) {
-    const [oldestKey, oldest] = cache.entries().next().value!;
+  if (source.length > MAX_BYTES) return;
+  cache.set(key, { source, document });
+  cachedChars += source.length;
+  for (const [oldestKey, oldest] of cache) {
+    if (cache.size <= CACHE_ENTRIES && cachedChars <= MARKDOWN_CACHE_MAX_CHARS)
+      break;
     cache.delete(oldestKey);
     cachedChars -= oldest.source.length;
   }
 }
 
-export function markdownRenderAllowed(sizeBytes: number): boolean {
-  return sizeBytes <= MARKDOWN_RENDER_MAX_SOURCE_BYTES;
-}
-
-/** Count UTF-8 bytes without allocating an equally large encoded copy. */
-export function markdownSourceBytesAtMost(
-  source: string,
-  maximum: number,
-): number | null {
-  let bytes = 0;
-  for (let index = 0; index < source.length; index += 1) {
-    const first = source.charCodeAt(index);
-    if (first < 0x80) bytes += 1;
-    else if (first < 0x800) bytes += 2;
-    else if (first >= 0xd800 && first <= 0xdbff) {
-      const second = source.charCodeAt(index + 1);
-      if (second >= 0xdc00 && second <= 0xdfff) {
-        bytes += 4;
-        index += 1;
-      } else {
-        bytes += 3;
-      }
-    } else bytes += 3;
-    if (bytes > maximum) return null;
-  }
-  return bytes;
-}
-
-/** Turn markdown into elements, remembering recently shown documents. */
+/** Draw a document, reusing a recently drawn one. */
 export function renderMarkdown(source: string): RenderedDocument {
-  const known = cached(source)?.document;
-  if (known) return known;
-  if (
-    markdownSourceBytesAtMost(source, MARKDOWN_RENDER_MAX_SOURCE_BYTES) === null
-  ) {
-    return {
-      element: (
-        <p role="status">
-          This document is over the 1 MiB in-browser markdown render limit.
-        </p>
-      ),
-      headings: [],
-    };
-  }
-  const document = compileMarkdown(parseMarkdown(source));
-  remember(source, { source, document });
+  const known = recallMarkdown(source)?.document;
+  if (known !== undefined) return known;
+  if (!utf8BytesWithin(source, MAX_BYTES)) return OVERSIZED;
+  const document = patchDocument(null, parseMarkdown(source));
+  rememberMarkdown(source, source, document);
   return document;
-}
-
-/** The parse of `source`, if it is still remembered. */
-export function cachedMarkdownDocument(
-  source: string,
-): RenderedDocument | null {
-  return cached(source)?.document ?? null;
-}
-
-/** Remember a parse made elsewhere -- a preview's, made in a worker. */
-export function rememberMarkdownDocument(
-  source: string,
-  document: RenderedDocument,
-): void {
-  remember(source, { source, document });
-}
-
-/** The text a preview read out of `blob`, if it is still remembered. */
-export function cachedPreviewText(blob: Blob): string | null {
-  return cached(blob)?.source ?? null;
-}
-
-export function rememberPreviewText(blob: Blob, text: string): void {
-  remember(blob, { source: text, document: null });
 }
 
 export function resetMarkdownDocumentCache(): void {
   cache.clear();
   cachedChars = 0;
-  warmGeneration += 1;
+  generation += 1;
 }
 
-/** Prefetch a warmed document's (immutable) images before it is opened.
- * URLs keep their `?w=&h=`, the exact address the `<img>` will request. */
+export const MARKDOWN_WARM_MAX_BYTES = 512 * 1024;
+export const MARKDOWN_WARM_MAX_ASSETS = 128;
+
+/** Prefetch a warmed document's immutable images before it is opened, at the
+ * exact URLs (with `?w=&h=`) its images will request. */
 export function warmMarkdownBlob(blob: Blob): void {
   if (blob.size > MARKDOWN_WARM_MAX_BYTES) return;
-  const generation = warmGeneration;
+  const started = generation;
   void blob.text().then((source) => {
     // A reconnect may have replaced the server these URLs belong to.
-    if (generation !== warmGeneration) return;
+    if (started !== generation) return;
     const urls = new Set(
       source.match(/\/leika-assets\/[\w.-]+(?:\?w=\d+&h=\d+)?/g),
     );

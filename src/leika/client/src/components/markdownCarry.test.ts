@@ -2,66 +2,48 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   cancelMarkdownCarry,
-  MARKDOWN_CARRY_DURATION_MS,
+  MARKDOWN_CARRY_DURATION_MS as DURATION,
   MARKDOWN_CARRY_SETTLEMENT_FRAMES,
   startMarkdownCarry,
   type MarkdownCarryPlatform,
 } from "./markdownCarry";
 
-function elements(initialTargetTop: number) {
-  const frame = new EventTarget() as unknown as HTMLElement;
-  const target = {} as HTMLElement;
-  let targetTop = initialTargetTop;
-  let frameConnected = true;
-  let targetConnected = true;
+/** A 100px frame over 1,000px of document, and a target at `top`. */
+function elements(top: number) {
+  const frame = new EventTarget() as HTMLElement;
+  const live = { top, frame: true, target: true };
   Object.defineProperties(frame, {
-    clientHeight: { configurable: true, value: 100 },
-    getBoundingClientRect: {
-      configurable: true,
-      value: () => ({ top: 0 }) as DOMRect,
-    },
-    isConnected: { configurable: true, get: () => frameConnected },
-    scrollHeight: { configurable: true, value: 1_000 },
-    scrollTop: { configurable: true, writable: true, value: 0 },
+    clientHeight: { value: 100 },
+    scrollHeight: { value: 1_000 },
+    scrollTop: { writable: true, value: 0 },
+    getBoundingClientRect: { value: () => ({ top: 0 }) },
+    isConnected: { get: () => live.frame },
   });
-  Object.defineProperties(target, {
-    getBoundingClientRect: {
-      configurable: true,
-      value: () => ({ top: targetTop - frame.scrollTop }) as DOMRect,
+  const target = {
+    getBoundingClientRect: () => ({ top: live.top - frame.scrollTop }),
+    get isConnected() {
+      return live.target;
     },
-    isConnected: { configurable: true, get: () => targetConnected },
-  });
-  return {
-    disconnect: (element: "frame" | "target") => {
-      if (element === "frame") frameConnected = false;
-      else targetConnected = false;
-    },
-    frame,
-    target,
-    setTargetTop: (top: number) => {
-      targetTop = top;
-    },
-  };
+  } as unknown as HTMLElement;
+  return { frame, target, live };
 }
 
+/** Animation frames run by hand, oldest first. */
 function fakeFrames() {
   let next = 0;
   const callbacks = new Map<number, (now: number) => void>();
   const platform: MarkdownCarryPlatform = {
     now: () => 0,
     requestFrame: (callback) => {
-      next += 1;
-      callbacks.set(next, callback);
+      callbacks.set(++next, callback);
       return next;
     },
-    cancelFrame: vi.fn((handle: number) => callbacks.delete(handle)),
+    cancelFrame: (handle) => callbacks.delete(handle),
   };
   const run = (now: number) => {
-    const entry = callbacks.entries().next().value as
-      [number, (at: number) => void] | undefined;
-    expect(entry).toBeDefined();
-    callbacks.delete(entry![0]);
-    entry![1](now);
+    const [handle, callback] = callbacks.entries().next().value!;
+    callbacks.delete(handle);
+    callback(now);
   };
   return { callbacks, platform, run };
 }
@@ -71,140 +53,100 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("markdown carry ownership", () => {
+describe("markdown carry", () => {
   it("tracks layout changes during animation and bounded settlement", () => {
-    const owner = {};
-    const { frame, target, setTargetTop } = elements(500);
+    const { frame, target, live } = elements(500);
     const { callbacks, platform, run } = fakeFrames();
-    startMarkdownCarry(frame, target, owner, platform);
+    startMarkdownCarry(frame, target, {}, platform);
     expect(callbacks.size).toBe(1);
 
-    run(MARKDOWN_CARRY_DURATION_MS / 2);
+    run(DURATION / 2);
     expect(frame.scrollTop).toBe(437.5);
-    setTargetTop(700);
-    run(MARKDOWN_CARRY_DURATION_MS);
+    live.top = 700;
+    run(DURATION);
     expect(frame.scrollTop).toBe(700);
     expect(callbacks.size).toBe(1);
 
-    setTargetTop(760);
-    run(MARKDOWN_CARRY_DURATION_MS + 16);
+    live.top = 760;
+    run(DURATION + 16);
     expect(frame.scrollTop).toBe(760);
     for (let at = 2; at <= MARKDOWN_CARRY_SETTLEMENT_FRAMES; at += 1)
-      run(MARKDOWN_CARRY_DURATION_MS + at * 16);
+      run(DURATION + at * 16);
     expect(callbacks.size).toBe(0);
   });
 
-  it("releases ownership after the settlement cap while the target keeps moving", () => {
-    // A streaming document can move its target every frame; the cap is what
+  it("stops at the settlement cap while the target keeps moving", () => {
+    // A streaming document can move the target every frame; only the cap
     // ends the frame loop then.
-    const { frame, target, setTargetTop } = elements(500);
+    const { frame, target, live } = elements(500);
     const { callbacks, platform, run } = fakeFrames();
     startMarkdownCarry(frame, target, {}, platform);
-    run(MARKDOWN_CARRY_DURATION_MS);
+    run(DURATION);
     for (let at = 1; at <= MARKDOWN_CARRY_SETTLEMENT_FRAMES; at += 1) {
       expect(callbacks.size).toBe(1);
-      setTargetTop(500 + at * 10);
-      run(MARKDOWN_CARRY_DURATION_MS + at * 16);
+      live.top = 500 + at * 10;
+      run(DURATION + at * 16);
     }
     expect(callbacks.size).toBe(0);
   });
 
-  it("a stale callback cannot clear or reschedule a newer generation", () => {
-    const first = {};
-    const second = {};
-    const { callbacks, platform } = fakeFrames();
-    const firstElements = elements(100);
-    const secondElements = elements(200);
-    startMarkdownCarry(
-      firstElements.frame,
-      firstElements.target,
-      first,
-      platform,
-    );
-    const stale = callbacks.get(1)!;
-    startMarkdownCarry(
-      secondElements.frame,
-      secondElements.target,
-      second,
-      platform,
-    );
-
-    stale(MARKDOWN_CARRY_DURATION_MS);
-    expect(callbacks.size).toBe(1);
-    cancelMarkdownCarry(second);
-  });
-
-  it("renderer cleanup cancels only its own active carry", () => {
-    const first = {};
-    const second = {};
-    const { callbacks, platform } = fakeFrames();
-    const firstElements = elements(100);
-    const secondElements = elements(100);
-    startMarkdownCarry(
-      firstElements.frame,
-      firstElements.target,
-      first,
-      platform,
-    );
-    cancelMarkdownCarry(first);
-    expect(callbacks.size).toBe(0);
-
-    startMarkdownCarry(
-      secondElements.frame,
-      secondElements.target,
-      second,
-      platform,
-    );
-    cancelMarkdownCarry(first);
-    expect(callbacks.size).toBe(1);
-    cancelMarkdownCarry(second);
-    expect(callbacks.size).toBe(0);
-  });
-
-  it.each(["wheel", "touchstart", "pointerdown", "keydown"])(
-    "cancels and removes listeners on %s",
-    (event) => {
-      const owner = {};
-      const { frame, target } = elements(100);
-      const add = vi.spyOn(frame, "addEventListener");
-      const remove = vi.spyOn(frame, "removeEventListener");
-      const { callbacks, platform } = fakeFrames();
-      startMarkdownCarry(frame, target, owner, platform);
-
-      frame.dispatchEvent(new Event(event));
-
-      expect(callbacks.size).toBe(0);
-      expect(remove).toHaveBeenCalledTimes(4);
-      if (event !== "keydown")
-        expect(add).toHaveBeenCalledWith(event, expect.any(Function), {
-          passive: true,
-        });
-    },
-  );
-
-  it.each(["frame", "target"] as const)(
-    "cancels and removes listeners when the %s disconnects",
-    (disconnected) => {
-      const owner = {};
-      const { disconnect, frame, target } = elements(100);
-      const remove = vi.spyOn(frame, "removeEventListener");
-      const { callbacks, platform, run } = fakeFrames();
-      startMarkdownCarry(frame, target, owner, platform);
-      disconnect(disconnected);
-
-      run(16);
-
-      expect(callbacks.size).toBe(0);
-      expect(remove).toHaveBeenCalledTimes(4);
-    },
-  );
-
   it("clamps the live destination to the scrolling range", () => {
-    const owner = {};
     const { frame, target } = elements(2_000);
     const { platform, run } = fakeFrames();
-    startMarkdownCarry(frame, target, owner, platform);
-    run(MARKDOWN_CARRY_DURATION_MS);
+    startMarkdownCarry(frame, target, {}, platform);
+    run(DURATION);
     expect(frame.scrollTop).toBe(900);
+  });
+
+  it("a stale callback cannot clear or reschedule a newer carry", () => {
+    const { callbacks, platform } = fakeFrames();
+    const first = elements(100);
+    startMarkdownCarry(first.frame, first.target, {}, platform);
+    const stale = callbacks.get(1)!;
+    const second = elements(200);
+    startMarkdownCarry(second.frame, second.target, {}, platform);
+    stale(DURATION);
+    expect(callbacks.size).toBe(1);
+  });
+
+  it("renderer cleanup cancels only its own carry", () => {
+    const [first, second] = [{}, {}];
+    const { callbacks, platform } = fakeFrames();
+    const { frame, target } = elements(100);
+    startMarkdownCarry(frame, target, first, platform);
+    cancelMarkdownCarry(first);
+    expect(callbacks.size).toBe(0);
+
+    startMarkdownCarry(frame, target, second, platform);
+    cancelMarkdownCarry(first);
+    expect(callbacks.size).toBe(1);
+    cancelMarkdownCarry(second);
+    expect(callbacks.size).toBe(0);
+  });
+
+  it.each([
+    ["the reader's wheel", "wheel"],
+    ["the reader's touch", "touchstart"],
+    ["the reader's pointer", "pointerdown"],
+    ["the reader's key", "keydown"],
+    ["the frame disconnecting", "frame"],
+    ["the target disconnecting", "target"],
+  ] as const)("%s cancels it and removes its listeners", (_, cause) => {
+    const { frame, target, live } = elements(100);
+    const add = vi.spyOn(frame, "addEventListener");
+    const remove = vi.spyOn(frame, "removeEventListener");
+    const { callbacks, platform, run } = fakeFrames();
+    startMarkdownCarry(frame, target, {}, platform);
+    if (cause === "frame" || cause === "target") {
+      live[cause] = false;
+      run(16);
+    } else {
+      frame.dispatchEvent(new Event(cause));
+      expect(add).toHaveBeenCalledWith(cause, expect.any(Function), {
+        passive: true,
+      });
+    }
+    expect(callbacks.size).toBe(0);
+    expect(remove).toHaveBeenCalledTimes(4);
   });
 });

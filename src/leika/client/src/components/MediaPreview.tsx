@@ -12,12 +12,10 @@ import { cn } from "@/lib/utils";
 import { HintTooltip } from "./common";
 import { usePreviewFullscreen } from "./previewFlags";
 
-/** A media element with the hover-revealed control that opens its preview.
- * Focus and coarse pointers (which never hover) reveal the control too.
- * Without `onExpand` (the copy inside the preview) there is no control.
- * `inline` draws it on a block `span`, for images inside a Markdown paragraph
- * or link, where a `div` is invalid; block, because Tailwind's base already
- * makes a bare image block-level. */
+/** Media with a hover-revealed control that opens its preview; focus and
+ * coarse pointers (which never hover) reveal it too. No `onExpand`, no
+ * control. `inline` draws it on a block `span`, valid inside a Markdown
+ * paragraph or link. */
 export function MediaSurface({
   subject,
   accessibleLabel,
@@ -41,11 +39,10 @@ export function MediaSurface({
   const label = `Expand ${subject}`;
   const expand = onExpand !== undefined && (
     <HintTooltip hint={label}>
+      {/* A GUI row's height, bottom-right, away from titles and legends. */}
       <Button
         variant="secondary"
         size="icon-sm"
-        // 24px, a GUI row's height; `icon-xs` would also shrink the glyph.
-        // Bottom-right, away from titles and legends.
         className="absolute right-2 bottom-2 size-6 opacity-0 group-hover/media:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
         onClick={onExpand}
         aria-label={accessibleLabel ?? label}
@@ -70,7 +67,7 @@ export function MediaSurface({
   );
 }
 
-/** An icon button in the preview's top-right row. `offset` is its `right-*`
+/** An icon button in the preview's top-right row; `offset` is its `right-*`
  * class, one 2rem step in from the close per control. */
 export function PreviewCorner({
   hint,
@@ -90,14 +87,14 @@ export function PreviewCorner({
   );
 }
 
-/** The popup media opens in, at the width its caller asks for (see
- * `mediaPreviewWidth`), or the whole window once the reader asks for that;
- * that choice is remembered against `rememberAs`.
+/** The popup media opens in, at the width its caller asks for, or the whole
+ * window once the reader asks, remembered against `rememberAs` (a source or
+ * pane uuid, or a file's name). A `height` makes the body take the room left
+ * below the title, which a scrolling document needs.
  *
- * Focus lands on the popup itself rather than its first button: focusing a
- * tooltipped corner control under keyboard modality opens its tooltip, which
- * then swallows the Escape meant for the dialog. Focus is not returned on
- * close, which would draw an unasked-for ring (and tooltip) on the opener. */
+ * The popup itself takes focus: a focused tooltipped corner would open its
+ * tooltip, which swallows the Escape meant for the dialog. Focus is not
+ * returned on close, which would draw a ring and tooltip on the opener. */
 export function MediaPreview({
   open,
   onOpenChange,
@@ -110,13 +107,8 @@ export function MediaPreview({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  /** What "fill the window" is remembered for: a source or pane uuid, or a
-   * file's name. */
   rememberAs: string;
-  /** CSS width. Defaults to the stock 4xl content width. */
   width?: string;
-  /** CSS height. Given, the body takes the room left below the title, which
-   * a scrolling document needs; left out, the popup fits its contents. */
   height?: string;
   children: React.ReactNode;
 }) {
@@ -129,23 +121,20 @@ export function MediaPreview({
         initialFocus={popupRef}
         finalFocus={false}
         // Opaque from the first frame: animating a near-viewport surface over
-        // live Plotly canvases makes those layers part of every opening frame.
+        // live Plotly canvases makes them part of every opening frame.
         presentation="viewer"
         className={cn(
-          // `transition-none`: with the default `all`, resizes (the measured
-          // width replacing the floor, going full-window) half-interpolated,
-          // sliding some properties and snapping others.
+          // With the default `all`, resizes half-interpolated.
           "isolate transition-none",
           fullscreen
             ? "top-0 left-0 h-dvh max-w-none translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none shadow-none ring-0 sm:max-w-none"
             : cn(
-                // The second row is `minmax(0,1fr)`, not `auto`: an `auto` row
-                // grows the popup to a tall document, making the popup a second
-                // scroller around the reader's.
+                // An `auto` row would grow the popup to a tall document,
+                // making it a second scroller around the reader's.
                 "max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-auto",
                 width === undefined ? "sm:max-w-4xl" : "sm:max-w-none",
-                // A fixed-height reader is centred with margins rather than a
-                // transform, which would keep the document in a raster layer.
+                // Centred by margins: a transform would keep the document in
+                // a raster layer.
                 height !== undefined &&
                   "top-4 right-0 left-0 mx-auto translate-x-0 translate-y-0",
               ),
@@ -165,9 +154,8 @@ export function MediaPreview({
         >
           {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
         </PreviewCorner>
-        {/* A plain block: full-window it gives the media and document frame a
-            height to fill. As a grid it sized its row to the media, and
-            windowed `min-h-0` here let the popup grow a second scrollbar. */}
+        {/* A plain block: full-window it gives the media and frame a height
+            to fill, where a grid sized its row to the media. */}
         <div className={cn(fullscreen && "h-full")}>{children}</div>
       </DialogContent>
     </Dialog>

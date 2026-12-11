@@ -1,15 +1,14 @@
-// Images inside a Markdown document. The parsed document is cached by source,
-// so it cannot capture a callback; a controller around it supplies one through
-// context and owns the document's single image preview.
+// Images inside a Markdown document. A drawn document is cached by source, so
+// it cannot capture a callback: a controller around it supplies one through
+// context and owns the document's one image viewer.
 
 import * as React from "react";
+
+import { cn } from "@/lib/utils";
 import {
   PreviewImageSourcesContext,
   previewImageSourceKey,
 } from "../filePreview";
-
-import { cn } from "@/lib/utils";
-
 import { MediaImage } from "./MediaImage";
 import { MediaPreview, MediaSurface } from "./MediaPreview";
 import {
@@ -19,10 +18,12 @@ import {
 } from "./mediaPreviewSize";
 import { usePreviewFullscreen } from "./previewFlags";
 
+type AnchorProps = React.AnchorHTMLAttributes<HTMLAnchorElement>;
+
 interface MarkdownImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   /** Set by MarkdownLink, so the expand button is the anchor's sibling
    * rather than interactive content inside it. */
-  linkedBy?: React.AnchorHTMLAttributes<HTMLAnchorElement>;
+  linkedBy?: AnchorProps;
   src?: string;
 }
 
@@ -35,28 +36,37 @@ interface SelectedImage {
   titleAttribute?: string;
 }
 
-const MarkdownMediaContext = React.createContext<{
-  openImage: (image: SelectedImage) => void;
-} | null>(null);
-const InsideUnliftedLinkContext = React.createContext(false);
+const OpenImageContext = React.createContext<
+  ((image: SelectedImage) => void) | null
+>(null);
+const InsideLinkContext = React.createContext(false);
 
-/** Whether a document's image is drawn: only Leika's assets and inline
- * `data:image/` URLs are, so opening a document never makes a request the
- * reader did not ask for. An asset's measured size rides in its URL query,
- * because an HTML tag on a line of its own would open an HTML block. */
-function drawableImage(
-  src: string | undefined,
-): { size: MediaSize | null } | null {
-  if (src?.startsWith("/leika-assets/")) {
-    const measured = /[?&]w=(\d+)&h=(\d+)/.exec(src);
-    return {
-      size:
-        measured === null
-          ? null
-          : { width: Number(measured[1]), height: Number(measured[2]) },
-    };
-  }
-  return src?.startsWith("data:image/") ? { size: null } : null;
+/** Give one drawn document one image viewer. */
+export function MarkdownMediaController({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  // The selection outlives `open` until the dialog's teardown finishes, so
+  // its title and media do not vanish separately.
+  const [selected, setSelected] = React.useState<SelectedImage | null>(null);
+  const [open, setOpen] = React.useState(false);
+  const openImage = React.useCallback((image: SelectedImage) => {
+    setSelected(image);
+    setOpen(true);
+  }, []);
+  return (
+    <OpenImageContext value={openImage}>
+      {children}
+      {selected !== null && (
+        <SelectedImagePreview
+          image={selected}
+          open={open}
+          onOpenChange={setOpen}
+        />
+      )}
+    </OpenImageContext>
+  );
 }
 
 function SelectedImagePreview({
@@ -89,144 +99,111 @@ function SelectedImagePreview({
   );
 }
 
-/** Give one rendered document one shared image viewer. */
-export function MarkdownMediaController({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  // The selection outlives `open` until the dialog's teardown finishes, so its
-  // title and media do not vanish separately.
-  const [selected, setSelected] = React.useState<SelectedImage | null>(null);
-  const [open, setOpen] = React.useState(false);
-  const openImage = React.useCallback((image: SelectedImage) => {
-    setSelected(image);
-    setOpen(true);
-  }, []);
-  const context = React.useMemo(() => ({ openImage }), [openImage]);
-
-  return (
-    <MarkdownMediaContext value={context}>
-      {children}
-      {selected === null ? null : (
-        <SelectedImagePreview
-          image={selected}
-          open={open}
-          onOpenChange={setOpen}
-        />
-      )}
-    </MarkdownMediaContext>
-  );
+/** Whether an image is drawn, and its measured size: only Leika's assets and
+ * inline `data:image/` URLs are drawn, so opening a document makes no request
+ * the reader did not ask for. An asset's size rides in its URL query, since an
+ * HTML tag on a line of its own would open an HTML block. */
+function drawable(src: string | undefined): { size: MediaSize | null } | null {
+  if (src?.startsWith("data:image/")) return { size: null };
+  if (!src?.startsWith("/leika-assets/")) return null;
+  const measured = /[?&]w=(\d+)&h=(\d+)/.exec(src);
+  return {
+    size: measured && {
+      width: Number(measured[1]),
+      height: Number(measured[2]),
+    },
+  };
 }
 
-/** A compact identity for the remembered full-window flag. A document may
- * use multi-megabyte data URLs, so two 32-bit hashes and the length stand in
- * for the source rather than retaining it. */
+/** A compact key for an image's remembered full-window flag, since a data URL
+ * can be megabytes. */
 function imageMemoryKey(src: string): string {
-  let first = 0x811c9dc5;
-  let second = 0x9e3779b9;
+  let hash = 0x811c9dc5;
   for (let index = 0; index < src.length; index += 1) {
-    const code = src.charCodeAt(index);
-    first = Math.imul(first ^ code, 0x01000193);
-    second = Math.imul(second ^ code, 0x85ebca6b);
+    hash = Math.imul(hash ^ src.charCodeAt(index), 0x01000193);
   }
-  return `markdown-image:${src.length.toString(36)}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
+  return `markdown-image:${src.length.toString(36)}:${(hash >>> 0).toString(36)}`;
 }
 
-function anchorAround(
-  image: React.ReactElement,
-  linkedBy: React.AnchorHTMLAttributes<HTMLAnchorElement> | undefined,
-): React.ReactElement {
-  if (linkedBy === undefined) return image;
+function linked(content: React.ReactNode, link: AnchorProps | undefined) {
+  if (link === undefined) return content;
   return (
-    <a {...linkedBy} rel="noreferrer noopener">
-      {image}
+    <a {...link} rel="noreferrer noopener">
+      {content}
     </a>
   );
 }
 
 /** An image made by Markdown, expandable when a controller owns it. */
-export function MarkdownImage({
-  linkedBy,
-  ...sourceProps
-}: MarkdownImageProps) {
-  const controller = React.useContext(MarkdownMediaContext);
-  const insideUnliftedLink = React.useContext(InsideUnliftedLinkContext);
-  const preview = React.useContext(PreviewImageSourcesContext);
+export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
+  const openImage = React.useContext(OpenImageContext);
+  const insideLink = React.useContext(InsideLinkContext);
+  const streamed = React.useContext(PreviewImageSourcesContext);
   const imageRef = React.useRef<HTMLImageElement | null>(null);
 
   // A streamed preview names figures relative to the document until the
   // server has registered each one.
   let resolved: string | undefined;
   try {
-    resolved = preview?.sources?.get(
-      previewImageSourceKey(sourceProps.src ?? ""),
-    );
+    resolved = streamed?.sources?.get(previewImageSourceKey(props.src ?? ""));
   } catch {
     // An unparseable reference resolves to nothing, like an unknown one.
   }
-  if (preview?.pending && resolved === undefined) {
-    return sourceProps.alt
-      ? anchorAround(
-          <span className="block text-center text-sm text-muted-foreground">
-            {sourceProps.alt}
-          </span>,
-          linkedBy,
-        )
-      : null;
+  if (streamed?.pending && resolved === undefined) {
+    if (!props.alt) return null;
+    const alt = (
+      <span className="block text-center text-sm text-muted-foreground">
+        {props.alt}
+      </span>
+    );
+    return linked(alt, linkedBy);
   }
-  const src = resolved ?? sourceProps.src;
-  const drawable = drawableImage(src);
-  if (src === undefined || drawable === null) {
+  const src = resolved ?? props.src;
+  const allowed = drawable(src);
+  if (src === undefined || allowed === null) {
     // Never fetched: the image is a link the reader can choose to follow.
-    const text = sourceProps.alt?.trim() || src;
     const link =
-      linkedBy ??
-      (src === undefined || insideUnliftedLink ? undefined : { href: src });
-    return anchorAround(<>{text}</>, link);
+      linkedBy ?? (src === undefined || insideLink ? undefined : { href: src });
+    return linked(props.alt?.trim() || src, link);
   }
 
   // A measured asset's box is reserved, so its fetch can wait until the
   // reader nears it without moving the document.
-  const deferred = drawable.size !== null;
+  const deferred = allowed.size !== null;
   const image = (
     <MediaImage
       ref={imageRef}
-      {...sourceProps}
+      {...props}
       src={src}
-      width={drawable.size?.width ?? sourceProps.width}
-      height={drawable.size?.height ?? sourceProps.height}
+      width={allowed.size?.width ?? props.width}
+      height={allowed.size?.height ?? props.height}
       className={cn(
         "text-center text-sm text-muted-foreground",
-        sourceProps.className,
+        props.className,
       )}
-      loading={deferred ? "lazy" : sourceProps.loading}
-      decoding={deferred ? "async" : sourceProps.decoding}
+      loading={deferred ? "lazy" : props.loading}
+      decoding={deferred ? "async" : props.decoding}
     />
   );
+  // A link with other children cannot lift the image out, so it stays an
+  // ordinary link with no nested control.
+  if (openImage === null || insideLink) return linked(image, linkedBy);
 
-  // A link with mixed children cannot lift the image out, so it stays an
-  // ordinary link with no nested interactive control.
-  if (controller === null || insideUnliftedLink) {
-    return anchorAround(image, linkedBy);
-  }
-
-  const title = sourceProps.alt?.trim() || "Image";
+  const title = props.alt?.trim() || "Image";
   const expand = () => {
     const element = imageRef.current;
-    controller.openImage({
-      alt: sourceProps.alt ?? "",
+    openImage({
+      alt: props.alt ?? "",
       key: imageMemoryKey(src),
       size:
         element !== null && element.naturalWidth > 0
           ? { width: element.naturalWidth, height: element.naturalHeight }
-          : drawable.size,
+          : allowed.size,
       src,
       title,
-      titleAttribute: sourceProps.title,
+      titleAttribute: props.title,
     });
   };
-
   return (
     <MediaSurface
       subject="image"
@@ -234,45 +211,32 @@ export function MarkdownImage({
       inline
       onExpand={expand}
     >
-      {anchorAround(image, linkedBy)}
+      {linked(image, linkedBy)}
     </MediaSurface>
   );
 }
 
 /** A link that hoists a sole image's expand button beside the anchor. */
-export function MarkdownLink({
-  children,
-  ...props
-}: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+export function MarkdownLink({ children, ...props }: AnchorProps) {
   const child = React.Children.toArray(children)[0];
   if (
     React.Children.count(children) === 1 &&
     React.isValidElement<MarkdownImageProps>(child) &&
     child.type === MarkdownImage
   ) {
-    return React.cloneElement(child, {
-      linkedBy: { ...props, children },
-    });
+    return React.cloneElement(child, { linkedBy: { ...props, children } });
   }
   return (
-    <InsideUnliftedLinkContext value={true}>
-      <a {...props} rel="noreferrer noopener">
-        {children}
-      </a>
-    </InsideUnliftedLinkContext>
+    <InsideLinkContext value={true}>
+      {linked(children, props)}
+    </InsideLinkContext>
   );
 }
 
 /** Draw only a picture's fallback image: `source[srcset]` starts fetching
  * before anything can vet its address. */
-export function MarkdownPicture(
-  props: React.HTMLAttributes<HTMLPictureElement>,
-) {
-  return (
-    <>
-      {React.Children.toArray(props.children).filter(
-        (child) => React.isValidElement(child) && child.type === MarkdownImage,
-      )}
-    </>
+export function MarkdownPicture({ children }: { children?: React.ReactNode }) {
+  return React.Children.toArray(children).filter(
+    (child) => React.isValidElement(child) && child.type === MarkdownImage,
   );
 }
