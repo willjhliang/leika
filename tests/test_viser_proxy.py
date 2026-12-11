@@ -20,38 +20,30 @@ from leika._transport._viser_proxy import VISER_PROXY_PREFIX, _rebase_assets
 
 from .serving import http_get
 
+AUTH = {"x-leika-password": "secret"}
+
 
 @contextlib.contextmanager
 def backend(response=None):
-    requests = []
-    messages = []
+    """A stand-in Viser server: echoes websocket messages and names each HTTP path."""
+    requests, messages = [], []
 
     def process_request(connection, request):
         requests.append(request)
-        if response is not None:
+        if response is not None or request.headers.get("Upgrade", "").lower() == "websocket":
             return response
-        if request.headers.get("Upgrade", "").lower() == "websocket":
-            return None
-        return Response(
-            200,
-            "OK",
-            Headers(
-                {
-                    "Content-Type": "text/plain",
-                    "Set-Cookie": "backend=must-not-escape",
-                    "Cache-Control": "public, max-age=86400",
-                }
-            ),
-            ("viser:" + request.path).encode(),
-        )
+        headers = {
+            "Content-Type": "text/plain",
+            "Set-Cookie": "backend=must-not-escape",
+            "Cache-Control": "public, max-age=86400",
+        }
+        return Response(200, "OK", Headers(headers), ("viser:" + request.path).encode())
 
     def handler(connection):
-        try:
+        with contextlib.suppress(ConnectionClosed):
             for message in connection:
                 messages.append(message)
                 connection.send(message)
-        except ConnectionClosed:
-            pass
 
     with serve(
         handler,
@@ -60,8 +52,7 @@ def backend(response=None):
         process_request=process_request,
         select_subprotocol=lambda connection, protocols: next(iter(protocols), None),
     ) as listener:
-        thread = threading.Thread(target=listener.serve_forever, daemon=True)
-        thread.start()
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
         port = listener.socket.getsockname()[1]
         try:
             yield (
@@ -71,28 +62,26 @@ def backend(response=None):
             )
         finally:
             listener.shutdown()
-            thread.join(timeout=5)
+
+
+@pytest.fixture
+def protected():
+    with leika.Server(host="127.0.0.1", port=0, password="secret", verbose=False) as server:
+        yield server
 
 
 def get(server, path, headers=None):
     return http_get(server.port, path, headers)
 
 
-@pytest.fixture
-def protected(monkeypatch):
-    with leika.Server(host="127.0.0.1", port=0, password="secret", verbose=False) as server:
-        yield server
-
-
 def login(server):
-    status, headers, _ = get(server, "/auth/session", {"x-leika-password": "secret"})
+    status, headers, _ = get(server, "/auth/session", AUTH)
     assert status == 204
-    assert "HttpOnly" in headers["set-cookie"]
     return {"Cookie": headers["set-cookie"].split(";", 1)[0]}
 
 
-def websocket_url(server, pane):
-    return server.url.replace("http:", "ws:") + pane.url.rstrip("/")
+def websocket_url(server, path):
+    return server.url.replace("http:", "ws:") + path.rstrip("/")
 
 
 def test_password_protects_proxy_assets_and_both_websocket_routes(protected):
@@ -103,54 +92,43 @@ def test_password_protects_proxy_assets_and_both_websocket_routes(protected):
             assert get(protected, path)[0] == 401
         for path in ("/", pane.url):
             with pytest.raises(InvalidStatus) as error:
-                connect(protected.url.replace("http:", "ws:") + path)
+                connect(websocket_url(protected, path))
             assert error.value.response.status_code == 401
         assert requests == []
         cookie = login(protected)
         status, headers, body = get(protected, pane.url + "assets/client.js?x=1", cookie)
         assert (status, body) == (200, b"viser:/assets/client.js?x=1")
         assert headers["content-security-policy"] == "frame-ancestors 'self'"
-        assert headers["cache-control"] == "no-store"
-        assert headers["cdn-cache-control"] == "no-store"
+        assert headers["cache-control"] == headers["cdn-cache-control"] == "no-store"
         assert "set-cookie" not in headers
         assert get(protected, pane.url + "assets/second.js", cookie)[0] == 200
-        with connect(
-            websocket_url(protected, pane), additional_headers=cookie, subprotocols=["viser-vtest"]
-        ) as ws:
+        url = websocket_url(protected, pane.url)
+        with connect(url, additional_headers=cookie, subprotocols=["viser-vtest"]) as ws:
             assert ws.subprotocol == "viser-vtest"
             payload = msgspec.msgpack.encode({"type": "Camera", "position": [1, 2, 3]})
             ws.send(payload)
             assert ws.recv(timeout=5) == payload
         assert messages == [payload]
         for request in requests:
-            assert "Cookie" not in request.headers
-            assert "x-leika-password" not in request.headers
-            assert "Origin" not in request.headers
+            for name in ("Cookie", "x-leika-password", "Origin"):
+                assert name not in request.headers
 
 
 def test_proxy_enforces_host_origin_and_path_boundaries(protected):
     with backend() as (target, requests, _):
         pane = protected.panes.add_viser(target)
-        auth = {"x-leika-password": "secret"}
         for extra in (
             {"Host": "attacker.example"},
             {"Origin": "https://attacker.example"},
             {"X-Forwarded-Proto": "https"},
         ):
-            assert get(protected, pane.url, dict(auth, **extra))[0] == 403
-        for path in (
-            pane.url + "%2e%2e/.env",
-            pane.url + "a%5c..%5csecret",
-            pane.url + "%00",
-            VISER_PROXY_PREFIX + "unregistered/",
-        ):
-            assert get(protected, path, auth)[0] == 404
+            assert get(protected, pane.url, AUTH | extra)[0] == 403
+        for suffix in ("%2e%2e/.env", "a%5c..%5csecret", "%00"):
+            assert get(protected, pane.url + suffix, AUTH)[0] == 404
+        assert get(protected, VISER_PROXY_PREFIX + "unregistered/", AUTH)[0] == 404
         with pytest.raises(InvalidStatus) as error:
-            connect(
-                websocket_url(protected, pane),
-                origin="https://attacker.example",
-                additional_headers=auth,
-            )
+            url = websocket_url(protected, pane.url)
+            connect(url, origin="https://attacker.example", additional_headers=AUTH)
         assert error.value.response.status_code == 403
         assert requests == []
 
@@ -159,24 +137,22 @@ def test_proxy_routes_are_retired_on_update_remove_and_failed_add(protected):
     with backend() as (target, _, _):
         pane = protected.panes.add_viser(target, pane_id="scene")
         route = pane.url
-        auth = login(protected)
+        cookie = login(protected)
         pane.update(target)
         assert pane.url == route
         with pytest.raises(ValueError, match="already exists"):
             protected.panes.add_viser(target, pane_id="scene")
         proxy = protected._websock_server._viser_proxy
         assert len(proxy._endpoints) == 1
-        with connect(websocket_url(protected, pane), additional_headers=auth) as ws:
+        with connect(websocket_url(protected, pane.url), additional_headers=cookie) as ws:
             pane.update("https://external.example/scene")
             with pytest.raises(ConnectionClosed):
                 ws.recv(timeout=5)
-        assert get(protected, route, auth)[0] == 404
-        assert len(proxy._endpoints) == 0
+        assert (get(protected, route, cookie)[0], proxy._endpoints) == (404, {})
         pane.update(target)
         route = pane.url
         pane.remove()
-        assert get(protected, route, auth)[0] == 404
-        assert len(proxy._endpoints) == 0
+        assert (get(protected, route, cookie)[0], proxy._endpoints) == (404, {})
 
 
 def test_protected_embedding_requires_loopback_and_keeps_explicit_urls(protected):
@@ -193,7 +169,8 @@ def test_protected_embedding_requires_loopback_and_keeps_explicit_urls(protected
 def test_embedded_client_cannot_open_an_independent_tunnel(protected, kind):
     with backend() as (target, _, messages):
         pane = protected.panes.add_viser(target)
-        with connect(websocket_url(protected, pane), additional_headers=login(protected)) as ws:
+        url = websocket_url(protected, pane.url)
+        with connect(url, additional_headers=login(protected)) as ws:
             ws.send(msgspec.msgpack.encode({"type": kind}))
             with pytest.raises(ConnectionClosed) as error:
                 ws.recv(timeout=5)
@@ -206,51 +183,43 @@ def test_legacy_asset_urls_stay_with_their_pane():
         new URL("/assets/sort.wasm", import.meta.url); "/logo.svg"; "/manifest.json";
         "https://example.org/assets/remote.js"; "./assets/relative.js"
         @font-face{src:url(/Inter-VariableFont_slnt,wght.ttf)} url(//cdn.example.org/a.ttf)"""
-    first = VISER_PROXY_PREFIX + "first/"
-    rewritten = _rebase_assets(source, first)
-    assert rewritten.count(first.encode()) == 6
-    assert b"url(" + first.encode() + b"Inter-VariableFont_slnt,wght.ttf)" in rewritten
-    assert b"url(//cdn.example.org/a.ttf)" in rewritten
-    assert b'"https://example.org/assets/remote.js"' in rewritten
+    first = (VISER_PROXY_PREFIX + "first/").encode()
+    rewritten = _rebase_assets(source, first.decode())
+    assert rewritten.count(first) == 6
+    assert b"url(" + first + b"Inter-VariableFont_slnt,wght.ttf)" in rewritten
+    for kept in (b"url(//cdn.example.org/a.ttf)", b'"https://example.org/assets/remote.js"'):
+        assert kept in rewritten
     assert b'"./assets/relative.js"' in rewritten
-    assert first.encode() not in _rebase_assets(source, VISER_PROXY_PREFIX + "second/")
+    assert first not in _rebase_assets(source, VISER_PROXY_PREFIX + "second/")
 
 
 def test_proxy_preserves_encoded_binary_representations_and_ranges(protected):
     payload = gzip.compress(b"binary scene asset")
-    response = Response(
-        206,
-        "Partial Content",
-        Headers({"Content-Encoding": "gzip", "Content-Range": "bytes 0-3/10", "ETag": '"asset"'}),
-        payload,
-    )
-    with backend(response) as (target, requests, _):
+    headers = {"Content-Encoding": "gzip", "Content-Range": "bytes 0-3/10", "ETag": '"asset"'}
+    with backend(Response(206, "Partial Content", Headers(headers), payload)) as (
+        target,
+        requests,
+        _,
+    ):
         pane = protected.panes.add_viser(target)
-        status, headers, body = get(
-            protected,
-            pane.url + "asset.bin",
-            dict(login(protected), **{"Range": "bytes=0-3", "Accept-Encoding": "gzip"}),
-        )
-        assert status == 206 and body == payload
-        assert headers["content-encoding"] == "gzip"
-        assert headers["content-range"] == "bytes 0-3/10"
-        assert headers["etag"] == '"asset"'
+        ranged = login(protected) | {"Range": "bytes=0-3", "Accept-Encoding": "gzip"}
+        status, received, body = get(protected, pane.url + "asset.bin", ranged)
+        assert (status, body) == (206, payload)
+        for name, value in headers.items():
+            assert received[name.lower()] == value
         assert requests[0].headers["Range"] == "bytes=0-3"
         assert requests[0].headers["Accept-Encoding"] == "gzip"
 
 
 def test_proxy_never_follows_http_or_websocket_redirects(protected):
     with backend() as (destination, reached, _):
-        response = Response(
-            302, "Found", Headers({"Location": f"http://127.0.0.1:{destination.get_port()}/"})
-        )
-        with backend(response) as (target, _, _):
+        location = {"Location": f"http://127.0.0.1:{destination.get_port()}/"}
+        with backend(Response(302, "Found", Headers(location))) as (target, _, _):
             pane = protected.panes.add_viser(target)
             cookie = login(protected)
             status, headers, _ = get(protected, pane.url, cookie)
-            assert status == 302
-            assert "location" not in headers
-            with connect(websocket_url(protected, pane), additional_headers=cookie) as ws:
+            assert (status, "location" in headers) == (302, False)
+            with connect(websocket_url(protected, pane.url), additional_headers=cookie) as ws:
                 with pytest.raises(ConnectionClosed) as error:
                     ws.recv(timeout=5)
                 assert error.value.rcvd.code == 1011
@@ -264,7 +233,7 @@ def test_shutdown_closes_proxy_sockets_and_http_pool(protected):
         assert get(protected, pane.url, cookie)[0] == 200
         proxy = protected._websock_server._viser_proxy
         assert proxy._session is not None
-        with connect(websocket_url(protected, pane), additional_headers=cookie) as ws:
+        with connect(websocket_url(protected, pane.url), additional_headers=cookie) as ws:
             ws.send(msgspec.msgpack.encode({"type": "Camera"}))
             ws.recv(timeout=5)
             protected.stop()

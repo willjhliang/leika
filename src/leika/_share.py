@@ -16,20 +16,12 @@ import threading
 from collections import deque
 
 _SHARE_URL_PATTERN = re.compile(
-    r"(?<![a-z0-9.-])https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.trycloudflare\.com"
-    r"(?![a-z0-9.-])",
+    r"(?<![a-z0-9.-])https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.trycloudflare\.com(?![a-z0-9.-])",
     re.IGNORECASE,
 )
-
 _PROCESS_STOP_TIMEOUT_SECONDS = 5.0
 # A cloudflared that exits this soon after printing its URL never served it.
 _STARTUP_STABILITY_SECONDS = 0.05
-
-_INSTALL_HINT = (
-    "cloudflared was not found on the PATH. Install it with `brew install"
-    " cloudflared` (macOS) or see"
-    " https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
-)
 
 
 class ShareTunnelError(RuntimeError):
@@ -39,9 +31,7 @@ class ShareTunnelError(RuntimeError):
 def find_share_url(line: str) -> str | None:
     """Extract a quick-tunnel URL from one line of cloudflared output."""
     match = _SHARE_URL_PATTERN.search(line)
-    if match is None:
-        return None
-    url = match.group(0).lower()
+    url = match.group(0).lower() if match else None
     # cloudflared's own registration endpoint, not a tunnel.
     return None if url == "https://api.trycloudflare.com" else url
 
@@ -51,9 +41,10 @@ class CloudflaredTunnel:
 
     def __init__(self, local_port: int) -> None:
         self._local_port = local_port
+        # The live child, None once closed or exited: whoever swaps it out
+        # under the lock owns its termination.
         self._process: subprocess.Popen | None = None
-        self._closed = False
-        self._state_lock = threading.Lock()
+        self._lock = threading.Lock()
         self._url: str | None = None
         self._url_event = threading.Event()
         # cloudflared's own output is the only useful diagnostic of a failure.
@@ -62,8 +53,7 @@ class CloudflaredTunnel:
     @property
     def url(self) -> str | None:
         """Public URL, or None before the tunnel is established and after it ends."""
-        with self._state_lock:
-            return self._url
+        return self._url
 
     def start(self, timeout: float = 20.0) -> str:
         """Open the tunnel and block until its public URL is known.
@@ -73,18 +63,17 @@ class CloudflaredTunnel:
         """
         binary = shutil.which("cloudflared")
         if binary is None:
-            raise ShareTunnelError(_INSTALL_HINT)
+            raise ShareTunnelError(
+                "cloudflared was not found on the PATH. Install it with `brew install"
+                " cloudflared` (macOS) or see https://developers.cloudflare.com/"
+                "cloudflare-one/connections/connect-networks/downloads/"
+            )
+        local_url = f"http://127.0.0.1:{self._local_port}"
         try:
+            # cloudflared logs its URL to stderr; one reader sees both streams.
             process = subprocess.Popen(
-                [
-                    binary,
-                    "tunnel",
-                    "--url",
-                    f"http://127.0.0.1:{self._local_port}",
-                    "--no-autoupdate",
-                ],
+                [binary, "tunnel", "--url", local_url, "--no-autoupdate"],
                 stdout=subprocess.PIPE,
-                # cloudflared logs its URL to stderr; one reader sees both streams.
                 stderr=subprocess.STDOUT,
                 text=True,
                 errors="replace",
@@ -95,11 +84,10 @@ class CloudflaredTunnel:
         # The child would otherwise outlive a program that never calls close().
         atexit.register(self.close)
         threading.Thread(target=self._read_output, args=(process,), daemon=True).start()
-
         if self._url_event.wait(timeout):
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=_STARTUP_STABILITY_SECONDS)
-        with self._state_lock:
+        with self._lock:
             url = self._url if process.poll() is None else None
             output = "".join(self._recent_lines).strip()
         if url is None:
@@ -113,27 +101,26 @@ class CloudflaredTunnel:
         assert process.stdout is not None
         for line in process.stdout:
             url = find_share_url(line)
-            with self._state_lock:
+            with self._lock:
                 self._recent_lines.append(line)
-                if not self._closed and self._url is None and url is not None:
+                # A line read after close() cannot revive the URL.
+                if self._process is process and self._url is None and url is not None:
                     self._url = url
                     self._url_event.set()
-        # EOF means the URL is dead. close() may already own the termination.
-        with self._state_lock:
-            owns_process = self._process is process
-            if owns_process:
-                self._process = None
-                self._url = None
-            self._url_event.set()
-        if owns_process:
-            _terminate(process)
+        # EOF means the URL is dead.
+        self._stop(process)
 
     def close(self) -> None:
         """Tear the tunnel down. The public URL stops working immediately."""
         atexit.unregister(self.close)
-        with self._state_lock:
-            self._closed = True
-            process, self._process = self._process, None
+        self._stop(self._process)
+
+    def _stop(self, process: subprocess.Popen | None) -> None:
+        with self._lock:
+            if self._process is process:
+                self._process = None
+            else:
+                process = None  # Another caller already owns its termination.
             self._url = None
             self._url_event.set()
         if process is not None:

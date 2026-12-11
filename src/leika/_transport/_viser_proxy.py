@@ -20,7 +20,7 @@ import msgspec
 from websockets import Headers
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 from websockets.http11 import Request, Response
-from websockets.legacy.client import connect
+from websockets.legacy.client import WebSocketClientProtocol, connect
 from websockets.legacy.server import WebSocketServerProtocol
 
 from ._http_security import _canonical_hostname, _is_loopback_host, response, url_host
@@ -33,26 +33,20 @@ VISER_PROXY_PREFIX = "/_leika/viser/"
 _ROOT_ASSET_URL = re.compile(
     rb"""(?<=["'])/(?=assets/|logo\.svg|manifest\.json)|(?<=url\()/(?!/)"""
 )
-
-
 _TEXT_TYPES = ("text/html", "text/css", "application/javascript", "text/javascript")
-_REPRESENTATION_HEADERS = (
-    "Content-Type",
-    "Content-Encoding",
-    "ETag",
-    "Content-Range",
-    "Accept-Ranges",
-)
+# Only representation headers cross the boundary: never cookies, redirects,
+# CORS grants or the backend's security policies.
+_RESPONSE_HEADERS = ("Content-Type", "Content-Encoding", "ETag", "Content-Range", "Accept-Ranges")
+# Viser's hidden Share button still has a remote handler: never let an embedded
+# client expose its backend through an independent, unauthenticated tunnel.
+_SHARE_MESSAGES = ("ShareUrlRequest", "ShareUrlDisconnect")
+# Loopback Viser listeners a wildcard bind stands for; unprotected servers only.
+_WILDCARD_BINDS = {"0.0.0.0": "127.0.0.1", "::": "::1"}
 
 
 def _sent_once(headers: Headers, names: tuple[str, ...]) -> dict[str, str]:
     """Those of ``names`` that ``headers`` carries exactly once."""
-    copied = {}
-    for name in names:
-        values = headers.get_all(name)
-        if len(values) == 1:
-            copied[name] = values[0]
-    return copied
+    return {name: values[0] for name in names if len(values := headers.get_all(name)) == 1}
 
 
 def _rebase_assets(payload: bytes, prefix: str) -> bytes:
@@ -79,6 +73,9 @@ class ViserEndpoint:
     port: int
     connections: set[WebSocketServerProtocol] = dataclasses.field(default_factory=set)
 
+    def url(self, scheme: str, path: str) -> str:
+        return f"{scheme}://{url_host(self.host)}:{self.port}{path}"
+
 
 class ViserProxy:
     def __init__(self, *, protected: bool) -> None:
@@ -93,18 +90,19 @@ class ViserProxy:
         # A protected Leika cannot protect a Viser listener exposed separately
         # on the LAN. Require callers to bind it to loopback before embedding.
         if canonical is None or not (
-            _is_loopback_host(canonical) or (not self._protected and canonical in ("0.0.0.0", "::"))
+            _is_loopback_host(canonical) or (not self._protected and canonical in _WILDCARD_BINDS)
         ):
             raise ValueError('Embedded Viser must bind to loopback; use host="127.0.0.1".')
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Embedded Viser must report a concrete valid port.")
-        host = "::1" if canonical == "::" else "127.0.0.1" if canonical == "0.0.0.0" else canonical
         # httpcore takes about a second to import and only a Viser pane needs
         # it: load it here, in the caller's thread, never on the event loop.
         importlib.import_module("httpcore")
         path = VISER_PROXY_PREFIX + uuid.uuid4().hex + "/"
         with self._lock:
-            self._endpoints[path] = ViserEndpoint(path, host, port)
+            self._endpoints[path] = ViserEndpoint(
+                path, _WILDCARD_BINDS.get(canonical, canonical), port
+            )
         return path
 
     def unregister(self, path: str | None) -> None:
@@ -114,18 +112,14 @@ class ViserProxy:
             loop = self._loop
         if loop is not None and not loop.is_closed():
             for connection in connections:
-                loop.call_soon_threadsafe(
-                    lambda connection=connection: asyncio.create_task(
-                        connection.close(1001, "Viser pane removed or repointed")
-                    )
-                )
+                closing = connection.close(1001, "Viser pane removed or repointed")
+                asyncio.run_coroutine_threadsafe(closing, loop)
 
     def match(self, path: str) -> tuple[ViserEndpoint, str] | None:
         raw_path, separator, query = path.partition("?")
         if not raw_path.startswith(VISER_PROXY_PREFIX):
             return None
-        token, slash, suffix = raw_path[len(VISER_PROXY_PREFIX) :].partition("/")
-        key = VISER_PROXY_PREFIX + token + "/"
+        token, _, suffix = raw_path.removeprefix(VISER_PROXY_PREFIX).partition("/")
         decoded = unquote(suffix)
         if (
             "\\" in decoded
@@ -134,12 +128,11 @@ class ViserProxy:
         ):
             return None
         with self._lock:
-            endpoint = self._endpoints.get(key)
-        if endpoint is None:
-            return None
-        return endpoint, "/" + suffix + (separator + query if separator else "")
+            endpoint = self._endpoints.get(VISER_PROXY_PREFIX + token + "/")
+        return None if endpoint is None else (endpoint, "/" + suffix + separator + query)
 
-    def _client(self) -> httpcore.AsyncConnectionPool:
+    async def http_response(self, request: Request, endpoint: ViserEndpoint, path: str) -> Response:
+        """Fetch ``path`` from a matched endpoint for ``request``."""
         import httpcore
 
         if self._session is None:
@@ -147,16 +140,6 @@ class ViserProxy:
             # A raw HTTP transport has no cookies, redirect handling,
             # decompression, environment proxies or ambient credentials.
             self._session = httpcore.AsyncConnectionPool(max_connections=16)
-        return self._session
-
-    @staticmethod
-    def _url(endpoint: ViserEndpoint, path: str) -> str:
-        return f"http://{url_host(endpoint.host)}:{endpoint.port}{path}"
-
-    async def http_response(self, request: Request, endpoint: ViserEndpoint, path: str) -> Response:
-        """Fetch ``path`` from a matched endpoint for ``request``."""
-        import httpcore
-
         # Text assets may need their root URLs rebased: fetch them whole and
         # unencoded, never as compressed data or partial ranges.
         asset_path = path.partition("?")[0]
@@ -164,86 +147,75 @@ class ViserProxy:
         if rebase:
             headers = {**_sent_once(request.headers, ("Accept",)), "Accept-Encoding": "identity"}
         else:
-            headers = _sent_once(
-                request.headers, ("Accept", "Accept-Encoding", "If-None-Match", "Range")
-            )
+            forwarded = ("Accept", "Accept-Encoding", "If-None-Match", "Range")
+            headers = _sent_once(request.headers, forwarded)
         try:
-            async with self._client().stream(
+            async with self._session.stream(
                 "GET",
-                self._url(endpoint, path),
+                endpoint.url("http", path),
                 headers=list(headers.items()),
                 extensions={"timeout": {"connect": 5, "read": 15, "write": 15, "pool": 5}},
             ) as upstream:
-                upstream_headers = Headers(
-                    (name.decode("ascii"), value.decode("latin-1"))
-                    for name, value in upstream.headers
-                )
-                # Only representation headers cross the boundary: never cookies,
-                # redirects, CORS grants or the backend's security policies.
-                outgoing = _sent_once(upstream_headers, _REPRESENTATION_HEADERS)
-                outgoing["Content-Security-Policy"] = "frame-ancestors 'self'"
-                outgoing["Cache-Control"] = "no-store"
                 payload = b"".join([chunk async for chunk in upstream.aiter_stream()])
-                content_type = outgoing.get("Content-Type", "").partition(";")[0]
-                if rebase and content_type in _TEXT_TYPES:
-                    if outgoing.get("Content-Encoding", "identity") != "identity":
-                        return response(http.HTTPStatus.BAD_GATEWAY)
-                    payload = _rebase_assets(payload, endpoint.path)
-                    outgoing.pop("ETag", None)
-                return Response(upstream.status, "", Headers(outgoing), payload)
         except (httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException):
             return response(http.HTTPStatus.BAD_GATEWAY)
+        upstream_headers = Headers(
+            (name.decode("ascii"), value.decode("latin-1")) for name, value in upstream.headers
+        )
+        outgoing = _sent_once(upstream_headers, _RESPONSE_HEADERS)
+        outgoing["Content-Security-Policy"] = "frame-ancestors 'self'"
+        outgoing["Cache-Control"] = "no-store"
+        if rebase and outgoing.get("Content-Type", "").partition(";")[0] in _TEXT_TYPES:
+            if outgoing.get("Content-Encoding", "identity") != "identity":
+                return response(http.HTTPStatus.BAD_GATEWAY)
+            payload = _rebase_assets(payload, endpoint.path)
+            outgoing.pop("ETag", None)
+        return Response(upstream.status, "", Headers(outgoing), payload)
 
     async def websocket(self, connection: WebSocketServerProtocol) -> None:
         matched = self.match(connection.path)
+        self._loop = asyncio.get_running_loop()
+        with self._lock:
+            # Rechecked under the lock: the pane may have gone since the match.
+            if matched is not None and self._endpoints.get(matched[0].path) is matched[0]:
+                matched[0].connections.add(connection)
+            else:
+                matched = None
         if matched is None:
             await connection.close(1008, "Viser pane is unavailable")
             return
         endpoint, path = matched
-        self._loop = asyncio.get_running_loop()
-        with self._lock:
-            active = self._endpoints.get(endpoint.path) is endpoint
-            if active:
-                endpoint.connections.add(connection)
-        if not active:
-            await connection.close(1008, "Viser pane is unavailable")
-            return
+
+        async def from_client(upstream: WebSocketClientProtocol) -> None:
+            async for message in connection:
+                if isinstance(message, bytes):
+                    try:
+                        decoded = msgspec.msgpack.decode(message)
+                    except msgspec.DecodeError:
+                        await connection.close(1007, "Invalid Viser message")
+                        return
+                    if isinstance(decoded, dict) and decoded.get("type") in _SHARE_MESSAGES:
+                        await connection.close(1008, "Use Leika's authenticated sharing")
+                        return
+                await upstream.send(message)
+
+        async def from_server(upstream: WebSocketClientProtocol) -> None:
+            async for message in upstream:
+                await connection.send(message)
+
         tasks: list[asyncio.Task[None]] = []
         try:
-            protocols = [connection.subprotocol] if connection.subprotocol else None
             async with _LoopbackConnect(
-                self._url(endpoint, path).replace("http:", "ws:", 1),
-                subprotocols=protocols,
+                endpoint.url("ws", path),
+                subprotocols=[connection.subprotocol] if connection.subprotocol else None,
                 max_size=None,
                 max_queue=1,
                 open_timeout=5,
                 compression=None,
             ) as upstream:
-
-                async def from_client() -> None:
-                    async for message in connection:
-                        # Viser's hidden Share button still has a remote handler.
-                        # Never allow an embedded client to expose its backend
-                        # through an independent, unauthenticated tunnel.
-                        if isinstance(message, bytes):
-                            try:
-                                decoded = msgspec.msgpack.decode(message)
-                            except msgspec.DecodeError:
-                                await connection.close(1007, "Invalid Viser message")
-                                return
-                            if isinstance(decoded, dict) and decoded.get("type") in (
-                                "ShareUrlRequest",
-                                "ShareUrlDisconnect",
-                            ):
-                                await connection.close(1008, "Use Leika's authenticated sharing")
-                                return
-                        await upstream.send(message)
-
-                async def from_server() -> None:
-                    async for message in upstream:
-                        await connection.send(message)
-
-                tasks = [asyncio.create_task(from_client()), asyncio.create_task(from_server())]
+                tasks = [
+                    asyncio.create_task(relay(upstream)) for relay in (from_client, from_server)
+                ]
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()

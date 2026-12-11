@@ -6,8 +6,8 @@ import gzip
 import hashlib
 import http
 import mimetypes
+import re
 from pathlib import Path
-from typing import Literal
 
 from websockets import Headers
 from websockets.http11 import Request, Response
@@ -17,52 +17,22 @@ from ._http_assets import _HTTP_ASSET_URL_PREFIX, HttpAssetRegistry
 from ._http_security import HttpRequestPolicy, is_websocket_upgrade, response
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
+_BYTE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)")
 
-def _single_byte_range(value: str, size: int) -> tuple[int, int] | None | Literal[False]:
-    """Return a half-open range, None to ignore, or False if unsatisfiable."""
-    if not value.startswith("bytes=") or "," in value or len(value) > 128:
+
+def _byte_range(value: str, size: int) -> tuple[int, int] | None:
+    """The half-open range one ``Range`` value selects, empty if it is unsatisfiable,
+    or None to ignore it: multiple, reversed and malformed ranges are ignored."""
+    match = _BYTE_RANGE.fullmatch(value) if len(value) <= 128 else None
+    if match is None or not any(match.groups()):
         return None
-    left, dash, right = value[6:].partition("-")
-    if (
-        not dash
-        or not (left or right)
-        or any(part and (not part.isascii() or not part.isdigit()) for part in (left, right))
-    ):
+    first, last = match.groups()
+    if not first:
+        length = int(last)
+        return (max(0, size - length) if length else size), size
+    if last and int(last) < int(first):
         return None
-    if not left:
-        length = int(right)
-        return (max(0, size - length), size) if length and size else False
-    start = int(left)
-    last = int(right) if right else size - 1
-    if right and last < start:
-        return None
-    if start >= size:
-        return False
-    return start, min(size, last + 1)
-
-
-class _IndexPage:
-    """The client page in memory with a gzip copy, reread when the file changes
-    so a rebuilt client is served without restarting Python."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-        self._identity: tuple[int, int] | None = None
-        self._encodings: dict[bool, tuple[bytes, str]] = {}
-
-    def representation(self, use_gzip: bool) -> tuple[bytes, str]:
-        """The page body and its ETag, raising OSError if the file is missing."""
-        metadata = self._path.stat()
-        identity = (metadata.st_mtime_ns, metadata.st_size)
-        if identity != self._identity:
-            raw = self._path.read_bytes()
-            etag = hashlib.sha256(raw).hexdigest()[:32]
-            self._encodings = {
-                False: (raw, f'"{etag}"'),
-                True: (gzip.compress(raw, mtime=0), f'"{etag}-gzip"'),
-            }
-            self._identity = identity
-        return self._encodings[use_gzip]
+    return min(int(first), size), min(int(last) + 1 if last else size, size)
 
 
 class HttpRequestHandler:
@@ -77,11 +47,15 @@ class HttpRequestHandler:
         auth_guard: HttpPasswordGuard | None,
         viser_proxy: ViserProxy,
     ) -> None:
-        self._index = _IndexPage(index_html) if index_html is not None else None
+        self._index_html = index_html
         self._assets = assets
         self._policy = policy
         self._auth_guard = auth_guard
         self._viser_proxy = viser_proxy
+        # The client page and its gzip copy with their ETags, reread whenever the
+        # file changes so a rebuilt client is served without restarting Python.
+        self._index_identity: tuple[int, int] | None = None
+        self._index_versions: dict[bool, tuple[bytes, str]] = {}
 
     def prepare_headers(self, status: http.HTTPStatus, headers: Headers) -> None:
         if self._auth_guard is not None:
@@ -115,13 +89,13 @@ class HttpRequestHandler:
             return None
         if url_path.startswith(_HTTP_ASSET_URL_PREFIX):
             return self._asset_response(request, url_path)
-        if url_path in ("/", "/index.html") and self._index is not None:
-            return self._index_response(request)
+        if url_path in ("/", "/index.html") and self._index_html is not None:
+            return self._index_response(request, self._index_html)
         return response(http.HTTPStatus.NOT_FOUND)
 
     def _asset_response(self, request: Request, url_path: str) -> Response:
         """Serve an immutable asset, including single byte ranges for media."""
-        payload = self._assets.get(url_path[len(_HTTP_ASSET_URL_PREFIX) :])
+        payload = self._assets.get(url_path.removeprefix(_HTTP_ASSET_URL_PREFIX))
         if payload is None:
             return response(http.HTTPStatus.NOT_FOUND)
         size = len(payload)
@@ -133,37 +107,44 @@ class HttpRequestHandler:
             "Accept-Ranges": "bytes",
             "ETag": etag,
         }
-        status = http.HTTPStatus.OK
-        start, end = 0, size
         ranges = request.headers.get_all("Range")
-        if_range = request.headers.get_all("If-Range")
-        if len(ranges) == 1 and (not if_range or if_range == [etag]):
-            selected = _single_byte_range(ranges[0], size)
-            if selected is False:
-                headers["Content-Range"] = f"bytes */{size}"
-                headers["Content-Length"] = "0"
-                return response(http.HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, b"", headers)
-            if selected is not None:
-                start, end = selected
-                status = http.HTTPStatus.PARTIAL_CONTENT
-                headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
+        selected = None
+        if len(ranges) == 1 and request.headers.get_all("If-Range") in ([], [etag]):
+            selected = _byte_range(ranges[0], size)
+        if selected is None:
+            start, end, status = 0, size, http.HTTPStatus.OK
+        elif selected[0] == selected[1]:
+            headers.update({"Content-Range": f"bytes */{size}", "Content-Length": "0"})
+            return response(http.HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, b"", headers)
+        else:
+            (start, end), status = selected, http.HTTPStatus.PARTIAL_CONTENT
+            headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
         headers["Content-Length"] = str(end - start)
         return response(status, payload[start:end], headers)
 
-    def _index_response(self, request: Request) -> Response:
-        assert self._index is not None
+    def _index_response(self, request: Request, path: Path) -> Response:
         use_gzip = "gzip" in ",".join(request.headers.get_all("Accept-Encoding")).lower()
         try:
-            body, etag = self._index.representation(use_gzip)
+            metadata = path.stat()
+            identity = (metadata.st_mtime_ns, metadata.st_size)
+            if identity != self._index_identity:
+                raw = path.read_bytes()
+                etag = hashlib.sha256(raw).hexdigest()[:32]
+                self._index_versions = {
+                    False: (raw, f'"{etag}"'),
+                    True: (gzip.compress(raw, mtime=0), f'"{etag}-gzip"'),
+                }
+                self._index_identity = identity
         except OSError:
             return response(http.HTTPStatus.NOT_FOUND)
+        body, etag = self._index_versions[use_gzip]
         headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
-        matches = (
+        candidates = {
             candidate.strip().removeprefix("W/")
             for value in request.headers.get_all("If-None-Match")
             for candidate in value.split(",")
-        )
-        if any(candidate in ("*", etag) for candidate in matches):
+        }
+        if candidates & {"*", etag}:
             return response(http.HTTPStatus.NOT_MODIFIED, b"", headers)
         headers["Content-Type"] = "text/html; charset=utf-8"
         headers["Content-Length"] = str(len(body))

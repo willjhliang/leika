@@ -27,45 +27,51 @@ def _local_server(**kwargs: Any) -> leika.Server:
     return leika.Server(host="127.0.0.1", port=0, verbose=False, **kwargs)
 
 
+def _unstarted_server(host: str, **attributes: Any) -> leika.Server:
+    """A server's public surface on port 8080, without serving anything."""
+    server = leika.Server.__new__(leika.Server)
+    server.host, server.port = host, 8080
+    for name, value in attributes.items():
+        setattr(server, name, value)
+    return server
+
+
+def _assert_worker_gone(server: WebsockServer) -> None:
+    assert server._server_thread is not None and not server._server_thread.is_alive()
+    assert server._background_event_loop is None
+
+
 @pytest.mark.parametrize("interruption_type", [KeyboardInterrupt, SystemExit])
 def test_start_interruption_is_signalled_and_never_waits_without_a_bound(
-    monkeypatch: pytest.MonkeyPatch,
-    interruption_type: type[BaseException],
+    monkeypatch: pytest.MonkeyPatch, interruption_type: type[BaseException]
 ) -> None:
-    worker_started = threading.Event()
-    release_worker = threading.Event()
+    worker_started, release_worker = threading.Event(), threading.Event()
 
     class InterruptingFuture(Future):
         def result(self, timeout: float | None = None) -> Any:
             assert worker_started.wait(1.0)
             raise interruption_type()
 
-    server = websock_server()
-
     def stubborn_worker(_: Future[None]) -> None:
         worker_started.set()
         release_worker.wait()
 
+    server = websock_server()
     monkeypatch.setattr(websocket_impl, "Future", InterruptingFuture)
     monkeypatch.setattr(websocket_impl, "_SERVER_STOP_TIMEOUT_SECONDS", 0.01)
     monkeypatch.setattr(server, "_background_worker", stubborn_worker)
-
     try:
         with pytest.raises(interruption_type):
             server.start()
-
         # The worker deliberately ignores the signal. Returning while it is
         # still alive proves the caller was not trapped in an unbounded join.
         assert server._stop_requested.is_set()
-        assert server._server_thread is not None
-        assert server._server_thread.is_alive()
+        assert server._server_thread is not None and server._server_thread.is_alive()
     finally:
         release_worker.set()
-        if server._server_thread is not None:
-            server._server_thread.join(timeout=1.0)
-
-    assert server._server_thread is not None
-    assert not server._server_thread.is_alive()
+        if (thread := server._server_thread) is not None:
+            thread.join(timeout=1.0)
+    assert thread is not None and not thread.is_alive()
 
 
 def test_post_ready_oserror_escapes_and_closes_the_worker_loop(
@@ -83,11 +89,8 @@ def test_post_ready_oserror_escapes_and_closes_the_worker_loop(
         async def __aexit__(self, *_: Any) -> None:
             raise failure
 
-    monkeypatch.setattr(
-        websocket_impl.websockets.legacy.server,
-        "serve",
-        lambda *args, **kwargs: FailingServeContext(),
-    )
+    serve = lambda *args, **kwargs: FailingServeContext()  # noqa: E731
+    monkeypatch.setattr(websocket_impl.websockets.legacy.server, "serve", serve)
     server = websock_server()
     startup: Future[None] = Future()
     failures: list[BaseException] = []
@@ -103,9 +106,7 @@ def test_post_ready_oserror_escapes_and_closes_the_worker_loop(
     startup.result(timeout=1.0)
     server.signal_stop()
     worker.join(timeout=1.0)
-
-    assert not worker.is_alive()
-    assert failures == [failure]
+    assert not worker.is_alive() and failures == [failure]
     assert len(loops) == 1 and loops[0].is_closed()
     assert server._background_event_loop is None
 
@@ -129,17 +130,13 @@ def test_stop_from_server_contexts_returns_promptly_and_finishes_teardown(
         else:
             results.append(time.monotonic() - started)
 
-    if caller == "event loop":
+    async def on_loop(_: ClientHandle) -> None:
+        stop()
 
-        async def connected(_: ClientHandle) -> None:
-            stop()
+    def in_callback(_: ClientHandle) -> Any:
+        return external.submit(stop) if caller == "returned future" else stop()
 
-    else:
-
-        def connected(_: ClientHandle) -> Any:
-            return external.submit(stop) if caller == "returned future" else stop()
-
-    server.on_client_connect(connected)
+    server.on_client_connect(on_loop if caller == "event loop" else in_callback)
     server.on_client_disconnect(lambda _: None)
     try:
         with ws_connect(f"ws://127.0.0.1:{server.port}"):
@@ -174,11 +171,7 @@ def test_client_callbacks_of_every_kind_run_in_order_despite_failures(
             calls.append(self.name)
 
     def returning_coroutine(_: ClientHandle) -> Any:
-        async def finish() -> None:
-            await asyncio.sleep(0)
-            calls.append("returned")
-
-        return finish()
+        return AsyncRecorder("returned")(_)
 
     server.on_client_connect(fail)
     server.on_client_connect(AsyncRecorder("connect"))
@@ -193,90 +186,85 @@ def test_client_callbacks_of_every_kind_run_in_order_despite_failures(
     assert capsys.readouterr().err.count("RuntimeError: callback failed") == 2
 
 
+def test_immediate_connect_callback_skips_a_disconnected_snapshot(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client_id = ClientId(99)
+    with server._client_lock:
+        server._connected_clients[client_id] = SimpleNamespace(client_id=client_id)  # type: ignore[assignment]
+    scheduled: list[Any] = []
+
+    def capture(coroutine: Any, _: Any) -> Future[Any]:
+        scheduled.append(coroutine)
+        completed: Future[Any] = Future()
+        completed.set_result(None)
+        return completed
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", capture)
+    seen: list[Any] = []
+    server.on_client_connect(seen.append)
+    assert len(scheduled) == 1
+    with server._client_lock:
+        server._connected_clients.pop(client_id)
+    asyncio.run(scheduled[0])
+    assert seen == []
+
+
 class _RichStr(str):
     pass
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("kwargs", "match"),
     [
-        {"host": ""},
-        {"host": " "},
-        {"host": "bad_host"},
-        {"port": -1},
-        {"port": 65_536},
-        {"port": True},
-        {"workspace_id": ""},
-        {"workspace_id": True},
-        {"host": _RichStr("127.0.0.1")},
-        {"label": 1},
-        {"password": 1},
-        {"password": ""},
-        {"password": _RichStr("secret")},
-        {"share": 1},
-        {"verbose": 1},
-        {"allow_embedding": 1},
-        {"allowed_hosts": ["bad_host"]},
+        *(({"host": host}, None) for host in ("", " ", "bad_host", _RichStr("127.0.0.1"))),
+        *(({"port": port}, None) for port in (-1, 65_536, True)),
+        *(({"password": value}, None) for value in (1, "", _RichStr("secret"))),
+        *(({flag: 1}, None) for flag in ("share", "verbose", "allow_embedding")),
+        ({"label": 1}, None),
+        ({"allowed_hosts": ["bad_host"]}, None),
+        # Workspace IDs follow the browser's layout ID rules.
+        ({"workspace_id": ""}, None),
+        ({"workspace_id": True}, None),
+        ({"workspace_id": "😀" * 512 + "x"}, "1024 UTF-16"),
+        ({"workspace_id": "bad\ud800"}, "surrogate"),
+        *(
+            ({"workspace_id": name}, "reserved browser")
+            for name in ("__proto__", "prototype", "constructor")
+        ),
     ],
 )
-def test_invalid_high_level_constructor_inputs_fail_before_build_or_workers(
-    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any]
+def test_invalid_constructor_inputs_fail_before_build_or_workers(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any], match: str | None
 ) -> None:
-    built = False
-
-    def build() -> None:
-        nonlocal built
-        built = True
-
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", build)
-    with pytest.raises((TypeError, ValueError)):
+    built: list[bool] = []
+    monkeypatch.setattr(
+        leika._client_autobuild, "ensure_client_is_built", lambda: built.append(True)
+    )
+    with pytest.raises((TypeError, ValueError), match=match):
         leika.Server(**kwargs)
     assert not built
 
 
-@pytest.mark.parametrize(
-    ("workspace_id", "error"),
-    [
-        ("😀" * 512, None),  # Exactly the browser's 1024 UTF-16 units.
-        ("😀" * 512 + "x", "1024 UTF-16"),
-        ("bad\ud800", "surrogate"),
-        ("__proto__", "reserved browser"),
-        ("prototype", "reserved browser"),
-        ("constructor", "reserved browser"),
-    ],
-)
-def test_workspace_id_follows_the_browser_layout_id_rules(
-    workspace_id: str, error: str | None
-) -> None:
-    if error is None:
-        with _local_server(workspace_id=workspace_id) as server:
-            assert server.workspace_id == workspace_id
-    else:
-        with pytest.raises(ValueError, match=error):
-            _local_server(workspace_id=workspace_id)
+def test_workspace_id_may_use_exactly_the_browsers_1024_utf16_units() -> None:
+    with _local_server(workspace_id="😀" * 512) as server:
+        assert server.workspace_id == "😀" * 512
 
 
 def test_client_build_failure_occurs_before_executor_allocation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     failure = RuntimeError("client build failed")
-    allocated = False
+    allocated: list[object] = []
 
     def fail_build() -> None:
         raise failure
 
-    class ForbiddenExecutor:
-        def __init__(self, max_workers: int) -> None:
-            del max_workers
-            nonlocal allocated
-            allocated = True
-
     monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", fail_build)
-    monkeypatch.setattr(server_impl, "ThreadPoolExecutor", ForbiddenExecutor)
+    monkeypatch.setattr(server_impl, "ThreadPoolExecutor", lambda **kw: allocated.append(kw))
     with pytest.raises(RuntimeError, match="client build failed") as captured:
         _local_server()
-    assert captured.value is failure
-    assert not allocated
+    assert captured.value is failure and not allocated
 
 
 def _fail_panes(*_: Any) -> None:
@@ -325,9 +313,8 @@ def test_constructor_failure_releases_everything_and_is_the_error_reported(
     with pytest.raises(RuntimeError, match=error):
         _local_server()
     # The workspace is built before the server listens, so it never started.
-    (server,) = servers
+    ((server,), (executor,)) = (servers, executors)
     assert server._server_thread is None and server._background_event_loop is None
-    (executor,) = executors
     assert executor._shutdown
 
 
@@ -372,11 +359,8 @@ def test_non_retryable_bind_errors_stop_without_scanning(
     server = websock_server(port=port)
     with pytest.raises(OSError) as captured:
         server.start()
-    assert captured.value is failure
-    assert attempts == [port]
-    assert server._server_thread is not None
-    assert not server._server_thread.is_alive()
-    assert server._background_event_loop is None
+    assert captured.value is failure and attempts == [port]
+    _assert_worker_gone(server)
 
 
 def test_localhost_ephemeral_multi_bind_fails_with_actionable_guidance() -> None:
@@ -385,8 +369,7 @@ def test_localhost_ephemeral_multi_bind_fails_with_actionable_guidance() -> None
         server.start()
     except RuntimeError as error:
         assert "bind an IP literal" in str(error)
-        assert server._server_thread is not None
-        assert not server._server_thread.is_alive()
+        assert server._server_thread is not None and not server._server_thread.is_alive()
     else:
         # Platforms that resolve localhost to one listener don't need the
         # multi-bind guard; the selected port is a real bound port.
@@ -403,10 +386,7 @@ def test_localhost_ephemeral_multi_bind_fails_with_actionable_guidance() -> None
     ],
 )
 def test_public_url_formats_ipv6_authorities(host: str, expected: str) -> None:
-    server = leika.Server.__new__(leika.Server)
-    server.host = host
-    server.port = 8080
-    assert server.url == expected
+    assert _unstarted_server(host).url == expected
 
 
 def test_server_asset_registration_requires_a_path(server: leika.Server) -> None:
@@ -414,26 +394,17 @@ def test_server_asset_registration_requires_a_path(server: leika.Server) -> None
         server.register_http_asset("asset.png")  # type: ignore[arg-type]
 
 
-def test_show_requires_and_honors_embedding_opt_in(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    ipython = types.ModuleType("IPython")
-
-    def get_ipython() -> object:
-        return object()
-
-    ipython.get_ipython = get_ipython  # type: ignore[attr-defined]
-    display_module = types.ModuleType("IPython.display")
+def test_show_requires_and_honors_embedding_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
     shown: list[Any] = []
-    display_module.IFrame = lambda url, width, height: (url, width, height)  # type: ignore[attr-defined]
-    display_module.display = shown.append  # type: ignore[attr-defined]
+    ipython = types.ModuleType("IPython")
+    ipython.get_ipython = object  # type: ignore[attr-defined]
+    display = types.ModuleType("IPython.display")
+    display.IFrame = lambda url, width, height: (url, width, height)  # type: ignore[attr-defined]
+    display.display = shown.append  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "IPython", ipython)
-    monkeypatch.setitem(sys.modules, "IPython.display", display_module)
+    monkeypatch.setitem(sys.modules, "IPython.display", display)
 
-    server = leika.Server.__new__(leika.Server)
-    server.host = "127.0.0.1"
-    server.port = 8080
-    server.allow_embedding = False
+    server = _unstarted_server("127.0.0.1", allow_embedding=False)
     with pytest.raises(RuntimeError, match="allow_embedding=True"):
         server.show()
     server.allow_embedding = True
@@ -441,35 +412,7 @@ def test_show_requires_and_honors_embedding_opt_in(
         with pytest.raises(ValueError, match="positive integer"):
             server.show(height=height)  # type: ignore[arg-type]
     frame = server.show(height=420)
-    assert frame == ("http://127.0.0.1:8080", "100%", 420)
-    assert shown == [frame]
-
-
-def test_immediate_connect_callback_skips_a_disconnected_snapshot(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client_id = ClientId(99)
-    stale = SimpleNamespace(client_id=client_id)
-    with server._client_lock:
-        server._connected_clients[client_id] = stale  # type: ignore[assignment]
-
-    scheduled: list[Any] = []
-
-    def capture(coroutine: Any, _: Any) -> Future[Any]:
-        scheduled.append(coroutine)
-        completed: Future[Any] = Future()
-        completed.set_result(None)
-        return completed
-
-    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", capture)
-    seen: list[Any] = []
-    server.on_client_connect(seen.append)
-    assert len(scheduled) == 1
-
-    with server._client_lock:
-        server._connected_clients.pop(client_id)
-    asyncio.run(scheduled[0])
-    assert seen == []
+    assert frame == ("http://127.0.0.1:8080", "100%", 420) and shown == [frame]
 
 
 def test_tunnel_close_failure_does_not_skip_owned_shutdown_cleanup() -> None:
@@ -486,9 +429,7 @@ def test_tunnel_close_failure_does_not_skip_owned_shutdown_cleanup() -> None:
     server._share_tunnel = FailingTunnel()  # type: ignore[assignment]
     with pytest.raises(OSError, match="tunnel close failed"):
         server.stop()
-
-    assert server._share_tunnel is None
-    assert server._thread_executor._shutdown
+    assert server._share_tunnel is None and server._thread_executor._shutdown
     server_thread = server._websock_server._server_thread
     assert server_thread is not None and not server_thread.is_alive()
     server.stop()

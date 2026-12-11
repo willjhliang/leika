@@ -12,16 +12,11 @@ from typing import NamedTuple
 from PIL import Image
 
 _HTTP_ASSET_URL_PREFIX = "/leika-assets/"
-"""Where runtime-registered files are served."""
-
 _HTTP_ASSET_MAX_BYTES = 64 * 1024 * 1024
 """Largest file one registration snapshots."""
-
 _HTTP_ASSET_CACHE_MAX_BYTES = 128 * 1024 * 1024
 """Snapshot bytes retained before the oldest registrations are evicted; an
 evicted URL answers 404, like one never registered."""
-
-_HTTP_ASSET_SUFFIX_PATTERN = re.compile(r"\.[a-z0-9]{1,16}\Z")
 
 
 class HttpAsset(NamedTuple):
@@ -31,15 +26,6 @@ class HttpAsset(NamedTuple):
     """Root-relative URL path the file is served at."""
     pixel_size: tuple[int, int] | None
     """``(width, height)`` if the file's header declares one, else ``None``."""
-
-
-def _pixel_size(content: bytes) -> tuple[int, int] | None:
-    """The size a PNG, JPEG, GIF or WebP declares, read from its header alone."""
-    try:
-        with Image.open(io.BytesIO(content), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
-            return image.size
-    except Exception:
-        return None
 
 
 class HttpAssetRegistry:
@@ -72,21 +58,23 @@ class HttpAssetRegistry:
             raise ValueError(f"{path} is larger than the {_HTTP_ASSET_MAX_BYTES} byte limit")
         content = path.read_bytes()
         suffix = path.suffix.lower()
-        if _HTTP_ASSET_SUFFIX_PATTERN.fullmatch(suffix) is None:
+        if not re.fullmatch(r"\.[a-z0-9]{1,16}", suffix):
             suffix = ""
-        # A picture's name carries its size, so the browser can reserve its room.
-        pixel_size = _pixel_size(content)
+        # A picture's name carries its size, read from its header alone, so the
+        # browser can reserve its room.
+        try:
+            with Image.open(io.BytesIO(content), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
+                pixel_size: tuple[int, int] | None = image.size
+        except Exception:
+            pixel_size = None
         size = "" if pixel_size is None else f"-{pixel_size[0]}x{pixel_size[1]}"
         name = hashlib.sha256(content).hexdigest() + size + suffix
         with self._lock:
             if self._closed:
                 raise RuntimeError("Cannot register HTTP assets after server shutdown.")
-            previous = self._snapshots.pop(name, None)
-            if previous is not None:
-                self._bytes -= len(previous)
+            self._bytes -= len(self._snapshots.pop(name, b""))
             self._snapshots[name] = content
             self._bytes += len(content)
             while self._bytes > _HTTP_ASSET_CACHE_MAX_BYTES:
-                oldest = next(iter(self._snapshots))
-                self._bytes -= len(self._snapshots.pop(oldest))
+                self._bytes -= len(self._snapshots.pop(next(iter(self._snapshots))))
         return HttpAsset(_HTTP_ASSET_URL_PREFIX + name, pixel_size)

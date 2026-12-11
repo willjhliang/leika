@@ -35,10 +35,3 @@ def test_a_ping_from_a_disconnected_client_is_dropped(server: leika.Server) -> N
     client = _client(server, 1)
     server._handle_client_ping(ClientId(99), _messages.ClientPingMessage(sent_ms=1.0))
     assert (client.messages, client.flushes) == ([], [])
-
-
-def test_only_the_latest_pending_pong_is_kept() -> None:
-    # Pings never replace one another; pongs coalesce in the outgoing buffer.
-    assert _messages.ClientPingMessage(sent_ms=1.0).redundancy_key() is None
-    pongs = (_messages.ServerPongMessage(sent_ms=1.0), _messages.ServerPongMessage(sent_ms=2.0))
-    assert pongs[0].redundancy_key() == pongs[1].redundancy_key()

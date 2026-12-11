@@ -30,7 +30,6 @@ def colors_to_uint8(colors: np.ndarray) -> npt.NDArray[np.uint8]:
 
 
 def _validate_image_encoding_options(format: object, jpeg_quality: object) -> None:
-    """Reject unsupported image encoding settings."""
     if type(format) is not str or format not in ("auto", "png", "jpeg"):
         raise ValueError(f"format must be 'auto', 'png', or 'jpeg'; got {format!r}.")
     if jpeg_quality is not None and (type(jpeg_quality) is not int or not 0 <= jpeg_quality <= 100):
@@ -42,14 +41,9 @@ def prepare_image(
     format: Literal["auto", "png", "jpeg"],
     jpeg_quality: int | None,
 ) -> tuple[np.ndarray, Literal["jpeg", "png"], bytes]:
-    """Copy an RGB or RGBA array and encode it for the browser.
-
-    Floats are read as 0..1 and integers as 0..255. "auto" picks PNG for RGBA
-    and JPEG for RGB; JPEG quality defaults to 85.
-
-    Returns:
-        The private copy of ``image``, the resolved format, and its bytes.
-    """
+    """Copy an RGB or RGBA array and encode it for the browser, returning the
+    copy, the resolved format and its bytes. "auto" picks PNG for RGBA and JPEG
+    for RGB; JPEG quality defaults to 85."""
     if not isinstance(image, np.ndarray):
         raise TypeError("image must be a numpy array.")
     if image.ndim != 3 or image.shape[2] not in (3, 4) or 0 in image.shape:

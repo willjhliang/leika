@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import threading
 from bisect import bisect_right
+from collections import deque
 from collections.abc import AsyncGenerator, Iterator, Sequence
 
 from .._messages import Message
@@ -58,24 +59,11 @@ class MessageWindow:
     file_parts: int = 0
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class _ScopeRequest:
-    revision: int
     scope: str
     begin: QueuedMessage
     ready: QueuedMessage
-
-
-@dataclasses.dataclass
-class _ScopeReplay:
-    """A scope switch in progress: earlier global messages, then begin, the
-    scope's retained messages and ready."""
-
-    request: _ScopeRequest
-    cutoff: int
-    items: list[int | QueuedMessage]
-    global_items: int
-    index: int = 0
 
 
 class AsyncMessageBuffer:
@@ -105,9 +93,8 @@ class AsyncMessageBuffer:
         self.atomic_counter = 0
         self._lock = threading.RLock()
         self._file_condition = threading.Condition(self._lock)
-        self._message_signal_scheduled = False
-        self._flush_signal_scheduled = False
-
+        self._scheduled: set[asyncio.Event] = set()
+        """Events with a set pending on the loop, so wakeups coalesce."""
         self._next_id = 0
         self._queued: dict[int, QueuedMessage] = {}
         self._ids: list[int] = []
@@ -117,7 +104,6 @@ class AsyncMessageBuffer:
         self._tombstones: dict[int, None] = {}
         """Retained removals, in ID order, until every connected client has them."""
         self._sent_through: dict[int, int] = {}
-        self._scope_revision = 0
         self._scope_requests: dict[int, _ScopeRequest] = {}
         self._file_bytes = 0
         self._file_parts = 0
@@ -145,17 +131,14 @@ class AsyncMessageBuffer:
             if not records:
                 return True
             # Schedule first: a closed loop raises before any state changes.
-            if self.atomic_counter == 0:
-                self._schedule_message_event_locked()
+            self._wake_locked()
             for record in records:
-                removed = set()
-                if record.redundancy_key is not None:
-                    previous = self._id_from_key.get(record.redundancy_key)
-                    if previous is not None:
-                        removed.add(previous)
+                stale = set()
+                if record.redundancy_key in self._id_from_key:
+                    stale.add(self._id_from_key[record.redundancy_key])
                 for entity in record.purge_entities:
-                    removed.update(self._ids_from_entity.get(entity, ()))
-                for message_id in removed:
+                    stale.update(self._ids_from_entity.get(entity, ()))
+                for message_id in stale:
                     self._remove_locked(message_id)
 
                 message_id = self._next_id
@@ -171,34 +154,27 @@ class AsyncMessageBuffer:
             self._prune_tombstones_locked()
             return True
 
-    def _remove_locked(self, message_id: int) -> QueuedMessage:
+    def _remove_locked(self, message_id: int) -> None:
         record = self._queued.pop(message_id)
         if len(self._ids) > max(128, 2 * len(self._queued)):
             self._ids = list(self._queued)
-        if (
-            record.redundancy_key is not None
-            and self._id_from_key.get(record.redundancy_key) == message_id
-        ):
-            del self._id_from_key[record.redundancy_key]
+        key = record.redundancy_key
+        if key is not None and self._id_from_key.get(key) == message_id:
+            del self._id_from_key[key]
         if record.entity is not None:
             entity_ids = self._ids_from_entity[record.entity]
             entity_ids.discard(message_id)
             if not entity_ids:
                 del self._ids_from_entity[record.entity]
         self._tombstones.pop(message_id, None)
-        return record
 
     def _prune_tombstones_locked(self) -> None:
         """Drop removals every connected client has been sent; a later client
         needs only the surviving state."""
-        if not self._tombstones:
-            return
-        delivered = min(self._sent_through.values(), default=self._next_id - 1)
-        while self._tombstones:
-            message_id = next(iter(self._tombstones))
-            if message_id > delivered:
-                break
-            self._remove_locked(message_id)
+        if self._tombstones:
+            delivered = min(self._sent_through.values(), default=self._next_id - 1)
+            while self._tombstones and (oldest := next(iter(self._tombstones))) <= delivered:
+                self._remove_locked(oldest)
 
     def register_client(self, client_id: int) -> None:
         """Track a connected client's delivery of retained removals."""
@@ -225,23 +201,22 @@ class AsyncMessageBuffer:
         self, client_id: int, scope: str, begin_message: Message, ready_message: Message
     ) -> bool:
         """Switch one client to a retained scope, framed by begin and ready."""
-        begin = QueuedMessage.prepare(begin_message)
-        ready = QueuedMessage.prepare(ready_message)
+        request = _ScopeRequest(
+            scope,
+            QueuedMessage.prepare(begin_message),
+            QueuedMessage.prepare(ready_message),
+        )
         with self._lock:
             if self.done or client_id not in self._sent_through:
                 return False
-            if self.atomic_counter == 0:
-                self._schedule_message_event_locked()
-            self._scope_revision += 1
-            self._scope_requests[client_id] = _ScopeRequest(
-                self._scope_revision, scope, begin, ready
-            )
+            self._wake_locked()
+            self._scope_requests[client_id] = request
             return True
 
     def delivery_scope_from_client(self, client_id: int) -> str | None:
         with self._lock:
             request = self._scope_requests.get(client_id)
-            return None if request is None else request.scope
+        return None if request is None else request.scope
 
     def reserve_file_bytes(self, size: int) -> bool:
         """Reserve outgoing file capacity, blocking until it is available.
@@ -272,49 +247,48 @@ class AsyncMessageBuffer:
         with self._lock:
             return self.atomic_counter > 0
 
-    def atomic_start(self) -> None:
-        """Hold windows until the matching ``atomic_end()``."""
+    @contextlib.contextmanager
+    def atomic(self) -> Iterator[None]:
+        """Hold windows until the outermost block exits."""
         with self._lock:
             self.atomic_counter += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.atomic_counter -= 1
+                if not self.done:
+                    self._wake_locked()
 
-    def atomic_end(self) -> None:
+    def _wake_locked(self) -> None:
+        if self.atomic_counter == 0:
+            self._schedule_locked(self.message_event)
+
+    def _schedule_locked(self, event: asyncio.Event) -> None:
+        """Set ``event`` on the owning loop, with at most one set pending."""
+        if event not in self._scheduled:
+            self.event_loop.call_soon_threadsafe(self._set_event, event)
+            self._scheduled.add(event)
+
+    def _set_event(self, event: asyncio.Event) -> None:
         with self._lock:
-            if self.atomic_counter == 0:
-                raise RuntimeError("atomic_end() called without a matching atomic_start()")
-            self.atomic_counter -= 1
-            if self.atomic_counter == 0 and not self.done:
-                self._schedule_message_event_locked()
-
-    def _set_message_event(self) -> None:
-        with self._lock:
-            self._message_signal_scheduled = False
-        self.message_event.set()
-
-    def _schedule_message_event_locked(self) -> None:
-        """Schedule one coalesced wakeup on the owning event loop."""
-        if not self._message_signal_scheduled:
-            self.event_loop.call_soon_threadsafe(self._set_message_event)
-            self._message_signal_scheduled = True
-
-    def _set_flush_event(self) -> None:
-        with self._lock:
-            self._flush_signal_scheduled = False
-        self.flush_event.set()
+            self._scheduled.discard(event)
+        event.set()
 
     def flush(self) -> None:
         """Send pending messages without waiting out the batching delay."""
         with self._lock:
-            if self.done or self._flush_signal_scheduled:
-                return
-            self.event_loop.call_soon_threadsafe(self._set_flush_event)
-            self._flush_signal_scheduled = True
+            if not self.done:
+                self._schedule_locked(self.flush_event)
 
     def set_done(self) -> None:
         """Close the buffer, discarding queued messages and ending windows."""
         with self._lock:
             self.done = True
-            self._file_bytes -= sum(record.file_bytes for record in self._queued.values())
-            self._file_parts -= sum(1 for record in self._queued.values() if record.file_bytes)
+            for record in self._queued.values():
+                if record.file_bytes:
+                    self._file_bytes -= record.file_bytes
+                    self._file_parts -= 1
             self._queued.clear()
             self._ids.clear()
             self._id_from_key.clear()
@@ -327,13 +301,24 @@ class AsyncMessageBuffer:
             self.event_loop.call_soon_threadsafe(self.message_event.set)
             self.event_loop.call_soon_threadsafe(self.flush_event.set)
 
-    def _ids_after_locked(self, cursor: int, through: int) -> Iterator[int]:
+    def _ids_locked(
+        self,
+        after: int,
+        through: int,
+        client_id: int | None = None,
+        scope: str | None = None,
+    ) -> Iterator[int]:
+        """Queued IDs in order; given a client, only one scope's, minus its own echoes."""
         # Removals may compact ``_ids`` during iteration; keep this generation.
         ids = self._ids
-        for index in range(bisect_right(ids, cursor), len(ids)):
+        for index in range(bisect_right(ids, after), len(ids)):
             if ids[index] > through:
                 break
-            if ids[index] in self._queued:
+            record = self._queued.get(ids[index])
+            if record is not None and (
+                client_id is None
+                or (record.delivery_scope == scope and record.excluded_client != client_id)
+            ):
                 yield ids[index]
 
     async def window_generator(self, client_id: int) -> AsyncGenerator[MessageWindow, None]:
@@ -344,98 +329,81 @@ class AsyncMessageBuffer:
         on this one ordered stream; live messages of other scopes are skipped.
         """
         self.register_client(client_id)
-        cursor = -1
+        cursor = -1  # The last message ID sent or skipped.
         scope: str | None = None
-        applied_revision = 0
-        replay: _ScopeReplay | None = None
+        request: _ScopeRequest | None = None  # Replaying or in effect.
+        # A scope switch in progress: its first ``prefix`` items are the global
+        # messages through ``cutoff``, then begin, the scope's messages and ready.
+        replay: deque[int | QueuedMessage] = deque()
+        prefix = cutoff = 0
         flush_wait = self.event_loop.create_task(self.flush_event.wait())
         try:
             while not self.done:
                 records: list[QueuedMessage] = []
                 size = 0
-                file_bytes = 0
-                file_parts = 0
 
-                def fits(record: QueuedMessage) -> bool:
-                    return not records or (
-                        len(records) < self.max_window_size
-                        and size + len(record.data) <= _WINDOW_MAX_BYTES
-                    )
+                def add(record: QueuedMessage) -> bool:
+                    nonlocal size
+                    if records and (
+                        len(records) >= self.max_window_size
+                        or size + len(record.data) > _WINDOW_MAX_BYTES
+                    ):
+                        return False
+                    records.append(record)
+                    size += len(record.data)
+                    return True
 
                 with self._lock:
                     high_water = self._next_id - 1
-                    if self.atomic_counter == 0:
-                        request = self._scope_requests.get(client_id)
-                        revision = applied_revision if replay is None else replay.request.revision
-                        if request is not None and request.revision != revision:
-                            global_ids = [
-                                message_id
-                                for message_id in self._ids_after_locked(cursor, high_water)
-                                if self._queued[message_id].delivery_scope is None
-                                and self._queued[message_id].excluded_client != client_id
-                            ]
-                            scope_ids = [
-                                message_id
-                                for message_id in self._ids_after_locked(-1, high_water)
-                                if self._queued[message_id].delivery_scope == request.scope
-                                and self._queued[message_id].excluded_client != client_id
-                            ]
-                            replay = _ScopeReplay(
-                                request,
-                                high_water,
-                                [*global_ids, request.begin, *scope_ids, request.ready],
-                                len(global_ids),
+                    latest = None if self.atomic_counter else self._scope_requests.get(client_id)
+                    if latest is not None and latest is not request:
+                        globals_ = list(self._ids_locked(cursor, high_water, client_id))
+                        scoped = self._ids_locked(-1, high_water, client_id, latest.scope)
+                        replay = deque([*globals_, latest.begin, *scoped, latest.ready])
+                        request, prefix, cutoff = latest, len(globals_), high_water
+                    if self.atomic_counter:
+                        pass
+                    elif replay:
+                        while replay:
+                            item = replay[0]
+                            record = (
+                                item if isinstance(item, QueuedMessage) else self._queued.get(item)
                             )
-
-                        if replay is not None:
-                            while replay.index < len(replay.items):
-                                item = replay.items[replay.index]
-                                record = self._queued.get(item) if isinstance(item, int) else item
-                                if record is not None:
-                                    if not fits(record):
-                                        break
-                                    records.append(record)
-                                    size += len(record.data)
-                                replay.index += 1
-                                if isinstance(item, int) and replay.index <= replay.global_items:
-                                    cursor = item
-                            if replay.index >= replay.global_items:
-                                cursor = max(cursor, replay.cutoff)
-                            if replay.index == len(replay.items):
-                                scope = replay.request.scope
-                                applied_revision = replay.request.revision
-                                replay = None
+                            if record is not None and not add(record):
+                                break
+                            replay.popleft()
+                            if prefix and isinstance(item, int):
+                                prefix -= 1
+                                cursor = item
+                        if not prefix:
+                            cursor = max(cursor, cutoff)
+                        if not replay and request is not None:
+                            scope = request.scope
+                    else:
+                        for message_id in self._ids_locked(cursor, high_water):
+                            record = self._queued[message_id]
+                            wanted = record.excluded_client != client_id and (
+                                record.delivery_scope is None or record.delivery_scope == scope
+                            )
+                            if wanted and not add(record):
+                                break
+                            if not self.persistent_messages:
+                                self._remove_locked(message_id)
+                            cursor = message_id
                         else:
-                            for message_id in self._ids_after_locked(cursor, high_water):
-                                record = self._queued[message_id]
-                                skipped = record.excluded_client == client_id or (
-                                    record.delivery_scope is not None
-                                    and record.delivery_scope != scope
-                                )
-                                if not skipped:
-                                    if not fits(record):
-                                        break
-                                    records.append(record)
-                                    size += len(record.data)
-                                    if record.file_bytes:
-                                        file_bytes += record.file_bytes
-                                        file_parts += 1
-                                if not self.persistent_messages:
-                                    self._remove_locked(message_id)
-                                cursor = message_id
-                            else:
-                                cursor = high_water
+                            cursor = high_water
 
-                should_wait_for_window = not records or (replay is None and high_water == cursor)
+                # Wait out the batching delay once caught up.
+                caught_up = not records or (not replay and cursor == high_water)
                 if records:
-                    yield MessageWindow(tuple(records), cursor, file_bytes, file_parts)
+                    file_sizes = [record.file_bytes for record in records if record.file_bytes]
+                    yield MessageWindow(tuple(records), cursor, sum(file_sizes), len(file_sizes))
                 else:
                     if cursor >= 0:
                         self.mark_messages_sent(client_id, cursor)
                     await self.message_event.wait()
                     self.message_event.clear()
-
-                if should_wait_for_window:
+                if caught_up:
                     completed, _ = await asyncio.wait(
                         [flush_wait], timeout=self.window_duration_sec
                     )

@@ -1,7 +1,5 @@
-"""Plotly serialization shared by GUI plots and Plotly panes.
-
-Plotly is an optional dependency, imported only when a figure is used.
-"""
+"""Plotly serialization shared by GUI plots and Plotly panes; Plotly is an
+optional dependency, imported only when a figure is used."""
 
 from __future__ import annotations
 
@@ -24,12 +22,9 @@ def plotly_config(config: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
 
 def plotly_json(figure: go.Figure, config: dict[str, Any] | None) -> str:
-    """Serialize a figure, with its config, for the browser.
-
-    A figure without a template, or with Plotly's stock default, is sent
-    without one; the browser then applies the light or dark template that
-    matches the viewer's theme.
-    """
+    """Serialize a figure, with its config, for the browser. A figure without a
+    template, or with Plotly's stock default, is sent without one, and takes the
+    browser's light or dark template."""
     import plotly.graph_objects as go
     from plotly.utils import PlotlyJSONEncoder
 
@@ -63,13 +58,9 @@ def plotly_figure(source: str) -> go.Figure:
 
 @functools.cache
 def plotly_theme_templates() -> str:
-    """Light and dark templates for figures that leave theming to the viewer.
-
-    Plotly's white and dark templates with transparent paper and plot areas,
-    so a figure sits on the surface of the pane or panel that shows it, and
-    with mode bar colours set outright, since Plotly otherwise derives them
-    from the paper colour.
-    """
+    """Light and dark templates for figures that leave theming to the viewer:
+    Plotly's white and dark ones, transparent so a figure sits on whatever shows
+    it, with mode bar colours set outright since Plotly derives them from the paper."""
     import plotly.io as pio
     from plotly.utils import PlotlyJSONEncoder
 

@@ -29,10 +29,7 @@ from ._transport._http_security import (
     url_host,
 )
 from ._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
-from ._validation import (
-    validate_layout_id,
-    validate_positive_integer,
-)
+from ._validation import validate_layout_id, validate_positive_integer
 
 NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
 
@@ -191,7 +188,7 @@ class Server:
             self._connected_clients[conn.client_id] = client
             callbacks = tuple(self._client_connect_cb)
         for callback in callbacks:
-            await self._await_user_callback(callback, client)
+            await await_user_callback(self._thread_executor, callback, client)
 
     async def _on_disconnect(self, conn: WebsockClientConnection) -> None:
         with self._client_lock:
@@ -203,7 +200,7 @@ class Server:
         for page in self.pages:
             page.gui._discard_client_work(conn.client_id)
         for callback in callbacks:
-            await self._await_user_callback(callback, client)
+            await await_user_callback(self._thread_executor, callback, client)
 
     @property
     def share_url(self) -> str | None:
@@ -269,10 +266,8 @@ class Server:
     def _handle_client_ping(
         self, client_id: ClientId, message: _messages.ClientPingMessage
     ) -> None:
-        """Answer one client's ping at once.
-
-        Flushed, because the outgoing window would add a frame to every reading.
-        """
+        """Answer one client's ping, flushed: the outgoing window would add a
+        frame to every reading."""
         client = self._client(client_id)
         if client is None:
             return
@@ -294,15 +289,11 @@ class Server:
         self.stop()
 
     def show(self, height: int = 600) -> Any:
-        """Display inline in IPython, or else open the default browser.
-
-        Inline display needs ``Server(allow_embedding=True)``.
+        """Display inline in IPython, which needs ``Server(allow_embedding=True)``,
+        and return the frame; or else open the default browser and return None.
 
         Args:
             height: Height in pixels of the inline frame.
-
-        Returns:
-            The IPython frame, or None when a browser was opened.
         """
         validate_positive_integer(height, "height")
         try:
@@ -325,9 +316,6 @@ class Server:
 
         webbrowser.open(self.url)
         return None
-
-    async def _await_user_callback(self, callback: Callable[..., Any], *args: Any) -> None:
-        await await_user_callback(self._thread_executor, callback, *args)
 
     def _shut_down(self) -> None:
         """Stop serving, then close the tunnel and cancel callbacks not yet started."""
@@ -377,22 +365,19 @@ class Server:
         self, cb: Callable[[ClientHandle], NoneOrCoroutine]
     ) -> Callable[[ClientHandle], NoneOrCoroutine]:
         """Register a callback for each client that connects, including those
-        already connected.
+        already connected; usable as a decorator.
 
         Plain functions run in a thread pool; async functions run on the event
         loop, which avoids races between callbacks.
 
         Args:
             cb: Callback taking the :class:`ClientHandle`.
-
-        Returns:
-            ``cb``, so this works as a decorator.
         """
         clients = self._add_client_callback(self._client_connect_cb, cb)
 
         async def call_if_connected(client: ClientHandle) -> None:
             if self._client(client.client_id) is client:
-                await self._await_user_callback(cb, client)
+                await await_user_callback(self._thread_executor, cb, client)
 
         for client in clients:
             asyncio.run_coroutine_threadsafe(
@@ -403,16 +388,11 @@ class Server:
     def on_client_disconnect(
         self, cb: Callable[[ClientHandle], NoneOrCoroutine]
     ) -> Callable[[ClientHandle], NoneOrCoroutine]:
-        """Register a callback for each client that disconnects.
-
-        Plain functions run in a thread pool; async functions run on the event
-        loop.
+        """Register a callback for each client that disconnects, run as
+        :meth:`on_client_connect` runs its callbacks; usable as a decorator.
 
         Args:
             cb: Callback taking the :class:`ClientHandle`.
-
-        Returns:
-            ``cb``, so this works as a decorator.
         """
         self._add_client_callback(self._client_disconnect_cb, cb)
         return cb
@@ -430,7 +410,8 @@ class Server:
         return self._websock_server.atomic()
 
     def register_http_asset(self, path: Path) -> str:
-        """Serve a file over HTTP, behind the server's password.
+        """Serve a file over HTTP, behind the server's password, and return its
+        root-relative URL, ``/leika-assets/<hash><suffix>``, cacheable forever.
 
         Browsers fetch heavy content, such as a document's images, faster this
         way than inside a message. The file is read once: later changes to it
@@ -438,10 +419,6 @@ class Server:
 
         Args:
             path: Regular file to serve.
-
-        Returns:
-            Its root-relative URL, ``/leika-assets/<hash><suffix>``, which
-            browsers may cache forever.
         """
         if not isinstance(path, Path):
             raise TypeError("path must be a pathlib.Path")
@@ -454,16 +431,8 @@ class Server:
         chunk_size: int = 1024 * 1024,
         save_immediately: bool = False,
     ) -> None:
-        """Send a file for every connected client to download.
-
-        Args:
-            filename: Name of the file, which also gives its MIME type.
-            content: The bytes, or a path read once per client; see
-                :meth:`ClientHandle.send_file_download`.
-            chunk_size: Positive part size, at most 8 MiB.
-            save_immediately: Save the file at once, rather than offer a link in
-                a notification.
-        """
+        """Send a file for every connected client to download, as
+        :meth:`ClientHandle.send_file_download` does; a path is read once per client."""
         send_downloads(self.clients.values(), filename, content, chunk_size, save_immediately)
 
     def send_file_preview(
@@ -473,16 +442,8 @@ class Server:
         chunk_size: int = 1024 * 1024,
         max_bytes: int = PREVIEW_MAX_BYTES,
     ) -> None:
-        """Open a file in a dialog on every connected client.
-
-        Args:
-            filename: Name of the file, whose type picks the viewer.
-            content: The bytes, or a path read once per client; see
-                :meth:`ClientHandle.send_file_download`.
-            chunk_size: Positive part size, at most 8 MiB.
-            max_bytes: Size above which the file is not sent; see
-                :meth:`ClientHandle.send_file_preview`.
-        """
+        """Open a file in a dialog on every connected client, as
+        :meth:`ClientHandle.send_file_preview` does; a path is read once per client."""
         send_previews(self.clients.values(), filename, content, chunk_size, max_bytes)
 
     def get_event_loop(self) -> asyncio.AbstractEventLoop:

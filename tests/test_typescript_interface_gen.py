@@ -74,23 +74,7 @@ def test_generated_protocol_compiles_and_types_real_messages(tmp_path: Path) -> 
         + "void theme;\n",
         encoding="utf-8",
     )
-    compiled = subprocess.run(
-        [
-            node,
-            str(compiler),
-            str(source),
-            "--strict",
-            "--target",
-            "ES2022",
-            "--module",
-            "commonjs",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert compiled.returncode == 0, compiled.stdout + compiled.stderr
-    executed = subprocess.run(
-        [node, str(source.with_suffix(".js"))], capture_output=True, text=True, check=False
-    )
-    assert executed.returncode == 0, executed.stdout + executed.stderr
+    options = ("--strict", "--target", "ES2022", "--module", "commonjs")
+    for command in ([node, compiler, source, *options], [node, source.with_suffix(".js")]):
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stdout + result.stderr

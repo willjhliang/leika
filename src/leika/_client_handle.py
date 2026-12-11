@@ -74,14 +74,14 @@ class ClientHandle:
         self._transfer_cancel_from_uuid: dict[str, threading.Event] = {}
 
     def _cancel_outgoing_file_transfer(self, transfer_uuid: str) -> None:
-        """Honor a browser abort without echoing another abort back to it."""
+        """Honor a browser abort, which is not echoed back."""
         with self._transfer_lock:
             cancelled = self._transfer_cancel_from_uuid.get(transfer_uuid)
         if cancelled is not None:
             cancelled.set()
 
     def flush(self) -> None:
-        """Send this client's pending messages now, without waiting for delivery."""
+        """Send this client's pending messages now; see :meth:`Server.flush`."""
         self._websock_connection.flush()
 
     def atomic(self) -> ContextManager[None]:

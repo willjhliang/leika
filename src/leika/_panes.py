@@ -11,10 +11,10 @@ import warnings
 import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, NewType, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, NewType, TypedDict, TypeVar, cast
 
 import numpy as np
-from typing_extensions import TypeAlias
+from typing_extensions import Literal, TypeAlias, Unpack
 
 from . import _messages
 from ._image_encoding import _validate_image_encoding_options, prepare_image
@@ -41,43 +41,53 @@ PaneLoading: TypeAlias = bool | str
 and a string shows that text beside the indicator."""
 PaneId = NewType("PaneId", str)
 T = TypeVar("T")
+H = TypeVar("H", bound="PaneHandle")
 
 
-def _validate_title(value: object) -> str:
+class PaneOptions(TypedDict, total=False):
+    """Keyword arguments that every ``add_*`` method for a pane takes."""
+
+    pane_id: str | None
+    """Stable ID that keeps the pane's place in browser-saved layouts across
+    restarts; a UUID by default."""
+    title: str
+    """Header title; each kind of pane has its own default."""
+    visible: bool
+    """Whether the pane is in its page's layout; True by default."""
+    loading: PaneLoading
+    """Loading overlay, which covers the content without unmounting it; False
+    by default."""
+
+
+def _title(value: object) -> str:
     return validate_unicode_string(value, "pane title")
 
 
-def _validate_visible(value: object) -> bool:
+def _bool(value: object, name: str) -> bool:
     if type(value) is not bool:
-        raise TypeError("visible must be a bool")
-    return value
+        raise TypeError(f"{name} must be a bool")
+    return cast(bool, value)
 
 
-def _validate_loading(value: object) -> PaneLoading:
-    if type(value) is bool:
-        return cast(bool, value)
+def _loading(value: object) -> PaneLoading:
     if type(value) is str:
         return validate_unicode_string(value, "pane loading message")
-    raise TypeError("loading must be a bool or string")
+    if type(value) is not bool:
+        raise TypeError("loading must be a bool or string")
+    return cast(bool, value)
 
 
-def _validate_fit(value: object) -> ImageFit | None:
+def _fit(value: object) -> ImageFit | None:
     if value is not None and (type(value) is not str or value not in ("fit", "fill", "stretch")):
         raise ValueError("fit must be 'fit', 'fill', 'stretch', or None.")
     return cast("ImageFit | None", value)
 
 
-def _validate_placement(value: object) -> Placement:
-    if value not in ("left", "right", "top", "bottom"):
-        raise ValueError("placement must be 'left', 'right', 'top', or 'bottom'.")
-    return cast(Placement, value)
-
-
-def _validate_video_group(value: str | None) -> str | None:
+def _sync_group(value: str | None) -> str | None:
     return None if value is None else validate_layout_id(value, "sync_group")
 
 
-def _validate_video_fps(value: float | None) -> float | None:
+def _fps(value: float | None) -> float | None:
     return None if value is None else float(validate_positive_number(value, "fps"))
 
 
@@ -104,15 +114,13 @@ def _viser_embed_target(target: str | Any) -> str | tuple[str, int]:
     ``ViserServer``'s ``(host, port)``, which Leika proxies."""
     if isinstance(target, str):
         target = validate_unicode_string(target, "Viser target URL")
-        if target != target.strip() or any(
-            ord(character) <= 32 or ord(character) == 127 for character in target
-        ):
-            raise ValueError(f"Viser target URL is malformed: {target!r}.")
         try:
+            if target != target.strip() or any(ord(c) <= 32 or ord(c) == 127 for c in target):
+                raise ValueError
             parts = urllib.parse.urlsplit(target)
             port = parts.port
-        except ValueError as error:
-            raise ValueError(f"Viser target URL is malformed: {target!r}.") from error
+        except ValueError:
+            raise ValueError(f"Viser target URL is malformed: {target!r}.") from None
         if (
             parts.scheme not in ("http", "https")
             or not parts.netloc
@@ -124,34 +132,28 @@ def _viser_embed_target(target: str | Any) -> str | tuple[str, int]:
             raise ValueError(f"Viser target URLs must be absolute http(s) URLs; got {target!r}.")
         if port is not None and not 1 <= port <= 65535:
             raise ValueError(f"Viser target URL has an invalid port: {target!r}.")
-        host = parts.hostname.lower()
-        if ":" in host:
-            host = f"[{host}]"
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
         authority = host if port is None else f"{host}:{port}"
-        return urllib.parse.urlunsplit(
-            (parts.scheme.lower(), authority, parts.path, parts.query, "")
+        return urllib.parse.urlunsplit((parts.scheme, authority, parts.path, parts.query, ""))
+
+    get_port, get_host = getattr(target, "get_port", None), getattr(target, "get_host", None)
+    if not (callable(get_port) and callable(get_host)):
+        raise TypeError(
+            "target must be a viser ViserServer (an object with get_port() and "
+            f"get_host() methods) or an absolute http(s) URL; got {target!r}."
         )
-
-    get_port = getattr(target, "get_port", None)
-    get_host = getattr(target, "get_host", None)
-    if callable(get_port) and callable(get_host):
-        port = cast("Any", get_port())
-        if type(port) is not int:
-            raise TypeError(f"Viser server reported a non-integer port: {port!r}.")
-        if port == 0:
-            raise ValueError(
-                "Viser server reported port 0: released viser versions do not report "
-                "the bound port for ViserServer(port=0). Pass a concrete port; viser "
-                "probes upward if it is taken."
-            )
-        if not 1 <= port <= 65535:
-            raise ValueError(f"Viser server reported an invalid port: {port!r}.")
-        return cast(str, get_host()), port
-
-    raise TypeError(
-        "target must be a viser ViserServer (an object with get_port() and "
-        f"get_host() methods) or an absolute http(s) URL; got {target!r}."
-    )
+    port = get_port()
+    if type(port) is not int:
+        raise TypeError(f"Viser server reported a non-integer port: {port!r}.")
+    if port == 0:
+        raise ValueError(
+            "Viser server reported port 0: released viser versions do not report "
+            "the bound port for ViserServer(port=0). Pass a concrete port; viser "
+            "probes upward if it is taken."
+        )
+    if not 1 <= port <= 65535:
+        raise ValueError(f"Viser server reported an invalid port: {port!r}.")
+    return cast(str, get_host()), port
 
 
 def _minimize_viser_gui(target: Any) -> None:
@@ -169,9 +171,7 @@ def _minimize_viser_gui(target: Any) -> None:
             minimize()
         except Exception as error:
             warnings.warn(
-                f"Could not minimize viser's control panel: {error}",
-                RuntimeWarning,
-                stacklevel=4,
+                f"Could not minimize viser's control panel: {error}", RuntimeWarning, stacklevel=5
             )
 
 
@@ -205,25 +205,17 @@ class PaneHandle:
     _update_fields: ClassVar[tuple[str, ...]] = ()
     """Content props that ``update()`` sends; a new renderer sends them all."""
 
-    def __init__(
-        self,
-        panes: Panes,
-        pane_id: str,
-        renderer: type[PaneHandle],
-        props: Any,
-        settings: dict[str, Any],
-        source: Any,
-    ) -> None:
+    def __init__(self, panes: Panes, pane_id: str, props: _messages.ViewportEmptyProps) -> None:
         self._panes = panes
         self._pane_id = pane_id
-        self._renderer = renderer
-        """Handle class describing the content shown now."""
-        self._props = props
+        self._props: Any = props
         """Current props, replaced rather than mutated once published."""
-        self._settings = settings
-        self._settings_renderer = renderer
+        self._renderer: type[PaneHandle] = PaneHandle
+        """Handle class describing the content shown now."""
+        self._settings: dict[str, Any] = {}
+        self._settings_renderer: type[PaneHandle] = PaneHandle
         """The last renderer other than the empty one, with its settings."""
-        self._source: Any = source
+        self._source: Any = None
         """Renderer state: an image copy, a weak figure reference, or a Viser route."""
         self._generation = 0
         """Counts renderer replacements, so in-flight preparation can detect one."""
@@ -236,10 +228,8 @@ class PaneHandle:
     def _prepare(
         panes: Panes, value: Any, settings: dict[str, Any], previous: Any
     ) -> tuple[dict[str, Any], Any]:
-        """Return content props and source for ``value``, outside the lock.
-
-        ``previous`` is the pane's current source, which a renderer may reuse.
-        """
+        """Content props and source for ``value``, made outside the lock;
+        ``previous`` is the pane's current source, which a renderer may reuse."""
         return {}, None
 
     @staticmethod
@@ -250,18 +240,14 @@ class PaneHandle:
         if self._removed:
             raise RuntimeError(f"Cannot update a removed {type(self).__name__}.")
 
-    def _require_kind(self) -> None:
-        """Check that this typed handle's kind of content is shown. Lock held."""
-        self._check_not_removed()
-        if self._renderer is not type(self):
-            raise RuntimeError(
-                "This pane has different or empty content; use set_* to select its renderer."
-            )
-
     def _read(self, read: Callable[[], T]) -> T:
         """``read()`` under the lock, while this typed handle's kind is shown."""
         with self._panes._lock:
-            self._require_kind()
+            self._check_not_removed()
+            if self._renderer is not type(self):
+                raise RuntimeError(
+                    "This pane has different or empty content; use set_* to select its renderer."
+                )
             return read()
 
     def _update_message(self, updates: dict[str, Any]) -> _messages.ViewportPaneUpdateMessage:
@@ -285,7 +271,7 @@ class PaneHandle:
         """Publish one validated prop; a ``setting`` is also kept for ``update()``."""
         with self._panes._lock:
             if setting:
-                self._require_kind()
+                self._read(lambda: None)
             else:
                 self._check_not_removed()
             if value == getattr(self._props, name):
@@ -302,17 +288,18 @@ class PaneHandle:
         settings: dict[str, Any] | None,
         loading: PaneLoading | None,
         frame: Mapping[str, Any] | None = None,
+        place: _PaneAdder | None = None,
     ) -> None:
         """Prepare content outside the lock, then publish it unless the pane changed.
 
         ``settings`` None means ``update()``: new content for the renderer shown,
         or the cleared renderer restored with its settings. Otherwise the renderer
-        is replaced. ``frame`` overrides settings for this content only, and
-        ``loading`` None keeps the overlay.
+        is replaced. ``frame`` overrides settings for this content only,
+        ``loading`` None keeps the overlay, and ``place`` adds the pane there.
         """
         panes = self._panes
         if loading is not None:
-            loading = _validate_loading(loading)
+            loading = _loading(loading)
         with panes._lock:
             self._check_not_removed()
             replace = settings is not None
@@ -338,7 +325,17 @@ class PaneHandle:
                 ):
                     raise RuntimeError("Pane content changed during preparation.")
                 props = self._props
-                if replace:
+                if not replace:
+                    # A setting such as fit may have changed during preparation.
+                    fields.update((k, v) for k, v in self._settings.items() if k in fields)
+                    updates = {name: fields[name] for name in renderer._update_fields}
+                    if loading is not None:
+                        updates["loading"] = loading
+                    self._queue_update(updates)
+                    props = dataclasses.replace(
+                        props, **fields, loading=props.loading if loading is None else loading
+                    )
+                else:
                     props = renderer._props_type(
                         title=props.title,
                         visible=props.visible,
@@ -350,23 +347,18 @@ class PaneHandle:
                             page_id=panes._page_id, pane_id=self._pane_id, props=props
                         )
                     ]
-                    if self._refresh_controls:
+                    if place is not None:
+                        messages = place._declare(self, messages[0])
+                    elif self._refresh_controls:
                         messages.append(self._update_message({}))
                     panes._websock_interface.queue_messages_or_raise(messages)
+                    if place is not None:
+                        panes._handle_from_pane_id[self._pane_id] = self
+                        place._placed(self)
                     self._generation += 1
                     self._renderer = renderer
                     if renderer is not PaneHandle:
                         self._settings, self._settings_renderer = settings, renderer
-                else:
-                    # A setting such as fit may have changed during preparation.
-                    fields.update((k, v) for k, v in self._settings.items() if k in fields)
-                    updates = {name: fields[name] for name in renderer._update_fields}
-                    if loading is not None:
-                        updates["loading"] = loading
-                    self._queue_update(updates)
-                    props = dataclasses.replace(
-                        props, **fields, loading=props.loading if loading is None else loading
-                    )
                 replaced, self._props, self._source = self._source, props, source
         except BaseException:
             if source is not previous:
@@ -389,7 +381,7 @@ class PaneHandle:
 
     @title.setter
     def title(self, value: str) -> None:
-        self._set_prop("title", _validate_title(value))
+        self._set_prop("title", _title(value))
 
     @property
     def visible(self) -> bool:
@@ -399,7 +391,7 @@ class PaneHandle:
 
     @visible.setter
     def visible(self, value: bool) -> None:
-        self._set_prop("visible", _validate_visible(value))
+        self._set_prop("visible", _bool(value, "visible"))
 
     @property
     def loading(self) -> PaneLoading:
@@ -409,7 +401,7 @@ class PaneHandle:
 
     @loading.setter
     def loading(self, value: PaneLoading) -> None:
-        self._set_prop("loading", _validate_loading(value))
+        self._set_prop("loading", _loading(value))
 
     @property
     def has_viewers(self) -> bool:
@@ -484,9 +476,7 @@ class PaneHandle:
                     stacklevel=2,
                 )
                 return
-            remaining = tuple(
-                pane_id for pane_id in panes._handle_from_pane_id if pane_id != self._pane_id
-            )
+            remaining = tuple(id for id in panes._handle_from_pane_id if id != self._pane_id)
             panes._websock_interface.queue_messages_or_raise(
                 (
                     _messages.ViewportPaneRemoveMessage(
@@ -520,15 +510,8 @@ class PaneHandle:
         fit: ImageFit | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Show an image, replacing the pane's content.
-
-        Args:
-            image: RGB or RGBA array, as for :meth:`Panes.add_image`.
-            format: Transport encoding, as for :meth:`Panes.add_image`.
-            jpeg_quality: JPEG quality from 0 to 100; 85 by default.
-            fit: How the image is sized; None follows the viewer's setting.
-            loading: Loading overlay to show with it; None keeps the current one.
-        """
+        """Show an image, replacing the pane's content. Arguments are as for
+        :meth:`Panes.add_image`, but ``loading`` None keeps the current overlay."""
         settings = ImagePaneHandle._validate(format, jpeg_quality, fit)
         self._publish(ImagePaneHandle, image, settings, loading)
 
@@ -544,28 +527,14 @@ class PaneHandle:
         fps: float | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Show a video, replacing the pane's content.
-
-        Args:
-            source: Local path or URL, as for :meth:`Panes.add_video`.
-            autoplay: Start playing once loaded.
-            loop: Restart at the end.
-            muted: Mute the audio.
-            controls: Show the playback bar.
-            sync_group: Shared playback group, or None to play alone.
-            fps: Source frame rate, which enables frame stepping.
-            loading: Loading overlay to show with it; None keeps the current one.
-        """
+        """Show a video, replacing the pane's content. Arguments are as for
+        :meth:`Panes.add_video`, but ``loading`` None keeps the current overlay."""
         settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps)
         self._publish(VideoPaneHandle, source, settings, loading)
 
     def set_matplotlib(self, figure: Any, *, loading: PaneLoading | None = None) -> None:
-        """Show a Matplotlib figure, replacing the pane's content.
-
-        Args:
-            figure: Figure, as for :meth:`Panes.add_matplotlib`.
-            loading: Loading overlay to show with it; None keeps the current one.
-        """
+        """Show a Matplotlib figure, replacing the pane's content. Arguments are as
+        for :meth:`Panes.add_matplotlib`, but ``loading`` None keeps the current overlay."""
         self._publish(MatplotlibPaneHandle, figure, {}, loading)
 
     def set_plotly(
@@ -575,29 +544,15 @@ class PaneHandle:
         config: Mapping[str, Any] | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Show a Plotly figure, replacing the pane's content.
-
-        Args:
-            figure: Figure, as for :meth:`Panes.add_plotly`.
-            config: Plotly config, as for :meth:`Panes.add_plotly`.
-            loading: Loading overlay to show with it; None keeps the current one.
-        """
+        """Show a Plotly figure, replacing the pane's content. Arguments are as for
+        :meth:`Panes.add_plotly`, but ``loading`` None keeps the current overlay."""
         self._publish(PlotlyPaneHandle, figure, PlotlyPaneHandle._validate(config), loading)
 
     def set_viser(
-        self,
-        target: str | Any,
-        *,
-        minimize_gui: bool = True,
-        loading: PaneLoading | None = None,
+        self, target: str | Any, *, minimize_gui: bool = True, loading: PaneLoading | None = None
     ) -> None:
-        """Embed a Viser scene, replacing the pane's content.
-
-        Args:
-            target: Viser server or URL, as for :meth:`Panes.add_viser`.
-            minimize_gui: Minimize a Viser server's own control panel.
-            loading: Loading overlay to show with it; None keeps the current one.
-        """
+        """Embed a Viser scene, replacing the pane's content. Arguments are as for
+        :meth:`Panes.add_viser`, but ``loading`` None keeps the current overlay."""
         self._publish(ViserPaneHandle, target, ViserPaneHandle._validate(minimize_gui), loading)
 
 
@@ -611,7 +566,7 @@ class ImagePaneHandle(PaneHandle):
     @staticmethod
     def _validate(format: object, jpeg_quality: object, fit: object) -> dict[str, Any]:
         _validate_image_encoding_options(format, jpeg_quality)
-        return {"format": format, "jpeg_quality": jpeg_quality, "fit": _validate_fit(fit)}
+        return {"format": format, "jpeg_quality": jpeg_quality, "fit": _fit(fit)}
 
     @staticmethod
     def _prepare(
@@ -644,7 +599,7 @@ class ImagePaneHandle(PaneHandle):
 
     @fit.setter
     def fit(self, value: ImageFit | None) -> None:
-        self._set_prop("fit", _validate_fit(value), setting=True)
+        self._set_prop("fit", _fit(value), setting=True)
 
     def update(
         self,
@@ -653,9 +608,7 @@ class ImagePaneHandle(PaneHandle):
         loading: PaneLoading | None = None,
         jpeg_quality: int | None = None,
     ) -> None:
-        """Replace the image, keeping the pane's settings.
-
-        After :meth:`clear`, restores the image renderer with its previous settings.
+        """Replace the image, keeping the pane's settings, which :meth:`clear` keeps too.
 
         Args:
             image: RGB or RGBA array, as for :meth:`Panes.add_image`.
@@ -684,15 +637,13 @@ class VideoPaneHandle(PaneHandle):
         sync_group: str | None,
         fps: float | None,
     ) -> dict[str, Any]:
-        if any(type(value) is not bool for value in (autoplay, loop, muted, controls)):
-            raise TypeError("autoplay, loop, muted and controls must be bools")
         return {
-            "autoplay": autoplay,
-            "loop": loop,
-            "muted": muted,
-            "controls": controls,
-            "sync_group": _validate_video_group(sync_group),
-            "fps": _validate_video_fps(fps),
+            "autoplay": _bool(autoplay, "autoplay"),
+            "loop": _bool(loop, "loop"),
+            "muted": _bool(muted, "muted"),
+            "controls": _bool(controls, "controls"),
+            "sync_group": _sync_group(sync_group),
+            "fps": _fps(fps),
         }
 
     @staticmethod
@@ -708,7 +659,7 @@ class VideoPaneHandle(PaneHandle):
 
     @sync_group.setter
     def sync_group(self, value: str | None) -> None:
-        self._set_prop("sync_group", _validate_video_group(value), setting=True)
+        self._set_prop("sync_group", _sync_group(value), setting=True)
 
     @property
     def fps(self) -> float | None:
@@ -717,17 +668,16 @@ class VideoPaneHandle(PaneHandle):
 
     @fps.setter
     def fps(self, value: float | None) -> None:
-        self._set_prop("fps", _validate_video_fps(value), setting=True)
+        self._set_prop("fps", _fps(value), setting=True)
 
     def update(self, source: Path | str, *, loading: PaneLoading | None = None) -> None:
-        """Replace the source, keeping the pane's settings.
+        """Replace the source, keeping the pane's settings, which :meth:`clear` keeps too.
 
-        The same URL keeps the playback position; a different one starts a new
-        player. After :meth:`clear`, restores the previous video settings.
+        The same URL keeps the playback position; a different one starts a new player.
 
         Args:
             source: Local path or URL, as for :meth:`Panes.add_video`.
-            loading: Loading overlay to show with the video; None keeps the current one.
+            loading: Loading overlay to show with it; None keeps the current one.
         """
         self._publish(VideoPaneHandle, source, None, loading)
 
@@ -830,9 +780,7 @@ class ViserPaneHandle(PaneHandle):
 
     @staticmethod
     def _validate(minimize_gui: object) -> dict[str, Any]:
-        if type(minimize_gui) is not bool:
-            raise TypeError("minimize_gui must be a bool")
-        return {"minimize_gui": minimize_gui}
+        return {"minimize_gui": _bool(minimize_gui, "minimize_gui")}
 
     @staticmethod
     def _prepare(
@@ -889,119 +837,77 @@ class _PaneAdder:
     def _placed(self, handle: PaneHandle) -> None:
         """Track a pane this adder placed. Lock held."""
 
+    def _declare(self, handle: PaneHandle, content: _messages.Message) -> list[_messages.Message]:
+        """A new pane's placement, content and page snapshot. Lock held."""
+        panes, pane_id = self._panes, handle._pane_id
+        if pane_id in panes._handle_from_pane_id:
+            raise ValueError(f"Pane ID {pane_id!r} already exists.")
+        edge, anchor, equalize_group = self._place()
+        props = handle._props
+        # Placement and content have separate lifecycles, so replacing content
+        # never changes a new browser's placement order.
+        placement = _messages.ViewportPaneMessage(
+            page_id=panes._page_id,
+            pane_id=pane_id,
+            placement=edge,
+            relative_to=anchor,
+            equalize_group=equalize_group,
+            props=_messages.ViewportEmptyProps(props.title, props.visible, props.loading),
+        )
+        snapshot = panes._snapshot_message((*panes._handle_from_pane_id, pane_id))
+        return [placement, content, snapshot]
+
     def _add(
         self,
-        handle_type: type[PaneHandle],
+        handle_type: type[H],
         value: Any,
         settings: dict[str, Any],
-        pane_id: str | None,
-        title: str,
-        visible: bool,
-        loading: PaneLoading,
-    ) -> Any:
-        panes = self._panes
-        title = _validate_title(title)
-        visible = _validate_visible(visible)
-        loading = _validate_loading(loading)
-        pane_id = str(uuid.uuid4()) if pane_id is None else validate_layout_id(pane_id, "Pane ID")
-        fields, source = handle_type._prepare(panes, value, settings, None)
-        try:
-            with panes._lock:
-                if pane_id in panes._handle_from_pane_id:
-                    raise ValueError(f"Pane ID {pane_id!r} already exists.")
-                edge, anchor, equalize_group = self._place()
-                props = handle_type._props_type(
-                    title=title, visible=visible, loading=loading, **fields
-                )
-                # Placement and content have separate lifecycles, so replacing
-                # content never changes a new browser's placement order.
-                panes._websock_interface.queue_messages_or_raise(
-                    (
-                        _messages.ViewportPaneMessage(
-                            page_id=panes._page_id,
-                            pane_id=pane_id,
-                            placement=edge,
-                            relative_to=anchor,
-                            equalize_group=equalize_group,
-                            props=_messages.ViewportEmptyProps(title, visible, loading),
-                        ),
-                        handle_type._message_type(
-                            page_id=panes._page_id, pane_id=pane_id, props=props
-                        ),
-                        panes._snapshot_message((*panes._handle_from_pane_id, pane_id)),
-                    )
-                )
-                handle = handle_type(panes, pane_id, handle_type, props, settings, source)
-                panes._handle_from_pane_id[pane_id] = handle
-                self._placed(handle)
-        except BaseException:
-            _release(panes, source)
-            raise
-        handle_type._published(value, settings)
-        return handle
-
-    def add_pane(
-        self,
         *,
         pane_id: str | None = None,
-        title: str = "",
+        title: str,
         visible: bool = True,
         loading: PaneLoading = False,
-    ) -> PaneHandle:
+    ) -> H:
+        props = _messages.ViewportEmptyProps(
+            _title(title), _bool(visible, "visible"), _loading(loading)
+        )
+        pane_id = str(uuid.uuid4()) if pane_id is None else validate_layout_id(pane_id, "Pane ID")
+        handle = handle_type(self._panes, pane_id, props)
+        handle._publish(handle_type, value, settings, None, place=self)
+        return handle
+
+    def add_pane(self, **kwargs: Unpack[PaneOptions]) -> PaneHandle:
         """Add an empty pane, to fill later with the handle's ``set_*`` methods.
 
         Args:
-            pane_id: Stable layout ID; a UUID by default.
-            title: Header title.
-            visible: Initial visibility.
-            loading: Initial loading overlay.
-
-        Returns:
-            The pane's handle.
+            **kwargs: See :class:`PaneOptions`; the title is empty by default.
         """
-        return self._add(PaneHandle, None, {}, pane_id, title, visible, loading)
+        return self._add(PaneHandle, None, {}, **{"title": "", **kwargs})
 
     def add_image(
         self,
         image: np.ndarray,
         *,
-        pane_id: str | None = None,
-        title: str = "Image",
         format: Literal["auto", "png", "jpeg"] = "auto",
         jpeg_quality: int | None = None,
         fit: ImageFit | None = None,
-        visible: bool = True,
-        loading: PaneLoading = False,
+        **kwargs: Unpack[PaneOptions],
     ) -> ImagePaneHandle:
         """Add an image pane.
 
         Args:
             image: RGB or RGBA array of shape (height, width, 3|4). Floats are read
                 as 0 to 1 and integers as 0 to 255. The pane keeps a copy.
-            pane_id: Stable layout ID; a UUID by default.
-            title: Header title.
             format: Transport encoding; "auto" sends RGB as JPEG and RGBA as PNG.
             jpeg_quality: JPEG quality from 0 to 100; 85 by default.
             fit: How the image is sized in its pane; None follows the viewer's own
                 "Image fit" setting.
-            visible: Initial visibility.
-            loading: Initial loading overlay.
-
-        Returns:
-            The pane's handle.
+            **kwargs: See :class:`PaneOptions`; the title is "Image" by default.
         """
         settings = ImagePaneHandle._validate(format, jpeg_quality, fit)
-        return self._add(ImagePaneHandle, image, settings, pane_id, title, visible, loading)
+        return self._add(ImagePaneHandle, image, settings, **{"title": "Image", **kwargs})
 
-    def add_matplotlib(
-        self,
-        figure: Any,
-        *,
-        pane_id: str | None = None,
-        title: str = "Figure",
-        visible: bool = True,
-        loading: PaneLoading = False,
-    ) -> MatplotlibPaneHandle:
+    def add_matplotlib(self, figure: Any, **kwargs: Unpack[PaneOptions]) -> MatplotlibPaneHandle:
         """Add a Matplotlib figure, shown as SVG.
 
         The SVG rescales crisply with the pane but has no hover, zoom or pan; use
@@ -1011,25 +917,16 @@ class _PaneAdder:
         Args:
             figure: Figure to show, or any object with ``savefig``. Leika keeps only
                 a weak reference, so keep your own to update it.
-            pane_id: Stable layout ID; a UUID by default.
-            title: Header title.
-            visible: Initial visibility.
-            loading: Initial loading overlay.
-
-        Returns:
-            The pane's handle.
+            **kwargs: See :class:`PaneOptions`; the title is "Figure" by default.
         """
-        return self._add(MatplotlibPaneHandle, figure, {}, pane_id, title, visible, loading)
+        return self._add(MatplotlibPaneHandle, figure, {}, **{"title": "Figure", **kwargs})
 
     def add_plotly(
         self,
         figure: go.Figure,
         *,
         config: Mapping[str, Any] | None = None,
-        pane_id: str | None = None,
-        title: str = "Plotly",
-        visible: bool = True,
-        loading: PaneLoading = False,
+        **kwargs: Unpack[PaneOptions],
     ) -> PlotlyPaneHandle:
         """Add an interactive Plotly figure that fills its pane. Requires ``plotly``.
 
@@ -1041,16 +938,10 @@ class _PaneAdder:
                 later edits need another :meth:`PlotlyPaneHandle.update`.
             config: Plotly config, such as ``{"displayModeBar": False}``; must be
                 JSON-serializable.
-            pane_id: Stable layout ID; a UUID by default.
-            title: Header title.
-            visible: Initial visibility.
-            loading: Initial loading overlay.
-
-        Returns:
-            The pane's handle.
+            **kwargs: See :class:`PaneOptions`; the title is "Plotly" by default.
         """
         settings = PlotlyPaneHandle._validate(config)
-        return self._add(PlotlyPaneHandle, figure, settings, pane_id, title, visible, loading)
+        return self._add(PlotlyPaneHandle, figure, settings, **{"title": "Plotly", **kwargs})
 
     def add_video(
         self,
@@ -1062,10 +953,7 @@ class _PaneAdder:
         controls: bool = True,
         sync_group: str | None = None,
         fps: float | None = None,
-        pane_id: str | None = None,
-        title: str = "Video",
-        visible: bool = True,
-        loading: PaneLoading = False,
+        **kwargs: Unpack[PaneOptions],
     ) -> VideoPaneHandle:
         """Add a browser-native video player.
 
@@ -1085,26 +973,13 @@ class _PaneAdder:
             sync_group: Shared playback group, or None to play alone.
             fps: Source frame rate, which enables frame stepping; give every member
                 of a group the same rate.
-            pane_id: Stable layout ID; a UUID by default.
-            title: Header title.
-            visible: Initial visibility.
-            loading: Initial loading overlay.
-
-        Returns:
-            The pane's handle.
+            **kwargs: See :class:`PaneOptions`; the title is "Video" by default.
         """
         settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps)
-        return self._add(VideoPaneHandle, source, settings, pane_id, title, visible, loading)
+        return self._add(VideoPaneHandle, source, settings, **{"title": "Video", **kwargs})
 
     def add_viser(
-        self,
-        target: str | Any,
-        *,
-        pane_id: str | None = None,
-        title: str = "viser",
-        visible: bool = True,
-        loading: PaneLoading = False,
-        minimize_gui: bool = True,
+        self, target: str | Any, *, minimize_gui: bool = True, **kwargs: Unpack[PaneOptions]
     ) -> ViserPaneHandle:
         """Add a pane embedding a live Viser scene, which follows Leika's theme.
 
@@ -1122,18 +997,12 @@ class _PaneAdder:
         Args:
             target: A ``viser.ViserServer``, or any object with ``get_port()`` and
                 ``get_host()``, or an absolute http(s) URL of a Viser client.
-            pane_id: Stable layout ID; a UUID by default.
-            title: Header title.
-            visible: Initial visibility.
-            loading: Initial loading overlay.
             minimize_gui: Dock a Viser server's own control panel to the right edge
                 and minimize it, on Viser versions with ``gui.main_panel``.
-
-        Returns:
-            The pane's handle.
+            **kwargs: See :class:`PaneOptions`; the title is "viser" by default.
         """
         settings = ViserPaneHandle._validate(minimize_gui)
-        return self._add(ViserPaneHandle, target, settings, pane_id, title, visible, loading)
+        return self._add(ViserPaneHandle, target, settings, **{"title": "viser", **kwargs})
 
 
 class PaneGroup(_PaneAdder):
@@ -1221,9 +1090,8 @@ class Panes(_PaneAdder):
 
     Each new pane splits off the right of the latest visible one, unless the
     browser has a saved layout for it. :meth:`add_row`, :meth:`add_column` and
-    :meth:`add_grid` divide space equally instead. ``pane_id`` gives a pane a
-    stable place in the browser's saved layout across restarts, and ``loading``
-    an overlay: True shows the indicator, and a string adds status text.
+    :meth:`add_grid` divide space equally instead. Every ``add_*`` method takes
+    the :class:`PaneOptions` and returns the new pane's handle.
     """
 
     def __init__(self, owner: Server, page_id: str) -> None:
@@ -1264,14 +1132,16 @@ class Panes(_PaneAdder):
             for handle in tuple(self._handle_from_pane_id.values()):
                 handle._ack_refresh(gui_uuid, request_id, client_id)
 
-    def _snapshot_message(
-        self, pane_ids: tuple[str, ...] | None = None
-    ) -> _messages.ViewportPaneSnapshotMessage:
+    def _snapshot_message(self, pane_ids: tuple[str, ...] = ()) -> _messages.Message:
         """The page's authoritative pane IDs, which browsers reconcile layouts with."""
-        return _messages.ViewportPaneSnapshotMessage(
-            page_id=self._page_id,
-            pane_ids=tuple(self._handle_from_pane_id) if pane_ids is None else pane_ids,
-        )
+        return _messages.ViewportPaneSnapshotMessage(page_id=self._page_id, pane_ids=pane_ids)
+
+    def _group(
+        self, axis: Literal["row", "column"], relative_to: str | None, placement: object
+    ) -> PaneGroup:
+        if placement not in ("left", "right", "top", "bottom"):
+            raise ValueError("placement must be 'left', 'right', 'top', or 'bottom'.")
+        return PaneGroup(self, axis, cast(Placement, placement), self._anchor(relative_to))
 
     def add_row(
         self, *, relative_to: str | None = None, placement: Placement = "right"
@@ -1283,11 +1153,8 @@ class Panes(_PaneAdder):
                 splits off; the latest visible pane by default.
             placement: Edge of ``relative_to`` that the first pane takes, so
                 ``"bottom"`` builds the row beneath it.
-
-        Returns:
-            The group, whose ``add_*`` methods add its panes.
         """
-        return PaneGroup(self, "row", _validate_placement(placement), self._anchor(relative_to))
+        return self._group("row", relative_to, placement)
 
     def add_column(
         self, *, relative_to: str | None = None, placement: Placement = "bottom"
@@ -1295,14 +1162,10 @@ class Panes(_PaneAdder):
         """Return a group that stacks its panes with equal heights.
 
         Args:
-            relative_to: Visible pane on this page that the group's first pane
-                splits off; the latest visible pane by default.
+            relative_to: As for :meth:`add_row`.
             placement: Edge of ``relative_to`` that the first pane takes.
-
-        Returns:
-            The group, whose ``add_*`` methods add its panes.
         """
-        return PaneGroup(self, "column", _validate_placement(placement), self._anchor(relative_to))
+        return self._group("column", relative_to, placement)
 
     def add_grid(self, *, columns: int = 2, relative_to: str | None = None) -> PaneGrid:
         """Return a grid that fills rows of ``columns`` equal panes, top to bottom.
@@ -1311,9 +1174,6 @@ class Panes(_PaneAdder):
             columns: Panes per row.
             relative_to: Visible pane on this page that the grid's first pane
                 splits off to the right of; the latest visible pane by default.
-
-        Returns:
-            The grid, whose ``add_*`` methods add its panes.
         """
         validate_positive_integer(columns, "columns")
         return PaneGrid(self, columns, self._anchor(relative_to))

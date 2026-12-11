@@ -117,7 +117,6 @@ class GuiSliderMark:
 
 TagLiteral = Literal["GuiComponentMessage"]
 
-# Entity lifecycle markers, which drive coalescing and garbage collection.
 EntityType: TypeAlias = Literal[
     "gui", "command", "notification", "page", "viewport", "viewport-content"
 ]
@@ -139,12 +138,13 @@ dropping it if that dialog has closed."""
 
 @dataclasses.dataclass(frozen=True)
 class EntityLifecycle:
-    """Where a message class sits in an entity's lifecycle, given as the
-    ``entity=`` class argument."""
+    """Where a message class sits in an entity's lifecycle, which drives
+    coalescing and garbage collection; given as the ``entity=`` class argument."""
 
     type: EntityType
     phase: LifecyclePhase
     id_field: EntityIdField | Tuple[EntityIdField, ...]
+    """Field, or fields for page-scoped entities, that identify the entity."""
 
 
 class Message:
@@ -155,10 +155,8 @@ class Message:
     """Client this message is not sent to: the one whose change it echoes."""
 
     _tags: ClassVar[Tuple[TagLiteral, ...]] = ()
-    entity_type: ClassVar[Optional[EntityType]] = None
+    _entity: ClassVar[Optional[EntityLifecycle]] = None
     lifecycle_phase: ClassVar[Optional[LifecyclePhase]] = None
-    entity_id_field: ClassVar[EntityIdField | Tuple[EntityIdField, ...] | None] = None
-    """Field, or fields for page-scoped entities, that identify the entity."""
 
     def __init_subclass__(
         cls,
@@ -169,20 +167,18 @@ class Message:
         class in ``entity``'s lifecycle."""
         super().__init_subclass__()
         if tag is not None:
-            cls._tags = cls._tags + (tag,)
+            cls._tags = (*cls._tags, tag)
         if entity is not None:
-            cls.entity_type = entity.type
-            cls.lifecycle_phase = entity.phase
-            cls.entity_id_field = entity.id_field
+            cls._entity, cls.lifecycle_phase = entity, entity.phase
 
     def lifecycle_entity(self) -> tuple[str, object] | None:
         """The ``(entity type, identity)`` this message creates, updates or removes."""
-        fields = self.entity_id_field
-        if self.entity_type is None or fields is None:
+        entity = self._entity
+        if entity is None:
             return None
-        if isinstance(fields, str):
-            return self.entity_type, getattr(self, fields)
-        return self.entity_type, tuple(getattr(self, field) for field in fields)
+        if isinstance(entity.id_field, str):
+            return entity.type, getattr(self, entity.id_field)
+        return entity.type, tuple(getattr(self, field) for field in entity.id_field)
 
     def redundancy_key(self) -> str | None:
         """Key under which a newer queued message replaces an older one.
@@ -243,70 +239,90 @@ def _wire_fields(cls: type) -> tuple[tuple[str, Any], ...]:
 
 def check_wire_types(record: object) -> None:
     """Check each field of a wire dataclass against its annotation."""
-    for name, annotation in _wire_fields(type(record)):
+    _wire_record(type(record), record, inbound=False)
+
+
+def _record_from_wire(cls: type, mapping: dict[str, Any]) -> Any:
+    return _wire_record(cls, mapping, inbound=True)
+
+
+def _wire_record(cls: type, value: Any, inbound: bool) -> Any:
+    """Check an outbound dataclass's fields, or build one from a decoded mapping."""
+    fields = dict(_wire_fields(cls))
+    if inbound:
+        unknown = value.keys() - fields.keys()
+        if unknown:
+            raise TypeError(f"unexpected field(s) for {cls.__name__}: {sorted(unknown)!r}")
+        return cls(**{key: _wire_value(item, fields[key], True) for key, item in value.items()})
+    for name, annotation in fields.items():
         try:
-            _check_outbound(getattr(record, name), annotation)
+            _wire_value(getattr(value, name), annotation, False)
         except TypeError as error:
-            raise TypeError(f"{type(record).__name__}.{name}: {error}") from None
+            raise TypeError(f"{cls.__name__}.{name}: {error}") from None
+    return value
 
 
 def _type_error(annotation: object, value: object) -> TypeError:
     return TypeError(f"expected {annotation!r}, got {type(value).__name__}")
 
 
-def _check_outbound(value: Any, annotation: Any) -> None:
-    """Reject an outbound value that doesn't match its wire annotation.
+def _wire_value(value: Any, annotation: Any, inbound: bool) -> Any:
+    """Check one value against its wire annotation; inbound, also rebuild it
+    from decoded MessagePack, whose arrays become tuples.
 
-    Numpy scalars stand in for Python numbers; ``Any`` values are only
-    required to be encodable.
+    Scalars are exact: a bool is not an int. Outbound, numpy scalars stand in
+    for Python numbers; inbound, an integer fills a float field. ``Any`` values
+    stay dynamic: handlers validate each property update.
     """
     if annotation is Any:
-        return
+        return value
+    if annotation is int or annotation is float:
+        if inbound:
+            valid = type(value) in ((int,) if annotation is int else (int, float))
+        else:
+            numbers = (
+                (int, np.integer) if annotation is int else (int, float, np.integer, np.floating)
+            )
+            valid = isinstance(value, numbers) and not isinstance(value, bool)
+        if not valid:
+            raise _type_error(annotation, value)
+        return float(value) if inbound and annotation is float else value
     if annotation in (type(None), bool, str, bytes):
         if type(value) is not annotation:
             raise _type_error(annotation, value)
-        return
-    if annotation is int or annotation is float:
-        numbers = (int, np.integer) if annotation is int else (int, float, np.integer, np.floating)
-        if isinstance(value, bool) or not isinstance(value, numbers):
-            raise _type_error(annotation, value)
-        return
+        return value
     origin = get_origin(annotation)
     args = get_args(annotation)
     if origin is Union or origin is UnionType:
         for option in args:
             try:
-                _check_outbound(value, option)
-                return
+                return _wire_value(value, option, inbound)
             except TypeError:
                 pass
         raise _type_error(annotation, value)
     if origin is Literal:
         if not any(type(value) is type(option) and value == option for option in args):
             raise _type_error(annotation, value)
-        return
+        return value
     if origin is tuple:
-        if type(value) is not tuple:
+        if type(value) is not (list if inbound else tuple):
             raise _type_error(annotation, value)
         if len(args) == 2 and args[1] is Ellipsis:
             args = (args[0],) * len(value)
         elif len(value) != len(args):
             raise TypeError(f"expected {annotation!r} with {len(args)} items, got {len(value)}")
-        for item, item_annotation in zip(value, args):
-            _check_outbound(item, item_annotation)
-        return
+        return tuple(_wire_value(item, arg, inbound) for item, arg in zip(value, args))
     if origin is dict:
         if type(value) is not dict:
             raise _type_error(annotation, value)
-        for key, item in value.items():
-            _check_outbound(key, args[0])
-            _check_outbound(item, args[1])
-        return
+        return {
+            _wire_value(key, args[0], inbound): _wire_value(item, args[1], inbound)
+            for key, item in value.items()
+        }
     if dataclasses.is_dataclass(annotation):
-        if type(value) is not annotation:
+        if type(value) is not (dict if inbound else annotation):
             raise _type_error(annotation, value)
-        check_wire_types(value)
-        return
+        return _wire_record(cast(type, annotation), value, inbound)
     raise TypeError(f"unsupported protocol annotation: {annotation!r}")
 
 
@@ -358,69 +374,6 @@ def _check_decoded_shape(value: object) -> None:
             raise TypeError(f"unsupported decoded protocol value: {type(item).__name__}")
         if payload_bytes > _DECODED_PAYLOAD_BYTES_LIMIT:
             raise ValueError("decoded protocol string and binary payload is too large")
-
-
-def _from_wire(value: Any, annotation: Any) -> Any:
-    """Validate one decoded browser value against its annotation and rebuild it.
-
-    Scalars are exact (a bool is not an int). ``Any`` stays dynamic for property
-    updates, whose handlers validate each property.
-    """
-    if annotation is Any:
-        return value
-    if annotation in (type(None), bool, str, bytes):
-        if type(value) is not annotation:
-            raise _type_error(annotation, value)
-        return value
-    if annotation is int:
-        if type(value) is not int:
-            raise _type_error(annotation, value)
-        return value
-    if annotation is float:
-        # One wire number type covers integral and fractional values.
-        if type(value) not in (int, float):
-            raise _type_error(annotation, value)
-        return float(value)
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-    if origin is Union or origin is UnionType:
-        for option in args:
-            try:
-                return _from_wire(value, option)
-            except TypeError:
-                pass
-        raise _type_error(annotation, value)
-    if origin is Literal:
-        if any(type(value) is type(option) and value == option for option in args):
-            return value
-        raise _type_error(annotation, value)
-    if origin is tuple:
-        if type(value) is not list:
-            raise _type_error(annotation, value)
-        if len(args) == 2 and args[1] is Ellipsis:
-            args = (args[0],) * len(value)
-        elif len(value) != len(args):
-            raise TypeError(f"expected {annotation!r} with {len(args)} items, got {len(value)}")
-        return tuple(
-            _from_wire(item, item_annotation) for item, item_annotation in zip(value, args)
-        )
-    if origin is dict:
-        if type(value) is not dict:
-            raise _type_error(annotation, value)
-        return {_from_wire(key, args[0]): _from_wire(item, args[1]) for key, item in value.items()}
-    if dataclasses.is_dataclass(annotation):
-        if type(value) is not dict:
-            raise _type_error(annotation, value)
-        return _record_from_wire(cast(type, annotation), value)
-    raise TypeError(f"unsupported protocol annotation: {annotation!r}")
-
-
-def _record_from_wire(cls: type, mapping: dict[str, Any]) -> Any:
-    fields = dict(_wire_fields(cls))
-    unknown = mapping.keys() - fields.keys()
-    if unknown:
-        raise TypeError(f"unexpected field(s) for {cls.__name__}: {sorted(unknown)!r}")
-    return cls(**{key: _from_wire(item, fields[key]) for key, item in mapping.items()})
 
 
 def decode_message(data: bytes) -> Message:
@@ -1121,6 +1074,20 @@ class _ViewportContentMessage(
 
 
 @dataclasses.dataclass
+class ViewportEmptyMessage(_ViewportContentMessage):
+    """An empty pane's content, which also clears a pane."""
+
+    props: ViewportEmptyProps
+
+
+@dataclasses.dataclass
+class ViewportImageMessage(_ViewportContentMessage):
+    """An image pane's content."""
+
+    props: ViewportImageProps
+
+
+@dataclasses.dataclass
 class ViewportPaneMessage(
     _PageScopedMessage,
     entity=EntityLifecycle("viewport", "create", ("page_id", "pane_id")),
@@ -1142,20 +1109,6 @@ class ViewportPaneMessage(
 
 
 @dataclasses.dataclass
-class ViewportEmptyMessage(_ViewportContentMessage):
-    """An empty pane's content, which also clears a pane."""
-
-    props: ViewportEmptyProps
-
-
-@dataclasses.dataclass
-class ViewportImageMessage(_ViewportContentMessage):
-    """An image pane's content."""
-
-    props: ViewportImageProps
-
-
-@dataclasses.dataclass
 class ViewportPlotlyProps(ViewportEmptyProps):
     """A Plotly pane's props."""
 
@@ -1173,6 +1126,27 @@ class ViewportMatplotlibProps(ViewportEmptyProps):
 
 
 @dataclasses.dataclass
+class ViewportVideoProps(ViewportEmptyProps):
+    """A video pane's props; the media itself travels over HTTP."""
+
+    _url: str
+    autoplay: bool
+    loop: bool
+    muted: bool
+    controls: bool
+    sync_group: str | None
+    fps: float | None
+
+
+@dataclasses.dataclass
+class ViewportViserProps(ViewportEmptyProps):
+    """A Viser pane's props."""
+
+    _url: str
+    """Leika's same-origin proxy path for a Viser server, or the caller's URL."""
+
+
+@dataclasses.dataclass
 class ViewportMatplotlibMessage(_ViewportContentMessage):
     """A Matplotlib pane's content."""
 
@@ -1187,31 +1161,10 @@ class ViewportPlotlyMessage(_ViewportContentMessage):
 
 
 @dataclasses.dataclass
-class ViewportVideoProps(ViewportEmptyProps):
-    """A video pane's props; the media itself travels over HTTP."""
-
-    _url: str
-    autoplay: bool
-    loop: bool
-    muted: bool
-    controls: bool
-    sync_group: str | None
-    fps: float | None
-
-
-@dataclasses.dataclass
 class ViewportVideoMessage(_ViewportContentMessage):
     """A video pane's content."""
 
     props: ViewportVideoProps
-
-
-@dataclasses.dataclass
-class ViewportViserProps(ViewportEmptyProps):
-    """A Viser pane's props."""
-
-    _url: str
-    """Leika's same-origin proxy path for a Viser server, or the caller's URL."""
 
 
 @dataclasses.dataclass

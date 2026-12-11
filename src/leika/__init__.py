@@ -54,6 +54,7 @@ from ._panes import PaneGroup as PaneGroup
 from ._panes import PaneHandle as PaneHandle
 from ._panes import PaneId as PaneId
 from ._panes import PaneLoading as PaneLoading
+from ._panes import PaneOptions as PaneOptions
 from ._panes import Panes as Panes
 from ._panes import PlotlyPaneHandle as PlotlyPaneHandle
 from ._panes import VideoPaneHandle as VideoPaneHandle

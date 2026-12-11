@@ -27,7 +27,6 @@ def _validate_page_name(value: object) -> str:
 
 
 def _page_name_from_label(value: object) -> str:
-    """The default page's name for an optional ``label``."""
     return "Main" if value is None or value == "" else _validate_page_name(value)
 
 
@@ -72,13 +71,9 @@ class Pages:
         self.default = self._add(default_name, "default", is_default=True)
         """The first page, whose panes and GUI are ``server.panes`` and ``server.gui``."""
 
-    def _check_name_available(self, name: str, *, excluding: Page | None = None) -> None:
-        with self._lock:
-            if any(
-                page is not excluding and page._name == name
-                for page in self._page_from_page_id.values()
-            ):
-                raise ValueError(f"Page name {name!r} already exists.")
+    def _check_name_available(self, name: str, excluding: Page | None = None) -> None:
+        if any(p is not excluding and p._name == name for p in self._page_from_page_id.values()):
+            raise ValueError(f"Page name {name!r} already exists.")
 
     def _add(self, name: str, page_id: str, *, is_default: bool) -> Page:
         with self._lock:
@@ -86,20 +81,14 @@ class Pages:
                 raise ValueError(f"Page ID {page_id!r} already exists.")
             self._check_name_available(name)
             panes = Panes(self._owner, page_id)
-            self._owner._websock_server.queue_messages_or_raise(
+            server = self._owner
+            server._websock_server.queue_messages_or_raise(
                 (
-                    _messages.PageCreateMessage(
-                        page_id=page_id,
-                        name=name,
-                        is_default=is_default,
-                    ),
+                    _messages.PageCreateMessage(page_id=page_id, name=name, is_default=is_default),
                     panes._snapshot_message(),
-                    _messages.PageCatalogMessage(
-                        page_ids=tuple(self._page_from_page_id) + (page_id,)
-                    ),
+                    _messages.PageCatalogMessage(page_ids=(*self._page_from_page_id, page_id)),
                 )
             )
-            server = self._owner
             gui = GuiApi(
                 server,
                 thread_executor=server._thread_executor,
@@ -118,21 +107,16 @@ class Pages:
             name: Unique name shown on the page's tab.
             page_id: Stable ID that keeps the page's browser-saved layout across
                 restarts; a UUID by default.
-
-        Returns:
-            The new page.
         """
         name = _validate_page_name(name)
-        resolved_page_id = (
-            str(uuid.uuid4()) if page_id is None else validate_layout_id(page_id, "Page ID")
-        )
-        return self._add(name, resolved_page_id, is_default=False)
+        page_id = str(uuid.uuid4()) if page_id is None else validate_layout_id(page_id, "Page ID")
+        return self._add(name, page_id, is_default=False)
 
     def _rename(self, page: Page, name: str) -> None:
         with self._lock:
             if page._name == name:
                 return
-            self._check_name_available(name, excluding=page)
+            self._check_name_available(name, page)
             self._owner._websock_server.queue_message_or_raise(
                 _messages.PageUpdateMessage(page_id=page._page_id, name=name)
             )

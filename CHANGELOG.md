@@ -219,6 +219,9 @@ versioning.
   `![a ![b](c.png)](`, now shows its local file.
 - Panes: a pane streaming images no longer re-renders the workspace and every
   other pane on each frame; only the streaming pane redraws.
+- Panes: the keyword arguments every pane `add_*` method shares (`pane_id`,
+  `title`, `visible`, `loading`) are typed once, as `leika.PaneOptions`.
+  Calls are unchanged.
 
 ## 0.4.0 — 2026-08-19
 

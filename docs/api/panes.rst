@@ -14,6 +14,9 @@ Pane API
    :members:
    :inherited-members:
 
+.. autoclass:: PaneOptions
+   :members:
+
 Handles
 -------
 

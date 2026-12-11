@@ -8,7 +8,6 @@ import time
 import pytest
 
 import leika
-import leika._client_autobuild
 import leika._server
 import leika._share
 from leika._share import CloudflaredTunnel, ShareTunnelError, find_share_url
@@ -24,10 +23,7 @@ def _fake_cloudflared(monkeypatch: pytest.MonkeyPatch, body: str) -> None:
     def launch(command, **kwargs):
         assert command == [
             "/bin/cloudflared",
-            "tunnel",
-            "--url",
-            "http://127.0.0.1:1234",
-            "--no-autoupdate",
+            *("tunnel", "--url", "http://127.0.0.1:1234", "--no-autoupdate"),
         ]
         return original_popen([sys.executable, "-u", "-c", "import sys\n" + body], **kwargs)
 
@@ -46,7 +42,6 @@ def fake_tunnels(monkeypatch: pytest.MonkeyPatch) -> list:
 
     class FakeTunnel:
         def __init__(self, local_port: int) -> None:
-            self.local_port = local_port
             self.url: str | None = None
             self.events: list[str] = []
             tunnels.append(self)
@@ -64,29 +59,30 @@ def fake_tunnels(monkeypatch: pytest.MonkeyPatch) -> list:
     return tunnels
 
 
-def test_share_url_is_read_from_cloudflared_banner() -> None:
-    banner = (
-        "2026-07-31T00:00:00Z INF |  Your quick Tunnel has been created!"
-        "  Visit it at:  https://alfa-bravo-charlie-delta.trycloudflare.com  |"
-    )
-    assert find_share_url(banner) == "https://alfa-bravo-charlie-delta.trycloudflare.com"
-    assert find_share_url("INF Requesting new quick Tunnel on trycloudflare.com...") is None
-    # The registration API is a trycloudflare.com URL too; it is not a tunnel.
-    assert find_share_url("POST https://api.trycloudflare.com/tunnel") is None
-    assert find_share_url("POST HTTPS://API.TRYCLOUDFLARE.COM/tunnel") is None
-    assert (
-        find_share_url("HTTPS://LEIKA-TEST.TRYCLOUDFLARE.COM")
-        == "https://leika-test.trycloudflare.com"
-    )
+@pytest.mark.parametrize(
+    ("line", "url"),
+    [
+        (
+            "2026-07-31T00:00:00Z INF |  Your quick Tunnel has been created!  Visit it at:"
+            "  https://alfa-bravo-charlie-delta.trycloudflare.com  |",
+            "https://alfa-bravo-charlie-delta.trycloudflare.com",
+        ),
+        ("HTTPS://LEIKA-TEST.TRYCLOUDFLARE.COM", "https://leika-test.trycloudflare.com"),
+        ("INF Requesting new quick Tunnel on trycloudflare.com...", None),
+        # The registration API is a trycloudflare.com URL too; it is not a tunnel.
+        ("POST https://api.trycloudflare.com/tunnel", None),
+        ("POST HTTPS://API.TRYCLOUDFLARE.COM/tunnel", None),
+    ],
+)
+def test_share_url_is_read_from_cloudflared_banner(line: str, url: str | None) -> None:
+    assert find_share_url(line) == url
 
 
-def test_missing_binary_reports_install_instructions(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_or_unstartable_binary_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(leika._share.shutil, "which", lambda _: None)
     with pytest.raises(ShareTunnelError, match="brew install cloudflared"):
         CloudflaredTunnel(1234).start(timeout=1)
 
-
-def test_spawn_oserror_is_wrapped(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*args, **kwargs):
         raise OSError("cannot execute")
 
@@ -105,8 +101,7 @@ def test_tunnel_reports_url_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     tunnel = CloudflaredTunnel(1234)
     try:
-        assert tunnel.start(timeout=10) == "https://leika-test.trycloudflare.com"
-        assert tunnel.url == "https://leika-test.trycloudflare.com"
+        assert tunnel.start(timeout=10) == tunnel.url == "https://leika-test.trycloudflare.com"
     finally:
         tunnel.close()
     assert tunnel.url is None
@@ -129,9 +124,9 @@ def test_early_exit_surfaces_cloudflared_output(monkeypatch: pytest.MonkeyPatch)
 def test_banner_followed_by_exit_is_not_published_as_a_live_tunnel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # start() catches an exit within its stability window. The fake's interpreter
-    # teardown can outlast the 50 ms default under load, so the window spans the
-    # timeout; the wait still returns as soon as the child exits.
+    # The fake's interpreter teardown can outlast the 50 ms stability window
+    # under load, so the window spans the timeout; the wait still returns as
+    # soon as the child exits.
     monkeypatch.setattr(leika._share, "_STARTUP_STABILITY_SECONDS", 2.0)
     _fake_cloudflared(monkeypatch, _banner("https://already-dead.trycloudflare.com"))
     tunnel = CloudflaredTunnel(1234)
@@ -176,12 +171,11 @@ def test_share_refuses_a_non_loopback_bind() -> None:
 
 
 class _Process:
-    """A child that stops when terminated, counting the calls."""
+    """A child that stops when terminated, or never stops if ``stuck``, counting calls."""
 
-    def __init__(self) -> None:
-        self.terminate_calls = 0
-        self.wait_calls = 0
-        self.stopped = False
+    def __init__(self, stuck: bool = False) -> None:
+        self.stuck, self.stopped, self.killed = stuck, False, False
+        self.terminate_calls = self.wait_calls = 0
         self.lock = threading.Lock()
 
     def poll(self):
@@ -190,11 +184,17 @@ class _Process:
     def terminate(self) -> None:
         with self.lock:
             self.terminate_calls += 1
-            self.stopped = True
+            self.stopped = not self.stuck
+
+    def kill(self) -> None:
+        self.killed = True
 
     def wait(self, timeout=None):
         with self.lock:
             self.wait_calls += 1
+        if self.stuck:
+            assert timeout == 0.01
+            raise subprocess.TimeoutExpired("cloudflared", timeout)
         return 0
 
 
@@ -207,37 +207,15 @@ def test_concurrent_close_takes_process_ownership_once() -> None:
         thread.start()
     for thread in threads:
         thread.join(timeout=1)
-
     assert all(not thread.is_alive() for thread in threads)
     assert (process.terminate_calls, process.wait_calls) == (1, 1)
 
 
-def test_process_cleanup_is_bounded_and_escalates_to_kill(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Stuck:
-        killed = False
-        waits = 0
-
-        def poll(self):
-            return None
-
-        def terminate(self) -> None:
-            pass
-
-        def kill(self) -> None:
-            self.killed = True
-
-        def wait(self, timeout=None):
-            assert timeout == 0.01
-            self.waits += 1
-            raise subprocess.TimeoutExpired("cloudflared", timeout)
-
+def test_process_cleanup_is_bounded_and_escalates_to_kill(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(leika._share, "_PROCESS_STOP_TIMEOUT_SECONDS", 0.01)
-    process = Stuck()
+    process = _Process(stuck=True)
     leika._share._terminate(process)  # type: ignore[arg-type]
-    assert process.killed
-    assert process.waits == 2
+    assert (process.killed, process.wait_calls) == (True, 2)
 
 
 def test_late_reader_output_cannot_restore_url_after_close() -> None:
@@ -256,5 +234,4 @@ def test_late_reader_output_cannot_restore_url_after_close() -> None:
     tunnel.close()
     release.set()
     reader.join(timeout=1)
-    assert not reader.is_alive()
-    assert tunnel.url is None
+    assert not reader.is_alive() and tunnel.url is None

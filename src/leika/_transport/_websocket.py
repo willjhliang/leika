@@ -10,10 +10,10 @@ import http
 import itertools
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from concurrent.futures import Future
 from pathlib import Path
-from typing import NewType, TypeVar, cast
+from typing import ContextManager, NewType, TypeVar, cast
 
 import msgspec.msgpack
 import websockets.exceptions
@@ -63,9 +63,7 @@ class WebsockMessageHandler:
 
     def __init__(self, message_buffer: AsyncMessageBuffer) -> None:
         self._message_buffer = message_buffer
-        self._incoming_handlers: dict[
-            type[Message], list[Callable[[ClientId, Message], None | Coroutine]]
-        ] = {}
+        self._incoming_handlers: dict[type[Message], list[Callable[..., object]]] = {}
 
     def register_handler(
         self,
@@ -73,9 +71,7 @@ class WebsockMessageHandler:
         callback: Callable[[ClientId, TMessage], None | Coroutine],
     ) -> None:
         """Register a handler for a particular message type."""
-        self._incoming_handlers.setdefault(message_cls, []).append(
-            cast(Callable[[ClientId, Message], None | Coroutine], callback)
-        )
+        self._incoming_handlers.setdefault(message_cls, []).append(callback)
 
     async def _handle_incoming_message(self, client_id: ClientId, message: Message) -> None:
         """Run handlers in registration order."""
@@ -90,8 +86,7 @@ class WebsockMessageHandler:
         return self._message_buffer.push(message)
 
     def queue_message_or_raise(self, message: Message) -> None:
-        """Queue a state message, or fail on a closed connection so callers
-        never commit state the browser will not receive."""
+        """Queue a state message, or fail so callers never commit state no browser receives."""
         if not self.queue_message(message):
             raise RuntimeError("cannot queue a message on a closed connection")
 
@@ -105,36 +100,24 @@ class WebsockMessageHandler:
         return self._message_buffer.push(message, file_bytes=size)
 
     def flush(self) -> None:
-        """Send pending messages without waiting out the batching delay; this
-        does not wait for any browser to receive them."""
+        """Send pending messages without the batching delay, not waiting for receipt."""
         self._message_buffer.flush()
 
-    @contextlib.contextmanager
-    def atomic(self) -> Generator[None, None, None]:
-        """Hold outgoing delivery until the outermost context exits.
-
-        Queued messages keep their order and are then sent in one or more
-        windows. This is a timing constraint, not a browser-side transaction.
-        """
-        self._message_buffer.atomic_start()
-        try:
-            yield
-        finally:
-            self._message_buffer.atomic_end()
+    def atomic(self) -> ContextManager[None]:
+        """Hold outgoing delivery, in order, until the outermost context exits: a timing
+        constraint, since the result may span several windows, not a browser transaction."""
+        return self._message_buffer.atomic()
 
 
 class WebsockClientConnection(WebsockMessageHandler):
     """Handlers and outgoing queue of one connected client."""
 
     def __init__(
-        self,
-        client_id: ClientId,
-        message_buffer: AsyncMessageBuffer,
-        broadcast_buffer: AsyncMessageBuffer,
+        self, client_id: ClientId, message_buffer: AsyncMessageBuffer, broadcast: AsyncMessageBuffer
     ) -> None:
         super().__init__(message_buffer)
         self.client_id = client_id
-        self._broadcast_buffer = broadcast_buffer
+        self._broadcast_buffer = broadcast
 
     def request_delivery_scope(
         self, scope: str, begin_message: Message, ready_message: Message
@@ -181,12 +164,12 @@ class WebsockServer(WebsockMessageHandler):
         self._port = port
         self._on_connect = on_connect
         self._on_disconnect = on_disconnect
-        self._index_html = index_html
         self._verbose = verbose
         self._http_policy = HttpRequestPolicy(host, allowed_hosts, allow_embedding=allow_embedding)
+        self._http_asset_registry = HttpAssetRegistry()
         self._auth_guard = HttpPasswordGuard(password) if password is not None else None
         self._viser_proxy = ViserProxy(protected=password is not None)
-        self._http_asset_registry = HttpAssetRegistry()
+        self._index_html = index_html
         self._client_buffers: dict[int, AsyncMessageBuffer] = {}
         self._client_buffers_lock = threading.Lock()
         self._stop_event: asyncio.Event | None = None
@@ -196,6 +179,10 @@ class WebsockServer(WebsockMessageHandler):
     def trust_proxy_host(self, host: str) -> None:
         """Trust forwarded origin metadata only for one exact proxy hostname."""
         self._http_policy.trust_proxy_host(host)
+
+    def register_http_asset(self, path: Path) -> HttpAsset:
+        """Serve an immutable snapshot of one file under its content hash."""
+        return self._http_asset_registry.register(path)
 
     def start(self) -> None:
         """Start the one-shot server thread and wait until it is listening."""
@@ -207,10 +194,9 @@ class WebsockServer(WebsockMessageHandler):
             try:
                 self._background_worker(startup)
             except BaseException as error:
-                if not startup.done():
-                    startup.set_exception(error)
-                    return
-                raise
+                if startup.done():
+                    raise
+                startup.set_exception(error)
 
         self._server_thread = threading.Thread(target=run_worker, daemon=True)
         self._server_thread.start()
@@ -226,8 +212,7 @@ class WebsockServer(WebsockMessageHandler):
         """Request shutdown without waiting for the server thread."""
         self._stop_requested.set()
         self._http_asset_registry.close()
-        event_loop = self._background_event_loop
-        stop_event = self._stop_event
+        event_loop, stop_event = self._background_event_loop, self._stop_event
         if event_loop is not None and stop_event is not None:
             # The loop may already be closed during teardown.
             with contextlib.suppress(RuntimeError):
@@ -244,18 +229,13 @@ class WebsockServer(WebsockMessageHandler):
             if event_loop is not None:
                 self._broadcast_buffer.set_done()
                 event_loop.close()
-            return
-        if threading.current_thread() is server_thread:
-            return
-        server_thread.join(timeout=_SERVER_STOP_TIMEOUT_SECONDS)
-        if server_thread.is_alive():
-            raise RuntimeError(
-                f"Leika server thread did not stop within {_SERVER_STOP_TIMEOUT_SECONDS:g} seconds."
-            )
-
-    def register_http_asset(self, path: Path) -> HttpAsset:
-        """Serve an immutable snapshot of one file under its content hash."""
-        return self._http_asset_registry.register(path)
+        elif threading.current_thread() is not server_thread:
+            server_thread.join(timeout=_SERVER_STOP_TIMEOUT_SECONDS)
+            if server_thread.is_alive():
+                raise RuntimeError(
+                    "Leika server thread did not stop within"
+                    f" {_SERVER_STOP_TIMEOUT_SECONDS:g} seconds."
+                )
 
     def _background_worker(self, startup: Future[None]) -> None:
         # A loop of its own keeps notebooks, which run theirs, working.
@@ -267,7 +247,9 @@ class WebsockServer(WebsockMessageHandler):
         if self._stop_requested.is_set():
             self._stop_event.set()
         try:
-            self._serve_until_stopped(startup)
+            event_loop.run_until_complete(self._serve(startup, self._stop_event))
+            if self._verbose:
+                _log("Server stopped")
         finally:
             self._broadcast_buffer.set_done()
             with self._client_buffers_lock:
@@ -286,11 +268,10 @@ class WebsockServer(WebsockMessageHandler):
                 self._background_event_loop = None
                 self._incoming_handlers.clear()
 
-    def _serve_until_stopped(self, startup: Future[None]) -> None:
-        import rich
-
-        event_loop = cast(asyncio.AbstractEventLoop, self._background_event_loop)
-        stop_event = cast(asyncio.Event, self._stop_event)
+    async def _serve(self, startup: Future[None], stop_event: asyncio.Event) -> None:
+        """Listen until stopped, moving to the next port while one is taken."""
+        client_ids = itertools.count()
+        active_client_ids: set[ClientId] = set()
         http_handler = HttpRequestHandler(
             index_html=self._index_html,
             assets=self._http_asset_registry,
@@ -298,9 +279,6 @@ class WebsockServer(WebsockMessageHandler):
             auth_guard=self._auth_guard,
             viser_proxy=self._viser_proxy,
         )
-        client_ids = itertools.count()
-        active_client_ids: set[ClientId] = set()
-        leika_subprotocol = f"leika-{protocol_fingerprint()}"
 
         class Protocol(WebSocketServerProtocol):
             """Leika's HTTP and subprotocol hooks on the shared WebSockets API."""
@@ -311,11 +289,8 @@ class WebsockServer(WebsockMessageHandler):
                 response = await http_handler.response_for(Request(path, request_headers))
                 if response is None:
                     return None
-                return (
-                    http.HTTPStatus(response.status_code),
-                    response.headers,
-                    bytes(response.body or b""),
-                )
+                status = http.HTTPStatus(response.status_code)
+                return status, response.headers, bytes(response.body or b"")
 
             def write_http_response(
                 self, status: http.HTTPStatus, headers: Headers, body: bytes | None = None
@@ -328,85 +303,13 @@ class WebsockServer(WebsockMessageHandler):
                 self, headers: Headers, available_subprotocols: Sequence[Subprotocol] | None
             ) -> Subprotocol | None:
                 prefix = "viser-v" if self.path.startswith(VISER_PROXY_PREFIX) else "leika-"
-                offered = (
-                    protocol
-                    for value in headers.get_all("Sec-WebSocket-Protocol")
-                    for protocol in parse_subprotocol(value)
-                )
-                return next((p for p in offered if p.startswith(prefix)), None)
+                for value in headers.get_all("Sec-WebSocket-Protocol"):
+                    for protocol in parse_subprotocol(value):
+                        if protocol.startswith(prefix):
+                            return protocol
+                return None
 
-        async def serve_client(connection: WebSocketServerProtocol, client_id: ClientId) -> None:
-            # The subprotocol names the schema and version the page was built
-            # from; a page that cannot read this server's messages is turned away.
-            if connection.subprotocol != leika_subprotocol:
-                offered = (connection.subprotocol or "leika-unknown").removeprefix("leika-")
-                reason = (
-                    f"Protocol mismatch: client {offered},"
-                    f" server {leika_subprotocol.removeprefix('leika-')}."
-                    " Restart the server or reload."
-                )
-                rich.print(
-                    f"[bold red](leika)[/bold red] Connection rejected. {reason} The page was"
-                    " built from different code than this process runs: restart the Python"
-                    " program if its code changed, or rebuild the client if the page is stale."
-                )
-                await connection.close(1002, reason[:123])
-                return
-
-            client_buffer = AsyncMessageBuffer(event_loop, persistent_messages=False)
-            client_connection = WebsockClientConnection(
-                client_id, client_buffer, self._broadcast_buffer
-            )
-            # Register before connection callbacks can queue removals: this
-            # client needs each one until its websocket has sent past it.
-            self._broadcast_buffer.register_client(client_id)
-
-            async def run_open_connection() -> None:
-                await _run_callback(self._on_connect, client_connection)
-                if self._verbose:
-                    rich.print(
-                        f"[bold](leika)[/bold] Connection opened ({client_id},"
-                        f" {len(active_client_ids)} total),"
-                        f" {len(self._broadcast_buffer)} persistent messages"
-                    )
-
-                async def handle_incoming(message: Message) -> None:
-                    # One connection is one ordered stream: await dispatch so
-                    # later messages cannot overtake earlier async handlers.
-                    await self._handle_incoming_message(client_id, message)
-                    await client_connection._handle_incoming_message(client_id, message)
-
-                await _run_connection_tasks(
-                    _message_producer(connection, client_buffer, client_id),
-                    _message_producer(connection, self._broadcast_buffer, client_id),
-                    _message_consumer(connection, handle_incoming),
-                )
-
-            try:
-                with self._client_buffers_lock:
-                    self._client_buffers[client_id] = client_buffer
-                # Peer close and server stop are siblings of the connection's
-                # work, so neither waits for an otherwise-live connection.
-                await _run_connection_tasks(
-                    run_open_connection(), connection.wait_closed(), stop_event.wait()
-                )
-            except websockets.exceptions.ConnectionClosed:
-                pass
-            finally:
-                client_buffer.set_done()
-                self._broadcast_buffer.unregister_client(client_id)
-                with self._client_buffers_lock:
-                    self._client_buffers.pop(client_id, None)
-                await _run_until_stopped(
-                    _run_callback(self._on_disconnect, client_connection), stop_event
-                )
-                if self._verbose:
-                    rich.print(
-                        f"[bold](leika)[/bold] Connection closed ({client_id},"
-                        f" {len(active_client_ids - {client_id})} total)"
-                    )
-
-        async def ws_handler(connection: WebSocketServerProtocol) -> None:
+        async def handle(connection: WebSocketServerProtocol) -> None:
             if len(active_client_ids) >= _MAX_ACTIVE_CONNECTIONS:
                 await connection.close(1013, "Server connection capacity reached")
                 return
@@ -416,47 +319,118 @@ class WebsockServer(WebsockMessageHandler):
                 if connection.path.startswith(VISER_PROXY_PREFIX):
                     await self._viser_proxy.websocket(connection)
                 else:
-                    await serve_client(connection, client_id)
+                    await self._serve_client(connection, client_id, active_client_ids, stop_event)
             finally:
                 active_client_ids.discard(client_id)
 
-        async def serve() -> None:
-            while True:
-                try:
-                    async with websockets.legacy.server.serve(
-                        ws_handler,
-                        self._host,
-                        self._port,
-                        create_protocol=Protocol,
-                        logger=_WEBSOCKET_LOGGER,
-                        # Bounds what browsers send. Uploads arrive in 512 KiB parts.
-                        max_size=_INCOMING_MESSAGE_LIMIT_BYTES,
-                        max_queue=_INCOMING_MESSAGE_QUEUE_LIMIT,
-                        # Compression costs more time than it saves for these payloads.
-                        compression=None,
-                    ) as running_server:
-                        ports = {socket.getsockname()[1] for socket in running_server.sockets}
-                        if len(ports) != 1:
-                            raise RuntimeError(
-                                "host resolved to listeners with different ephemeral ports; "
-                                "bind an IP literal when using port=0"
-                            )
-                        self._port = ports.pop()
-                        startup.set_result(None)
-                        await stop_event.wait()
-                    break
-                except OSError as error:
-                    if (
-                        error.errno != errno.EADDRINUSE
-                        or startup.done()
-                        or self._port in (0, 65535)
-                    ):
-                        raise
-                    self._port += 1
+        while True:
+            try:
+                async with websockets.legacy.server.serve(
+                    handle,
+                    self._host,
+                    self._port,
+                    create_protocol=Protocol,
+                    logger=_WEBSOCKET_LOGGER,
+                    # Bounds what browsers send. Uploads arrive in 512 KiB parts.
+                    max_size=_INCOMING_MESSAGE_LIMIT_BYTES,
+                    max_queue=_INCOMING_MESSAGE_QUEUE_LIMIT,
+                    # Compression costs more time than it saves for these payloads.
+                    compression=None,
+                ) as running_server:
+                    ports = {socket.getsockname()[1] for socket in running_server.sockets}
+                    if len(ports) != 1:
+                        raise RuntimeError(
+                            "host resolved to listeners with different ephemeral ports; "
+                            "bind an IP literal when using port=0"
+                        )
+                    self._port = ports.pop()
+                    startup.set_result(None)
+                    await stop_event.wait()
+                return
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE or startup.done() or self._port in (0, 65535):
+                    raise
+                self._port += 1
 
-        event_loop.run_until_complete(serve())
-        if self._verbose:
-            rich.print("[bold](leika)[/bold] Server stopped")
+    async def _serve_client(
+        self,
+        connection: WebSocketServerProtocol,
+        client_id: ClientId,
+        active_client_ids: set[ClientId],
+        stop_event: asyncio.Event,
+    ) -> None:
+        # The subprotocol names the schema and version the page was built
+        # from; a page that cannot read this server's messages is turned away.
+        expected = f"leika-{protocol_fingerprint()}"
+        if connection.subprotocol != expected:
+            offered = (connection.subprotocol or "leika-unknown").removeprefix("leika-")
+            reason = (
+                f"Protocol mismatch: client {offered}, server {expected.removeprefix('leika-')}."
+                " Restart the server or reload."
+            )
+            _log(
+                f"Connection rejected. {reason} The page was built from different code than"
+                " this process runs: restart the Python program if its code changed, or"
+                " rebuild the client if the page is stale.",
+                style="bold red",
+            )
+            await connection.close(1002, reason[:123])
+            return
+
+        client_buffer = AsyncMessageBuffer(self._broadcast_buffer.event_loop, False)
+        client = WebsockClientConnection(client_id, client_buffer, self._broadcast_buffer)
+        # Register before connection callbacks can queue removals: this
+        # client needs each one until its websocket has sent past it.
+        self._broadcast_buffer.register_client(client_id)
+
+        async def run_open_connection() -> None:
+            await _run_callback(self._on_connect, client)
+            if self._verbose:
+                _log(
+                    f"Connection opened ({client_id}, {len(active_client_ids)} total),"
+                    f" {len(self._broadcast_buffer)} persistent messages"
+                )
+
+            async def handle_incoming(message: Message) -> None:
+                # One connection is one ordered stream: await dispatch so
+                # later messages cannot overtake earlier async handlers.
+                await self._handle_incoming_message(client_id, message)
+                await client._handle_incoming_message(client_id, message)
+
+            await _run_connection_tasks(
+                _message_producer(connection, client_buffer, client_id),
+                _message_producer(connection, self._broadcast_buffer, client_id),
+                _message_consumer(connection, handle_incoming),
+            )
+
+        try:
+            with self._client_buffers_lock:
+                self._client_buffers[client_id] = client_buffer
+            # Peer close and server stop are siblings of the connection's
+            # work, so neither waits for an otherwise-live connection.
+            await _run_connection_tasks(
+                run_open_connection(), connection.wait_closed(), stop_event.wait()
+            )
+        except websockets.exceptions.ConnectionClosed:
+            pass
+        finally:
+            client_buffer.set_done()
+            self._broadcast_buffer.unregister_client(client_id)
+            with self._client_buffers_lock:
+                self._client_buffers.pop(client_id, None)
+            # Disconnect cleanup gets a turn, then is cancelled once shutdown
+            # begins, so client registries are released before user code is.
+            await _run_connection_tasks(
+                _run_callback(self._on_disconnect, client), stop_event.wait()
+            )
+            if self._verbose:
+                _log(f"Connection closed ({client_id}, {len(active_client_ids) - 1} total)")
+
+
+def _log(text: str, style: str = "bold") -> None:
+    import rich
+
+    rich.print(f"[{style}](leika)[/{style}] {text}")
 
 
 async def _run_connection_tasks(*awaitables: Awaitable[object]) -> None:
@@ -474,53 +448,29 @@ async def _run_connection_tasks(*awaitables: Awaitable[object]) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def _run_until_stopped(awaitable: Awaitable[object], stop_event: asyncio.Event) -> None:
-    """Run disconnect cleanup, cancelling it once server shutdown begins."""
-    task = asyncio.ensure_future(awaitable)
-    try:
-        # One turn even when shutdown has begun, so client registries are
-        # released before user code is cancelled.
-        await asyncio.sleep(0)
-        if not task.done():
-            await _run_connection_tasks(task, stop_event.wait())
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-
-
-def _frame(compressor: zstandard.ZstdCompressor, encoded: Iterable[bytes]) -> bytes:
-    """Frame already-encoded messages without decoding or re-encoding them:
-    the decompressed size as a little-endian uint64, then a zstd frame of the
-    MessagePack array of messages."""
-    payload = msgspec.msgpack.encode([msgspec.Raw(data) for data in encoded])
-    return len(payload).to_bytes(8, "little") + compressor.compress(payload)
-
-
 async def _message_producer(
     websocket: WebSocketServerProtocol, buffer: AsyncMessageBuffer, client_id: int
 ) -> None:
     """Send one buffer's windows to one client until either closes.
 
-    After each send the producer waits for the peer's pong: send() may only
-    copy into a socket buffer, and the pong proves the frame arrived. Pending
-    updates keep coalescing meanwhile, so a slow link gets fewer, newer frames
-    instead of a backlog, and holds back no other client.
+    A frame is the decompressed size as a little-endian uint64, then zstd of the
+    MessagePack array of the already-encoded messages. After each send the producer
+    awaits the peer's pong, since send() may only fill a socket buffer; updates keep
+    coalescing meanwhile, so a slow link gets fewer, newer frames and holds back no one.
     """
     compressor = zstandard.ZstdCompressor(level=1)
-    windows = buffer.window_generator(client_id)
-    try:
+    async with contextlib.aclosing(buffer.window_generator(client_id)) as windows:
         async for window in windows:
             try:
+                payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in window.messages])
                 await websocket.send(
-                    _frame(compressor, (record.data for record in window.messages))
+                    len(payload).to_bytes(8, "little") + compressor.compress(payload)
                 )
                 await (await websocket.ping())
                 buffer.mark_messages_sent(client_id, window.last_message_id)
             finally:
                 if window.file_parts:
                     buffer.release_file_bytes(window.file_bytes, window.file_parts)
-    finally:
-        await windows.aclose()
 
 
 async def _message_consumer(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
+import time
 from concurrent.futures import Future
 from typing import Any
 
@@ -23,7 +24,7 @@ from leika._transport._websocket import (
     _run_connection_tasks,
 )
 
-from .serving import run_async, serving, wait_for, websock_server, ws_connect
+from .serving import run_async, serving, wait_for, ws_connect
 
 
 def _connect(server: WebsockServer, *subprotocols: str) -> ClientConnection:
@@ -58,6 +59,10 @@ def _close_code(websocket: ClientConnection) -> tuple[int, str]:
     return closed.value.rcvd.code, closed.value.rcvd.reason
 
 
+def _ping(sent_ms: float = 1.0) -> bytes:
+    return _messages.ClientPingMessage(sent_ms=sent_ms).encode()
+
+
 async def _block(started: threading.Event, cancelled: threading.Event) -> None:
     started.set()
     try:
@@ -67,138 +72,84 @@ async def _block(started: threading.Event, cancelled: threading.Event) -> None:
         raise
 
 
-class _RecordingSocket:
-    """Records sent frames; each ping returns a receipt the test resolves."""
-
-    def __init__(self, *, automatic_receipts: bool = False) -> None:
-        self.frames: asyncio.Queue[bytes] = asyncio.Queue()
-        self.receipts: asyncio.Queue[asyncio.Future[float]] = asyncio.Queue()
-        self.automatic_receipts = automatic_receipts
-        self.sent = 0
-
-    async def send(self, frame: bytes) -> None:
-        self.sent += 1
-        self.frames.put_nowait(frame)
-
-    async def ping(self) -> asyncio.Future[float]:
-        receipt = asyncio.get_running_loop().create_future()
-        if self.automatic_receipts:
-            receipt.set_result(0.0)
-        else:
-            self.receipts.put_nowait(receipt)
-        return receipt
-
-
-def _produce(
-    socket: _RecordingSocket, buffer: AsyncMessageBuffer, client_id: int
-) -> asyncio.Task[None]:
-    return asyncio.ensure_future(_message_producer(socket, buffer, client_id))  # type: ignore[arg-type]
-
-
-async def _next_values(socket: _RecordingSocket) -> list[object]:
-    """The slider values in the next frame the socket was sent."""
-    frame = _decode_frame(await asyncio.wait_for(socket.frames.get(), timeout=1))
-    return [message["updates"]["value"] for message in frame]
-
-
 @run_async
 async def test_connection_task_failure_cancels_and_awaits_siblings() -> None:
     failure = RuntimeError("consumer failed")
-    sibling_started = asyncio.Event()
-    sibling_finished = asyncio.Event()
+    started, finished = asyncio.Event(), asyncio.Event()
 
     async def fail() -> None:
-        await sibling_started.wait()
+        await started.wait()
         raise failure
 
     async def wait_forever() -> None:
-        sibling_started.set()
+        started.set()
         try:
             await asyncio.Event().wait()
         finally:
-            sibling_finished.set()
+            finished.set()
 
-    with pytest.raises(RuntimeError, match="consumer failed") as captured:
+    with pytest.raises(RuntimeError) as captured:
         await _run_connection_tasks(fail(), wait_forever())
-    assert captured.value is failure
-    assert sibling_finished.is_set()
+    assert captured.value is failure and finished.is_set()
 
 
-def test_handlers_run_in_registration_order_and_failures_do_not_stop_later_ones(
+def test_handlers_finish_each_message_in_order_despite_failures(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    server = websock_server()
+    # Server handlers run in registration order, then connection handlers, and
+    # each message is fully handled, futures included, before the next.
     completion: Future[None] = Future()
-    events: list[str] = []
-
-    def awaited(_: ClientId, __: _messages.ClientPingMessage) -> Future[None]:
-        events.append("returns future")
-        return completion
-
-    async def fail(_: ClientId, __: _messages.ClientPingMessage) -> None:
-        events.append("fails")
-        raise RuntimeError("user callback failed")
-
-    server.register_handler(_messages.ClientPingMessage, awaited)
-    server.register_handler(_messages.ClientPingMessage, fail)
-    server.register_handler(_messages.ClientPingMessage, lambda *_: events.append("last"))
-
-    async def scenario() -> None:
-        ping = _messages.ClientPingMessage(sent_ms=1.0)
-        task = asyncio.ensure_future(server._handle_incoming_message(ClientId(4), ping))
-        while not events:
-            await asyncio.sleep(0)
-        # A handler registered mid-dispatch applies only to later messages.
-        server.register_handler(_messages.ClientPingMessage, lambda *_: events.append("late"))
-        await asyncio.sleep(0.01)
-        assert events == ["returns future"]
-        completion.set_result(None)
-        await asyncio.wait_for(task, timeout=1)
-        assert events == ["returns future", "fails", "last"]
-
-        await server._handle_incoming_message(ClientId(4), ping)
-        assert events[3:] == ["returns future", "fails", "last", "late"]
-
-    asyncio.run(scenario())
-    server.stop()
-    assert "RuntimeError: user callback failed" in capsys.readouterr().err
-
-
-def test_server_then_connection_handlers_finish_each_message_in_wire_order() -> None:
     events: list[str] = []
     finished = threading.Event()
 
-    async def server_handler(_: ClientId, message: _messages.ClientPingMessage) -> None:
+    def awaited(_: ClientId, message: _messages.ClientPingMessage) -> Future[None]:
+        events.append(f"future {message.sent_ms:g}")
+        return completion
+
+    async def fail(_: ClientId, message: _messages.ClientPingMessage) -> None:
+        events.append(f"fails {message.sent_ms:g}")
+        raise RuntimeError("user callback failed")
+
+    async def record(_: ClientId, message: _messages.ClientPingMessage) -> None:
         events.append(f"server {message.sent_ms:g}")
         await asyncio.sleep(0.01)
         events.append(f"server done {message.sent_ms:g}")
 
-    async def connection_handler(_: ClientId, message: _messages.ClientPingMessage) -> None:
-        events.append(f"connection {message.sent_ms:g}")
-        if message.sent_ms == 2:
-            finished.set()
-
     async def on_connect(connection: WebsockClientConnection) -> None:
+        def connection_handler(_: ClientId, message: _messages.ClientPingMessage) -> None:
+            events.append(f"connection {message.sent_ms:g}")
+            if message.sent_ms == 2:
+                finished.set()
+
         connection.register_handler(_messages.ClientPingMessage, connection_handler)
 
     with serving(on_connect=on_connect) as server:
-        server.register_handler(_messages.ClientPingMessage, server_handler)
+        for handler in (awaited, fail, record):
+            server.register_handler(_messages.ClientPingMessage, handler)
         with _connect(server) as websocket:
-            websocket.send(_messages.ClientPingMessage(sent_ms=1.0).encode())
-            websocket.send(_messages.ClientPingMessage(sent_ms=2.0).encode())
+            websocket.send(_ping(1.0))
+            websocket.send(_ping(2.0))
+            wait_for(lambda: bool(events))
+            time.sleep(0.02)
+            assert events == ["future 1"]
+            # A handler registered mid-dispatch applies only to later messages.
+            server.register_handler(_messages.ClientPingMessage, lambda *_: events.append("late"))
+            completion.set_result(None)
             assert finished.wait(2)
+    stages = ("future", "fails", "server", "server done")
     assert events == [
-        "server 1",
-        "server done 1",
-        "connection 1",
-        "server 2",
-        "server done 2",
+        *(f"{stage} 1" for stage in (*stages, "connection")),
+        *(f"{stage} 2" for stage in stages),
+        "late",
         "connection 2",
     ]
+    assert "RuntimeError: user callback failed" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("blocked", ["handler", "connect callback"])
-def test_peer_close_cancels_blocked_work_and_runs_disconnect(blocked: str) -> None:
+@pytest.mark.parametrize("blocked", ["handler", "connect callback", "failing connect callback"])
+def test_peer_close_cancels_blocked_work_and_runs_disconnect(
+    blocked: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     started, cancelled, disconnected = threading.Event(), threading.Event(), threading.Event()
 
     async def block(*_: object) -> None:
@@ -207,6 +158,8 @@ def test_peer_close_cancels_blocked_work_and_runs_disconnect(blocked: str) -> No
     async def on_connect(_: WebsockClientConnection) -> None:
         if blocked == "connect callback":
             await block()
+        elif blocked == "failing connect callback":
+            raise RuntimeError("connect callback failed")
 
     async def on_disconnect(_: WebsockClientConnection) -> None:
         disconnected.set()
@@ -214,33 +167,18 @@ def test_peer_close_cancels_blocked_work_and_runs_disconnect(blocked: str) -> No
     with serving(on_connect=on_connect, on_disconnect=on_disconnect) as server:
         server.register_handler(_messages.ClientPingMessage, block)
         with _connect(server) as websocket:
-            websocket.send(_messages.ClientPingMessage(sent_ms=1.0).encode())
-            assert started.wait(2)
-        assert cancelled.wait(2) and disconnected.wait(2)
-        wait_for(lambda: server._client_buffers == {})
-
-
-def test_failed_connect_callback_is_reported_and_the_connection_stays_live(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    disconnected = threading.Event()
-
-    async def on_connect(_: WebsockClientConnection) -> None:
-        raise RuntimeError("connect callback failed")
-
-    async def on_disconnect(_: WebsockClientConnection) -> None:
-        disconnected.set()
-
-    with serving(on_connect=on_connect, on_disconnect=on_disconnect) as server:
-        with _connect(server) as websocket:
-            assert server.queue_message(_messages.RunJavascriptMessage("still live"))
-            server.flush()
-            assert _decode_frame(websocket.recv(timeout=2)) == [
-                {"type": "RunJavascriptMessage", "source": "still live"}
-            ]
+            if blocked == "failing connect callback":
+                # A failed connect callback is reported; the connection stays live.
+                assert server.queue_message(_messages.RunJavascriptMessage("still live"))
+                server.flush()
+                assert _decode_frame(websocket.recv(timeout=2))[-1]["source"] == "still live"
+            else:
+                websocket.send(_ping())
+                assert started.wait(2)
         assert disconnected.wait(2)
-        assert server._client_buffers == {}
-    assert "RuntimeError: connect callback failed" in capsys.readouterr().err
+        assert blocked == "failing connect callback" or cancelled.wait(2)
+        wait_for(lambda: server._client_buffers == {})
+    assert ("connect callback failed" in capsys.readouterr().err) == blocked.startswith("failing")
 
 
 def test_server_stop_cancels_a_blocked_disconnect_callback(
@@ -258,8 +196,7 @@ def test_server_stop_cancels_a_blocked_disconnect_callback(
         assert started.wait(2)
         server.stop()
         assert cancelled.is_set()
-        assert server._server_thread is not None
-        assert not server._server_thread.is_alive()
+        assert server._server_thread is not None and not server._server_thread.is_alive()
 
 
 @pytest.mark.parametrize(
@@ -269,67 +206,57 @@ def test_server_stop_cancels_a_blocked_disconnect_callback(
         (b"\xc1", 1007),
         (msgspec.msgpack.encode({"type": "UnknownMessage", "value": "anything"}), 1007),
         (msgspec.msgpack.encode({"type": "ClientPingMessage", "sent_ms": "soon"}), 1007),
+        (b"x" * 1025, 1009),
     ],
 )
-def test_malformed_protocol_input_closes_only_its_connection(
+def test_bad_input_closes_only_its_connection(
+    monkeypatch: pytest.MonkeyPatch,
     payload: str | bytes,
     expected_code: int,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    # A small limit keeps the unread remainder of an oversized frame from
+    # stalling the close for websockets' ten-second close timeout.
+    monkeypatch.setattr(websocket_impl, "_INCOMING_MESSAGE_LIMIT_BYTES", 1024)
     with serving() as server:
         with _connect(server) as healthy, _connect(server) as websocket:
-            websocket.send(payload)
+            # The server may close before an oversized frame is written.
+            with contextlib.suppress(ConnectionClosed):
+                websocket.send(payload)
             assert _close_code(websocket)[0] == expected_code
 
             # The listener and every other connection stay healthy.
             assert server.queue_message(_messages.RunJavascriptMessage("after"))
             server.flush()
             assert _decode_frame(healthy.recv(timeout=2))[-1]["source"] == "after"
-        assert "Traceback" not in capsys.readouterr().err
-
-
-def test_oversized_incoming_frame_closes_cleanly_and_server_stays_healthy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # A small limit keeps the unread remainder from stalling the server-side
-    # close for websockets' ten-second close timeout.
-    monkeypatch.setattr(websocket_impl, "_INCOMING_MESSAGE_LIMIT_BYTES", 1024)
-    with serving() as server:
-        with _connect(server) as websocket:
-            # The server may close before the whole frame is written.
-            with contextlib.suppress(ConnectionClosed):
-                websocket.send(b"x" * 1025)
-            assert _close_code(websocket)[0] == 1009
         assert _admitted(server)
+    assert "Traceback" not in capsys.readouterr().err
 
 
-def test_connection_cap_rejects_extra_clients_and_releases_slots(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("subprotocol", "code", "reason"),
+    [
+        (None, 1013, "Server connection capacity reached"),
+        ("", 1002, "Protocol mismatch"),
+        ("leika-000000000000", 1002, "Protocol mismatch"),
+        ("leika-v0.4.0+p000000000000", 1002, "Protocol mismatch"),
+    ],
+)
+def test_rejected_connections_get_a_reason_and_release_their_slot(
+    monkeypatch: pytest.MonkeyPatch, subprotocol: str | None, code: int, reason: str
 ) -> None:
     monkeypatch.setattr(websocket_impl, "_MAX_ACTIVE_CONNECTIONS", 1)
     with serving() as server:
-        with _connect(server):
-            wait_for(lambda: len(server._client_buffers) == 1)
-            with _connect(server) as rejected:
-                assert _close_code(rejected)[0] == 1013
-            assert len(server._client_buffers) == 1
-
+        with contextlib.ExitStack() as stack:
+            if subprotocol is None:
+                # The one slot is taken.
+                stack.enter_context(_connect(server))
+                wait_for(lambda: len(server._client_buffers) == 1)
+            with _connect(server, *(() if subprotocol is None else (subprotocol,))) as rejected:
+                closed_code, closed_reason = _close_code(rejected)
+            assert closed_code == code and closed_reason.startswith(reason)
+            assert len(server._client_buffers) == (1 if subprotocol is None else 0)
         # The slot frees once the first connection's teardown finishes.
-        wait_for(lambda: _admitted(server))
-
-
-@pytest.mark.parametrize("subprotocol", ["", "leika-000000000000", "leika-v0.4.0+p000000000000"])
-def test_protocol_mismatch_is_rejected_with_a_reason_and_releases_its_slot(
-    monkeypatch: pytest.MonkeyPatch,
-    subprotocol: str,
-) -> None:
-    monkeypatch.setattr(websocket_impl, "_MAX_ACTIVE_CONNECTIONS", 1)
-    with serving() as server:
-        with _connect(server, subprotocol) as rejected:
-            code, reason = _close_code(rejected)
-        assert code == 1002
-        assert reason.startswith("Protocol mismatch")
-        assert server._client_buffers == {}
         wait_for(lambda: _admitted(server))
 
 
@@ -347,49 +274,46 @@ def test_delivery_scope_filters_real_websocket_transport() -> None:
             _messages.PageStreamReadyMessage(page_id, generation),
         )
 
-    server = websock_server(on_connect=remember)
-    server.register_handler(_messages.PageSubscribeMessage, subscribe)
-    assert server.queue_message(_messages.PageCatalogMessage(("alpha", "beta")))
-    assert server.queue_message(_messages.ViewportPaneSnapshotMessage("alpha", ("a",)))
-    assert server.queue_message(_messages.ViewportPaneSnapshotMessage("beta", ("b",)))
-    server.start()
-    try:
-        with _connect(server) as websocket:
-            assert _decode_frame(websocket.recv(timeout=2)) == [
-                {"type": "PageCatalogMessage", "page_ids": ["alpha", "beta"]}
-            ]
+    def snapshot(page_id: str, pane_id: str) -> _messages.ViewportPaneSnapshotMessage:
+        return _messages.ViewportPaneSnapshotMessage(page_id, (pane_id,))
 
-            websocket.send(_messages.PageSubscribeMessage("alpha", 1).encode())
-            received: list[dict[str, Any]] = []
-            while not received or received[-1]["type"] != "PageStreamReadyMessage":
-                received.extend(_decode_frame(websocket.recv(timeout=2)))
-            assert received == [
-                {"type": "PageStreamBeginMessage", "page_id": "alpha", "generation": 1},
-                {"type": "ViewportPaneSnapshotMessage", "page_id": "alpha", "pane_ids": ["a"]},
-                {"type": "PageStreamReadyMessage", "page_id": "alpha", "generation": 1},
-            ]
-            assert connections[ClientId(0)].delivery_scope() == "alpha"
+    def types(frame: list[dict[str, Any]]) -> list[str]:
+        return [message["type"].removesuffix("Message") for message in frame]
 
-            assert server.queue_message(_messages.ViewportPaneSnapshotMessage("beta", ("live",)))
-            server.flush()
-            with pytest.raises(TimeoutError):
-                websocket.recv(timeout=0.2)
+    with serving(on_connect=remember) as server, _connect(server) as websocket:
+        server.register_handler(_messages.PageSubscribeMessage, subscribe)
+        for message in (
+            _messages.PageCatalogMessage(("a", "b")),
+            snapshot("a", "1"),
+            snapshot("b", "2"),
+        ):
+            assert server.queue_message(message)
+        assert types(_decode_frame(websocket.recv(timeout=2))) == ["PageCatalog"]
 
-            assert server.queue_message(_messages.ViewportPaneSnapshotMessage("alpha", ("live",)))
-            server.flush()
-            assert _decode_frame(websocket.recv(timeout=2)) == [
-                {"type": "ViewportPaneSnapshotMessage", "page_id": "alpha", "pane_ids": ["live"]}
-            ]
-    finally:
-        server.stop()
+        websocket.send(_messages.PageSubscribeMessage("a", 1).encode())
+        received: list[dict[str, Any]] = []
+        while not received or received[-1]["type"] != "PageStreamReadyMessage":
+            received.extend(_decode_frame(websocket.recv(timeout=2)))
+        assert types(received) == ["PageStreamBegin", "ViewportPaneSnapshot", "PageStreamReady"]
+        assert received[1]["pane_ids"] == ["1"]
+        assert connections[ClientId(0)].delivery_scope() == "a"
+
+        assert server.queue_message(snapshot("b", "live"))
+        server.flush()
+        with pytest.raises(TimeoutError):
+            websocket.recv(timeout=0.2)
+        assert server.queue_message(snapshot("a", "live"))
+        server.flush()
+        assert _decode_frame(websocket.recv(timeout=2))[0]["pane_ids"] == ["live"]
 
 
 @run_async
 async def test_closed_connection_refuses_state_messages() -> None:
     loop = asyncio.get_running_loop()
     local = AsyncMessageBuffer(loop, persistent_messages=False)
-    retained = AsyncMessageBuffer(loop, persistent_messages=True)
-    connection = WebsockClientConnection(ClientId(1), local, retained)
+    connection = WebsockClientConnection(
+        ClientId(1), local, AsyncMessageBuffer(loop, persistent_messages=True)
+    )
     message = _messages.RunJavascriptMessage("state")
     with connection.atomic():
         assert local.atomic_counter == 1
@@ -404,38 +328,48 @@ async def test_closed_connection_refuses_state_messages() -> None:
         connection.queue_messages_or_raise([message, message])
 
 
-@run_async
-async def test_backpressure_coalesces_pending_updates_until_receipt() -> None:
-    buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=False)
-    socket = _RecordingSocket()
-    assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": 0}))
-    _produce(socket, buffer, 1)
-    assert await _next_values(socket) == [0]
-    receipt = await asyncio.wait_for(socket.receipts.get(), timeout=1)
-    for value in range(1, 100):
-        assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": value}))
-    buffer.flush()
-    # Nothing more enters the socket before the peer's receipt.
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(socket.frames.get(), timeout=0.05)
-    assert socket.sent == 1
-    receipt.set_result(0.0)
-    assert await _next_values(socket) == [99]
+class _RecordingSocket:
+    """Records sent frames; each ping returns a receipt the test resolves, or a resolved one."""
+
+    def __init__(self, *, automatic_receipts: bool = False) -> None:
+        self.frames: asyncio.Queue[bytes] = asyncio.Queue()
+        self.receipts: asyncio.Queue[asyncio.Future[float]] = asyncio.Queue()
+        self.automatic_receipts = automatic_receipts
+
+    async def send(self, frame: bytes) -> None:
+        self.frames.put_nowait(frame)
+
+    async def ping(self) -> asyncio.Future[float]:
+        receipt = asyncio.get_running_loop().create_future()
+        if self.automatic_receipts:
+            receipt.set_result(0.0)
+        else:
+            self.receipts.put_nowait(receipt)
+        return receipt
+
+    async def values(self) -> list[object]:
+        """The slider values in the next frame."""
+        frame = _decode_frame(await asyncio.wait_for(self.frames.get(), timeout=1))
+        return [message["updates"]["value"] for message in frame]
 
 
 @run_async
-async def test_backpressure_does_not_block_another_client() -> None:
+async def test_backpressure_sends_newer_frames_after_each_receipt_without_blocking_others() -> None:
     buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=True)
     slow, fast = _RecordingSocket(), _RecordingSocket(automatic_receipts=True)
     assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": 0}))
-    _produce(slow, buffer, 1)
-    _produce(fast, buffer, 2)
-    assert await _next_values(slow) == [0]
-    assert await _next_values(fast) == [0]
+    for client_id, socket in enumerate((slow, fast)):
+        asyncio.ensure_future(_message_producer(socket, buffer, client_id))  # type: ignore[arg-type]
+        assert await socket.values() == [0]
     receipt = await asyncio.wait_for(slow.receipts.get(), timeout=1)
 
-    assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": 1}))
-    buffer.flush()
-    assert await _next_values(fast) == [1]
-    assert slow.sent == 1
-    assert not receipt.done()
+    for value in range(1, 100):
+        assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": value}))
+        buffer.flush()
+        assert await fast.values() == [value]
+    # Nothing more enters the slow socket before the peer's receipt; then
+    # pending updates have coalesced to the newest.
+    assert slow.frames.empty()
+    receipt.set_result(0.0)
+    assert await slow.values() == [99]
+    buffer.set_done()

@@ -48,11 +48,7 @@ def _ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
 
 def _canonical_hostname(host: str) -> str | None:
     """Normalize one DNS name or IP address, rejecting any other authority syntax."""
-    if (
-        not host
-        or host != host.strip()
-        or any(ord(c) < 33 or ord(c) == 127 or c in "/?#@,[]*" for c in host)
-    ):
+    if host != host.strip() or any(ord(c) < 33 or ord(c) == 127 or c in "/?#@,[]*" for c in host):
         return None
     candidate = host.removesuffix(".").replace("%25", "%")
     address = _ip(candidate)
@@ -64,9 +60,7 @@ def _canonical_hostname(host: str) -> str | None:
         name = candidate.encode("idna").decode("ascii").lower()
     except UnicodeError:
         return None
-    if not name or len(name) > 253:
-        return None
-    if not all(_DNS_LABEL.fullmatch(label) for label in name.split(".")):
+    if len(name) > 253 or not all(_DNS_LABEL.fullmatch(label) for label in name.split(".")):
         return None
     return name
 
@@ -81,11 +75,17 @@ def _is_loopback_host(host: str) -> bool:
     return host == "localhost" or (address is not None and address.is_loopback)
 
 
-def _parse_authority(authority: str, scheme: str) -> Origin | None:
-    """Parse a bare ``host[:port]`` authority into a comparable origin."""
-    if not authority or any(c.isspace() or c in ",/?#@" for c in authority):
-        return None
-    if authority.count(":") > 1 and not authority.startswith("["):
+def _parse_origin(origin: str) -> Origin | None:
+    """Parse ``http[s]://host[:port]``, rejecting opaque, malformed and longer URLs."""
+    scheme, separator, authority = origin.partition("://")
+    scheme = scheme.lower()
+    if (
+        not separator
+        or scheme not in ("http", "https")
+        or not authority
+        or any(c.isspace() or c in ",/?#@" for c in authority)
+        or (authority.count(":") > 1 and not authority.startswith("["))
+    ):
         return None
     try:
         parsed = urlsplit(f"{scheme}://{authority}")
@@ -96,15 +96,6 @@ def _parse_authority(authority: str, scheme: str) -> Origin | None:
     if host is None:
         return None
     return scheme, host, port if port is not None else (443 if scheme == "https" else 80)
-
-
-def _parse_origin(origin: str) -> Origin | None:
-    """Parse a browser ``Origin``, rejecting opaque and malformed values."""
-    scheme, separator, authority = origin.partition("://")
-    scheme = scheme.lower()
-    if not separator or scheme not in ("http", "https"):
-        return None
-    return _parse_authority(authority, scheme)
 
 
 def _normalize_allowed_hosts(hosts: Sequence[str]) -> frozenset[str]:
@@ -147,12 +138,10 @@ def _configured_allowed_hosts(hosts: Sequence[str] | None) -> frozenset[str]:
         raise ValueError(f"Invalid Leika allowed hosts in {path}: {error}") from error
 
 
-def _single_value(headers: Headers, name: str) -> str | None:
-    """A header sent once with one value, as a trusted proxy sends it."""
+def _single_value(headers: Headers, name: str) -> str:
+    """A header sent once with one value, as a trusted proxy sends it, else ``""``."""
     values = headers.get_all(name)
-    if len(values) != 1 or "," in values[0]:
-        return None
-    return values[0].strip() or None
+    return values[0].strip() if len(values) == 1 and "," not in values[0] else ""
 
 
 class HttpRequestPolicy:
@@ -180,44 +169,41 @@ class HttpRequestPolicy:
         Every request passes here: it is the DNS-rebinding and cross-site
         websocket boundary.
         """
-        hosts = request.headers.get_all("Host")
-        direct = _parse_authority(hosts[0], "http") if len(hosts) == 1 else None
+        headers = request.headers
+        hosts = headers.get_all("Host")
+        direct = _parse_origin("http://" + hosts[0]) if len(hosts) == 1 else None
         if direct is None:
             return None
-        if "X-Forwarded-Proto" in request.headers or "X-Forwarded-Host" in request.headers:
-            effective = self._forwarded_origin(request.headers, direct[1])
+        host = direct[1]
+        if "X-Forwarded-Proto" in headers or "X-Forwarded-Host" in headers:
+            # Only a trusted TLS proxy may forward, and it may name only itself.
+            effective = ("https", host, 443)
+            forwarded = _parse_origin("https://" + _single_value(headers, "X-Forwarded-Host"))
+            if (
+                host not in self._trusted_proxy_hosts
+                or _single_value(headers, "X-Forwarded-Proto") != "https"
+                or ("X-Forwarded-Host" in headers and forwarded != effective)
+            ):
+                return None
+        elif self._direct_host_allowed(host):
+            effective = direct
         else:
-            effective = direct if self._direct_host_allowed(direct[1]) else None
-        origins = request.headers.get_all("Origin")
+            return None
+        origins = headers.get_all("Origin")
         if len(origins) > 1 or (origins and _parse_origin(origins[0]) != effective):
             return None
         return effective
 
-    def _forwarded_origin(self, headers: Headers, host: str) -> Origin | None:
-        """The origin behind a trusted TLS proxy, which may name only itself."""
-        effective = ("https", host, 443)
-        if host not in self._trusted_proxy_hosts:
-            return None
-        if _single_value(headers, "X-Forwarded-Proto") != "https":
-            return None
-        if "X-Forwarded-Host" in headers:
-            forwarded = _single_value(headers, "X-Forwarded-Host")
-            if forwarded is None or _parse_authority(forwarded, "https") != effective:
-                return None
-        return effective
-
     def _direct_host_allowed(self, host: str) -> bool:
         bind = self._bind_host
-        if host in self._allowed_hosts:
+        if host in self._allowed_hosts or host == bind:
             return True
         if bind is None:
             return False
         bind_address = _ip(bind)
         if bind_address is not None and bind_address.is_unspecified:
             return host == "localhost" or _ip(host) is not None
-        if _is_loopback_host(bind):
-            return _is_loopback_host(host)
-        return host == bind
+        return _is_loopback_host(bind) and _is_loopback_host(host)
 
     def secure_headers(self, status: http.HTTPStatus, headers: Headers) -> None:
         """Add the security headers every response carries, keeping any already set."""

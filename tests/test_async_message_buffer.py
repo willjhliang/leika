@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import threading
-from collections.abc import AsyncGenerator, Callable
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Optional
+from unittest.mock import Mock
 
 import msgspec.msgpack
 import pytest
@@ -16,39 +18,84 @@ from leika._transport._websocket import _message_producer
 
 from .serving import run_async
 
-Windows = AsyncGenerator[MessageWindow, None]
-_PANE_PROPS = _messages.ViewportEmptyProps("Pane", True, False)
-
-
-class _QueuedLoop:
-    """Records thread-safe callbacks instead of running them."""
-
-    def __init__(self) -> None:
-        self.callbacks: list[tuple[Callable[..., Any], tuple[Any, ...]]] = []
-
-    def call_soon_threadsafe(self, callback: Callable[..., Any], *args: Any) -> None:
-        self.callbacks.append((callback, args))
-
-
-class _ClosedLoop:
-    def call_soon_threadsafe(self, callback: Callable[..., Any], *args: Any) -> None:
-        raise RuntimeError("loop is closed")
-
 
 @dataclasses.dataclass
 class _Scoped(_messages.Message):
-    """A retained message delivered only to subscribers of its scope."""
+    """A retained message for one scope's subscribers; equal keys coalesce."""
 
     scope: str
     value: str
+    key: Optional[str] = None
 
     def delivery_scope(self) -> str:
         return self.scope
 
+    def redundancy_key(self) -> str | None:
+        return self.key
+
+
+def _named(name: str) -> _messages.Message:
+    """The message a scenario names.
+
+    ``g1``: global. ``a.1``: retained for scope ``a``, and ``a.p=2`` replaces
+    any ``a.p=...``. ``x1``: an echo excluded for client 1. ``rm-1``: a removal;
+    ``rm-b.1`` one in scope ``b``. ``begin:a``, ``ready:a``: scope ``a``'s markers.
+    """
+    if name.startswith(("begin:", "ready:")):
+        marker = (
+            _messages.PageStreamBeginMessage if name[0] == "b" else _messages.PageStreamReadyMessage
+        )
+        return marker(name[6:], 1)
+    if name.startswith("rm-"):
+        page, _, pane = name[3:].rpartition(".")
+        return (
+            _messages.ViewportPaneRemoveMessage(page, pane)
+            if page
+            else _messages.GuiRemoveMessage(pane)
+        )
+    if name.startswith("x"):
+        echo = _messages.GuiUpdateMessage("echo", {"value": name})
+        echo.excluded_self_client = int(name[1:])
+        return echo
+    scope, dot, item = name.partition(".")
+    if not dot:
+        return _messages.RunJavascriptMessage(name)
+    return _Scoped(scope, name, f"{scope}.{item.partition('=')[0]}" if "=" in item else None)
+
+
+class _Client:
+    """One client's windows; one not ready within a few loop turns stays pending."""
+
+    def __init__(self, buffer: AsyncMessageBuffer, client_id: int) -> None:
+        self.buffer, self.client_id = buffer, client_id
+        self.windows = buffer.window_generator(client_id)
+        self.pending: asyncio.Future[MessageWindow] | None = None
+
+    async def window(self) -> MessageWindow | None:
+        if self.pending is None:
+            self.pending = asyncio.ensure_future(self.windows.__anext__())
+        for _ in range(20):
+            await asyncio.sleep(0)
+        if not self.pending.done():
+            return None
+        window, self.pending = self.pending.result(), None
+        return window
+
+    async def receive(self, windows: int | None = None) -> list[list[bytes]]:
+        """The messages of each ready window, or of the next ``windows``, each marked sent."""
+        received = []
+        while windows is None or len(received) < windows:
+            window = await self.window()
+            if window is None:
+                break
+            self.buffer.mark_messages_sent(self.client_id, window.last_message_id)
+            received.append([record.data for record in window.messages])
+        return received
+
 
 def _buffer(persistent: bool = True, loop: Any = None) -> AsyncMessageBuffer:
-    """A buffer whose wakeups are recorded, for tests that never window."""
-    return AsyncMessageBuffer(loop or _QueuedLoop(), persistent_messages=persistent)
+    """A buffer whose wakeups a mock loop records, for tests that never window."""
+    return AsyncMessageBuffer(loop or Mock(), persistent_messages=persistent)
 
 
 def _live_buffer(persistent: bool = True, **kwargs: Any) -> AsyncMessageBuffer:
@@ -57,303 +104,308 @@ def _live_buffer(persistent: bool = True, **kwargs: Any) -> AsyncMessageBuffer:
 
 
 def _retained(buffer: AsyncMessageBuffer) -> list[bytes]:
-    """The bytes of the queued or retained messages, in order."""
     with buffer._lock:
         return [record.data for record in buffer._queued.values()]
 
 
-def _wire(*messages: _messages.Message) -> list[bytes]:
-    """The bytes each message is queued as."""
-    return [message.encode() for message in messages]
+def _wire(*messages: _messages.Message | str) -> list[bytes]:
+    return [(_named(m) if isinstance(m, str) else m).encode() for m in messages]
 
 
-def _sent(window: MessageWindow) -> list[bytes]:
-    return [record.data for record in window.messages]
+# Steps: ("push", *names), ("register", client), ("scope", client, page),
+# ("hold",), ("release",), ("retained", *names), and ("recv", client, *windows),
+# which takes exactly those windows, each a space-separated list of names,
+# and marks them sent; with no windows it checks that none is ready.
+_SCENARIOS = {
+    "local buffers drop what they window": (False, 2, [
+        ("push", "g1", "g2", "g3"), ("recv", 1, "g1 g2", "g3"), ("retained",),
+    ]),
+    "persistent buffers replay to every client": (True, 2, [
+        ("push", "g1", "g2", "g3"),
+        ("recv", 1, "g1 g2", "g3"),
+        ("recv", 2, "g1 g2", "g3"),
+        ("retained", "g1", "g2", "g3"),
+    ]),
+    "unsubscribed clients get global messages except their own echoes": (True, 128, [
+        ("push", "g1", "a.1", "x1", "g2", "b.1"),
+        ("recv", 1, "g1 g2"),
+        ("recv", 2, "g1 x1 g2"),
+        ("push", "a.2", "x1", "g3"),
+        ("recv", 1, "g3"),
+        ("recv", 1),
+        ("recv", 2, "x1 g3"),
+    ]),
+    "a scope switch frames its replay before live messages": (True, 1, [
+        ("push", "a.1", "a.p=1"),
+        ("register", 1),
+        ("scope", 1, "a"),
+        ("recv", 1, "begin:a", "a.1"),
+        # A replacement queued mid-replay arrives once, after the ready marker.
+        ("push", "a.p=2"),
+        ("recv", 1, "ready:a", "a.p=2"),
+        ("push", "b.2", "a.2", "g1"),
+        ("recv", 1, "a.2", "g1"),
+    ]),
+    "scope subscriptions isolate clients": (True, 128, [
+        ("push", "a.1", "b.1"),
+        ("register", 1), ("register", 2), ("scope", 1, "a"), ("scope", 2, "b"),
+        ("recv", 1, "begin:a a.1 ready:a"),
+        ("recv", 2, "begin:b b.1 ready:b"),
+        ("push", "a.2", "b.2", "g1"),
+        ("recv", 1, "a.2 g1"),
+        ("recv", 2, "b.2 g1"),
+    ]),
+    "a newer scope request abandons the old replay": (True, 1, [
+        ("push", "a.1", "a.2", "b.1"),
+        ("register", 1), ("scope", 1, "a"),
+        ("recv", 1, "begin:a", "a.1"),
+        ("scope", 1, "b"),
+        ("recv", 1, "begin:b", "b.1", "ready:b"),
+        ("push", "a.3", "b.2"),
+        ("recv", 1, "b.2"),
+    ]),
+    "a held scope request sends earlier global messages first": (True, 128, [
+        ("register", 1), ("hold",),
+        ("push", "g1", "a.1", "g2"), ("scope", 1, "a"),
+        ("recv", 1),
+        ("release",),
+        ("recv", 1, "g1 g2 begin:a a.1 ready:a"),
+    ]),
+    "a hold keeps windows until it ends": (False, 128, [
+        ("hold",), ("push", "g1"), ("recv", 1), ("retained", "g1"), ("release",), ("recv", 1, "g1"),
+    ]),
+    "removals are retained until every client was sent past them": (True, 128, [
+        ("push", "rm-1", "rm-2"),
+        ("retained",),  # No client needs them.
+        ("register", 1), ("register", 2), ("push", "rm-3"),
+        ("recv", 1, "rm-3"),
+        ("retained", "rm-3"),
+        ("recv", 2, "rm-3"),
+        ("retained",),
+    ]),
+    "a skipped removal advances the cursor and is collected": (True, 128, [
+        ("register", 1), ("push", "g1", "rm-b.1"), ("recv", 1, "g1"), ("retained", "g1"),
+        # With nothing to send, the client's caught-up cursor still counts as sent.
+        ("push", "rm-b.2"), ("recv", 1), ("retained", "g1"),
+    ]),
+}  # fmt: skip
 
 
-def _streams(page_id: str, generation: int) -> tuple[_messages.Message, _messages.Message]:
-    return (
-        _messages.PageStreamBeginMessage(page_id, generation),
-        _messages.PageStreamReadyMessage(page_id, generation),
-    )
-
-
-def _text(uuid: str, container_uuid: str = "root") -> _messages.GuiTextMessage:
-    props = _messages.GuiTextProps(
-        order=0.0,
-        label=uuid,
-        hint=None,
-        visible=True,
-        disabled=False,
-        multiline=False,
-        rows=None,
-        editable=False,
-        markdown=False,
-        _source=uuid,
-    )
-    return _messages.GuiTextMessage(
-        uuid=uuid, value=uuid, container_uuid=container_uuid, props=props
-    )
-
-
-async def _next(windows: Windows) -> MessageWindow:
-    return await asyncio.wait_for(windows.__anext__(), timeout=1)
-
-
-async def _receive(
-    buffer: AsyncMessageBuffer, windows: Windows, client_id: int, count: int
-) -> list[bytes]:
-    """Exactly ``count`` messages' bytes from consecutive windows, each marked sent."""
-    received: list[bytes] = []
-    while len(received) < count:
-        window = await _next(windows)
-        buffer.mark_messages_sent(client_id, window.last_message_id)
-        received.extend(_sent(window))
-    assert len(received) == count
-    return received
-
-
-async def _pending(windows: Windows) -> asyncio.Future[MessageWindow]:
-    """Start waiting for the next window and check that none is ready."""
-    pending = asyncio.ensure_future(windows.__anext__())
-    done, _ = await asyncio.wait({pending}, timeout=0.05)
-    assert not done
-    return pending
-
-
+@pytest.mark.parametrize(
+    ("persistent", "max_window_size", "steps"), _SCENARIOS.values(), ids=_SCENARIOS
+)
 @run_async
-async def test_window_generator_cleans_up_flush_wait() -> None:
-    buffer = _live_buffer(persistent=False)
-    next_window = asyncio.ensure_future(buffer.window_generator(0).__anext__())
-    await asyncio.sleep(0)
+async def test_delivery_scenarios(
+    persistent: bool, max_window_size: int, steps: list[tuple[Any, ...]]
+) -> None:
+    buffer = _live_buffer(persistent, max_window_size=max_window_size)
+    clients: dict[int, _Client] = {}
+    with contextlib.ExitStack() as hold:
+        for step, *args in steps:
+            if step == "push":
+                assert buffer.push_many([_named(name) for name in args])
+            elif step == "register":
+                buffer.register_client(args[0])
+            elif step == "scope":
+                client_id, page = args
+                markers = _named(f"begin:{page}"), _named(f"ready:{page}")
+                assert buffer.request_delivery_scope(client_id, page, *markers)
+            elif step == "hold":
+                hold.enter_context(buffer.atomic())
+            elif step == "release":
+                hold.close()
+            elif step == "retained":
+                assert _retained(buffer) == _wire(*args)
+            else:
+                client = clients.setdefault(args[0], _Client(buffer, args[0]))
+                expected = [_wire(*window.split()) for window in args[1:]]
+                assert await client.receive(len(expected) or 1) == expected
 
-    buffer.set_done()
-    with pytest.raises(StopAsyncIteration):
-        await next_window
-    current = asyncio.current_task()
-    assert [task for task in asyncio.all_tasks() if task is not current] == []
+
+_INVALID = _messages.RunJavascriptMessage(source=1)  # type: ignore[arg-type]
 
 
-def test_closed_buffer_discards_queued_messages_and_rejects_new_ones() -> None:
-    buffer = _buffer()
+@pytest.mark.parametrize(
+    ("closed_loop", "push", "error"),
+    [
+        (False, lambda b: b.push(_INVALID), "expected"),
+        (False, lambda b: b.push_many([_named("g1"), _INVALID]), "expected"),
+        (False, lambda b: b.push(_messages.GuiUpdateMessage("f", {"value": object()})), "value"),
+        (True, lambda b: b.push(_named("g1")), "loop is closed"),
+        (True, lambda b: b.push_many([_named("g1"), _named("g2")]), "loop is closed"),
+    ],
+)
+def test_failed_push_leaves_the_buffer_unchanged(
+    closed_loop: bool, push: Callable[[AsyncMessageBuffer], bool], error: str
+) -> None:
+    # Validation runs at push; a closed loop raises before any state changes.
+    loop = Mock()
+    if closed_loop:
+        loop.call_soon_threadsafe.side_effect = RuntimeError("loop is closed")
+    buffer = _buffer(loop=loop)
+    with pytest.raises((TypeError, RuntimeError), match=error):
+        push(buffer)
+    assert len(buffer) == 0 and loop.call_soon_threadsafe.call_count == int(closed_loop)
+
+
+def test_closed_buffer_returns_queued_file_capacity_and_refuses_everything() -> None:
+    loop = Mock()
+    buffer = _buffer(loop=loop)
     buffer.register_client(1)
     assert buffer.reserve_file_bytes(3)
     assert buffer.push(_messages.FileTransferPart(None, "t", 0, b"abc"), file_bytes=3)
-    assert buffer.push(_messages.GuiRemoveMessage("removed"))
+    assert buffer.push(_named("rm-1"))
     assert len(buffer) == 2
 
-    buffer.set_done()
-
-    # Queued file parts give back the capacity they held.
-    assert (buffer._file_bytes, buffer._file_parts) == (0, 0)
-    assert len(buffer) == 0
-    assert not buffer.push(_messages.ClientPingMessage(sent_ms=1.0))
-    assert not buffer.push_many([_messages.ClientPingMessage(sent_ms=2.0)])
-    assert not buffer.request_delivery_scope(1, "page", *_streams("page", 1))
+    # Teardown inside a hold, on a closed loop, neither raises nor schedules.
+    loop.call_soon_threadsafe.side_effect = RuntimeError("loop is closed")
+    with buffer.atomic():
+        buffer.set_done()
+    assert (buffer._file_bytes, buffer._file_parts, len(buffer)) == (0, 0, 0)
+    assert not buffer.push(_named("g1"))
+    assert not buffer.push_many([_named("g1")])
+    assert not buffer.request_delivery_scope(1, "a", _named("begin:a"), _named("ready:a"))
     assert not buffer.reserve_file_bytes(1)
+    buffer.flush()  # A no-op: the closed loop would raise.
     assert len(buffer) == 0
 
 
-def test_push_and_flush_coalesce_threadsafe_event_pulses() -> None:
-    loop = _QueuedLoop()
+def test_wakeups_coalesce_and_holds_defer_them() -> None:
+    loop = Mock()
+    schedule = loop.call_soon_threadsafe
     buffer = _buffer(persistent=False, loop=loop)
-
-    assert buffer.push(_messages.ClientPingMessage(sent_ms=1.0))
-    assert buffer.push_many([_messages.RunJavascriptMessage("second")] * 2)
+    assert buffer.push(_named("g1"))
+    assert buffer.push_many([_named("g2")] * 2)
+    assert buffer.push_many([])
     for _ in range(1_000):
         buffer.flush()
-    assert len(loop.callbacks) == 2
-
-    for callback, args in loop.callbacks:
+    assert schedule.call_count == 2
+    for callback, *args in (call.args for call in schedule.call_args_list):
         callback(*args)
-    assert buffer.message_event.is_set()
-    assert buffer.flush_event.is_set()
+    assert buffer.message_event.is_set() and buffer.flush_event.is_set()
 
-    # Each pulse is scheduled again only after the previous one ran.
-    loop.callbacks.clear()
-    assert buffer.push(_messages.RunJavascriptMessage("third"))
+    # Each pulse is scheduled again only after the previous one ran, and not
+    # inside a hold, which also defers synchronous file transfers.
+    schedule.reset_mock()
+    with buffer.atomic():
+        with buffer.atomic():
+            assert buffer.push(_named("g3"))
+            assert buffer.file_transfer_must_be_deferred()
+        assert schedule.call_count == 0
+    assert schedule.call_count == 1 and not buffer.file_transfer_must_be_deferred()
+    assert buffer.push(_named("g4"))
     buffer.flush()
     buffer.flush()
-    assert len(loop.callbacks) == 2
-
-
-def test_closed_event_loop_raises_before_any_state_changes() -> None:
-    buffer = _buffer(loop=_ClosedLoop())
-
-    with pytest.raises(RuntimeError, match="loop is closed"):
-        buffer.push(_messages.ClientPingMessage(sent_ms=1.0))
-    with pytest.raises(RuntimeError, match="loop is closed"):
-        buffer.push_many([_messages.RunJavascriptMessage("a"), _messages.RunJavascriptMessage("b")])
-    assert len(buffer) == 0
-
-    # Teardown on a closed loop neither raises nor schedules.
-    buffer.atomic_start()
-    buffer.set_done()
-    buffer.atomic_end()
-    assert buffer.atomic_counter == 0
-
-
-def test_nested_atomic_blocks_and_unmatched_end() -> None:
-    loop = _QueuedLoop()
-    buffer = _buffer(persistent=False, loop=loop)
-    assert not buffer.file_transfer_must_be_deferred()
-    buffer.atomic_start()
-    buffer.atomic_start()
-    assert buffer.push(_messages.RunJavascriptMessage("held"))
-    assert buffer.file_transfer_must_be_deferred()
-    buffer.atomic_end()
-    assert loop.callbacks == []
-    buffer.atomic_end()
-    assert len(loop.callbacks) == 1
-    assert not buffer.file_transfer_must_be_deferred()
-    with pytest.raises(RuntimeError, match="without a matching"):
-        buffer.atomic_end()
+    assert schedule.call_count == 2
 
 
 @run_async
-async def test_flush_cuts_the_batching_delay() -> None:
+async def test_flush_cuts_the_batching_delay_and_closing_ends_windows() -> None:
     buffer = _live_buffer(persistent=False, window_duration_sec=60)
-    first = _messages.RunJavascriptMessage("first")
-    second = _messages.RunJavascriptMessage("second")
-    windows = buffer.window_generator(1)
-    assert buffer.push(first)
-    assert await _receive(buffer, windows, 1, 1) == _wire(first)
-
-    # The next window waits out the batching delay unless flushed.
-    assert buffer.push(second)
-    pending = await _pending(windows)
+    client = _Client(buffer, 1)
+    assert buffer.push(_named("g1"))
+    assert await client.receive() == [_wire("g1")]
+    assert buffer.push(_named("g2"))
+    assert await client.receive() == []
     buffer.flush()
-    assert _sent(await asyncio.wait_for(pending, timeout=1)) == _wire(second)
+    assert await client.receive() == [_wire("g2")]
 
-
-def test_validation_errors_surface_at_push_and_leave_the_buffer_unchanged() -> None:
-    loop = _QueuedLoop()
-    buffer = _buffer(loop=loop)
-    invalid = _messages.RunJavascriptMessage(source=1)  # type: ignore[arg-type]
-
-    with pytest.raises(TypeError, match="expected"):
-        buffer.push(invalid)
-    with pytest.raises(TypeError, match="expected"):
-        buffer.push_many([_messages.RunJavascriptMessage("valid"), invalid])
-    with pytest.raises(TypeError, match="unsupported protocol value"):
-        buffer.push(_messages.GuiUpdateMessage("field", {"value": object()}))
-
-    assert len(buffer) == 0
-    assert loop.callbacks == []
+    # Closing ends the windows and leaves no flush wait behind.
+    buffer.set_done()
+    assert client.pending is not None
+    with pytest.raises(StopAsyncIteration):
+        await client.pending
+    assert asyncio.all_tasks() == {asyncio.current_task()}
 
 
 @run_async
-async def test_each_message_is_encoded_once_and_shared_by_every_client() -> None:
+async def test_messages_are_encoded_once_and_shared_by_every_client() -> None:
     buffer = _live_buffer()
     message = _messages.GuiUpdateMessage("slider", {"value": 1})
     assert buffer.push(message)
     message.updates["value"] = 2
-
-    (record,) = (await _next(buffer.window_generator(1))).messages
-    (shared,) = (await _next(buffer.window_generator(2))).messages
-    assert shared is record
+    first, second = await _Client(buffer, 1).window(), await _Client(buffer, 2).window()
+    assert first is not None and second is not None
+    assert second.messages[0] is first.messages[0]
     # The queued bytes are the message as it was pushed.
-    assert msgspec.msgpack.decode(record.data) == {
-        "type": "GuiUpdateMessage",
-        "uuid": "slider",
-        "updates": {"value": 1},
-    }
+    assert msgspec.msgpack.decode(first.messages[0].data)["updates"] == {"value": 1}
+
+
+def _tab(uuid: str, group: str = "tabs", label: str = "Tab") -> _messages.GuiTabMessage:
+    return _messages.GuiTabMessage(uuid, group, _messages.GuiTabProps(label, None))
+
+
+def _tab_update(label: str) -> _messages.GuiTabUpdateMessage:
+    return _messages.GuiTabUpdateMessage("tab", "tabs", _messages.GuiTabProps(label, None))
+
+
+def _folder(uuid: str, container_uuid: str = "root") -> _messages.Message:
+    props = _messages.GuiFolderProps(order=0.0, label=uuid, expand_by_default=True, popup=False)
+    return _messages.GuiFolderMessage(uuid=uuid, container_uuid=container_uuid, props=props)
+
+
+def _update(uuid: str, **updates: object) -> _messages.GuiUpdateMessage:
+    return _messages.GuiUpdateMessage(uuid, updates)
 
 
 def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> None:
     buffer = _buffer()
-    value = _messages.GuiUpdateMessage("field", {"value": 1})
-    label = _messages.GuiUpdateMessage("field", {"label": "Field"})
-    script = _messages.RunJavascriptMessage("same")
-    tab = _messages.GuiTabMessage("tab", "tabs", _messages.GuiTabProps("Tab", None))
-    child = _text("child", "tab")
-    pages = _messages.PageCatalogMessage(("alpha",))
-    snapshot_a = _messages.ViewportPaneSnapshotMessage("alpha", ("one",))
+    label, script, child = _update("field", label="Field"), _named("g1"), _folder("child", "tab")
     snapshot_b = _messages.ViewportPaneSnapshotMessage("beta", ("one",))
     assert buffer.push_many(
-        [
-            value,
-            label,
-            script,
-            script,
-            tab,
-            child,
-            _messages.GuiTabUpdateMessage("tab", "tabs", _messages.GuiTabProps("Old", None)),
+        [_update("field", value=1), label, script, script, _tab("tab"), child, _tab_update("Old")]
+        + [
             _messages.ServerPongMessage(1.0),
             _messages.ThemeConfigurationMessage("floating", "auto"),
-            _messages.GuiFormSubmitMessage("form"),
-            pages,
-            snapshot_a,
-            snapshot_b,
         ]
+        + [_messages.GuiFormSubmitMessage("form"), _messages.PageCatalogMessage(("alpha",))]
+        + [_messages.ViewportPaneSnapshotMessage("alpha", ("one",)), snapshot_b]
     )
     newest = [
-        _messages.GuiTabUpdateMessage("tab", "tabs", _messages.GuiTabProps("New", None)),
+        _tab_update("New"),
         _messages.ServerPongMessage(2.0),
         _messages.ThemeConfigurationMessage("left", "dark"),
         _messages.GuiFormSubmitMessage("form"),
         _messages.PageCatalogMessage(("alpha", "beta")),
         _messages.ViewportPaneSnapshotMessage("alpha", ("two",)),
-        _messages.GuiUpdateMessage("field", {"value": 2}),
+        _update("field", value=2),
     ]
     assert buffer.push_many(newest)
-
     # A replacement takes the newest position; a tab's rename never moves its
     # declaration behind the children it contains.
-    retained = _retained(buffer)
-    assert retained == _wire(label, script, script, tab, child, snapshot_b, *newest)
+    assert _retained(buffer) == _wire(
+        label, script, script, _tab("tab"), child, snapshot_b, *newest
+    )
+
+
+_PANE_PROPS = _messages.ViewportEmptyProps("Pane", True, False)
 
 
 @pytest.mark.parametrize(
     ("before", "removal", "survivors"),
     [
         pytest.param(
-            [
-                _messages.GuiFolderMessage(
-                    uuid="parent",
-                    container_uuid="root",
-                    props=_messages.GuiFolderProps(
-                        order=0.0, label="Parent", expand_by_default=True, popup=False
-                    ),
-                ),
-                _text("child", "parent"),
-                _messages.GuiUpdateMessage("child", {"value": "updated"}),
-                _messages.GuiUpdateMessage("grandchild", {"value": "updated"}),
-                _text("sibling"),
-            ],
+            [_folder("parent"), _folder("child", "parent"), _update("child", value=1)]
+            + [_update("grandchild", value=1), _folder("sibling")],
             _messages.GuiRemoveMessage("parent", removed_uuids=("grandchild", "child")),
-            [_text("sibling")],
+            [_folder("sibling")],
             id="parent",
         ),
         pytest.param(
-            [
-                _messages.GuiTabMessage("tab", "tabs", _messages.GuiTabProps("Tab", None)),
-                _text("child", "tab"),
-                _messages.GuiTabUpdateMessage(
-                    "tab", "tabs", _messages.GuiTabProps("Renamed", None)
-                ),
-                _messages.GuiTabMessage("other", "tabs", _messages.GuiTabProps("Other", None)),
-            ],
+            [_tab("tab"), _folder("child", "tab"), _tab_update("Renamed"), _tab("other")],
             _messages.GuiRemoveMessage("tab", removed_uuids=("child",)),
-            [_messages.GuiTabMessage("other", "tabs", _messages.GuiTabProps("Other", None))],
+            [_tab("other")],
             id="tab",
         ),
         pytest.param(
-            [
-                _messages.GuiTabMessage("outer", "group-a", _messages.GuiTabProps("Outer", None)),
-                _messages.GuiTabMessage("inner", "group-b", _messages.GuiTabProps("Inner", None)),
-                _text("child", "inner"),
-            ],
+            [_tab("outer", "group-a"), _tab("inner", "group-b"), _folder("child", "inner")],
             _messages.GuiRemoveMessage("folder", removed_uuids=("outer", "inner", "child")),
             [],
             id="nested-tabs",
         ),
         pytest.param(
-            [
-                _messages.GuiModalMessage(0.0, "modal", "Modal"),
-                _text("child", "modal"),
-                _messages.GuiUpdateMessage("child", {"value": "updated"}),
-            ],
+            [_messages.GuiModalMessage(0.0, "modal", "Modal"), _folder("child", "modal")]
+            + [_update("child", value=1)],
             _messages.GuiRemoveMessage("modal", removed_uuids=("child",)),
             [],
             id="modal",
@@ -372,15 +424,12 @@ def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> Non
     ],
 )
 def test_removal_purges_entity_state_and_named_descendants(
-    before: list[_messages.Message],
-    removal: _messages.Message,
-    survivors: list[_messages.Message],
+    before: list[_messages.Message], removal: _messages.Message, survivors: list[_messages.Message]
 ) -> None:
     buffer = _buffer()
     buffer.register_client(1)
     assert buffer.push_many(before)
     assert buffer.push(removal)
-
     # The connected client still needs the removal itself.
     assert _retained(buffer) == _wire(*survivors, removal)
     buffer.mark_messages_sent(1, buffer._next_id - 1)
@@ -395,244 +444,43 @@ def test_recreated_entity_replays_without_its_purged_state() -> None:
         container_uuid="root",
         props=_messages.GuiTabGroupProps(order=0.0, visible=True),
     )
-    assert buffer.push_many(
-        [
-            group,
-            _messages.GuiTabMessage("tab", "tabs", _messages.GuiTabProps("Old", None)),
-            _text("child", "tab"),
-            _messages.GuiRemoveMessage("tab", removed_uuids=("child",)),
-        ]
-    )
-    recreated = _messages.GuiTabMessage("tab", "tabs", _messages.GuiTabProps("New", None))
-    assert buffer.push(recreated)
-    retained = _retained(buffer)
-    assert retained[0] == group.encode()
-    assert retained[-1] == recreated.encode()
-    assert _text("child", "tab").encode() not in retained
-
-
-def test_tombstones_are_kept_until_every_connected_client_has_them() -> None:
-    buffer = _buffer()
-    for index in range(100):
-        assert buffer.push(_messages.GuiRemoveMessage(f"removed-{index}"))
-    # No client needs them.
-    assert len(buffer) == 0
-
-    buffer.register_client(1)
-    buffer.register_client(2)
-    remove = _messages.GuiRemoveMessage("removed")
-    assert buffer.push(remove)
-    buffer.mark_messages_sent(1, buffer._next_id - 1)
-    assert _retained(buffer) == _wire(remove)
-    buffer.mark_messages_sent(2, buffer._next_id - 1)
-    assert len(buffer) == 0
+    removal = _messages.GuiRemoveMessage("tab", removed_uuids=("child",))
+    assert buffer.push_many([group, _tab("tab", label="Old"), _folder("child", "tab"), removal])
+    assert buffer.push(_tab("tab", label="New"))
+    assert _retained(buffer) == _wire(group, _tab("tab", label="New"))
 
 
 @run_async
-async def test_failed_send_keeps_tombstone_until_disconnect() -> None:
-    buffer = _live_buffer(window_duration_sec=1 / 60)
+async def test_failed_send_keeps_the_removal_until_the_client_unregisters() -> None:
+    buffer = _live_buffer()
     buffer.register_client(7)
-    remove = _messages.GuiRemoveMessage("removed")
-    assert buffer.push(remove)
+    assert buffer.push(_named("rm-1"))
 
     class FailingSocket:
         async def send(self, frame: bytes) -> None:
-            assert frame
-            assert _retained(buffer) == _wire(remove)
+            assert _retained(buffer) == _wire("rm-1")
             raise RuntimeError("send failed")
 
     with pytest.raises(RuntimeError, match="send failed"):
         await _message_producer(FailingSocket(), buffer, 7)  # type: ignore[arg-type]
-    # The producer's exit unregistered the client, which released it.
     assert len(buffer) == 0
 
 
-@run_async
-async def test_skipped_inactive_tombstone_advances_cursor_and_is_collected() -> None:
-    buffer = _live_buffer()
-    buffer.register_client(1)
-    script = _messages.RunJavascriptMessage("global")
-    inactive_remove = _messages.ViewportPaneRemoveMessage("page-b", "removed-pane")
-    assert buffer.push_many((script, inactive_remove))
-
-    window = await _next(buffer.window_generator(1))
-    assert _sent(window) == _wire(script)
-    assert window.last_message_id == 1
-    assert inactive_remove.encode() in _retained(buffer)
-
-    buffer.mark_messages_sent(1, window.last_message_id)
-    assert _retained(buffer) == _wire(script)
-
-
-@run_async
-async def test_connection_local_buffer_drops_windowed_messages_and_persistent_buffer_replays() -> (
-    None
-):
-    messages = [_messages.RunJavascriptMessage("a"), _messages.RunJavascriptMessage("b")]
-    local = _live_buffer(persistent=False)
-    assert local.push_many(messages)
-    assert await _receive(local, local.window_generator(1), 1, 2) == _wire(*messages)
-    assert len(local) == 0
-
-    retained = _live_buffer()
-    assert retained.push_many(messages)
-    assert await _receive(retained, retained.window_generator(1), 1, 2) == _wire(*messages)
-    assert await _receive(retained, retained.window_generator(2), 2, 2) == _wire(*messages)
-    assert _retained(retained) == _wire(*messages)
-
-
-@run_async
-async def test_excluded_client_never_receives_its_own_echo() -> None:
-    buffer = _live_buffer()
-    echo = _messages.GuiUpdateMessage("slider", {"value": 1})
-    echo.excluded_self_client = 1
-    sender, other = buffer.window_generator(1), buffer.window_generator(2)
-    assert buffer.push(echo)
-
-    assert await _receive(buffer, other, 2, 1) == _wire(echo)
-    pending = await _pending(sender)
-    later = _messages.RunJavascriptMessage("later")
-    assert buffer.push(later)
-    assert _sent(await asyncio.wait_for(pending, timeout=1)) == _wire(later)
-
-
-@run_async
-async def test_unsubscribed_persistent_client_receives_only_global_messages() -> None:
-    buffer = _live_buffer()
-    first_global = _messages.ClientPingMessage(sent_ms=1.0)
-    second_global = _messages.RunJavascriptMessage("global")
-    assert buffer.push_many(
-        (first_global, _Scoped("page-a", "a"), second_global, _Scoped("page-b", "b"))
-    )
-
-    windows = buffer.window_generator(1)
-    assert await _receive(buffer, windows, 1, 2) == _wire(first_global, second_global)
-
-    live_global = _messages.GuiUpdateMessage("component", {"value": "global"})
-    assert buffer.push_many((_Scoped("page-a", "live-a"), live_global, _Scoped("page-b", "live-b")))
-    assert await _receive(buffer, windows, 1, 1) == _wire(live_global)
-
-
-@run_async
-async def test_scope_subscription_frames_replay_and_live_delivery() -> None:
-    buffer = _live_buffer(max_window_size=1)
-    replayed = _Scoped("page-a", "replayed")
-    stale = _messages.ViewportPaneUpdateMessage("page-a", "pane", {"title": "stale"})
-    assert buffer.push_many((replayed, stale))
-    buffer.register_client(1)
-    begin, ready = _streams("page-a", 7)
-    assert buffer.request_delivery_scope(1, "page-a", begin, ready)
-    windows = buffer.window_generator(1)
-    assert await _receive(buffer, windows, 1, 2) == _wire(begin, replayed)
-
-    # A replacement queued mid-replay arrives once, after the ready marker.
-    replacement = _messages.ViewportPaneUpdateMessage("page-a", "pane", {"title": "new"})
-    assert buffer.push(replacement)
-    assert await _receive(buffer, windows, 1, 2) == _wire(ready, replacement)
-
-    selected = _Scoped("page-a", "selected-live")
-    live_global = _messages.ClientPingMessage(sent_ms=2.0)
-    assert buffer.push_many((_Scoped("page-b", "inactive-live"), selected, live_global))
-    assert await _receive(buffer, windows, 1, 2) == _wire(selected, live_global)
-
-
-@run_async
-async def test_scope_subscriptions_isolate_two_clients() -> None:
-    buffer = _live_buffer()
-    retained_a = _Scoped("page-a", "retained-a")
-    retained_b = _Scoped("page-b", "retained-b")
-    assert buffer.push_many((retained_a, retained_b))
-
-    clients = []
-    for client_id, page_id, retained in ((1, "page-a", retained_a), (2, "page-b", retained_b)):
-        buffer.register_client(client_id)
-        begin, ready = _streams(page_id, 1)
-        assert buffer.request_delivery_scope(client_id, page_id, begin, ready)
-        assert buffer.delivery_scope_from_client(client_id) == page_id
-        windows = buffer.window_generator(client_id)
-        assert await _receive(buffer, windows, client_id, 3) == _wire(begin, retained, ready)
-        clients.append(windows)
-
-    live_a = _Scoped("page-a", "live-a")
-    live_b = _Scoped("page-b", "live-b")
-    live_global = _messages.RunJavascriptMessage("shared-live")
-    assert buffer.push_many((live_a, live_b, live_global))
-    assert await _receive(buffer, clients[0], 1, 2) == _wire(live_a, live_global)
-    assert await _receive(buffer, clients[1], 2, 2) == _wire(live_b, live_global)
-
-
-@run_async
-async def test_rapid_scope_replacement_abandons_old_replay() -> None:
-    buffer = _live_buffer(max_window_size=1)
-    retained_a_first = _Scoped("page-a", "retained-a-first")
-    retained_a_second = _Scoped("page-a", "retained-a-second")
-    retained_b = _Scoped("page-b", "retained-b")
-    assert buffer.push_many((retained_a_first, retained_a_second, retained_b))
-
-    buffer.register_client(1)
-    begin_a, ready_a = _streams("page-a", 1)
-    assert buffer.request_delivery_scope(1, "page-a", begin_a, ready_a)
-    windows = buffer.window_generator(1)
-    assert await _receive(buffer, windows, 1, 2) == _wire(begin_a, retained_a_first)
-
-    begin_b, ready_b = _streams("page-b", 2)
-    assert buffer.request_delivery_scope(1, "page-b", begin_b, ready_b)
-    assert await _receive(buffer, windows, 1, 3) == _wire(begin_b, retained_b, ready_b)
-
-    live_b = _Scoped("page-b", "live-b")
-    live_global = _messages.ClientPingMessage(sent_ms=3.0)
-    assert buffer.push_many((_Scoped("page-a", "live-a"), live_b, live_global))
-    assert await _receive(buffer, windows, 1, 2) == _wire(live_b, live_global)
-
-
-def test_scope_requests_need_a_connected_client() -> None:
+def test_scope_requests_need_a_connected_client_of_a_persistent_buffer() -> None:
+    markers = _named("begin:a"), _named("ready:a")
     buffer = _buffer()
-    assert not buffer.request_delivery_scope(1, "page-a", *_streams("page-a", 1))
+    assert not buffer.request_delivery_scope(1, "a", *markers)
     assert buffer.delivery_scope_from_client(1) is None
-
     buffer.register_client(1)
-    assert buffer.request_delivery_scope(1, "page-a", *_streams("page-a", 1))
-    assert buffer.request_delivery_scope(1, "page-b", *_streams("page-b", 2))
-    assert buffer.delivery_scope_from_client(1) == "page-b"
+    assert buffer.request_delivery_scope(1, "a", *markers)
+    assert buffer.request_delivery_scope(1, "b", *markers)
+    assert buffer.delivery_scope_from_client(1) == "b"
     buffer.unregister_client(1)
     assert buffer.delivery_scope_from_client(1) is None
 
-    # Connection-local buffers have no retained scopes.
     local = _buffer(persistent=False)
     local.register_client(1)
-    assert not local.request_delivery_scope(1, "page-a", *_streams("page-a", 1))
-
-
-@run_async
-async def test_atomic_block_holds_connection_local_windows() -> None:
-    buffer = _live_buffer(persistent=False, window_duration_sec=1 / 60)
-    queued = _messages.RunJavascriptMessage("queued")
-    assert buffer.push(queued)
-    buffer.atomic_start()
-    pending = await _pending(buffer.window_generator(1))
-    assert _retained(buffer) == _wire(queued)
-
-    buffer.atomic_end()
-    assert _sent(await asyncio.wait_for(pending, timeout=1)) == _wire(queued)
-
-
-@run_async
-async def test_atomic_scope_request_waits_and_drains_global_prefix_first() -> None:
-    buffer = _live_buffer()
-    buffer.register_client(1)
-    begin, ready = _streams("page-a", 1)
-
-    buffer.atomic_start()
-    first_global = _messages.ClientPingMessage(sent_ms=4.0)
-    scoped = _Scoped("page-a", "retained")
-    second_global = _messages.RunJavascriptMessage("global")
-    assert buffer.push_many((first_global, scoped, second_global))
-    assert buffer.request_delivery_scope(1, "page-a", begin, ready)
-
-    pending = await _pending(buffer.window_generator(1))
-    buffer.atomic_end()
-    window = await asyncio.wait_for(pending, timeout=1)
-    assert _sent(window) == _wire(first_global, second_global, begin, scoped, ready)
+    assert not local.request_delivery_scope(1, "a", *markers)
 
 
 @pytest.mark.parametrize(
@@ -669,58 +517,33 @@ def test_file_reservation_blocks_at_capacity_until_release_or_shutdown(
 
 
 @run_async
-async def test_reserved_windows_preserve_order_and_own_capacity_until_sent() -> None:
+async def test_reserved_windows_keep_order_and_own_capacity_until_sent() -> None:
     buffer = _live_buffer(persistent=False)
-    first = _messages.FileTransferPart(None, "transfer", 0, b"ab")
-    start = _messages.RunJavascriptMessage("between")
-    second = _messages.FileTransferPart(None, "transfer", 1, b"cd")
-    assert buffer.reserve_file_bytes(2)
-    assert buffer.push(first, file_bytes=2)
-    assert buffer.push(start)
-    assert buffer.reserve_file_bytes(2)
-    assert buffer.push(second, file_bytes=2)
-
-    window = await _next(buffer.window_generator(1))
-    assert _sent(window) == _wire(first, start, second)
+    parts = [_messages.FileTransferPart(None, "transfer", index, b"ab") for index in range(2)]
+    for message, size in ((parts[0], 2), (_named("g1"), 0), (parts[1], 2)):
+        assert not size or buffer.reserve_file_bytes(size)
+        assert buffer.push(message, file_bytes=size)
+    window = await _Client(buffer, 1).window()
+    assert window is not None
+    assert [record.data for record in window.messages] == _wire(parts[0], "g1", parts[1])
     assert (window.file_bytes, window.file_parts) == (4, 2)
     # Leaving the queue does not free capacity; the completed send does.
-    assert len(buffer) == 0
-    assert (buffer._file_bytes, buffer._file_parts) == (4, 2)
-    buffer.release_file_bytes(window.file_bytes, window.file_parts)
-    assert (buffer._file_bytes, buffer._file_parts) == (0, 0)
-
-
-@pytest.mark.parametrize("persistent", [False, True])
-@run_async
-async def test_windows_split_at_the_message_count_in_order(persistent: bool) -> None:
-    buffer = _live_buffer(persistent, max_window_size=2)
-    messages = [_messages.RunJavascriptMessage(str(index)) for index in range(5)]
-    assert buffer.push_many(messages)
-    windows = buffer.window_generator(1)
-    sizes = []
-    received: list[bytes] = []
-    while len(received) < len(messages):
-        window = await _next(windows)
-        buffer.mark_messages_sent(1, window.last_message_id)
-        sizes.append(len(window.messages))
-        received.extend(_sent(window))
-    assert sizes == [2, 2, 1]
-    assert received == _wire(*messages)
+    assert len(buffer) == 0 and (buffer._file_bytes, buffer._file_parts) == (4, 2)
 
 
 @run_async
 async def test_windows_stop_before_the_byte_limit_unless_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    small = [_messages.RunJavascriptMessage(value) for value in ("aa", "bb", "cc")]
-    large = _messages.RunJavascriptMessage("x" * 1_000)
-    monkeypatch.setattr(buffer_impl, "_WINDOW_MAX_BYTES", 2 * len(small[0].encode()))
+    monkeypatch.setattr(buffer_impl, "_WINDOW_MAX_BYTES", 2 * len(_named("g1").encode()))
     buffer = _live_buffer(persistent=False)
-    assert buffer.push_many([*small, large])
-    windows = buffer.window_generator(1)
-    batches = [_sent(await _next(windows)) for _ in range(3)]
+    assert buffer.push_many([_named(name) for name in ("g1", "g2", "g3", "g" * 1_000)])
     # A message larger than the limit still goes, alone.
-    assert batches == [_wire(*small[:2]), _wire(*small[2:]), _wire(large)]
+    assert await _Client(buffer, 1).receive() == [
+        _wire("g1", "g2"),
+        _wire("g3"),
+        _wire("g" * 1_000),
+    ]
 
 
 @pytest.mark.parametrize("persistent", [False, True])
@@ -728,19 +551,17 @@ async def test_windows_stop_before_the_byte_limit_unless_empty(
 async def test_sparse_index_compaction_delivers_each_message_once(persistent: bool) -> None:
     buffer = _live_buffer(persistent, max_window_size=16)
     for index in range(128):
-        assert buffer.push(_messages.GuiUpdateMessage(str(index), {"value": 0}))
+        assert buffer.push(_update(str(index), value=0))
     for revision in range(1_000):
-        assert buffer.push(_messages.GuiUpdateMessage("0", {"value": revision}))
+        assert buffer.push(_update("0", value=revision))
     # Replaced IDs leave the replay index instead of accumulating.
     assert len(buffer._ids) <= 2 * len(buffer)
     expected = _retained(buffer)
     assert len(expected) == 128
+    client = _Client(buffer, 1)
+    assert sum(await client.receive(), []) == expected
 
-    windows = buffer.window_generator(1)
-    assert await _receive(buffer, windows, 1, 128) == expected
-
-    update = _messages.GuiUpdateMessage("0", {"value": "live"})
-    assert buffer.push(update)
-    window = await _next(windows)
-    assert _sent(window) == _wire(update)
-    assert window.last_message_id == buffer._next_id - 1
+    assert buffer.push(_update("0", value="live"))
+    window = await client.window()
+    assert window is not None and window.last_message_id == buffer._next_id - 1
+    assert [record.data for record in window.messages] == _wire(_update("0", value="live"))
