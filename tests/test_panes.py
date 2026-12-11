@@ -102,10 +102,33 @@ def test_image_fit_follows_the_viewer_until_python_names_one(server: leika.Serve
     assert explicit.fit is None and deferred.fit == "stretch"
 
 
-def test_image_update_sends_its_loading_state_in_one_message(server: leika.Server) -> None:
-    pane = server.panes.add_image(FRAME, loading=True)
+@pytest.mark.parametrize(
+    ("add", "sources", "keys"),
+    [
+        pytest.param(
+            lambda s: s.panes.add_image(FRAME, loading=True),
+            (FRAME + 1, FRAME + 2),
+            {"_data", "_format", "fit"},
+            id="image",
+        ),
+        pytest.param(
+            lambda s: s.panes.add_video("/a.mp4", loading=True),
+            ("/b.mp4", "/c.mp4"),
+            {"_url"},
+            id="video",
+        ),
+    ],
+)
+def test_update_sends_content_and_loading_together_or_not_at_all(
+    server: leika.Server,
+    monkeypatch: pytest.MonkeyPatch,
+    add: Callable[[leika.Server], Any],
+    sources: tuple[Any, Any],
+    keys: set[str],
+) -> None:
+    pane = add(server)
     before = set(queued_messages(server._websock_server.get_message_buffer()))
-    pane.update(FRAME + 1, loading=False)
+    pane.update(sources[0], loading=False)
     (message,) = (
         message
         for message_id, message in queued_messages(
@@ -114,8 +137,19 @@ def test_image_update_sends_its_loading_state_in_one_message(server: leika.Serve
         if message_id not in before
     )
     assert isinstance(message, _messages.ViewportPaneUpdateMessage)
-    assert message.updates.keys() == {"_data", "_format", "loading", "fit"}
-    assert message.updates["loading"] is False and message.updates["fit"] is None
+    assert message.updates.keys() == keys | {"loading"} and message.updates["loading"] is False
+    assert message.updates.get("fit") is None
+    props = pane._props
+    with pytest.raises(TypeError, match="loading"):
+        pane.update(sources[1], loading=1)
+
+    def reject(*_: object) -> None:
+        raise RuntimeError("publication failed")
+
+    monkeypatch.setattr(server.panes._websock_interface, "queue_message_or_raise", reject)
+    with pytest.raises(RuntimeError, match="publication failed"):
+        pane.update(sources[1])
+    assert pane._props == props
 
 
 def test_has_viewers_follows_visibility_and_page_subscriptions(server: leika.Server) -> None:
@@ -198,7 +232,13 @@ def _invalid(call: Callable[[leika.Server, Any], object], error: Any, match: str
     return pytest.param(call, error, match, id=id)
 
 
-_UNSAFE_VIDEO_URLS = ("javascript:alert(1)", "//example.org/a.mp4", "/\\example.org/a", "/a\nb")
+_UNSAFE_VIDEO_URLS = (
+    "javascript:alert(1)",
+    "//example.org/a.mp4",
+    "/\\example.org/a",
+    "/a\nb",
+    "local.mp4",
+)
 _BAD_GROUPS: tuple[Any, ...] = ("", "__proto__", "a" * 1025, 3)
 _BAD_FPS: tuple[Any, ...] = (0, -1, float("inf"), float("nan"), True, "30")
 
@@ -272,6 +312,12 @@ _BAD_FPS: tuple[Any, ...] = (0, -1, float("inf"), float("nan"), True, "30")
         ),
         _invalid(lambda s, h: s.panes.add_grid(columns=_Int(2)), ValueError, "positive", "columns"),
         _invalid(lambda s, h: s.panes.add_grid(columns=0), ValueError, "positive", "columns-zero"),
+        _invalid(
+            lambda s, h: s.panes.add_grid(columns=True), ValueError, "positive", "columns-bool"
+        ),
+        _invalid(
+            lambda s, h: s.panes.add_grid(columns=1.5), ValueError, "positive", "columns-float"
+        ),
         _invalid(lambda s, h: s.panes.add_matplotlib(object()), TypeError, "savefig", "figure"),
         _invalid(
             lambda s, h: s.panes.add_matplotlib(NonWeakFigure()),
@@ -718,4 +764,6 @@ def test_viser_panel_is_minimized_unless_opted_out(server: leika.Server) -> None
     broken.gui.main_panel.dock_right = fail
     with pytest.warns(RuntimeWarning, match="viser panel unavailable"):
         pane = server.panes.add_viser(broken)
-    assert pane.port == 8500
+    with pytest.warns(RuntimeWarning, match="viser panel unavailable"):
+        pane.update(broken)
+    assert pane.port == 8500 and server.panes._handle_from_pane_id[pane.pane_id] is pane

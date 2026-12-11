@@ -6,6 +6,9 @@ import pytest
 
 import leika._client_autobuild as autobuild
 
+# The test session replaces this to skip building; these tests use the real one.
+ensure_client_is_built = autobuild.ensure_client_is_built
+
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -68,7 +71,7 @@ def test_missing_output_is_rebuilt(client: Path, npm: list) -> None:
     autobuild.build_client()
     (client / "build/index.html").unlink()
     assert not autobuild.is_current()
-    autobuild.ensure_client_is_built()
+    ensure_client_is_built()
     assert (client / "build/index.html").is_file()
 
 
@@ -92,7 +95,7 @@ def test_failed_build_keeps_the_previous_outputs_and_stamp(
 def test_installed_package_without_sources_never_builds(client: Path, npm: list) -> None:
     (client / "src/app.ts").unlink()
     (client / "src").rmdir()
-    autobuild.ensure_client_is_built()
+    ensure_client_is_built()
     assert npm == []
 
 

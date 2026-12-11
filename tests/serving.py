@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import functools
 import http.client
+import time
 from collections.abc import Callable, Coroutine, Iterator
 from typing import Any
 
@@ -36,11 +37,11 @@ async def _ignore(_: WebsockClientConnection) -> None:
     pass
 
 
-def websock_server(**kwargs: Any) -> WebsockServer:
-    """An unstarted, quiet server on an ephemeral localhost port."""
+def websock_server(host: str = "127.0.0.1", port: int = 0, **kwargs: Any) -> WebsockServer:
+    """An unstarted, quiet server, on an ephemeral localhost port by default."""
     kwargs.setdefault("on_connect", _ignore)
     kwargs.setdefault("on_disconnect", _ignore)
-    return WebsockServer("127.0.0.1", 0, verbose=False, **kwargs)
+    return WebsockServer(host, port, verbose=False, **kwargs)
 
 
 @contextlib.contextmanager
@@ -58,6 +59,14 @@ def ws_connect(url: str, *subprotocols: str, **kwargs: Any) -> ClientConnection:
     """Connect offering Leika's subprotocol, or the given ones ("" offers none)."""
     offered = [Subprotocol(value) for value in subprotocols or (PROTOCOL,) if value]
     return connect(url, subprotocols=offered or None, open_timeout=2, **kwargs)
+
+
+def wait_for(predicate: Callable[[], bool], timeout: float = 2.0) -> None:
+    """Poll until ``predicate`` holds, evaluating it once per attempt."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached in time"
+        time.sleep(0.01)
 
 
 def run_async(test: Callable[..., Coroutine[Any, Any, None]]) -> Callable[..., None]:

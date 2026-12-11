@@ -690,20 +690,6 @@ export interface GuiRefreshMessage {
   updates: { [key: string]: any };
   request_id: string;
 }
-/** A pane's placement, retained in creation order. Content messages have
- * their own lifecycle, so replacing content never reorders placement.
- *
- * (automatically generated)
- */
-export interface ViewportPaneMessage {
-  type: "ViewportPaneMessage";
-  page_id: string;
-  pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
-  props: { title: string; visible: boolean; loading: boolean | string };
-}
 /** An empty pane's content, which also clears a pane.
  *
  * (automatically generated)
@@ -712,9 +698,6 @@ export interface ViewportEmptyMessage {
   type: "ViewportEmptyMessage";
   page_id: string;
   pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
   props: { title: string; visible: boolean; loading: boolean | string };
 }
 /** An image pane's content.
@@ -725,15 +708,12 @@ export interface ViewportImageMessage {
   type: "ViewportImageMessage";
   page_id: string;
   pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
   props: {
-    _data: Uint8Array<ArrayBuffer>;
-    _format: "jpeg" | "png";
     title: string;
     visible: boolean;
     loading: boolean | string;
+    _data: Uint8Array<ArrayBuffer>;
+    _format: "jpeg" | "png";
     fit: "fit" | "fill" | "stretch" | null;
   };
 }
@@ -745,14 +725,11 @@ export interface ViewportMatplotlibMessage {
   type: "ViewportMatplotlibMessage";
   page_id: string;
   pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
   props: {
-    _svg: string;
     title: string;
     visible: boolean;
     loading: boolean | string;
+    _svg: string;
   };
 }
 /** A Plotly pane's content.
@@ -763,15 +740,12 @@ export interface ViewportPlotlyMessage {
   type: "ViewportPlotlyMessage";
   page_id: string;
   pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
   props: {
-    _plotly_json_str: string;
-    _theme_templates: string;
     title: string;
     visible: boolean;
     loading: boolean | string;
+    _plotly_json_str: string;
+    _theme_templates: string;
   };
 }
 /** A video pane's content.
@@ -782,10 +756,10 @@ export interface ViewportVideoMessage {
   type: "ViewportVideoMessage";
   page_id: string;
   pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
   props: {
+    title: string;
+    visible: boolean;
+    loading: boolean | string;
     _url: string;
     autoplay: boolean;
     loop: boolean;
@@ -793,9 +767,6 @@ export interface ViewportVideoMessage {
     controls: boolean;
     sync_group: string | null;
     fps: number | null;
-    title: string;
-    visible: boolean;
-    loading: boolean | string;
   };
 }
 /** A Viser pane's content.
@@ -806,15 +777,27 @@ export interface ViewportViserMessage {
   type: "ViewportViserMessage";
   page_id: string;
   pane_id: string;
-  placement: "left" | "right" | "top" | "bottom";
-  relative_to: string | null;
-  equalize_group: string[];
   props: {
-    _url: string;
     title: string;
     visible: boolean;
     loading: boolean | string;
+    _url: string;
   };
+}
+/** A pane's placement, retained in creation order. Content messages have
+ * their own lifecycle, so replacing content never reorders placement; content
+ * for a visible pane missing from the layout goes right of its last pane.
+ *
+ * (automatically generated)
+ */
+export interface ViewportPaneMessage {
+  type: "ViewportPaneMessage";
+  page_id: string;
+  pane_id: string;
+  placement: "left" | "right" | "top" | "bottom";
+  relative_to: string | null;
+  equalize_group: string[];
+  props: { title: string; visible: boolean; loading: boolean | string };
 }
 /** Update properties of a pane.
  *
@@ -1142,13 +1125,13 @@ export type Message =
   | GuiUpdateMessage
   | GuiDropdownOpenMessage
   | GuiRefreshMessage
-  | ViewportPaneMessage
   | ViewportEmptyMessage
   | ViewportImageMessage
   | ViewportMatplotlibMessage
   | ViewportPlotlyMessage
   | ViewportVideoMessage
   | ViewportViserMessage
+  | ViewportPaneMessage
   | ViewportPaneUpdateMessage
   | ViewportPaneRemoveMessage
   | ViewportPaneSnapshotMessage
@@ -1229,4 +1212,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "73e55550eb3d";
+export const LEIKA_PROTOCOL = "a7714099b9a1";

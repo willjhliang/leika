@@ -23,7 +23,7 @@ from websockets.http11 import Request, Response
 from websockets.legacy.client import connect
 from websockets.legacy.server import WebSocketServerProtocol
 
-from ._http_security import _canonical_hostname, _is_loopback_host, response
+from ._http_security import _canonical_hostname, _is_loopback_host, response, url_host
 
 if TYPE_CHECKING:
     import httpcore
@@ -151,8 +151,7 @@ class ViserProxy:
 
     @staticmethod
     def _url(endpoint: ViserEndpoint, path: str) -> str:
-        host = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
-        return f"http://{host}:{endpoint.port}{path}"
+        return f"http://{url_host(endpoint.host)}:{endpoint.port}{path}"
 
     async def http_response(self, request: Request, endpoint: ViserEndpoint, path: str) -> Response:
         """Fetch ``path`` from a matched endpoint for ``request``."""

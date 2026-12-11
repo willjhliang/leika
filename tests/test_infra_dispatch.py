@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-import time
-from collections.abc import Callable
 from concurrent.futures import Future
 from typing import Any
 
@@ -25,7 +23,7 @@ from leika._transport._websocket import (
     _run_connection_tasks,
 )
 
-from .serving import run_async, serving, websock_server, ws_connect
+from .serving import run_async, serving, wait_for, websock_server, ws_connect
 
 
 def _connect(server: WebsockServer, *subprotocols: str) -> ClientConnection:
@@ -42,14 +40,6 @@ def _admitted(server: WebsockServer) -> bool:
         except ConnectionClosed:
             return False
     return True
-
-
-def _wait_for(predicate: Callable[[], bool], timeout: float = 2.0) -> None:
-    """Poll until ``predicate`` holds, evaluating it once per attempt."""
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline, "condition not reached in time"
-        time.sleep(0.01)
 
 
 def _decode_frame(frame: bytes | str) -> list[dict[str, Any]]:
@@ -207,37 +197,27 @@ def test_server_then_connection_handlers_finish_each_message_in_wire_order() -> 
     ]
 
 
-def test_peer_close_cancels_a_blocked_handler() -> None:
-    started, cancelled = threading.Event(), threading.Event()
+@pytest.mark.parametrize("blocked", ["handler", "connect callback"])
+def test_peer_close_cancels_blocked_work_and_runs_disconnect(blocked: str) -> None:
+    started, cancelled, disconnected = threading.Event(), threading.Event(), threading.Event()
 
-    async def block(_: ClientId, __: _messages.ClientPingMessage) -> None:
+    async def block(*_: object) -> None:
         await _block(started, cancelled)
 
-    with serving() as server:
+    async def on_connect(_: WebsockClientConnection) -> None:
+        if blocked == "connect callback":
+            await block()
+
+    async def on_disconnect(_: WebsockClientConnection) -> None:
+        disconnected.set()
+
+    with serving(on_connect=on_connect, on_disconnect=on_disconnect) as server:
         server.register_handler(_messages.ClientPingMessage, block)
         with _connect(server) as websocket:
             websocket.send(_messages.ClientPingMessage(sent_ms=1.0).encode())
             assert started.wait(2)
-        assert cancelled.wait(2)
-        _wait_for(lambda: server._client_buffers == {})
-
-
-def test_peer_close_cancels_a_blocked_connect_callback_and_runs_disconnect() -> None:
-    started, cancelled = threading.Event(), threading.Event()
-    disconnected: list[ClientId] = []
-
-    async def on_connect(_: WebsockClientConnection) -> None:
-        await _block(started, cancelled)
-
-    async def on_disconnect(connection: WebsockClientConnection) -> None:
-        disconnected.append(connection.client_id)
-
-    with serving(on_connect=on_connect, on_disconnect=on_disconnect) as server:
-        with _connect(server):
-            assert started.wait(2)
-        assert cancelled.wait(2)
-        _wait_for(lambda: len(disconnected) == 1)
-        assert server._client_buffers == {}
+        assert cancelled.wait(2) and disconnected.wait(2)
+        wait_for(lambda: server._client_buffers == {})
 
 
 def test_failed_connect_callback_is_reported_and_the_connection_stays_live(
@@ -329,13 +309,13 @@ def test_connection_cap_rejects_extra_clients_and_releases_slots(
     monkeypatch.setattr(websocket_impl, "_MAX_ACTIVE_CONNECTIONS", 1)
     with serving() as server:
         with _connect(server):
-            _wait_for(lambda: len(server._client_buffers) == 1)
+            wait_for(lambda: len(server._client_buffers) == 1)
             with _connect(server) as rejected:
                 assert _close_code(rejected)[0] == 1013
             assert len(server._client_buffers) == 1
 
         # The slot frees once the first connection's teardown finishes.
-        _wait_for(lambda: _admitted(server))
+        wait_for(lambda: _admitted(server))
 
 
 @pytest.mark.parametrize("subprotocol", ["", "leika-000000000000", "leika-v0.4.0+p000000000000"])
@@ -350,7 +330,7 @@ def test_protocol_mismatch_is_rejected_with_a_reason_and_releases_its_slot(
         assert code == 1002
         assert reason.startswith("Protocol mismatch")
         assert server._client_buffers == {}
-        _wait_for(lambda: _admitted(server))
+        wait_for(lambda: _admitted(server))
 
 
 def test_delivery_scope_filters_real_websocket_transport() -> None:

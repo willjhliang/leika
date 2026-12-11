@@ -1156,15 +1156,21 @@ class GuiRefreshMessage(Message):
 
 
 @dataclasses.dataclass
-class ViewportImageProps:
-    """An image pane's props."""
+class ViewportEmptyProps:
+    """Props every pane has, and all an empty pane has."""
 
-    _data: bytes
-    _format: Literal["jpeg", "png"]
     title: str
     visible: bool
     loading: bool | str
     """False hides the overlay, True shows it, and a string adds that text."""
+
+
+@dataclasses.dataclass
+class ViewportImageProps(ViewportEmptyProps):
+    """An image pane's props."""
+
+    _data: bytes
+    _format: Literal["jpeg", "png"]
     fit: Optional[Literal["fit", "fill", "stretch"]]
     """How the image is sized; None follows the viewer's "Image fit" setting."""
 
@@ -1180,10 +1186,23 @@ class _PageScopedMessage(Message):
 
 
 @dataclasses.dataclass
-class _ViewportPaneCreateMessage(
+class _ViewportContentMessage(
     _PageScopedMessage,
     entity=EntityLifecycle("viewport-content", "create", ("page_id", "pane_id")),
 ):
+    page_id: str
+    pane_id: str
+
+
+@dataclasses.dataclass
+class ViewportPaneMessage(
+    _PageScopedMessage,
+    entity=EntityLifecycle("viewport", "create", ("page_id", "pane_id")),
+):
+    """A pane's placement, retained in creation order. Content messages have
+    their own lifecycle, so replacing content never reorders placement; content
+    for a visible pane missing from the layout goes right of its last pane."""
+
     page_id: str
     pane_id: str
     placement: Literal["left", "right", "top", "bottom"]
@@ -1193,79 +1212,56 @@ class _ViewportPaneCreateMessage(
     equalize_group: Tuple[str, ...]
     """Sibling pane IDs whose combined share, including this pane's, is
     redistributed equally on insertion. Empty for standalone panes."""
-
-
-@dataclasses.dataclass
-class ViewportEmptyProps:
-    title: str
-    visible: bool
-    loading: bool | str
-
-
-@dataclasses.dataclass
-class ViewportPaneMessage(
-    _ViewportPaneCreateMessage,
-    entity=EntityLifecycle("viewport", "create", ("page_id", "pane_id")),
-):
-    """A pane's placement, retained in creation order. Content messages have
-    their own lifecycle, so replacing content never reorders placement."""
-
     props: ViewportEmptyProps
 
 
 @dataclasses.dataclass
-class ViewportEmptyMessage(_ViewportPaneCreateMessage):
+class ViewportEmptyMessage(_ViewportContentMessage):
     """An empty pane's content, which also clears a pane."""
 
     props: ViewportEmptyProps
 
 
 @dataclasses.dataclass
-class ViewportImageMessage(_ViewportPaneCreateMessage):
+class ViewportImageMessage(_ViewportContentMessage):
     """An image pane's content."""
 
     props: ViewportImageProps
 
 
 @dataclasses.dataclass
-class ViewportPlotlyProps:
+class ViewportPlotlyProps(ViewportEmptyProps):
     """A Plotly pane's props."""
 
     _plotly_json_str: str
     _theme_templates: str
     """JSON "light" and "dark" templates for a figure without its own."""
-    title: str
-    visible: bool
-    loading: bool | str
 
 
 @dataclasses.dataclass
-class ViewportMatplotlibProps:
+class ViewportMatplotlibProps(ViewportEmptyProps):
     """A Matplotlib pane's props."""
 
     _svg: str
     """The figure as SVG source, rendered as is."""
-    title: str
-    visible: bool
-    loading: bool | str
 
 
 @dataclasses.dataclass
-class ViewportMatplotlibMessage(_ViewportPaneCreateMessage):
+class ViewportMatplotlibMessage(_ViewportContentMessage):
     """A Matplotlib pane's content."""
 
     props: ViewportMatplotlibProps
 
 
 @dataclasses.dataclass
-class ViewportPlotlyMessage(_ViewportPaneCreateMessage):
+class ViewportPlotlyMessage(_ViewportContentMessage):
     """A Plotly pane's content."""
 
     props: ViewportPlotlyProps
 
 
 @dataclasses.dataclass
-class ViewportVideoProps:
+class ViewportVideoProps(ViewportEmptyProps):
     """A video pane's props; the media itself travels over HTTP."""
 
     _url: str
@@ -1275,31 +1271,25 @@ class ViewportVideoProps:
     controls: bool
     sync_group: str | None
     fps: float | None
-    title: str
-    visible: bool
-    loading: bool | str
 
 
 @dataclasses.dataclass
-class ViewportVideoMessage(_ViewportPaneCreateMessage):
+class ViewportVideoMessage(_ViewportContentMessage):
     """A video pane's content."""
 
     props: ViewportVideoProps
 
 
 @dataclasses.dataclass
-class ViewportViserProps:
+class ViewportViserProps(ViewportEmptyProps):
     """A Viser pane's props."""
 
     _url: str
     """Leika's same-origin proxy path for a Viser server, or the caller's URL."""
-    title: str
-    visible: bool
-    loading: bool | str
 
 
 @dataclasses.dataclass
-class ViewportViserMessage(_ViewportPaneCreateMessage):
+class ViewportViserMessage(_ViewportContentMessage):
     """A Viser pane's content."""
 
     props: ViewportViserProps

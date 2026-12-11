@@ -99,7 +99,6 @@ def test_persistent_names_work_for_http_and_websockets_without_daemon(
     # No discovery subprocess or DNS lookup, as when a VPN starts after the
     # server: the socket goes to localhost under the browser's host name.
     _write_config('["dashboard", "dashboard.tailnet.ts.net"]')
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
     with leika.Server(host="127.0.0.1", port=0, verbose=False) as server:
         for host in ["localhost", "dashboard", "dashboard.tailnet.ts.net", "unlisted.example"]:
             status = http_get(server.port, "/", {"Host": f"{host}:{server.port}"})[0]

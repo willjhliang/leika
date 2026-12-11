@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 import threading
 from pathlib import Path
 from typing import NamedTuple
 
-from ._image_headers import image_pixel_size
+from PIL import Image
 
 _HTTP_ASSET_URL_PREFIX = "/leika-assets/"
 """Where runtime-registered files are served."""
@@ -30,6 +31,15 @@ class HttpAsset(NamedTuple):
     """Root-relative URL path the file is served at."""
     pixel_size: tuple[int, int] | None
     """``(width, height)`` if the file's header declares one, else ``None``."""
+
+
+def _pixel_size(content: bytes) -> tuple[int, int] | None:
+    """The size a PNG, JPEG, GIF or WebP declares, read from its header alone."""
+    try:
+        with Image.open(io.BytesIO(content), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
+            return image.size
+    except Exception:
+        return None
 
 
 class HttpAssetRegistry:
@@ -65,7 +75,7 @@ class HttpAssetRegistry:
         if _HTTP_ASSET_SUFFIX_PATTERN.fullmatch(suffix) is None:
             suffix = ""
         # A picture's name carries its size, so the browser can reserve its room.
-        pixel_size = image_pixel_size(content)
+        pixel_size = _pixel_size(content)
         size = "" if pixel_size is None else f"-{pixel_size[0]}x{pixel_size[1]}"
         name = hashlib.sha256(content).hexdigest() + size + suffix
         with self._lock:

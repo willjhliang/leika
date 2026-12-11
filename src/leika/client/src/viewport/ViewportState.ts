@@ -593,14 +593,18 @@ export function createViewportState(
             // pane's saved place instead of the creation-time placement.
             layout = savedLayout;
           } else {
+            // Only a declaration carries a placement; content for a pane the
+            // layout lacks goes right of the last pane.
+            const declared =
+              message.type === "ViewportPaneMessage" ? message : null;
             layout = placeViewportPane(
               layout,
               paneId,
-              message.relative_to,
-              message.placement,
+              declared?.relative_to ?? null,
+              declared?.placement ?? "right",
             );
             layout = equalizeViewportPanes(layout, [
-              ...message.equalize_group,
+              ...(declared?.equalize_group ?? []),
               paneId,
             ]);
           }

@@ -359,7 +359,7 @@ def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> Non
         pytest.param(
             [
                 _messages.ViewportPaneMessage("page", "pane", "right", "root", (), _PANE_PROPS),
-                _messages.ViewportEmptyMessage("page", "pane", "right", "root", (), _PANE_PROPS),
+                _messages.ViewportEmptyMessage("page", "pane", _PANE_PROPS),
                 _messages.ViewportPaneUpdateMessage("page", "pane", {"title": "Renamed"}),
                 _messages.ViewportPaneUpdateMessage("other", "pane", {"title": "Kept"}),
             ],
@@ -634,12 +634,21 @@ async def test_atomic_scope_request_waits_and_drains_global_prefix_first() -> No
 
 
 @pytest.mark.parametrize(
-    ("limit", "reserved", "released"),
-    [("_FILE_TRANSFER_BUFFER_BYTES", [4], 4), ("_FILE_TRANSFER_BUFFER_PARTS", [1, 1], 1)],
-    ids=["bytes", "parts"],
+    ("limit", "reserved", "wake", "granted", "held"),
+    [
+        ("_FILE_TRANSFER_BUFFER_BYTES", [4], lambda b: b.release_file_bytes(4), True, (1, 1)),
+        ("_FILE_TRANSFER_BUFFER_PARTS", [1, 1], lambda b: b.release_file_bytes(1), True, (2, 2)),
+        ("_FILE_TRANSFER_BUFFER_BYTES", [4], lambda b: b.set_done(), False, (4, 1)),
+    ],
+    ids=["bytes", "parts", "shutdown"],
 )
-def test_file_reservation_blocks_at_capacity_and_wakes_on_release(
-    monkeypatch: pytest.MonkeyPatch, limit: str, reserved: list[int], released: int
+def test_file_reservation_blocks_at_capacity_until_release_or_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    reserved: list[int],
+    wake: Callable[[AsyncMessageBuffer], None],
+    granted: bool,
+    held: tuple[int, int],
 ) -> None:
     monkeypatch.setattr(buffer_impl, limit, sum(reserved))
     buffer = _buffer(persistent=False)
@@ -651,25 +660,10 @@ def test_file_reservation_blocks_at_capacity_and_wakes_on_release(
     thread.join(timeout=0.05)
     assert thread.is_alive()
 
-    buffer.release_file_bytes(released)
+    wake(buffer)
     thread.join(timeout=1)
-    assert result == [True]
-    assert (buffer._file_bytes, buffer._file_parts) == (sum(reserved) - released + 1, len(reserved))
-
-
-def test_shutdown_wakes_a_blocked_file_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(buffer_impl, "_FILE_TRANSFER_BUFFER_BYTES", 4)
-    buffer = _buffer(persistent=False)
-    assert buffer.reserve_file_bytes(4)
-    result: list[bool] = []
-    thread = threading.Thread(target=lambda: result.append(buffer.reserve_file_bytes(1)))
-    thread.start()
-    thread.join(timeout=0.05)
-    assert thread.is_alive()
-
-    buffer.set_done()
-    thread.join(timeout=1)
-    assert result == [False]
+    assert result == [granted]
+    assert (buffer._file_bytes, buffer._file_parts) == held
 
 
 @run_async

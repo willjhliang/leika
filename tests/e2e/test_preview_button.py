@@ -2008,7 +2008,7 @@ def test_first_inline_image_loads_before_later_image_preparation_finishes(
     )
     release = threading.Event()
     waiting = threading.Event()
-    register = leika_server._register_http_image
+    register = leika_server._websock_server.register_http_asset
 
     def held(path, **kwargs):
         if path.name == "later.png":
@@ -2016,7 +2016,7 @@ def test_first_inline_image_loads_before_later_image_preparation_finishes(
             assert release.wait(15), "test did not release later image"
         return register(path, **kwargs)
 
-    monkeypatch.setattr(leika_server, "_register_http_image", held)
+    monkeypatch.setattr(leika_server._websock_server, "register_http_asset", held)
     leika_server.gui.add_preview_button("Ordered report", lambda _: document)
     try:
         _press(preview_page, "Ordered report")

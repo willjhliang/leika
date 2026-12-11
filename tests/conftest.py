@@ -10,14 +10,14 @@ import leika._client_autobuild
 
 
 @pytest.fixture(autouse=True)
-def isolate_user_host_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A developer's trusted endpoints must not affect security test defaults."""
+def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ignore a developer's trusted hosts, and never build the client."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
 
 
 @pytest.fixture()
-def server(monkeypatch: pytest.MonkeyPatch) -> Generator[leika.Server, None, None]:
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
+def server() -> Generator[leika.Server, None, None]:
     value = leika.Server(host="127.0.0.1", port=0, verbose=False)
     try:
         yield value

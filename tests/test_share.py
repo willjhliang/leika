@@ -61,7 +61,6 @@ def fake_tunnels(monkeypatch: pytest.MonkeyPatch) -> list:
             self.url = None
 
     monkeypatch.setattr(leika._server, "CloudflaredTunnel", FakeTunnel)
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
     return tunnels
 
 

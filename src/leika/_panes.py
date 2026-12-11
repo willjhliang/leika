@@ -9,9 +9,9 @@ import urllib.parse
 import uuid
 import warnings
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, NewType, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, NewType, TypeVar, cast
 
 import numpy as np
 from typing_extensions import TypeAlias
@@ -40,6 +40,7 @@ PaneLoading: TypeAlias = bool | str
 """A pane's loading overlay: False hides it, True shows the loading indicator,
 and a string shows that text beside the indicator."""
 PaneId = NewType("PaneId", str)
+T = TypeVar("T")
 
 
 def _validate_title(value: object) -> str:
@@ -257,6 +258,12 @@ class PaneHandle:
                 "This pane has different or empty content; use set_* to select its renderer."
             )
 
+    def _read(self, read: Callable[[], T]) -> T:
+        """``read()`` under the lock, while this typed handle's kind is shown."""
+        with self._panes._lock:
+            self._require_kind()
+            return read()
+
     def _update_message(self, updates: dict[str, Any]) -> _messages.ViewportPaneUpdateMessage:
         if self._refresh_controls:
             # The refresh barrier rides on the content itself, so coalescing
@@ -340,12 +347,7 @@ class PaneHandle:
                     )
                     messages = [
                         renderer._message_type(
-                            page_id=panes._page_id,
-                            pane_id=self._pane_id,
-                            placement="right",
-                            relative_to=None,
-                            equalize_group=(),
-                            props=props,
+                            page_id=panes._page_id, pane_id=self._pane_id, props=props
                         )
                     ]
                     if self._refresh_controls:
@@ -623,9 +625,7 @@ class ImagePaneHandle(PaneHandle):
     @property
     def image(self) -> np.ndarray:
         """A copy of the current image. Assigning calls :meth:`update`."""
-        with self._panes._lock:
-            self._require_kind()
-            return self._source.copy()
+        return self._read(lambda: self._source).copy()
 
     @image.setter
     def image(self, image: np.ndarray) -> None:
@@ -634,17 +634,13 @@ class ImagePaneHandle(PaneHandle):
     @property
     def format(self) -> Literal["auto", "jpeg", "png"]:
         """Requested image encoding."""
-        with self._panes._lock:
-            self._require_kind()
-            return self._settings["format"]
+        return self._read(lambda: self._settings["format"])
 
     @property
     def fit(self) -> ImageFit | None:
         """How the image is sized in its pane; None follows the viewer's own
         "Image fit" setting."""
-        with self._panes._lock:
-            self._require_kind()
-            return self._props.fit
+        return self._read(lambda: self._props.fit)
 
     @fit.setter
     def fit(self, value: ImageFit | None) -> None:
@@ -708,9 +704,7 @@ class VideoPaneHandle(PaneHandle):
     @property
     def sync_group(self) -> str | None:
         """Shared playback group, or None for independent playback."""
-        with self._panes._lock:
-            self._require_kind()
-            return self._props.sync_group
+        return self._read(lambda: self._props.sync_group)
 
     @sync_group.setter
     def sync_group(self, value: str | None) -> None:
@@ -719,9 +713,7 @@ class VideoPaneHandle(PaneHandle):
     @property
     def fps(self) -> float | None:
         """Source frame rate for frame stepping; None disables frame stepping."""
-        with self._panes._lock:
-            self._require_kind()
-            return self._props.fps
+        return self._read(lambda: self._props.fps)
 
     @fps.setter
     def fps(self, value: float | None) -> None:
@@ -769,9 +761,7 @@ class MatplotlibPaneHandle(PaneHandle):
     @property
     def figure(self) -> Any:
         """The caller's figure, while it is alive. Assigning calls :meth:`update`."""
-        with self._panes._lock:
-            self._require_kind()
-            figure = self._source()
+        figure = self._read(lambda: self._source)()
         if figure is None:
             raise RuntimeError(
                 "The caller-owned Matplotlib figure is no longer available; "
@@ -815,10 +805,7 @@ class PlotlyPaneHandle(PaneHandle):
     @property
     def figure(self) -> go.Figure:
         """A new figure rebuilt from the one shown. Assigning calls :meth:`update`."""
-        with self._panes._lock:
-            self._require_kind()
-            source = self._props._plotly_json_str
-        return plotly_figure(source)
+        return plotly_figure(self._read(lambda: self._props._plotly_json_str))
 
     @figure.setter
     def figure(self, figure: go.Figure) -> None:
@@ -869,16 +856,12 @@ class ViserPaneHandle(PaneHandle):
     @property
     def url(self) -> str:
         """Same-origin proxy path for a Viser server, or the caller's URL, shown in the pane."""
-        with self._panes._lock:
-            self._require_kind()
-            return self._props._url
+        return self._read(lambda: self._props._url)
 
     @property
     def port(self) -> int | None:
         """The Viser server's port, or None for a URL target."""
-        with self._panes._lock:
-            self._require_kind()
-            source = self._source
+        source = self._read(lambda: self._source)
         return source.address[1] if isinstance(source, _ViserRoute) else None
 
     def update(self, target: str | Any, *, loading: PaneLoading | None = None) -> None:
@@ -930,22 +913,21 @@ class _PaneAdder:
                 props = handle_type._props_type(
                     title=title, visible=visible, loading=loading, **fields
                 )
-                declaration: dict[str, Any] = dict(
-                    page_id=panes._page_id,
-                    pane_id=pane_id,
-                    placement=edge,
-                    relative_to=anchor,
-                    equalize_group=equalize_group,
-                )
                 # Placement and content have separate lifecycles, so replacing
                 # content never changes a new browser's placement order.
                 panes._websock_interface.queue_messages_or_raise(
                     (
                         _messages.ViewportPaneMessage(
-                            **declaration,
+                            page_id=panes._page_id,
+                            pane_id=pane_id,
+                            placement=edge,
+                            relative_to=anchor,
+                            equalize_group=equalize_group,
                             props=_messages.ViewportEmptyProps(title, visible, loading),
                         ),
-                        handle_type._message_type(**declaration, props=props),
+                        handle_type._message_type(
+                            page_id=panes._page_id, pane_id=pane_id, props=props
+                        ),
                         panes._snapshot_message((*panes._handle_from_pane_id, pane_id)),
                     )
                 )

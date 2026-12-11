@@ -80,7 +80,6 @@ def get(server, path, headers=None):
 
 @pytest.fixture
 def protected(monkeypatch):
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
     with leika.Server(host="127.0.0.1", port=0, password="secret", verbose=False) as server:
         yield server
 

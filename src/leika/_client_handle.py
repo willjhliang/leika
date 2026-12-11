@@ -48,7 +48,7 @@ class ClientHandle:
 
     def flush(self) -> None:
         """Send this client's pending messages now, without waiting for delivery."""
-        self._server._websock_server.flush_client(self.client_id)
+        self._websock_connection.flush()
 
     def atomic(self) -> ContextManager[None]:
         """Hold this client's outgoing messages until the outermost ``with``

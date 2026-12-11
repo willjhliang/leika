@@ -147,35 +147,22 @@ def test_repeated_wrong_passwords_are_throttled(
         assert http_get(server._port, "/", {PASSWORD_HEADER: PASSWORD_ENCODED})[0] == 200
 
 
-def test_duplicate_password_headers_and_malformed_cookies_are_cleanly_rejected() -> None:
-    guard = HttpPasswordGuard(PASSWORD)
-    duplicate = Request(
-        AUTH_PATH,
-        Headers(
-            [
-                (PASSWORD_HEADER, PASSWORD_ENCODED),
-                (PASSWORD_HEADER, PASSWORD_ENCODED),
-            ]
-        ),
-    )
-    response = guard.process(duplicate)
+@pytest.mark.parametrize(
+    ("path", "headers", "status"),
+    [
+        (AUTH_PATH, [(PASSWORD_HEADER, PASSWORD_ENCODED)] * 2, 403),
+        ("/", [("Cookie", 'leika_session="unterminated')], 401),
+        ("/", [("Cookie", 'leika_session="é"')], 401),
+        ("/", [("Cookie", r'leika_session="\351"')], 401),
+    ],
+    ids=["duplicate-password", "unterminated-cookie", "non-ascii-cookie", "escaped-cookie"],
+)
+def test_malformed_credentials_are_cleanly_rejected(
+    path: str, headers: list[tuple[str, str]], status: int
+) -> None:
+    response = HttpPasswordGuard(PASSWORD).process(Request(path, Headers(headers)))
     assert response is not None
-    assert response.status_code == 403
-
-    malformed = Request(
-        "/",
-        Headers([("Cookie", 'leika_session="unterminated')]),
-    )
-    response = guard.process(malformed)
-    assert response is not None
-    assert response.status_code == 401
-
-
-@pytest.mark.parametrize("value", ['leika_session="é"', r'leika_session="\351"'])
-def test_non_ascii_session_cookie_is_rejected(value: str) -> None:
-    response = HttpPasswordGuard(PASSWORD).process(Request("/", Headers({"Cookie": value})))
-    assert response is not None
-    assert response.status_code == 401
+    assert response.status_code == status
 
 
 def test_authenticated_resources_never_enter_shared_caches(tmp_path: Path) -> None:

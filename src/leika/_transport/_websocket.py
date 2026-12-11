@@ -253,13 +253,6 @@ class WebsockServer(WebsockMessageHandler):
                 f"Leika server thread did not stop within {_SERVER_STOP_TIMEOUT_SECONDS:g} seconds."
             )
 
-    def flush_client(self, client_id: int) -> None:
-        """Send one client's pending messages without the batching delay."""
-        with self._client_buffers_lock:
-            client_buffer = self._client_buffers.get(client_id)
-        if client_buffer is not None:
-            client_buffer.flush()
-
     def register_http_asset(self, path: Path) -> HttpAsset:
         """Serve an immutable snapshot of one file under its content hash."""
         return self._http_asset_registry.register(path)

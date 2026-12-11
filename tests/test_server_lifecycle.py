@@ -8,12 +8,9 @@ import time
 import types
 from concurrent.futures import Future, ThreadPoolExecutor
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 import pytest
-from websockets.exceptions import ConnectionClosedOK
-from websockets.sync.client import connect
-from websockets.typing import Subprotocol
 
 import leika
 import leika._client_autobuild
@@ -21,24 +18,13 @@ import leika._pages as pages_impl
 import leika._server as server_impl
 import leika._transport._websocket as websocket_impl
 from leika._client_handle import ClientHandle
-from leika._transport._message_buffer import AsyncMessageBuffer
-from leika._transport._typescript import protocol_fingerprint
-from leika._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
+from leika._transport._websocket import ClientId, WebsockServer
 
-PROTOCOL = Subprotocol(f"leika-{protocol_fingerprint()}")
+from .serving import wait_for, websock_server, ws_connect
 
 
-@pytest.fixture(autouse=True)
-def _skip_client_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", lambda: None)
-
-
-async def _ignore(_: WebsockClientConnection) -> None:
-    pass
-
-
-def _low_level_server(host: str = "127.0.0.1", port: int = 0) -> WebsockServer:
-    return WebsockServer(host, port, on_connect=_ignore, on_disconnect=_ignore, verbose=False)
+def _local_server(**kwargs: Any) -> leika.Server:
+    return leika.Server(host="127.0.0.1", port=0, verbose=False, **kwargs)
 
 
 @pytest.mark.parametrize("interruption_type", [KeyboardInterrupt, SystemExit])
@@ -54,7 +40,7 @@ def test_start_interruption_is_signalled_and_never_waits_without_a_bound(
             assert worker_started.wait(1.0)
             raise interruption_type()
 
-    server = _low_level_server()
+    server = websock_server()
 
     def stubborn_worker(_: Future[None]) -> None:
         worker_started.set()
@@ -102,7 +88,7 @@ def test_post_ready_oserror_escapes_and_closes_the_worker_loop(
         "serve",
         lambda *args, **kwargs: FailingServeContext(),
     )
-    server = _low_level_server()
+    server = websock_server()
     startup: Future[None] = Future()
     failures: list[BaseException] = []
 
@@ -124,180 +110,87 @@ def test_post_ready_oserror_escapes_and_closes_the_worker_loop(
     assert server._background_event_loop is None
 
 
-def test_stop_on_the_event_loop_finishes_teardown_off_it(
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize("caller", ["event loop", "callback", "returned future"])
+def test_stop_from_server_contexts_returns_promptly_and_finishes_teardown(
+    caller: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    connected = threading.Event()
-    server.on_client_connect(lambda _: connected.set())
-    server.on_client_disconnect(lambda _: None)
+    # Stopping waits for the server thread, which must never be the waiter's
+    # own thread or the thread the waiter's completion is awaited on.
+    server = _local_server()
+    external = ThreadPoolExecutor(max_workers=1)
+    results: list[BaseException | float] = []
 
-    async def stop_inside_event_loop() -> None:
-        server.stop()
-
-    with connect(
-        f"ws://127.0.0.1:{server.port}",
-        subprotocols=[PROTOCOL],
-        open_timeout=2,
-    ) as websocket:
-        assert connected.wait(2.0)
-        asyncio.run_coroutine_threadsafe(stop_inside_event_loop(), server._event_loop).result(2)
-        # Drain messages so the synchronous receiver can process close frames.
-        with pytest.raises(ConnectionClosedOK):
-            while True:
-                websocket.recv(timeout=2)
-        deadline = time.monotonic() + 3.0
-        while not server._thread_executor._shutdown and time.monotonic() < deadline:
-            time.sleep(0.01)
-    server_thread = server._websock_server._server_thread
-    assert server_thread is not None and not server_thread.is_alive()
-    assert server._thread_executor._shutdown
-    # Disconnect teardown submitted its callbacks before the pool shut down.
-    assert "cannot schedule new futures" not in capsys.readouterr().err
-    server.stop()  # A repeat stop is harmless.
-
-
-def test_high_level_stop_from_sync_connection_callback_returns_promptly() -> None:
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    callback_returned = threading.Event()
-    failures: list[BaseException] = []
-    elapsed: list[float] = []
-
-    @server.on_client_connect
-    def stop_inside_callback(_: ClientHandle) -> None:
+    def stop() -> None:
         started = time.monotonic()
         try:
             server.stop()
         except BaseException as error:
-            failures.append(error)
-        finally:
-            elapsed.append(time.monotonic() - started)
-            callback_returned.set()
+            results.append(error)
+        else:
+            results.append(time.monotonic() - started)
 
+    if caller == "event loop":
+
+        async def connected(_: ClientHandle) -> None:
+            stop()
+
+    else:
+
+        def connected(_: ClientHandle) -> Any:
+            return external.submit(stop) if caller == "returned future" else stop()
+
+    server.on_client_connect(connected)
+    server.on_client_disconnect(lambda _: None)
     try:
-        with connect(
-            f"ws://127.0.0.1:{server.port}",
-            subprotocols=[PROTOCOL],
-            open_timeout=2,
-        ):
-            assert callback_returned.wait(2.0)
+        with ws_connect(f"ws://127.0.0.1:{server.port}"):
+            wait_for(lambda: bool(results))
     finally:
         server.stop()
-
-    assert failures == []
-    assert elapsed and elapsed[0] < 1.0
+        external.shutdown()
+    (elapsed,) = results
+    assert isinstance(elapsed, float) and elapsed < 1.0
     server_thread = server._websock_server._server_thread
     assert server_thread is not None
-    # The callback signals just before it returns, so the repeat stop() may
-    # still have taken the asynchronous path; wait for the worker.
     server_thread.join(timeout=2.0)
-    assert not server_thread.is_alive()
+    assert not server_thread.is_alive() and server._thread_executor._shutdown
+    # Disconnect teardown submitted its callbacks before the pool shut down.
+    assert "cannot schedule new futures" not in capsys.readouterr().err
 
 
-def test_client_handle_gui_uses_the_connection_loop() -> None:
-    loop = asyncio.new_event_loop()
-    executor = ThreadPoolExecutor(max_workers=1)
-    server = SimpleNamespace(
-        _thread_executor=executor,
-        _next_gui_order=lambda: 1.0,
-        pages=SimpleNamespace(default=SimpleNamespace(page_id="default")),
-    )
-
-    async def make_buffer(persistent: bool) -> AsyncMessageBuffer:
-        # Build the buffer on its owning loop, matching production.
-        return AsyncMessageBuffer(loop, persistent_messages=persistent)
-
-    connection = WebsockClientConnection(
-        ClientId(1),
-        loop.run_until_complete(make_buffer(False)),
-        loop.run_until_complete(make_buffer(True)),
-    )
-
-    try:
-        client = ClientHandle(connection, server)  # type: ignore[arg-type]
-        assert client.gui._event_loop is loop
-    finally:
-        executor.shutdown()
-        loop.close()
-
-
-def test_high_level_async_connection_callbacks_are_isolated(
-    server: leika.Server,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    connected = threading.Event()
-    disconnected = threading.Event()
-
-    @server.on_client_connect
-    async def fail_connect(_: ClientHandle) -> None:
-        raise RuntimeError("high-level connect failed")
-
-    @server.on_client_connect
-    async def continue_connect(_: ClientHandle) -> None:
-        connected.set()
-
-    @server.on_client_disconnect
-    async def fail_disconnect(_: ClientHandle) -> None:
-        raise RuntimeError("high-level disconnect failed")
-
-    @server.on_client_disconnect
-    async def continue_disconnect(_: ClientHandle) -> None:
-        disconnected.set()
-
-    with connect(
-        f"ws://127.0.0.1:{server.port}",
-        subprotocols=[PROTOCOL],
-        open_timeout=2,
-    ):
-        assert connected.wait(2.0)
-
-    assert disconnected.wait(2.0)
-    errors = capsys.readouterr().err
-    assert "RuntimeError: high-level connect failed" in errors
-    assert "RuntimeError: high-level disconnect failed" in errors
-
-
-def test_high_level_callbacks_await_callable_objects_and_returned_awaitables(
-    server: leika.Server,
+def test_client_callbacks_of_every_kind_run_in_order_despite_failures(
+    server: leika.Server, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls: list[str] = []
-    connected = threading.Event()
-    immediate = threading.Event()
-    disconnected = threading.Event()
+
+    async def fail(_: ClientHandle) -> None:
+        raise RuntimeError("callback failed")
 
     class AsyncRecorder:
-        def __init__(self, name: str, finished: threading.Event) -> None:
+        def __init__(self, name: str) -> None:
             self.name = name
-            self.finished = finished
 
         async def __call__(self, _: ClientHandle) -> None:
             await asyncio.sleep(0)
             calls.append(self.name)
-            self.finished.set()
 
-    server.on_client_connect(AsyncRecorder("connect", connected))
-    server.on_client_disconnect(AsyncRecorder("disconnect", disconnected))
+    def returning_coroutine(_: ClientHandle) -> Any:
+        async def finish() -> None:
+            await asyncio.sleep(0)
+            calls.append("returned")
 
-    with connect(
-        f"ws://127.0.0.1:{server.port}",
-        subprotocols=[PROTOCOL],
-        open_timeout=2,
-    ):
-        assert connected.wait(2.0)
+        return finish()
 
-        def returning_coroutine(_: ClientHandle) -> Any:
-            async def finish() -> None:
-                await asyncio.sleep(0)
-                calls.append("immediate")
-                immediate.set()
-
-            return finish()
-
+    server.on_client_connect(fail)
+    server.on_client_connect(AsyncRecorder("connect"))
+    server.on_client_disconnect(fail)
+    server.on_client_disconnect(AsyncRecorder("disconnect"))
+    with ws_connect(f"ws://127.0.0.1:{server.port}"):
+        wait_for(lambda: calls == ["connect"])
+        # Registered later, it still runs for the client already connected.
         server.on_client_connect(returning_coroutine)
-        assert immediate.wait(2.0)
-
-    assert disconnected.wait(2.0)
-    assert calls == ["connect", "immediate", "disconnect"]
+        wait_for(lambda: calls == ["connect", "returned"])
+    wait_for(lambda: calls == ["connect", "returned", "disconnect"])
+    assert capsys.readouterr().err.count("RuntimeError: callback failed") == 2
 
 
 class _RichStr(str):
@@ -315,7 +208,6 @@ class _RichStr(str):
         {"port": True},
         {"workspace_id": ""},
         {"workspace_id": True},
-        {"workspace_id": "constructor"},
         {"host": _RichStr("127.0.0.1")},
         {"label": 1},
         {"password": 1},
@@ -342,6 +234,28 @@ def test_invalid_high_level_constructor_inputs_fail_before_build_or_workers(
     assert not built
 
 
+@pytest.mark.parametrize(
+    ("workspace_id", "error"),
+    [
+        ("😀" * 512, None),  # Exactly the browser's 1024 UTF-16 units.
+        ("😀" * 512 + "x", "1024 UTF-16"),
+        ("bad\ud800", "surrogate"),
+        ("__proto__", "reserved browser"),
+        ("prototype", "reserved browser"),
+        ("constructor", "reserved browser"),
+    ],
+)
+def test_workspace_id_follows_the_browser_layout_id_rules(
+    workspace_id: str, error: str | None
+) -> None:
+    if error is None:
+        with _local_server(workspace_id=workspace_id) as server:
+            assert server.workspace_id == workspace_id
+    else:
+        with pytest.raises(ValueError, match=error):
+            _local_server(workspace_id=workspace_id)
+
+
 def test_client_build_failure_occurs_before_executor_allocation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -360,15 +274,33 @@ def test_client_build_failure_occurs_before_executor_allocation(
     monkeypatch.setattr(leika._client_autobuild, "ensure_client_is_built", fail_build)
     monkeypatch.setattr(server_impl, "ThreadPoolExecutor", ForbiddenExecutor)
     with pytest.raises(RuntimeError, match="client build failed") as captured:
-        leika.Server(host="127.0.0.1", port=0, verbose=False)
+        _local_server()
     assert captured.value is failure
     assert not allocated
 
 
+def _fail_panes(*_: Any) -> None:
+    raise RuntimeError("pane construction failed")
+
+
+@pytest.mark.parametrize(
+    ("fail", "error"),
+    [
+        pytest.param(
+            lambda patch: patch.setattr(pages_impl, "Panes", _fail_panes),
+            "pane construction failed",
+            id="panes",
+        ),
+        pytest.param(
+            lambda patch: patch.setattr(WebsockServer, "queue_message", lambda *_: False),
+            "closed connection",
+            id="publication",
+        ),
+    ],
+)
 def test_constructor_failure_releases_everything_and_is_the_error_reported(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, fail: Callable[[pytest.MonkeyPatch], None], error: str
 ) -> None:
-    primary = RuntimeError("primary pane construction failure")
     servers: list[WebsockServer] = []
     executors: list[ThreadPoolExecutor] = []
 
@@ -386,15 +318,12 @@ def test_constructor_failure_releases_everything_and_is_the_error_reported(
             super().__init__(max_workers)
             executors.append(self)
 
-    def fail_panes(*_: Any) -> None:
-        raise primary
-
     monkeypatch.setattr(server_impl, "WebsockServer", FailingStopServer)
     monkeypatch.setattr(server_impl, "ThreadPoolExecutor", RecordingExecutor)
-    monkeypatch.setattr(pages_impl, "Panes", fail_panes)
-    with pytest.raises(RuntimeError, match="primary") as captured:
-        leika.Server(host="127.0.0.1", port=0, verbose=False)
-    assert captured.value is primary
+    fail(monkeypatch)
+    # The secondary cleanup failure must not mask the constructor's own.
+    with pytest.raises(RuntimeError, match=error):
+        _local_server()
     # The workspace is built before the server listens, so it never started.
     (server,) = servers
     assert server._server_thread is None and server._background_event_loop is None
@@ -403,7 +332,7 @@ def test_constructor_failure_releases_everything_and_is_the_error_reported(
 
 
 def test_quiet_low_level_server_is_one_shot(capsys: pytest.CaptureFixture[str]) -> None:
-    server = _low_level_server()
+    server = websock_server()
     server.start()
     try:
         with pytest.raises(RuntimeError, match="only be started once"):
@@ -416,12 +345,12 @@ def test_quiet_low_level_server_is_one_shot(capsys: pytest.CaptureFixture[str]) 
 
 
 def test_requested_occupied_ports_are_skipped_and_reported() -> None:
-    with leika.Server(host="127.0.0.1", port=0, verbose=False) as first:
+    with _local_server() as first:
         with leika.Server(host="127.0.0.1", port=first.port, verbose=False) as second:
             with leika.Server(host="127.0.0.1", port=first.port, verbose=False) as third:
                 assert first.port < second.port < third.port
                 assert third.url == f"http://127.0.0.1:{third.port}"
-                with connect(third.url.replace("http:", "ws:"), subprotocols=[PROTOCOL]):
+                with ws_connect(third.url.replace("http:", "ws:")):
                     pass
 
 
@@ -440,7 +369,7 @@ def test_non_retryable_bind_errors_stop_without_scanning(
         raise failure
 
     monkeypatch.setattr(websocket_impl.websockets.legacy.server, "serve", fail_bind)
-    server = _low_level_server(port=port)
+    server = websock_server(port=port)
     with pytest.raises(OSError) as captured:
         server.start()
     assert captured.value is failure
@@ -451,7 +380,7 @@ def test_non_retryable_bind_errors_stop_without_scanning(
 
 
 def test_localhost_ephemeral_multi_bind_fails_with_actionable_guidance() -> None:
-    server = _low_level_server("localhost")
+    server = websock_server(host="localhost")
     try:
         server.start()
     except RuntimeError as error:
@@ -485,16 +414,6 @@ def test_server_asset_registration_requires_a_path(server: leika.Server) -> None
         server.register_http_asset("asset.png")  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("height", [0, -1, True, 1.5, "600"])
-def test_show_validates_height_before_environment_detection(height: object) -> None:
-    server = leika.Server.__new__(leika.Server)
-    server.host = "127.0.0.1"
-    server.port = 8080
-    server.allow_embedding = True
-    with pytest.raises(ValueError, match="positive integer"):
-        server.show(height=height)  # type: ignore[arg-type]
-
-
 def test_show_requires_and_honors_embedding_opt_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -517,60 +436,13 @@ def test_show_requires_and_honors_embedding_opt_in(
     server.allow_embedding = False
     with pytest.raises(RuntimeError, match="allow_embedding=True"):
         server.show()
-
     server.allow_embedding = True
+    for height in (0, -1, True, 1.5, "600"):
+        with pytest.raises(ValueError, match="positive integer"):
+            server.show(height=height)  # type: ignore[arg-type]
     frame = server.show(height=420)
     assert frame == ("http://127.0.0.1:8080", "100%", 420)
     assert shown == [frame]
-
-
-def test_stop_from_external_future_returned_by_callback_never_joins_its_owner() -> None:
-    from concurrent.futures import ThreadPoolExecutor
-
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
-    returned = threading.Event()
-    failures: list[BaseException] = []
-    elapsed: list[float] = []
-    external = ThreadPoolExecutor(max_workers=1)
-
-    @server.on_client_connect
-    def return_external_stop(_: ClientHandle) -> Future[None]:
-        def stop() -> None:
-            started = time.monotonic()
-            try:
-                server.stop()
-            except BaseException as error:
-                failures.append(error)
-            finally:
-                elapsed.append(time.monotonic() - started)
-                returned.set()
-
-        return external.submit(stop)
-
-    websocket = None
-    try:
-        websocket = connect(
-            f"ws://127.0.0.1:{server.port}",
-            subprotocols=[PROTOCOL],
-            open_timeout=2,
-        )
-        assert returned.wait(2.0)
-        assert failures == []
-        assert elapsed and elapsed[0] < 1.0
-        deadline = time.monotonic() + 2.0
-        while (
-            server._websock_server._server_thread is not None
-            and server._websock_server._server_thread.is_alive()
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.01)
-        assert server._websock_server._server_thread is not None
-        assert not server._websock_server._server_thread.is_alive()
-    finally:
-        if websocket is not None:
-            websocket.close()
-        server.stop()
-        external.shutdown(wait=True)
 
 
 def test_immediate_connect_callback_skips_a_disconnected_snapshot(
@@ -601,7 +473,7 @@ def test_immediate_connect_callback_skips_a_disconnected_snapshot(
 
 
 def test_tunnel_close_failure_does_not_skip_owned_shutdown_cleanup() -> None:
-    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
+    server = _local_server()
     server.on_client_connect(lambda _: None)
     server.on_client_disconnect(lambda _: None)
 

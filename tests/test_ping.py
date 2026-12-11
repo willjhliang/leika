@@ -31,11 +31,8 @@ def test_a_ping_is_echoed_immediately_to_its_sender_alone(server: leika.Server) 
     assert bystander.messages == []
 
 
-def test_unanswerable_pings_are_dropped(server: leika.Server) -> None:
+def test_a_ping_from_a_disconnected_client_is_dropped(server: leika.Server) -> None:
     client = _client(server, 1)
-    for stamp in (float("nan"), float("inf"), float("-inf")):
-        server._handle_client_ping(ClientId(1), _messages.ClientPingMessage(sent_ms=stamp))
-    # A client that disconnected after pinging has nobody left to answer.
     server._handle_client_ping(ClientId(99), _messages.ClientPingMessage(sent_ms=1.0))
     assert (client.messages, client.flushes) == ([], [])
 

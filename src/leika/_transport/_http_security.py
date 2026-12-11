@@ -71,6 +71,11 @@ def _canonical_hostname(host: str) -> str | None:
     return name
 
 
+def url_host(host: str) -> str:
+    """A canonical host as a URL writes it: IPv6 in brackets, its zone escaped."""
+    return f"[{host.replace('%', '%25')}]" if ":" in host else host
+
+
 def _is_loopback_host(host: str) -> bool:
     address = _ip(host)
     return host == "localhost" or (address is not None and address.is_loopback)

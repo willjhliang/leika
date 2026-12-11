@@ -5,12 +5,11 @@ import gzip
 import hashlib
 import http.client
 import os
-import struct
-from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image
 from websockets import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Request
@@ -116,17 +115,20 @@ def test_asset_names_carry_content_hash_picture_size_and_safe_suffix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registry = HttpAssetRegistry()
-    picture = tmp_path / "Figure.GIF"
-    picture.write_bytes(b"GIF89a" + struct.pack("<HH", 640, 360) + b"\x00" * 7)
-    digest = hashlib.sha256(picture.read_bytes()).hexdigest()
-    assert registry.register(picture) == HttpAsset(
-        f"/leika-assets/{digest}-640x360.gif", (640, 360)
-    )
+    for format in ("PNG", "JPEG", "GIF", "WEBP"):
+        picture = tmp_path / f"Figure.{format}"
+        Image.new("RGB", (64, 36)).save(picture, format=format)
+        digest = hashlib.sha256(picture.read_bytes()).hexdigest()
+        assert registry.register(picture) == HttpAsset(
+            f"/leika-assets/{digest}-64x36.{format.lower()}", (64, 36)
+        )
 
+    # Neither an SVG nor a truncated picture declares a size to trust.
     odd = tmp_path / "notes.bad_suffix"
-    odd.write_bytes(b"text")
-    digest = hashlib.sha256(b"text").hexdigest()
-    assert registry.register(odd) == HttpAsset(f"/leika-assets/{digest}", None)
+    for content in (b"<svg xmlns='http://www.w3.org/2000/svg'/>", picture.read_bytes()[:20]):
+        odd.write_bytes(content)
+        digest = hashlib.sha256(content).hexdigest()
+        assert registry.register(odd) == HttpAsset(f"/leika-assets/{digest}", None)
 
     monkeypatch.setattr(asset_impl, "_HTTP_ASSET_MAX_BYTES", 4)
     oversized = tmp_path / "large.bin"
@@ -218,28 +220,6 @@ def test_runtime_asset_byte_ranges(
     assert int(headers["content-length"]) == len(body)
     assert http_get(server.port, url, {"Range": "bytes=0-1", "If-Range": '"stale"'})[0] == 200
     assert http_get(server.port, url, {"Range": "bytes=0-1", "If-Range": headers["etag"]})[0] == 206
-
-
-def test_ephemeral_port_is_reported_back(server: leika.Server) -> None:
-    assert server.port != 0
-    assert str(server.port) in server.url
-    assert http_get(server.port, "/")[0] == 200
-
-
-def test_start_propagates_background_worker_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    server = websock_server()
-    failure = RuntimeError("startup failed before ready")
-
-    def fail_before_ready(_: Future[None]) -> None:
-        raise failure
-
-    monkeypatch.setattr(server, "_background_worker", fail_before_ready)
-    with pytest.raises(RuntimeError, match="startup failed before ready") as captured:
-        server.start()
-
-    assert captured.value is failure
-    assert server._server_thread is not None
-    assert not server._server_thread.is_alive()
 
 
 def test_http_setup_failure_releases_worker_loop(monkeypatch: pytest.MonkeyPatch) -> None:

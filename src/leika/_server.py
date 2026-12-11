@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import ipaddress
-import math
 import secrets
 import threading
 import time
@@ -22,11 +20,12 @@ from ._file_transfer import PREVIEW_MAX_BYTES, validate_file_send
 from ._pages import Pages, _page_name_from_label
 from ._share import CloudflaredTunnel, ShareTunnelError
 from ._transport._auth import HttpPasswordGuard
-from ._transport._http_assets import HttpAsset
 from ._transport._http_security import (
     _canonical_hostname,
     _configured_allowed_hosts,
+    _ip,
     _is_loopback_host,
+    url_host,
 )
 from ._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
 from ._validation import (
@@ -216,15 +215,10 @@ class Server:
     def url(self) -> str:
         """Browser URL for the server, showing a wildcard bind as ``localhost``."""
         host = cast(str, _canonical_hostname(self.host))
-        try:
-            wildcard = ipaddress.ip_address(host).is_unspecified
-        except ValueError:
-            wildcard = False
-        if wildcard:
+        address = _ip(host)
+        if address is not None and address.is_unspecified:
             host = "localhost"
-        elif ":" in host and not host.startswith("["):
-            host = f"[{host.replace('%', '%25')}]"
-        return f"http://{host}:{self.port}"
+        return f"http://{url_host(host)}:{self.port}"
 
     def _next_gui_order(self) -> float:
         """Allocate one deterministic implicit order across this server's GUIs."""
@@ -286,7 +280,7 @@ class Server:
         Flushed, because the outgoing window would add a frame to every reading.
         """
         client = self._client(client_id)
-        if client is None or not math.isfinite(message.sent_ms):
+        if client is None:
             return
         client._websock_connection.queue_message(
             _messages.ServerPongMessage(sent_ms=message.sent_ms)
@@ -458,10 +452,6 @@ class Server:
         if not isinstance(path, Path):
             raise TypeError("path must be a pathlib.Path")
         return self._websock_server.register_http_asset(path).url
-
-    def _register_http_image(self, path: Path) -> HttpAsset:
-        """:meth:`register_http_asset`, also returning the picture's size."""
-        return self._websock_server.register_http_asset(path)
 
     def send_file_download(
         self,

@@ -197,8 +197,8 @@ def test_an_asset_url_is_the_hash_of_one_read(server: leika.Server, tmp_path: Pa
         return original(path)
 
     with mock.patch.object(Path, "read_bytes", counted):
-        first = server._register_http_image(asset)
-        again = server._register_http_image(asset)
+        first = server._websock_server.register_http_asset(asset)
+        again = server._websock_server.register_http_asset(asset)
 
     assert first.pixel_size == (1, 1)
     assert again == first
@@ -580,7 +580,7 @@ def test_preview_publishes_images_in_order_before_later_images_are_prepared(
         Image.new("RGB", (8, 6), "red").save(tmp_path / name)
     handle = server.gui.add_preview_button("Report", document)
     client = _Client(server)
-    register = server._register_http_image
+    register = server._websock_server.register_http_asset
     reads = []
 
     def inspected(path: Path, **kwargs: Any):
@@ -595,7 +595,7 @@ def test_preview_publishes_images_in_order_before_later_images_are_prepared(
             assert not client.shown and not client.warmed
         return register(path, **kwargs)
 
-    monkeypatch.setattr(server, "_register_http_image", inspected)
+    monkeypatch.setattr(server._websock_server, "register_http_asset", inspected)
     if warming:
         handle._warm(client)  # type: ignore[arg-type]
     else:

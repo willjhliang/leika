@@ -122,9 +122,6 @@ function imageDeclaration(
       loading: false,
       fit: "fit",
     },
-    placement: "right",
-    relative_to: null,
-    equalize_group: [],
     ...overrides,
   };
 }
@@ -143,9 +140,6 @@ function viserDeclaration(
       visible: true,
       loading: false,
     },
-    placement: "right",
-    relative_to: null,
-    equalize_group: [],
     ...overrides,
   };
 }
@@ -750,9 +744,6 @@ it("replaces a video pane's source in place", () => {
     type: "ViewportVideoMessage" as const,
     page_id: DEFAULT_PAGE_ID,
     pane_id: "videos",
-    placement: "right" as const,
-    relative_to: null,
-    equalize_group: [],
     props: {
       _url: "/task.mp4",
       autoplay: true,
@@ -779,9 +770,16 @@ describe("replaceable pane content", () => {
   it("keeps a viewer arrangement while releasing the old renderer's props", () => {
     const { actions, getState } = createViewportHarness();
     actions.addPane(imageDeclaration("a"));
-    actions.addPane(
-      imageDeclaration("b", { relative_to: "a", placement: "bottom" }),
-    );
+    actions.addPane({
+      type: "ViewportPaneMessage",
+      page_id: DEFAULT_PAGE_ID,
+      pane_id: "b",
+      placement: "bottom",
+      relative_to: "a",
+      equalize_group: [],
+      props: { title: "b", visible: true, loading: false },
+    });
+    actions.addPane(imageDeclaration("b"));
     const layout = getState().layout;
     const empty = {
       ...imageDeclaration("a"),

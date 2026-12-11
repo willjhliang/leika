@@ -733,7 +733,9 @@ class GuiTextHandle(GuiInputHandle[str], GuiTextProps):
             source = value
         else:
             server = self._impl.gui_api._server
-            source = _link_markdown_assets(value, self._image_root, server._register_http_image)
+            source = _link_markdown_assets(
+                value, self._image_root, server._websock_server.register_http_asset
+            )
         return dataclasses.replace(props, _source=source), value
 
 
@@ -1269,7 +1271,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         linked = _link_markdown_assets(
             payload.decode("utf-8", errors="replace"),
             content.parent,
-            client._server._register_http_image,
+            client._server._websock_server.register_http_asset,
             image_ready if stream_uuid is not None else None,
         ).encode("utf-8")
         return linked if len(linked) <= MARKDOWN_RENDER_MAX_BYTES else content
