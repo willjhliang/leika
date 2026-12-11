@@ -112,7 +112,9 @@ def test_video_compact_controls(leika_page: Page, leika_server: leika.Server) ->
     expect(bar).to_have_css("opacity", "0")
     seek.press("Home")
     seek.press("ArrowRight")
-    leika_page.wait_for_function('Math.abs(document.querySelector("video").currentTime - .1) < .01')
+    leika_page.wait_for_function(
+        'Math.floor(document.querySelector("video").currentTime * 10) === 1'
+    )
     track = bar.locator('[data-slot="slider-track"]').bounding_box()
     assert track is not None
     leika_page.mouse.click(track["x"] + track["width"] * 0.75, track["y"] + track["height"] / 2)
@@ -143,9 +145,11 @@ def test_video_compact_controls(leika_page: Page, leika_server: leika.Server) ->
     seek.focus()
     seek.press("Home")
     leika_page.get_by_role("button", name="Next frame Renamed", exact=True).click()
-    leika_page.wait_for_function('Math.abs(document.querySelector("video").currentTime - .1) < .01')
+    leika_page.wait_for_function(
+        'Math.floor(document.querySelector("video").currentTime * 10) === 1'
+    )
     leika_page.get_by_role("button", name="Previous frame Renamed", exact=True).click()
-    leika_page.wait_for_function('document.querySelector("video").currentTime < .01')
+    leika_page.wait_for_function('document.querySelector("video").currentTime < .1')
     loop = leika_page.get_by_role("button", name="Loop Renamed", exact=True)
     expect(loop).to_have_attribute("aria-pressed", "false")
     loop.click()

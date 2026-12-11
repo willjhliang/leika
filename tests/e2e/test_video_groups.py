@@ -9,6 +9,12 @@ CLIP = Path(__file__).parent / "assets" / "video.mp4"
 VIDEOS = "[...document.querySelectorAll('video')]"
 
 
+def at_frame(frame: int) -> str:
+    """Every video settled on a frame of the declared 10 fps; a paused group
+    shows each frame from its middle."""
+    return f"{VIDEOS}.every(v => !v.seeking && Math.floor(v.currentTime * 10) === {frame})"
+
+
 def setup_group(server: leika.Server):
     controls = server.gui.add_video_controls(sync_group="episode")
     grid = server.panes.add_grid(columns=2)
@@ -34,11 +40,11 @@ def test_shared_dock_controls_seek_step_rate_and_fullscreen(
     seek.press("Home")
     for _ in range(5):
         seek.press("ArrowRight")
-    page.wait_for_function(f"{VIDEOS}.every(v => Math.abs(v.currentTime - .5) < .02 && !v.seeking)")
+    page.wait_for_function(at_frame(5))
     page.get_by_role("button", name="Next frame Playback", exact=True).click()
-    page.wait_for_function(f"{VIDEOS}.every(v => Math.abs(v.currentTime - .6) < .02)")
+    page.wait_for_function(at_frame(6))
     page.get_by_role("button", name="Previous frame Playback", exact=True).click()
-    page.wait_for_function(f"{VIDEOS}.every(v => Math.abs(v.currentTime - .5) < .02)")
+    page.wait_for_function(at_frame(5))
     page.get_by_role("combobox", name="Playback playback speed").click()
     page.get_by_role("option", name="2×", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.playbackRate === 2)")
@@ -46,7 +52,7 @@ def test_shared_dock_controls_seek_step_rate_and_fullscreen(
     page.wait_for_function("document.fullscreenElement !== null")
     page.get_by_role("button", name="Next frame Camera 0", exact=True).click()
     # Invisible fullscreen siblings retain the shared paused seek position.
-    page.wait_for_function(f"{VIDEOS}.every(v => Math.abs(v.currentTime - .6) < .02)")
+    page.wait_for_function(at_frame(6))
     page.get_by_role("button", name="Exit fullscreen Camera 0", exact=True).click()
     expect(seek).to_have_attribute("aria-valuenow", "0.6")
     assert not page_errors
@@ -83,7 +89,7 @@ def test_group_visibility_replacement_loop_and_client_isolation(
     # Replacing media resets the common time, preserving manual pause.
     panes[0].update(leika_server.register_http_asset(CLIP) + "?new=1")
     page.wait_for_function(
-        f"{VIDEOS}.every(v => v.readyState >= 3 && v.paused && v.currentTime < .02)"
+        f"{VIDEOS}.every(v => v.readyState >= 3 && v.paused && v.currentTime < .1)"
     )
     seek = page.get_by_role("slider", name="Seek Playback", exact=True)
     seek.focus()
@@ -148,7 +154,7 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     seek.press("Home")
     for _ in range(5):
         seek.press("ArrowRight")
-    page.wait_for_function(f"{VIDEOS}.every(v => Math.abs(v.currentTime - .5) < .02)")
+    page.wait_for_function(at_frame(5))
     full.get_by_role("combobox").click()
     page.get_by_role("option", name="1.5×", exact=True).click()
     full.get_by_role("button", name="Loop Playback", exact=True).click()
@@ -198,7 +204,7 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     assert_fits(compact)
     compact.get_by_role("slider").focus()
     compact.get_by_role("slider").press("ArrowRight")
-    page.wait_for_function(f"{VIDEOS}.every(v => v.paused && Math.abs(v.currentTime - .6) < .02)")
+    page.wait_for_function(f"{VIDEOS}.every(v => v.paused) && {at_frame(6)}")
 
     controls.label = None
     expect(full.get_by_role("button", name="Next frame Playback", exact=True)).to_be_visible()
@@ -254,4 +260,39 @@ def test_timeline_reports_each_browsers_presented_frames(
         assert len(events) == count
     finally:
         other.close()
+    assert not page_errors
+
+
+def test_frame_steps_present_consecutive_frames(
+    leika_page: Page, leika_server: leika.Server, page_errors: list[str]
+) -> None:
+    leika_server.gui.add_video_controls(sync_group="episode")
+    leika_server.panes.add_video(CLIP, title="Camera", sync_group="episode", fps=30)
+    page = leika_page
+    page.wait_for_function(f"{VIDEOS}.length === 1 && {VIDEOS}[0].currentTime > .1")
+    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    seek.focus()
+    seek.press("Home")
+    page.wait_for_function(f"{VIDEOS}[0].currentTime < 1 / 30 && !{VIDEOS}[0].seeking")
+    # The frame each step presents, as requestVideoFrameCallback reports it.
+    page.evaluate("""() => {
+        const video = document.querySelector('video');
+        window.presented = [];
+        const record = (_, frame) => {
+            window.presented.push(Math.round(frame.mediaTime * 30));
+            video.requestVideoFrameCallback(record);
+        };
+        video.requestVideoFrameCallback(record);
+    }""")
+    step = page.get_by_role("button", name="Next frame Playback", exact=True)
+    shown = []
+    for _ in range(30):
+        count = page.evaluate("window.presented.length")
+        step.click()
+        page.wait_for_function(
+            f"window.presented.length > {count} && !{VIDEOS}[0].seeking", timeout=5000
+        )
+        shown.append(page.evaluate("window.presented.at(-1)"))
+    assert shown == list(range(1, 31))
     assert not page_errors

@@ -9,7 +9,7 @@ type Member = {
   visible: boolean;
   automaticPauses: number;
   automaticPlays: number;
-  seeking: boolean;
+  automaticSeeks: number;
   rate: number;
   starting: boolean;
   cleanup: () => void;
@@ -73,7 +73,7 @@ export class VideoPlayback {
       visible: false,
       automaticPauses: 0,
       automaticPlays: 0,
-      seeking: false,
+      automaticSeeks: 0,
       rate: video.playbackRate,
       starting: false,
       cleanup: () => {},
@@ -88,12 +88,12 @@ export class VideoPlayback {
       else this.play();
       this.wake();
     };
+    // Each seek fires its own seeking event, so counting them, rather than
+    // clearing a flag on seeked, keeps a previous seek's seeked event from
+    // making the next automatic seek look like the viewer's own.
     const onSeek = () => {
-      if (!member.seeking) this.seek(video.currentTime, video);
-      this.wake();
-    };
-    const onSeeked = () => {
-      member.seeking = false;
+      if (member.automaticSeeks > 0) member.automaticSeeks--;
+      else this.seek(video.currentTime, video);
       this.wake();
     };
     const onRate = () => {
@@ -103,7 +103,7 @@ export class VideoPlayback {
       ["pause", onPause],
       ["play", onPlay],
       ["seeking", onSeek],
-      ["seeked", onSeeked],
+      ["seeked", this.wake],
       ["ratechange", onRate],
       ...[
         "loadedmetadata",
@@ -149,6 +149,10 @@ export class VideoPlayback {
 
   play = (): void => {
     if (this.state.get().time >= this.state.get().duration) this.seek(0);
+    const { fps, paused, time, duration } = this.state.get();
+    // Start from where paused media shows its frame, so starting needs no seek.
+    if (paused && fps !== null)
+      this.state.set({ time: Math.min(frameMiddle(time, fps), duration) });
     this.state.set({ paused: false });
     this.wake();
   };
@@ -174,10 +178,10 @@ export class VideoPlayback {
     this.wake();
   }
   step = (direction: number): void => {
-    const { fps, time } = this.state.get();
+    const { fps } = this.state.get();
     if (fps === null) return;
     this.pause();
-    this.seek((Math.round(time * fps) + direction) / fps);
+    this.seek((frameAt(this.state.get().time, fps) + direction) / fps);
   };
   setRate = (rate: number): void => {
     if (!Number.isFinite(rate) || rate <= 0) return;
@@ -217,9 +221,11 @@ export class VideoPlayback {
       video.seeking
     )
       return;
-    const target = Math.min(time, video.duration);
+    const { fps, paused } = this.state.get();
+    const shown = paused && fps !== null ? frameMiddle(time, fps) : time;
+    const target = Math.min(shown, video.duration);
     if (Math.abs(video.currentTime - target) > 0.0001) {
-      member.seeking = true;
+      member.automaticSeeks++;
       video.currentTime = target;
     }
   }
@@ -341,6 +347,18 @@ export class VideoPlayback {
     this.members.clear();
     this.leader.set({ video: null });
   }
+}
+
+/** The frame showing at `time`; a frame's own start, k / fps, maps back to k. */
+function frameAt(time: number, fps: number): number {
+  return Math.floor(time * fps + 1e-6);
+}
+
+/** Where paused media shows the frame at `time`. A seek to a frame's exact
+ * start can present the frame before it once the browser rounds the time to
+ * its own units; the middle of the frame cannot. */
+function frameMiddle(time: number, fps: number): number {
+  return (frameAt(time, fps) + 0.5) / fps;
 }
 
 export function videoPlaybackKey(

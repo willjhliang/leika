@@ -380,7 +380,9 @@ with the same time origin; Leika does not infer timestamps or offsets.
 Pass the same positive `fps` on every member to enable previous/next frame
 buttons and frame-sized timeline steps. With unknown or differing rates, the
 shared timeline still works but frame buttons are omitted. Stepping pauses the
-group. This is time-based synchronization with drift correction, not a guarantee
+group. A paused group with a known `fps` shows the frame at its time by seeking
+each video to that frame's middle, `(k + 0.5) / fps`: a seek to a frame's exact
+start can present the frame before it, so each step presents the next frame. This is time-based synchronization with drift correction, not a guarantee
 of simultaneous frame presentation across browser decoders.
 
 The group waits for visible members to load, seek or recover from buffering.

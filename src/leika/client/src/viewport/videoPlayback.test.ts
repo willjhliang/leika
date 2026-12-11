@@ -144,7 +144,8 @@ it("seeks every member while paused, waits for seek completion, and steps at dec
   await frame();
   controller.pause();
   controller.seek(2);
-  expect([a.currentTime, b.currentTime]).toEqual([2, 2]);
+  // Paused media shows frame 20 from its middle, at 10 fps.
+  expect([a.currentTime, b.currentTime]).toEqual([2.05, 2.05]);
   controller.play();
   a.finishSeek();
   await frame();
@@ -155,7 +156,7 @@ it("seeks every member while paused, waits for seek completion, and steps at dec
   expect(a.paused || b.paused).toBe(false);
   controller.step(1);
   expect(controller.state.get()).toMatchObject({ time: 2.1, paused: true });
-  expect([a.currentTime, b.currentTime]).toEqual([2.1, 2.1]);
+  expect([a.currentTime, b.currentTime]).toEqual([2.15, 2.15]);
 });
 
 it("resynchronizes a hidden member and corrects drift without changing the chosen speed", async () => {
@@ -272,4 +273,26 @@ it("freezes immediately on tab hiding and disables stepping for mixed frame rate
   const time = controller.state.get().time;
   await frame(10);
   expect(controller.state.get().time).toBe(time);
+});
+
+it("keeps the latest seek when an earlier seek's events arrive late", async () => {
+  controller.configure(new Map([["a", pane("a")]]));
+  const { video: a } = attach("a");
+  await frame();
+  await frame();
+  controller.pause();
+  // Media events are queued tasks; hold them to deliver after later seeks.
+  const held: Event[] = [];
+  const deliver = EventTarget.prototype.dispatchEvent.bind(a);
+  a.dispatchEvent = (event: Event) => held.push(event) > 0;
+  controller.seek(1);
+  a.seeking = false; // Seek 1 is done; its seeked event is still queued.
+  held.push(new Event("seeked"));
+  controller.seek(2);
+  controller.seek(3); // Seek 2 is in flight, so this one waits for it.
+  held.forEach((event) => deliver(event));
+  expect(controller.state.get().time).toBe(3);
+  a.finishSeek();
+  await frame();
+  expect(a.currentTime).toBe(3.05);
 });

@@ -173,7 +173,7 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     expect(page.locator("video")).to_have_count(1)
     expect(video).to_have_attribute("aria-label", "Replayed video")
     assert video.evaluate("""v => v === window.keptVideo && v.paused &&
-        Math.abs(v.currentTime - .8) < .05 && v.playbackRate === 1.5""")
+        Math.floor(v.currentTime * 10) === 8 && v.playbackRate === 1.5""")
     assert page.evaluate("window.keptFrame === document.querySelector('iframe')")
     assert frame.evaluate("window.reconnectMarker") == "kept"
     label = "Playback" if grouped else "Replayed video"
@@ -181,7 +181,7 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
         "aria-pressed", "false"
     )
     page.get_by_role("button", name=f"Next frame {label}", exact=True).click()
-    page.wait_for_function('Math.abs(document.querySelector("video").currentTime - .9) < .02')
+    page.wait_for_function('Math.floor(document.querySelector("video").currentTime * 10) === 9')
     wait_until(
         lambda: len(leika_server.clients) == 1 and not old_clients & set(leika_server.clients)
     )
