@@ -5,6 +5,9 @@ versioning.
 
 ## Unreleased
 
+- Layout: `add_row()` and `add_column()` take `placement=`, the edge of
+  `relative_to` their first pane splits off (`"right"` and `"bottom"` by
+  default, as before), so a row of equal panes can sit beneath another pane.
 - Video: `GuiVideoControlsHandle.on_timeline(callback)` reports each browser's
   timeline for a video group to Python as `leika.VideoTimelineEvent`: the
   media time of the frame the group's leading video presented, duration,

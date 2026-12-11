@@ -186,6 +186,31 @@ def test_row_column_and_grid_helpers(server: leika.Server) -> None:
         server.panes.add_row(relative_to="missing")
 
 
+def test_row_and_column_take_their_first_panes_edge(server: leika.Server) -> None:
+    server.panes.add_pane(pane_id="scene")
+    row = server.panes.add_row(relative_to="scene", placement="bottom")
+    for pane_id in ("a", "b", "c"):
+        row.add_pane(pane_id=pane_id)
+    column = server.panes.add_column(relative_to="scene", placement="left")
+    for pane_id in ("d", "e"):
+        column.add_pane(pane_id=pane_id)
+    declared = {
+        message.pane_id: (message.placement, message.relative_to, message.equalize_group)
+        for message in queued_messages(server._websock_server.get_message_buffer()).values()
+        if isinstance(message, messages.ViewportPaneMessage) and message.pane_id != "scene"
+    }
+    assert declared == {
+        "a": ("bottom", "scene", ()),
+        "b": ("right", "a", ("a",)),
+        "c": ("right", "b", ("a", "b")),
+        "d": ("left", "scene", ()),
+        "e": ("bottom", "d", ("d",)),
+    }
+    for adder in (server.panes.add_row, server.panes.add_column):
+        with pytest.raises(ValueError, match="placement"):
+            adder(placement=cast(Any, "below"))
+
+
 def test_image_update_can_change_loading_in_one_message(server: leika.Server) -> None:
     original = np.zeros((2, 3, 3), dtype=np.uint8)
     pane = server.panes.add_image(original, pane_id="coupled", loading=True)

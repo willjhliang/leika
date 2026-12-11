@@ -270,7 +270,9 @@ By default each new pane splits off to the right of the last visible one. The
 row, column, and grid helpers divide space equally instead, with the same
 `add_*` methods as `server.panes`. Their `relative_to` names the visible pane
 the group's first pane splits off: to its right for a row or grid, below it for
-a column.
+a column. A row or column's `placement` picks that edge instead, so
+`server.panes.add_row(relative_to="scene", placement="bottom")` builds a row of
+equal panes beneath the `scene` pane.
 
 ```python
 grid = server.panes.add_grid(columns=2)

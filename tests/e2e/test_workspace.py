@@ -137,6 +137,24 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
     assert page_errors == []
 
 
+def test_row_below_a_pane_divides_equally(
+    leika_server: leika.Server,
+    leika_page: Page,
+    page_errors: list[str],
+) -> None:
+    leika_server.panes.add_pane(pane_id="scene", title="Scene")
+    row = leika_server.panes.add_row(relative_to="scene", placement="bottom")
+    for index in range(3):
+        row.add_pane(pane_id=f"camera-{index}", title=f"Camera {index}")
+    cameras = [f'[data-viewport-pane="camera-{index}"]' for index in range(3)]
+    expect(leika_page.locator(cameras[-1])).to_be_visible()
+    scene = box(leika_page, '[data-viewport-pane="scene"]')
+    boxes = [box(leika_page, camera) for camera in cameras]
+    assert all(abs(b["y"] - scene["y"] - scene["height"]) < 3 for b in boxes)
+    assert all(abs(b["width"] - scene["width"] / 3) < 3 for b in boxes)
+    assert page_errors == []
+
+
 def test_pane_drop_preview_matches_committed_vertical_split(
     leika_server: leika.Server,
     leika_page: Page,

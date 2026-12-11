@@ -55,6 +55,12 @@ def _validate_fit(value: object) -> ImageFit | None:
     return cast("ImageFit | None", value)
 
 
+def _validate_placement(value: object) -> Placement:
+    if value not in ("left", "right", "top", "bottom"):
+        raise ValueError("placement must be 'left', 'right', 'top', or 'bottom'.")
+    return cast(Placement, value)
+
+
 def _validate_video_group(value: str | None) -> str | None:
     return None if value is None else validate_layout_id(value, "sync_group")
 
@@ -1381,7 +1387,9 @@ class Panes(_PaneAdder):
             pane_ids=tuple(self._handle_from_pane_id) if pane_ids is None else pane_ids,
         )
 
-    def add_row(self, *, relative_to: str | None = None) -> PaneGroup:
+    def add_row(
+        self, *, relative_to: str | None = None, placement: Placement = "right"
+    ) -> PaneGroup:
         """Create a group that lays out added panes side by side with equal
         widths.
 
@@ -1390,36 +1398,43 @@ class Panes(_PaneAdder):
         panes yield exact thirds. (Divisions
         snap to the workspace grid; in workspaces small enough that minimum
         pane sizes dominate, they are as equal as the grid allows.) The first
-        pane splits off to the right of ``relative_to``. Like all placement,
-        this applies only while the browser has no saved arrangement for these
-        panes.
+        pane splits off ``relative_to`` at its ``placement`` edge, so
+        ``placement="bottom"`` builds a row of equal panes beneath it. Like
+        all placement, this applies only while the browser has no saved
+        arrangement for these panes.
 
         Args:
             relative_to: Visible pane on this page that the first pane splits
                 off; the latest visible pane by default.
+            placement: Edge of ``relative_to`` the first pane takes: ``"left"``,
+                ``"right"``, ``"top"`` or ``"bottom"``.
 
         Returns:
             Group for adding equally sized panes.
         """
 
-        return PaneGroup(self, "row", "right", self._anchor(relative_to))
+        return PaneGroup(self, "row", _validate_placement(placement), self._anchor(relative_to))
 
-    def add_column(self, *, relative_to: str | None = None) -> PaneGroup:
+    def add_column(
+        self, *, relative_to: str | None = None, placement: Placement = "bottom"
+    ) -> PaneGroup:
         """Create a group that lays out added panes stacked with equal
         heights.
 
-        The column counterpart of :meth:`add_row`: the first pane splits off
-        below ``relative_to``.
+        The column counterpart of :meth:`add_row`: by default the first pane
+        splits off below ``relative_to``.
 
         Args:
             relative_to: Visible pane on this page that the first pane splits
                 off; the latest visible pane by default.
+            placement: Edge of ``relative_to`` the first pane takes: ``"left"``,
+                ``"right"``, ``"top"`` or ``"bottom"``.
 
         Returns:
             Group for adding equally sized panes.
         """
 
-        return PaneGroup(self, "column", "bottom", self._anchor(relative_to))
+        return PaneGroup(self, "column", _validate_placement(placement), self._anchor(relative_to))
 
     def add_grid(self, *, columns: int = 2, relative_to: str | None = None) -> PaneGrid:
         """Create a group that lays out added panes in an equally divided
