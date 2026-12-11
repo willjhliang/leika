@@ -1,96 +1,87 @@
 import * as React from "react";
 
-import { plotlyRuntime, type PlotlyGlobal } from "../plotlyReady";
 import type { PlotlyFigure } from "../viewport/plotlyPayload";
 
-export interface PlotlyRenderRequest {
-  figure: PlotlyFigure;
-  layout: Record<string, unknown>;
-}
-
-type PlotlyFailure = {
-  request: PlotlyRenderRequest;
-  message: string;
+type Plotly = {
+  react(node: HTMLElement, ...figure: unknown[]): unknown;
+  purge(node: HTMLElement): void;
 };
 
-/** The child node Plotly renders into. It is created only once the runtime
- * has loaded, so it keeps the runtime that must purge it. */
-interface PlotlyHost {
-  node: HTMLDivElement;
-  plotly: PlotlyGlobal;
-  /** A `react()` call on `node` has not settled yet. */
-  pending: boolean;
+// Plotly arrives as a script the server sends, so renderers wait on this.
+const runtime = Promise.withResolvers<Plotly>();
+const installedPlotly = () => (window as unknown as { Plotly?: Plotly }).Plotly;
+
+/** Run the server's Plotly script unless a reconnect replay finds it installed. */
+export function runPlotlyBootstrap(source: string): void {
+  if (installedPlotly() === undefined) new Function(source)();
+  const plotly = installedPlotly();
+  if (plotly !== undefined) runtime.resolve(plotly);
 }
 
-/** Leave a Plotly node clean even if Plotly's own cleanup rejects it. */
-function purgePlotlyHost({ node, plotly }: PlotlyHost): void {
+export type PlotlyRenderRequest = {
+  figure: PlotlyFigure;
+  layout: Record<string, unknown>;
+};
+type Failure = { request: PlotlyRenderRequest; message: string };
+/** The child node Plotly draws in, and whether a `react()` on it is unsettled. */
+type PlotlyHost = { node: HTMLDivElement; plotly: Plotly; pending: boolean };
+
+function purge({ node, plotly }: PlotlyHost): void {
   try {
     plotly.purge(node);
   } catch (error) {
     console.error("Plotly cleanup failed:", error);
   }
   node.replaceChildren();
-  // Plotly decorates the host itself. `purge()` does not consistently remove
-  // that marker in every supported browser, so a failed render could otherwise
-  // look like a live plot after all of its children were gone.
+  // purge() leaves this marker in some browsers, so a failed plot would
+  // still look like a live one.
   node.classList.remove("js-plotly-plot");
 }
 
-function releasePlotlyHost(host: { current: PlotlyHost | null }): void {
-  if (host.current !== null) purgePlotlyHost(host.current);
-  host.current = null;
-}
-
 /** Render `request` into the root's Plotly child once the runtime has loaded.
- * Returns the effect cleanup, after which this render can no longer report a
- * failure or claim the visible node. */
+ * Returns the effect cleanup, after which the render reports no failure. */
 export function renderPlotly(
   root: HTMLDivElement,
   host: { current: PlotlyHost | null },
   request: PlotlyRenderRequest,
-  setFailure: (failure: PlotlyFailure | null) => void,
+  setFailure: (failure: Failure | null) => void,
 ): () => void {
   let current = true;
   const loadTimeout = setTimeout(
     () => setFailure({ request, message: "Plotly failed to load." }),
     10_000,
   );
-  void plotlyRuntime.then((plotly) => {
+  void runtime.promise.then((plotly) => {
     clearTimeout(loadTimeout);
     if (!current) return;
     setFailure(null);
-    // Plotly has no cancellation API. Move a still-pending render off screen
-    // before starting this one, so its eventual mutations land only on a
-    // detached node and cannot block or overwrite current data.
+    // Plotly cannot cancel a render, so a pending one keeps its node, detached
+    // and purged, while this render draws on a fresh node.
     if (host.current === null || host.current.pending) {
-      releasePlotlyHost(host);
-      const node = document.createElement("div");
-      root.replaceChildren(node);
-      host.current = { node, plotly, pending: false };
+      if (host.current !== null) purge(host.current);
+      host.current = {
+        node: document.createElement("div"),
+        plotly,
+        pending: false,
+      };
+      root.replaceChildren(host.current.node);
     }
     const target = host.current;
     target.pending = true;
-    // The executor turns a synchronous throw into a rejection.
-    void new Promise((resolve) =>
-      resolve(
-        plotly.react(
-          target.node,
-          request.figure.data,
-          request.layout,
-          request.figure.config,
-        ),
-      ),
+    const { data, config } = request.figure;
+    void Promise.try(() =>
+      plotly.react(target.node, data, request.layout, config),
     )
       .catch((error: unknown) => {
-        purgePlotlyHost(target);
+        purge(target);
         if (!current) return;
         console.error("Plotly render failed:", error);
         setFailure({ request, message: "Plotly failed to render." });
       })
       .finally(() => {
         target.pending = false;
-        // A superseded render may mutate its detached node until it settles.
-        if (host.current !== target) purgePlotlyHost(target);
+        // A superseded render may have drawn on its detached node until now.
+        if (host.current !== target) purge(target);
       });
   });
   return () => {
@@ -99,37 +90,34 @@ export function renderPlotly(
   };
 }
 
-/** Own one imperative Plotly host, for inline plots and viewport panes. A
- * failed render or missing runtime surfaces as `message`, a superseded render
- * cannot overwrite a newer one, and unmount purges Plotly's resources. */
+/** Own one imperative Plotly host, reporting failures as `message`. While not
+ * `ready` (no size to give Plotly) the last plot stays; unmount purges it. */
 export function usePlotlyRenderer({
   request,
   ready,
 }: {
   request: PlotlyRenderRequest;
-  /** False while the host has no non-zero dimensions to give Plotly. */
   ready: boolean;
-}): {
-  plotRef: React.RefObject<HTMLDivElement | null>;
-  message: string | null;
-} {
-  // React owns the root and Plotly its one child, so a superseded render can
-  // be detached without React reconciling DOM that Plotly still mutates.
+}) {
+  // React owns the root and Plotly its one child, so React never reconciles
+  // DOM that a superseded render still mutates.
   const plotRef = React.useRef<HTMLDivElement>(null);
   const host = React.useRef<PlotlyHost | null>(null);
-  const [failure, setFailure] = React.useState<PlotlyFailure | null>(null);
+  const [failure, setFailure] = React.useState<Failure | null>(null);
 
   React.useEffect(() => {
-    const root = plotRef.current;
-    // Keep the last plot while the host has no size to give Plotly.
-    if (root === null || !ready) return;
-    return renderPlotly(root, host, request, setFailure);
+    if (plotRef.current === null || !ready) return;
+    return renderPlotly(plotRef.current, host, request, setFailure);
   }, [request, ready]);
 
-  React.useEffect(() => () => releasePlotlyHost(host), []);
+  React.useEffect(
+    () => () => {
+      if (host.current !== null) purge(host.current);
+      host.current = null;
+    },
+    [],
+  );
 
-  return {
-    plotRef,
-    message: failure?.request === request ? failure.message : null,
-  };
+  const message = failure?.request === request ? failure.message : null;
+  return { plotRef, message };
 }

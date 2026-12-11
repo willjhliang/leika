@@ -112,30 +112,27 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent)
+      transparent;
   }
 
   /* The app never scrolls as a page; panels and panes scroll themselves. */
   html,
   body,
   #root {
-    width: 100%;
-    height: 100%;
+    @apply size-full;
+  }
+
+  body,
+  #root {
+    @apply overflow-hidden;
   }
 
   body {
-    @apply overflow-hidden overscroll-y-none bg-background font-normal text-foreground antialiased;
+    @apply overscroll-y-none bg-background font-normal text-foreground antialiased;
     /* Readouts that change in place keep their width. */
     font-variant-numeric: tabular-nums;
-  }
-
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent)
-      transparent;
-  }
-
-  #root {
-    @apply overflow-hidden;
   }
 
   /* Hover-only spinners read as flicker in a dense panel; arrow keys still

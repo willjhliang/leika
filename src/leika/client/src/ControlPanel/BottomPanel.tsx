@@ -16,6 +16,7 @@ export default function BottomPanel() {
   const panel = useControlPanel();
   const expanded = !panel.store((layout) => layout.collapsed);
   const label = expanded ? "Collapse controls" : "Expand controls";
+  const Chevron = expanded ? ChevronDownIcon : ChevronUpIcon;
   return (
     <div
       className={cn(
@@ -36,7 +37,6 @@ export default function BottomPanel() {
           <CollapsibleTrigger
             render={
               <Button
-                type="button"
                 variant="ghost"
                 size="icon-xs"
                 aria-label={label}
@@ -45,11 +45,7 @@ export default function BottomPanel() {
               />
             }
           >
-            {expanded ? (
-              <ChevronDownIcon className="size-3.5" />
-            ) : (
-              <ChevronUpIcon className="size-3.5" />
-            )}
+            <Chevron className="size-3.5" />
           </CollapsibleTrigger>
         </div>
         <CollapsibleContent className="flex min-h-0 flex-1 flex-col">

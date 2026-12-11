@@ -6,13 +6,12 @@ export function usePointerDrag(): [dragging: boolean, start: () => void] {
   const [dragging, setDragging] = React.useState(false);
   React.useEffect(() => {
     if (!dragging) return;
-    const stop = () => setDragging(false);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-    return () => {
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
+    const listening = new AbortController();
+    for (const type of ["pointerup", "pointercancel"])
+      window.addEventListener(type, () => setDragging(false), {
+        signal: listening.signal,
+      });
+    return () => listening.abort();
   }, [dragging]);
   const start = React.useCallback(() => setDragging(true), []);
   return [dragging, start];

@@ -1,3 +1,16 @@
+import { defaultFilter } from "cmdk";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  commandHotkey,
+  commandPalette,
+  type HotkeyBinding,
+  type HotkeyKey,
+  type KeyModifier,
+  useHotkeys,
+} from "./commandHotkeys";
+import { useSelectedPageCommands } from "./ControlPanel/GuiState";
+import { HoverScrollText } from "./components/HoverScrollText";
 import {
   Command,
   CommandDialog,
@@ -8,67 +21,30 @@ import {
   CommandList,
   CommandShortcut,
 } from "./components/ui/command";
-import { HoverScrollText } from "./components/HoverScrollText";
-import { defaultFilter } from "cmdk";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useViewer } from "./ViewerContext";
-import { useSelectedPageCommands } from "./ControlPanel/pageGui";
-import {
-  commandPalette,
-  useCommandPaletteOpen,
-} from "./CommandPaletteController";
-import {
-  activatesControl,
-  commandHotkey,
-  hotkeyMatches,
-  type HotkeyBinding,
-  type HotkeyKey,
-  type KeyModifier,
-} from "./commandHotkeys";
-import { isFormElement } from "./utils/isFormElement";
 import { isMac } from "./utils/platform";
+import { useViewer } from "./ViewerContext";
 
-const MAC_KEYCAPS: Record<string, string> = {
-  "cmd/ctrl": "⌘",
-  shift: "⇧",
-  alt: "⌥",
-};
-const KEYCAPS: Record<string, string> = {
-  "cmd/ctrl": "Ctrl",
-  shift: "Shift",
-  alt: "Alt",
-};
+/** Modifier keycaps: symbols on a Mac, names elsewhere. */
+const KEYCAPS: Record<string, string> = isMac
+  ? { "cmd/ctrl": "⌘", shift: "⇧", alt: "⌥" }
+  : { "cmd/ctrl": "Ctrl", shift: "Shift", alt: "Alt" };
 
-/** A hotkey's keys as drawn, one keycap each: symbols on a Mac, names
- * elsewhere. */
-function hotkeyKeycaps(key: HotkeyKey, modifier: KeyModifier): string[] {
-  const parts = modifier === null ? [key] : [...modifier.split("+"), key];
-  return parts.map((part) => (isMac ? MAC_KEYCAPS : KEYCAPS)[part] ?? part);
-}
+const keycaps = (key: HotkeyKey, modifier: KeyModifier) =>
+  [...(modifier?.split("+") ?? []), key].map((part) => KEYCAPS[part] ?? part);
 
 /** Rank by label and description; an item's value is its id. */
-function filterCommand(_id: string, search: string, keywords?: string[]) {
-  return defaultFilter(keywords?.join(" ") ?? "", search);
-}
+const filterCommand = (_id: string, search: string, keywords?: string[]) =>
+  defaultFilter(keywords?.join(" ") ?? "", search);
 
 /** The selected page's commands: searchable in a palette, and bound to their
  * hotkeys. */
 export function CommandPalette() {
   const viewer = useViewer();
   const commands = useSelectedPageCommands();
-  const opened = useCommandPaletteOpen();
+  const opened = commandPalette.useOpen();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const hasCommands = Object.keys(commands).length > 0;
-
-  const trigger = useCallback(
-    (uuid: string) =>
-      viewer.mutable.current.sendMessage({
-        type: "CommandTriggerMessage",
-        uuid,
-      }),
-    [viewer],
-  );
 
   useEffect(() => {
     if (!opened) return;
@@ -76,33 +52,31 @@ export function CommandPalette() {
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [opened]);
-
   useEffect(() => {
     if (!hasCommands && opened) commandPalette.close();
   }, [hasCommands, opened]);
 
   const hotkeys = useMemo((): HotkeyBinding[] => {
     if (!hasCommands) return [];
-    const open = () => commandPalette.open();
+    const trigger = (uuid: string) => () =>
+      viewer.mutable.current.sendMessage({
+        type: "CommandTriggerMessage",
+        uuid,
+      });
     return [
-      ["mod+k", open],
-      ["mod+shift+p", open],
-      ...Object.values(commands).flatMap(({ uuid, props }): HotkeyBinding[] =>
-        props.hotkey === null || props.disabled
-          ? []
-          : [
-              [
-                commandHotkey(props.hotkey, props.modifier),
-                () => trigger(uuid),
-              ],
-            ],
-      ),
+      ["mod+k", commandPalette.open],
+      ["mod+shift+p", commandPalette.open],
+      ...Object.values(commands)
+        .filter(({ props }) => props.hotkey !== null && !props.disabled)
+        .map(({ uuid, props }): HotkeyBinding => [
+          commandHotkey(props.hotkey!, props.modifier),
+          trigger(uuid),
+        ]),
     ];
-  }, [commands, hasCommands, trigger]);
+  }, [commands, hasCommands, viewer]);
   useHotkeys(hotkeys);
 
   if (!hasCommands) return null;
-
   return (
     <CommandDialog
       open={opened}
@@ -143,22 +117,25 @@ export function CommandPalette() {
                 onSelect={() => {
                   if (props.disabled) return;
                   commandPalette.close();
-                  trigger(uuid);
+                  viewer.mutable.current.sendMessage({
+                    type: "CommandTriggerMessage",
+                    uuid,
+                  });
                 }}
               >
-                {props._icon_html ? (
+                {props._icon_html && (
                   <span
                     aria-hidden="true"
                     className="flex items-center"
                     dangerouslySetInnerHTML={{ __html: props._icon_html }}
                   />
-                ) : null}
+                )}
                 <HoverScrollText className="flex-1">
                   {props.label}
                 </HoverScrollText>
-                {props.hotkey ? (
+                {props.hotkey && (
                   <CommandShortcut className="flex gap-0.5 tracking-normal">
-                    {hotkeyKeycaps(props.hotkey, props.modifier).map(
+                    {keycaps(props.hotkey, props.modifier).map(
                       (keycap, index) => (
                         <kbd
                           key={index}
@@ -169,7 +146,7 @@ export function CommandPalette() {
                       ),
                     )}
                   </CommandShortcut>
-                ) : null}
+                )}
               </CommandItem>
             ))}
           </CommandGroup>
@@ -177,33 +154,4 @@ export function CommandPalette() {
       </Command>
     </CommandDialog>
   );
-}
-
-/** Bind window-level hotkeys, ignoring keystrokes typed into form fields,
- * Space or Enter on a control they activate, and keys something else (a
- * popup, a drag, pane zoom) has already handled. */
-function useHotkeys(hotkeys: readonly HotkeyBinding[]) {
-  const handlers = useRef(hotkeys);
-  handlers.current = hotkeys;
-  const enabled = hotkeys.length > 0;
-  useEffect(() => {
-    if (!enabled) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as Element | null;
-      if (
-        event.defaultPrevented ||
-        isFormElement(target) ||
-        activatesControl(event, target)
-      )
-        return;
-      const match = handlers.current.find(([definition]) =>
-        hotkeyMatches(event, definition),
-      );
-      if (match === undefined) return;
-      event.preventDefault();
-      match[1]();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled]);
 }

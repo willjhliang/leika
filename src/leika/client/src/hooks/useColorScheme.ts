@@ -1,12 +1,12 @@
 import { useViewer } from "../ViewerContext";
-import { usePrefersDarkMode } from "./useMediaQuery";
+import { useMediaQuery } from "./useMediaQuery";
 
 export type ColorScheme = "light" | "dark";
 
-/** The scheme in force: the Settings choice, or the browser's under Auto.
+/** The scheme in force: the Settings choice, or the OS preference under Auto.
  * Python selects the same setting, so this is the one source of dark mode. */
 export function useColorScheme(): ColorScheme {
   const chosen = useViewer().useSettings((state) => state.darkMode);
-  const prefersDark = usePrefersDarkMode();
+  const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
   return (chosen ?? prefersDark) ? "dark" : "light";
 }

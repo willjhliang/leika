@@ -3,33 +3,26 @@ import { describe, expect, it } from "vitest";
 import { previewFlag } from "../components/previewFlags";
 import { persisted, type PersistedStorage } from "./persisted";
 
-class MemoryStorage implements PersistedStorage {
-  readonly values = new Map<string, string>();
-
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.values.set(key, value);
-  }
-}
-
-class ThrowingStorage implements PersistedStorage {
-  getItem(): string | null {
+const memory = (entries: [string, string][] = []) => {
+  const values = new Map(entries);
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+  };
+};
+const refusing: PersistedStorage = {
+  getItem: () => {
     throw new Error("storage unavailable");
-  }
-
-  setItem(): void {
+  },
+  setItem: () => {
     throw new Error("storage unavailable");
-  }
-}
-
+  },
+};
 const count = (stored: unknown) => (typeof stored === "number" ? stored : 0);
 
 describe("persisted", () => {
   it("restores a value after a reload and notifies readers", () => {
-    const storage = new MemoryStorage();
+    const storage = memory();
     const before = persisted("count", count, storage);
     let notified = 0;
     before.subscribe(() => (notified += 1));
@@ -39,14 +32,12 @@ describe("persisted", () => {
   });
 
   it("parses malformed or unreadable storage to its default", () => {
-    const storage = new MemoryStorage();
-    storage.values.set("count", "{not json");
-    expect(persisted("count", count, storage).get()).toBe(0);
-    expect(persisted("count", count, new ThrowingStorage()).get()).toBe(0);
+    for (const storage of [memory([["count", "{not json"]]), refusing])
+      expect(persisted("count", count, storage).get()).toBe(0);
   });
 
   it("stays usable without writable storage", () => {
-    for (const storage of [null, new ThrowingStorage()]) {
+    for (const storage of [null, refusing]) {
       const value = persisted("count", count, storage);
       value.set(5);
       expect(value.get()).toBe(5);
@@ -54,8 +45,7 @@ describe("persisted", () => {
   });
 
   it("keeps only valid preview keys", () => {
-    const storage = new MemoryStorage();
-    storage.values.set("preview.flag", JSON.stringify(["notes.md", 4, null]));
-    expect(previewFlag("preview.flag", storage).get()).toEqual(["notes.md"]);
+    const storage = memory([["flag", JSON.stringify(["notes.md", 4, null])]]);
+    expect(previewFlag("flag", storage).get()).toEqual(["notes.md"]);
   });
 });

@@ -2,12 +2,7 @@ import { fileURLToPath, URL } from "node:url";
 
 import { defineConfig } from "vitest/config";
 
+// Not vite.config.mts: Vitest runs its own Vite, which the build plugins warn on.
 export default defineConfig({
-  resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
-  },
-  test: {
-    environment: "node",
-    include: ["src/**/*.test.ts"],
-  },
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
 });

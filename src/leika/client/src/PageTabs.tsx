@@ -3,25 +3,8 @@ import React from "react";
 
 import { HoverScrollText } from "./components/HoverScrollText";
 import { cn } from "./lib/utils";
+import { shallowArrayEqual } from "./utils/shallowArrayEqual";
 import { useViewer } from "./ViewerContext";
-
-interface PageTab {
-  pageId: string;
-  name: string;
-}
-
-function samePageTabs(
-  left: readonly PageTab[],
-  right: readonly PageTab[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every(
-      (tab, index) =>
-        tab.pageId === right[index].pageId && tab.name === right[index].name,
-    )
-  );
-}
 
 /** The pages as tabs across the top of the canvas, shown only when there is
  * more than one. Focus alone does not switch pages, since a switch replays
@@ -37,13 +20,13 @@ export function PageTabs({
 }) {
   const viewer = useViewer();
   const activePageId = viewer.useViewport((state) => state.activePageId);
-  const tabs = viewer.useViewport(
-    (state): PageTab[] =>
-      state.pageOrder.flatMap((pageId) => {
-        const page = state.pages[pageId];
-        return page === undefined ? [] : [{ pageId, name: page.name }];
-      }),
-    samePageTabs,
+  const pageOrder = viewer.useViewport((state) => state.pageOrder);
+  const names = viewer.useViewport(
+    (state) => state.pageOrder.map((pageId) => state.pages[pageId]?.name),
+    shallowArrayEqual,
+  );
+  const tabs = pageOrder.flatMap((pageId, index) =>
+    names[index] === undefined ? [] : [{ pageId, name: names[index] }],
   );
   const compact = viewer.useSettings((state) => state.paneStyle === "compact");
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -53,7 +36,7 @@ export function PageTabs({
     listRef.current
       ?.querySelector("[data-active]")
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activePageId, tabs]);
+  }, [activePageId, pageOrder, names]);
 
   if (tabs.length <= 1) return null;
   return (

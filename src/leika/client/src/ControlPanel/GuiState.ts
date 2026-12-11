@@ -1,20 +1,23 @@
 import React from "react";
-import { createStore, createKeyedStore } from "../store";
 
+import { createKeyedStore, createStore } from "../store";
+import { shallowArrayEqual } from "../utils/shallowArrayEqual";
+import { useViewer } from "../ViewerContext";
+import type { ViewportState } from "../viewport/ViewportState";
 import {
-  CommandUpdateMessage,
-  GuiComponentMessage,
-  GuiFormSubmitMessage,
-  GuiModalMessage,
-  GuiRemoveMessage,
-  GuiTabMessage,
-  GuiTabUpdateMessage,
-  GuiUpdateMessage,
-  Message,
-  RegisterCommandMessage,
-  RemoveCommandMessage,
-  ThemeConfigurationMessage,
+  type CommandUpdateMessage,
+  type GuiComponentMessage,
+  type GuiFormSubmitMessage,
+  type GuiModalMessage,
+  type GuiRemoveMessage,
+  type GuiTabMessage,
+  type GuiTabUpdateMessage,
+  type GuiUpdateMessage,
   isGuiComponentMessage,
+  type Message,
+  type RegisterCommandMessage,
+  type RemoveCommandMessage,
+  type ThemeConfigurationMessage,
 } from "../WebsocketMessages";
 
 export interface GuiState {
@@ -25,14 +28,12 @@ export interface GuiState {
   /** A terminal connection error, shown in place of the connection status.
    * Routine socket losses do not set one. */
   connectionError: string | null;
-  /** Each nonempty container's members, page roots included. */
-  guiUuidSetFromContainerUuid: {
-    [containerUuid: string]: { [uuid: string]: true } | undefined;
-  };
+  /** Each nonempty container's children in display order, page roots
+   * included. A list keeps its identity until its order changes. */
+  childrenFromContainerUuid: { [containerUuid: string]: string[] | undefined };
   modals: GuiModalMessage[];
   /** Each tab group's tabs, in order. */
   tabsFromGroupUuid: { [groupUuid: string]: GuiTab[] | undefined };
-  guiOrderFromUuid: { [id: string]: number };
   /** The latest form submit, as its form's UUID and a rising count. A form's
    * popout closes when the count changes. */
   lastFormSubmit: { uuid: string; count: number } | null;
@@ -66,77 +67,60 @@ export type GuiStateMessage =
   | CommandUpdateMessage
   | RemoveCommandMessage;
 
-export function isGuiStateMessage(
+const GUI_STATE_TYPES = new Set<string>([
+  "GuiModalMessage",
+  "GuiRemoveMessage",
+  "GuiUpdateMessage",
+  "GuiTabMessage",
+  "GuiTabUpdateMessage",
+  "GuiFormSubmitMessage",
+  "RegisterCommandMessage",
+  "CommandUpdateMessage",
+  "RemoveCommandMessage",
+]);
+
+export const isGuiStateMessage = (
   message: Message,
-): message is GuiStateMessage {
-  switch (message.type) {
-    case "GuiModalMessage":
-    case "GuiRemoveMessage":
-    case "GuiUpdateMessage":
-    case "GuiTabMessage":
-    case "GuiTabUpdateMessage":
-    case "GuiFormSubmitMessage":
-    case "RegisterCommandMessage":
-    case "CommandUpdateMessage":
-    case "RemoveCommandMessage":
-      return true;
-    default:
-      return isGuiComponentMessage(message);
-  }
-}
+): message is GuiStateMessage =>
+  GUI_STATE_TYPES.has(message.type) || isGuiComponentMessage(message);
 
 /** State that belongs to one connection and is cleared when it ends. The
  * workspace ID is among it so a new session cannot read or write the previous
  * workspace's layout before its own WorkspaceConfigurationMessage. */
 const connectionGuiState = {
   workspaceId: null,
-  guiUuidSetFromContainerUuid: {},
+  childrenFromContainerUuid: {},
   modals: [],
   tabsFromGroupUuid: {},
-  guiOrderFromUuid: {},
   lastFormSubmit: null,
   uploadsInProgress: {},
   commands: {},
   videoTimelines: {},
 } satisfies Omit<GuiState, "theme" | "websocketState" | "connectionError">;
 
-const cleanGuiState: GuiState = {
-  // Matches the server's default, so the scheme does not change under the
-  // viewer when the first theme message arrives.
-  theme: {
-    type: "ThemeConfigurationMessage",
-    control_layout: "left",
-    theme: "auto",
-  },
-  websocketState: "inactive",
-  connectionError: null,
-  ...connectionGuiState,
-};
+type EditableField =
+  | "childrenFromContainerUuid"
+  | "tabsFromGroupUuid"
+  | "uploadsInProgress"
+  | "commands"
+  | "videoTimelines";
 
 /** Apply property and value updates to a GUI component, returning the same
- * config when nothing changed so its subscribers do not re-render. */
+ * config when nothing changed so its subscribers do not re-render. An input's
+ * `value` is top-level; a display element such as the progress bar keeps its
+ * `value` among its props. */
 function applyGuiConfigUpdate(
   config: GuiComponentMessage,
   updates: Record<string, unknown>,
 ): GuiComponentMessage {
-  // `value` is the top-level field of an input; a display element such as
-  // the progress bar keeps its `value` among its props.
   const { value, ...rest } = updates;
   const isInput = "value" in config;
   const propUpdates = isInput ? rest : updates;
   const props = config.props as Record<string, unknown>;
   let next = config;
-  if (
-    isInput &&
-    "value" in updates &&
-    !Object.is((config as { value?: unknown }).value, value)
-  )
+  if (isInput && "value" in updates && !Object.is(config.value, value))
     next = { ...next, value } as GuiComponentMessage;
-  if (
-    Object.entries(propUpdates).some(
-      ([key, prop]) => !Object.is(props[key], prop),
-    )
-  )
+  if (Object.entries(propUpdates).some(([key, v]) => !Object.is(props[key], v)))
     next = {
       ...next,
       props: { ...props, ...propUpdates },
@@ -165,33 +149,45 @@ function ownImageBytes(
 
 /** Create an independent GUI session without mounting a React component. */
 export function createGuiState() {
-  const store = createStore<GuiState>(cleanGuiState);
-
+  const store = createStore<GuiState>({
+    // The server's default, so the scheme does not change under the viewer
+    // when the first theme message arrives.
+    theme: {
+      type: "ThemeConfigurationMessage",
+      control_layout: "left",
+      theme: "auto",
+    },
+    websocketState: "inactive",
+    connectionError: null,
+    ...connectionGuiState,
+  });
   // Keyed by UUID so one component's update re-renders one component.
   const configStore = createKeyedStore<GuiComponentMessage>();
   const tabOwnerFromUuid = new Map<string, string>();
+  // Membership in insertion order, which breaks ties between equal orders.
+  const membersFromContainerUuid = new Map<string, Set<string>>();
 
   const applyMessages = (messages: readonly GuiStateMessage[]) => {
     if (messages.length === 0) return;
     const state = store.get();
-    const configUpdates: Record<string, GuiComponentMessage | undefined> = {};
+    // A Map, so any UUID is a key, even `__proto__`.
+    const configUpdates = new Map<string, GuiComponentMessage | undefined>();
     const config = (uuid: string) =>
-      Object.hasOwn(configUpdates, uuid)
-        ? configUpdates[uuid]
-        : configStore.get(uuid);
+      configUpdates.has(uuid) ? configUpdates.get(uuid) : configStore.get(uuid);
     // Copy each record only once it changes, so a frame of value updates
-    // leaves the tree, order and modal snapshots (and their selectors) alone.
+    // leaves the tree and modal snapshots (and their selectors) alone.
     const draft: Partial<GuiState> = {};
     const edit = <K extends EditableField>(key: K): GuiState[K] =>
       (draft[key] ??= { ...state[key] }) as GuiState[K];
-    const copiedContainers = new Set<string>();
-    const members = (containerUuid: string) => {
-      const containers = edit("guiUuidSetFromContainerUuid");
-      if (!copiedContainers.has(containerUuid)) {
-        containers[containerUuid] = { ...containers[containerUuid] };
-        copiedContainers.add(containerUuid);
+    const reordered = new Set<string>();
+    const move = (uuid: string, from?: string, to?: string) => {
+      if (from !== undefined) membersFromContainerUuid.get(from)?.delete(uuid);
+      if (to !== undefined) {
+        const members = membersFromContainerUuid.get(to) ?? new Set();
+        membersFromContainerUuid.set(to, members.add(uuid));
       }
-      return containers[containerUuid]!;
+      for (const container of [from, to])
+        if (container !== undefined) reordered.add(container);
     };
     let modals: Map<string, GuiModalMessage> | undefined;
     const editModals = () =>
@@ -212,10 +208,8 @@ export function createGuiState() {
           continue;
         }
         const previous = config(uuid);
-        if (previous !== undefined)
-          delete members(previous.container_uuid)[uuid];
-        configUpdates[uuid] = undefined;
-        delete edit("guiOrderFromUuid")[uuid];
+        move(uuid, previous?.container_uuid);
+        configUpdates.set(uuid, undefined);
         delete edit("uploadsInProgress")[uuid];
         if (previous?.type === "GuiTabGroupMessage")
           delete edit("tabsFromGroupUuid")[uuid];
@@ -225,26 +219,25 @@ export function createGuiState() {
     for (const message of messages) {
       if (isGuiComponentMessage(message)) {
         const previous = config(message.uuid);
-        const next = message;
-        if (previous?.container_uuid !== next.container_uuid) {
-          if (previous !== undefined)
-            delete members(previous.container_uuid)[next.uuid];
-          members(next.container_uuid)[next.uuid] = true;
-        }
-        edit("guiOrderFromUuid")[next.uuid] = next.props.order;
-        configUpdates[next.uuid] = ownImageBytes(next, previous);
+        if (previous?.container_uuid !== message.container_uuid)
+          move(message.uuid, previous?.container_uuid, message.container_uuid);
+        else if (previous.props.order !== message.props.order)
+          reordered.add(message.container_uuid);
+        configUpdates.set(message.uuid, ownImageBytes(message, previous));
         continue;
       }
       switch (message.type) {
         case "GuiUpdateMessage": {
           const current = config(message.uuid);
           if (current === undefined) break;
-          configUpdates[message.uuid] = ownImageBytes(
-            applyGuiConfigUpdate(current, message.updates),
-            current,
+          configUpdates.set(
+            message.uuid,
+            ownImageBytes(
+              applyGuiConfigUpdate(current, message.updates),
+              current,
+            ),
           );
-          if (typeof message.updates.order === "number")
-            edit("guiOrderFromUuid")[message.uuid] = message.updates.order;
+          if ("order" in message.updates) reordered.add(current.container_uuid);
           break;
         }
         case "GuiRemoveMessage":
@@ -263,11 +256,9 @@ export function createGuiState() {
           const tabs = edit("tabsFromGroupUuid");
           const current = tabs[message.group_uuid] ?? [];
           tabs[message.group_uuid] = current.some(
-            (other) => other.uuid === message.uuid,
+            ({ uuid }) => uuid === tab.uuid,
           )
-            ? current.map((other) =>
-                other.uuid === message.uuid ? tab : other,
-              )
+            ? current.map((other) => (other.uuid === tab.uuid ? tab : other))
             : [...current, tab];
           break;
         }
@@ -276,22 +267,18 @@ export function createGuiState() {
           break;
         case "GuiFormSubmitMessage": {
           const previous = draft.lastFormSubmit ?? state.lastFormSubmit;
-          draft.lastFormSubmit = {
-            uuid: message.uuid,
-            count: (previous?.count ?? 0) + 1,
-          };
+          const count = (previous?.count ?? 0) + 1;
+          draft.lastFormSubmit = { uuid: message.uuid, count };
           break;
         }
         case "RegisterCommandMessage":
           edit("commands")[message.uuid] = message;
           break;
         case "CommandUpdateMessage": {
-          const command = edit("commands")[message.uuid];
+          const command = (draft.commands ?? state.commands)[message.uuid];
           if (command === undefined) break;
-          edit("commands")[message.uuid] = {
-            ...command,
-            props: { ...command.props, ...message.updates },
-          };
+          const props = { ...command.props, ...message.updates };
+          edit("commands")[message.uuid] = { ...command, props };
           break;
         }
         case "RemoveCommandMessage":
@@ -300,7 +287,7 @@ export function createGuiState() {
       }
     }
 
-    for (const [uuid, next] of Object.entries(configUpdates)) {
+    for (const [uuid, next] of configUpdates) {
       const group =
         next?.type === "GuiVideoControlsMessage" && next.props._timeline
           ? next.props.sync_group
@@ -310,15 +297,21 @@ export function createGuiState() {
       if (group === undefined) delete edit("videoTimelines")[uuid];
       else edit("videoTimelines")[uuid] = group;
     }
-    for (const containerUuid of copiedContainers) {
-      const containers = draft.guiUuidSetFromContainerUuid!;
-      if (Object.keys(containers[containerUuid]!).length === 0)
-        delete containers[containerUuid];
+    const order = (uuid: string) => config(uuid)!.props.order;
+    for (const containerUuid of reordered) {
+      const members = membersFromContainerUuid.get(containerUuid);
+      // A stable sort keeps insertion order between equal orders.
+      const children = [...(members ?? [])].sort((a, b) => order(a) - order(b));
+      const previous = state.childrenFromContainerUuid[containerUuid];
+      if (children.length === 0) {
+        membersFromContainerUuid.delete(containerUuid);
+        if (previous !== undefined)
+          delete edit("childrenFromContainerUuid")[containerUuid];
+      } else if (!shallowArrayEqual(previous, children))
+        edit("childrenFromContainerUuid")[containerUuid] = children;
     }
     if (modals !== undefined)
-      draft.modals = [...modals.values()].sort(
-        (left, right) => left.order - right.order,
-      );
+      draft.modals = [...modals.values()].sort((a, b) => a.order - b.order);
     configStore.set(configUpdates);
     store.set(draft);
   };
@@ -334,6 +327,7 @@ export function createGuiState() {
     resetGui: () => {
       store.set(connectionGuiState);
       tabOwnerFromUuid.clear();
+      membersFromContainerUuid.clear();
       configStore.clear();
     },
     /** Record upload progress. A filename starts a new upload, superseding
@@ -357,42 +351,48 @@ export function createGuiState() {
         current?.transferUuid !== progress.transferUuid
       )
         return;
-      store.set({
-        uploadsInProgress: {
-          ...uploads,
-          [componentId]: {
-            ...progress,
-            filename: filename ?? current!.filename,
-          },
-        },
-      });
+      const upload = { ...progress, filename: filename ?? current!.filename };
+      store.set({ uploadsInProgress: { ...uploads, [componentId]: upload } });
     },
     /** Remove only the finishing transfer: a late completion from a cancelled
      * upload must not erase a newer upload on the same control. */
     clearUploadState: (componentId: string, transferUuid: string) => {
-      const state = store.get();
-      if (state.uploadsInProgress[componentId]?.transferUuid !== transferUuid)
-        return;
-      const uploadsInProgress = { ...state.uploadsInProgress };
-      delete uploadsInProgress[componentId];
-      store.set({ uploadsInProgress });
+      const { [componentId]: upload, ...rest } = store.get().uploadsInProgress;
+      if (upload?.transferUuid === transferUuid)
+        store.set({ uploadsInProgress: rest });
     },
   };
 
   return { store, configStore, actions };
 }
 
-type EditableField =
-  | "guiUuidSetFromContainerUuid"
-  | "tabsFromGroupUuid"
-  | "guiOrderFromUuid"
-  | "uploadsInProgress"
-  | "commands"
-  | "videoTimelines";
+export type GuiSession = ReturnType<typeof createGuiState>;
 
-/** Own one GUI session for the lifetime of the mounted viewer. */
-export function useGuiState(): GuiSession {
-  return React.useState(createGuiState)[0];
+/** The generated-GUI container that holds a page's top-level controls, and
+ * that its commands name. Python derives the same ID from the page's ID. */
+export const pageGuiRoot = (pageId: string) => `page:${pageId}`;
+
+/** The selected page's GUI root, or null until the catalog has chosen one. */
+export const selectedPageGuiRoot = ({
+  activePageId,
+}: Pick<ViewportState, "activePageId">) =>
+  activePageId === null ? null : pageGuiRoot(activePageId);
+
+/** The commands registered on one page's GUI root. */
+export function pageCommands(
+  commands: GuiState["commands"],
+  root: string | null,
+): GuiState["commands"] {
+  return Object.fromEntries(
+    Object.entries(commands).filter(([, c]) => c.container_uuid === root),
+  );
 }
 
-export type GuiSession = ReturnType<typeof createGuiState>;
+/** The selected page's commands: what the palette lists and the hotkeys
+ * trigger. The same object until the commands or the page change. */
+export function useSelectedPageCommands(): GuiState["commands"] {
+  const viewer = useViewer();
+  const root = viewer.useViewport(selectedPageGuiRoot);
+  const commands = viewer.useGui((state) => state.commands);
+  return React.useMemo(() => pageCommands(commands, root), [commands, root]);
+}

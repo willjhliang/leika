@@ -119,7 +119,8 @@ queues Plotly's browser runtime once, as a retained message.
 In the browser, `createGuiState()` and `createViewportState()` build complete
 GUI and viewport sessions without React, so tests drive the same actions and
 persistence adapters the application uses. Views subscribe to state and invoke
-actions, and `ViewerProvider` owns the transfer brokers beside the sessions.
+actions, and `createViewer()` in `App.tsx` adds the transfer state beside the
+sessions.
 
 To add a pane renderer, prepare and validate the source in a shared Python
 helper, publish a typed pane message, and add the browser renderer to

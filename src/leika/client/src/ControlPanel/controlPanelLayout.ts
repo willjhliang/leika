@@ -5,9 +5,12 @@
 
 import React from "react";
 
-import { parseBoundedPersistedJson } from "../persistenceLimits";
-import { createStore, type Store } from "../store";
-import { browserStorage } from "../utils/persisted";
+import { createStore } from "../store";
+import {
+  type Persisted,
+  persisted,
+  type PersistedStorage,
+} from "../utils/persisted";
 import { useViewer } from "../ViewerContext";
 import type { ThemeConfigurationMessage } from "../WebsocketMessages";
 import {
@@ -31,139 +34,82 @@ export interface ControlPanelLayout {
 /** The gap a floating panel keeps from the canvas edges it starts against. */
 export const FLOATING_INSET_PX = 15;
 
-const STORAGE_KEY_PREFIX = "leika.control-panel:";
-
-export type ControlPanelStorage = Pick<
-  Storage,
-  "getItem" | "setItem" | "removeItem"
->;
-
-function configuredLayout(placement: ControlPlacement): ControlPanelLayout {
-  return {
-    placement,
-    right: FLOATING_INSET_PX,
-    top: FLOATING_INSET_PX,
-    width: CONTROL_WIDTH_PX,
-    collapsed: false,
-  };
-}
-
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
+const configuredLayout = (placement: ControlPlacement): ControlPanelLayout => ({
+  placement,
+  right: FLOATING_INSET_PX,
+  top: FLOATING_INSET_PX,
+  width: CONTROL_WIDTH_PX,
+  collapsed: false,
+});
 
 /** A saved arrangement, or null for none or for anything that is not one. */
-export function readControlPanelLayout(
-  storage: ControlPanelStorage | null,
-  key: string,
+export function parseControlPanelLayout(
+  stored: unknown,
 ): ControlPanelLayout | null {
-  let value: unknown;
-  try {
-    const serialized = storage?.getItem(key);
-    if (serialized == null) return null;
-    value = parseBoundedPersistedJson(serialized);
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null) return null;
-  const { placement, right, top, width, collapsed } = value as Record<
-    string,
-    unknown
-  >;
-  if (
-    (placement !== "floating" &&
-      placement !== "left" &&
-      placement !== "right") ||
-    !isFiniteNumber(right) ||
-    !isFiniteNumber(top) ||
-    !isFiniteNumber(width) ||
-    typeof collapsed !== "boolean"
-  ) {
-    return null;
-  }
-  return {
-    placement,
-    right,
-    top,
-    width: Math.min(
-      MAX_CONTROL_WIDTH_PX,
-      Math.max(MIN_CONTROL_WIDTH_PX, width),
-    ),
-    collapsed,
-  };
+  const { placement, right, top, collapsed } = Object(stored);
+  let { width } = Object(stored);
+  const valid =
+    ["floating", "left", "right"].includes(placement) &&
+    [right, top, width].every(Number.isFinite) &&
+    typeof collapsed === "boolean";
+  if (!valid) return null;
+  width = Math.min(MAX_CONTROL_WIDTH_PX, Math.max(MIN_CONTROL_WIDTH_PX, width));
+  return { placement, right, top, width, collapsed };
 }
 
-export interface ControlPanelSession {
-  store: Store<ControlPanelLayout>;
-  /** Point the session at the server's workspace (null until the server
-   * names it) and the theme's starting placement. */
-  sync(
-    server: string,
-    workspaceId: string | null,
-    configured: ControlPlacement,
-  ): void;
-  /** Show a change without remembering it, mid-gesture. */
-  preview(change: Partial<ControlPanelLayout>): void;
-  /** Apply a change and remember the arrangement for this workspace. */
-  save(change?: Partial<ControlPanelLayout>): void;
-  /** Forget the arrangement and follow the theme again. */
-  reset(): void;
-}
-
-export function createControlPanelSession(
-  storage: ControlPanelStorage | null = browserStorage(),
-): ControlPanelSession {
+export function createControlPanelSession(storage?: PersistedStorage | null) {
   const store = createStore(configuredLayout("left"));
-  let key: string | null = null;
+  /** The workspace's saved arrangement, while the server has named one. */
+  let saved: Persisted<ControlPanelLayout | null> | null = null;
+  let savedKey: string | null = null;
   let configured: ControlPlacement = "left";
   let arranged = false;
 
-  // Storage failures leave the panel usable for this session.
-  const write = (
-    action: (storage: ControlPanelStorage, key: string) => void,
-  ) => {
-    if (key === null || storage === null) return;
-    try {
-      action(storage, key);
-    } catch {
-      // Full or read-only storage.
-    }
-  };
-
   return {
     store,
-    sync(server, workspaceId, nextConfigured) {
-      const nextKey =
-        workspaceId === null
-          ? null
-          : `${STORAGE_KEY_PREFIX}${server}:${workspaceId}`;
+    /** Point the session at the server's workspace (null until the server
+     * names it) and the theme's starting placement. */
+    sync(
+      server: string,
+      workspaceId: string | null,
+      nextConfigured: ControlPlacement,
+    ) {
       const configuredChanged = nextConfigured !== configured;
       configured = nextConfigured;
       // A reconnect clears the workspace until the server names it again;
       // meanwhile the panel stays put and nothing is saved.
-      if (nextKey !== null && nextKey !== key) {
-        const saved = readControlPanelLayout(storage, nextKey);
-        arranged = saved !== null;
-        store.set(saved ?? configuredLayout(configured));
+      const key =
+        workspaceId === null
+          ? null
+          : `leika.control-panel:${server}:${workspaceId}`;
+      if (key !== null && key !== savedKey) {
+        saved = persisted(key, parseControlPanelLayout, storage);
+        arranged = saved.get() !== null;
+        store.set(saved.get() ?? configuredLayout(configured));
       } else if (configuredChanged && !arranged) {
         store.set(configuredLayout(configured));
       }
-      key = nextKey;
+      savedKey = key;
+      if (key === null) saved = null;
     },
-    preview: (change) => store.set(change),
-    save(change = {}) {
+    /** Show a change without remembering it, mid-gesture. */
+    preview: (change: Partial<ControlPanelLayout>) => store.set(change),
+    /** Apply a change and remember the arrangement for this workspace. */
+    save(change: Partial<ControlPanelLayout> = {}) {
       store.set(change);
       arranged = true;
-      write((storage, key) =>
-        storage.setItem(key, JSON.stringify(store.get())),
-      );
+      saved?.set(store.get());
     },
+    /** Forget the arrangement and follow the theme again. */
     reset() {
       arranged = false;
       store.set(configuredLayout(configured));
-      write((storage, key) => storage.removeItem(key));
+      saved?.set(null);
     },
   };
 }
+
+export type ControlPanelSession = ReturnType<typeof createControlPanelSession>;
 
 export const ControlPanelContext =
   React.createContext<ControlPanelSession | null>(null);
@@ -171,22 +117,20 @@ export const ControlPanelContext =
 /** The viewer's control-panel session, for the app root to provide. */
 export function useControlPanelSession(): ControlPanelSession {
   const viewer = useViewer();
-  const server = viewer.server;
   const workspaceId = viewer.useGui((state) => state.workspaceId);
   const configured = viewer.useGui((state) => state.theme.control_layout);
   const [session] = React.useState(() => createControlPanelSession());
   React.useLayoutEffect(
-    () => session.sync(server, workspaceId, configured),
-    [session, server, workspaceId, configured],
+    () => session.sync(viewer.server, workspaceId, configured),
+    [session, viewer.server, workspaceId, configured],
   );
   return session;
 }
 
 export function useControlPanel(): ControlPanelSession {
   const session = React.useContext(ControlPanelContext);
-  if (session === null) {
+  if (session === null)
     throw new Error("useControlPanel must be used within ControlPanelContext");
-  }
   return session;
 }
 

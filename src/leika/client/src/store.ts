@@ -75,7 +75,7 @@ export interface KeyedStore<V> {
   (key: string): V | undefined;
   get: (key: string) => V | undefined;
   /** Set entries; a key mapped to undefined is deleted. */
-  set: (updates: Record<string, V | undefined>) => void;
+  set: (updates: Map<string, V | undefined>) => void;
   clear: () => void;
 }
 
@@ -103,9 +103,9 @@ export function createKeyedStore<V>(): KeyedStore<V> {
   }
 
   useKeyedStore.get = (key: string) => map.get(key);
-  useKeyedStore.set = (updates: Record<string, V | undefined>) => {
+  useKeyedStore.set = (updates: Map<string, V | undefined>) => {
     const changed: string[] = [];
-    for (const [key, value] of Object.entries(updates)) {
+    for (const [key, value] of updates) {
       if (Object.is(map.get(key), value)) continue;
       if (value === undefined) map.delete(key);
       else map.set(key, value);

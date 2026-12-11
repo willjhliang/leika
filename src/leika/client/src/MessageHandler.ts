@@ -1,0 +1,126 @@
+import {
+  isGuiStateMessage,
+  type GuiStateMessage,
+} from "./ControlPanel/GuiState";
+import { handleFileDownloadMessage } from "./fileDownload";
+import {
+  cancelPendingFilePreview,
+  receiveFilePreviewImage,
+  receiveFilePreviewReady,
+  receiveFilePreviewText,
+} from "./filePreview";
+import { runPlotlyBootstrap } from "./hooks/usePlotlyRenderer";
+import {
+  dismissNotification,
+  showNotification,
+  updateNotification,
+} from "./notifications";
+import type { ViewerContextContents } from "./ViewerContext";
+import type { Message } from "./WebsocketMessages";
+
+/** Apply server messages in order. GUI messages commit as one transaction,
+ * in order among themselves; no other message reads GUI state. */
+export function handleMessages(
+  viewer: ViewerContextContents,
+  messages: readonly Message[],
+): void {
+  const guiMessages: GuiStateMessage[] = [];
+  for (const message of messages) {
+    if (isGuiStateMessage(message)) guiMessages.push(message);
+    else
+      try {
+        handleMessage(viewer, message);
+      } catch (error) {
+        console.error(
+          `Failed to process Leika message '${message.type}':`,
+          error,
+        );
+      }
+  }
+  viewer.guiActions.applyMessages(guiMessages);
+}
+
+function handleMessage(viewer: ViewerContextContents, message: Message): void {
+  const { viewportActions: viewport, guiActions, mutable } = viewer;
+  const { downloads, uploads } = mutable.current;
+  switch (message.type) {
+    case "WorkspaceConfigurationMessage":
+      viewer.useGui.set({ workspaceId: message.workspace_id });
+      return viewport.setPersistenceWorkspace(message.workspace_id);
+    case "PageCreateMessage":
+      return viewport.addPage(
+        message.page_id,
+        message.name,
+        message.is_default,
+      );
+    case "PageUpdateMessage":
+      return viewport.updatePage(message.page_id, message.name);
+    case "PageCatalogMessage":
+      return viewport.finishPageCatalog(message.page_ids);
+    case "PageStreamBeginMessage":
+      return viewport.beginPageStream(message.page_id, message.generation);
+    case "PageStreamReadyMessage":
+      return viewport.finishPageStream(message.page_id, message.generation);
+    case "ThemeConfigurationMessage":
+      guiActions.setTheme(message);
+      // The same preference Settings sets: the latest choice wins.
+      return viewer.useSettings.set({
+        darkMode: message.theme === "auto" ? null : message.theme === "dark",
+      });
+    case "RunJavascriptMessage":
+      return runPlotlyBootstrap(message.source);
+    case "NotificationShowMessage":
+      return showNotification(message.uuid, message.props);
+    case "NotificationUpdateMessage":
+      return updateNotification(message.uuid, message.props);
+    case "RemoveNotificationMessage":
+      return dismissNotification(message.uuid);
+    case "GuiPreviewReadyMessage":
+      return receiveFilePreviewReady(message);
+    case "GuiPreviewImageMessage":
+      return receiveFilePreviewImage(message);
+    case "GuiPreviewTextMessage":
+      return receiveFilePreviewText(message);
+    case "GuiPreviewCancelMessage":
+      return cancelPendingFilePreview(message.uuid);
+    case "ViewportPaneMessage":
+    case "ViewportEmptyMessage":
+    case "ViewportImageMessage":
+    case "ViewportMatplotlibMessage":
+    case "ViewportPlotlyMessage":
+    case "ViewportVideoMessage":
+    case "ViewportViserMessage":
+      return viewport.addPane(message);
+    case "ViewportPaneUpdateMessage":
+      return viewport.updatePane(
+        message.page_id,
+        message.pane_id,
+        message.updates,
+      );
+    case "ViewportPaneRemoveMessage":
+      return viewport.removePane(message.page_id, message.pane_id);
+    case "ViewportPaneSnapshotMessage":
+      return viewport.setPaneSnapshot(message.page_id, message.pane_ids);
+    case "FileTransferAbort":
+      // Abort is bidirectional. An active upload gets first claim on its
+      // client-generated transfer ID; otherwise it belongs to a download.
+      if (uploads.acceptAbort(message)) return;
+      return handleFileDownloadMessage(message, downloads);
+    case "FileTransferStartDownload":
+    case "FileTransferPart":
+      return handleFileDownloadMessage(message, downloads);
+    case "FileTransferPartAck": {
+      const componentId = uploads.acceptAck(message);
+      if (componentId !== null)
+        guiActions.updateUploadState({
+          componentId,
+          transferUuid: message.transfer_uuid,
+          uploadedBytes: message.transferred_bytes,
+          totalBytes: message.total_bytes,
+        });
+      return;
+    }
+    default:
+      console.warn("Ignored unsupported Leika message:", message);
+  }
+}

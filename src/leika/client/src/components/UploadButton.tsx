@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { useViewer, ViewerContextContents } from "../ViewerContext";
 import { GuiUploadButtonMessage } from "../WebsocketMessages";
-import { sendFileUpload } from "../fileUpload";
-import { FileUploadError } from "../fileUploadAckBroker";
+import { FileUploadError, sendFileUpload } from "../fileUpload";
 import { randomUuid } from "../utils/randomUuid";
 import { ButtonLabel, GuiButtonRow, IconHtml } from "./common";
 

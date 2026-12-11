@@ -2,55 +2,37 @@ import { describe, expect, it } from "vitest";
 
 import {
   createControlPanelSession,
-  readControlPanelLayout,
-  type ControlPanelStorage,
+  parseControlPanelLayout,
 } from "./controlPanelLayout";
 
-class MemoryStorage implements ControlPanelStorage {
+class MemoryStorage {
   values = new Map<string, string>();
-  getItem(key: string) {
-    return this.values.get(key) ?? null;
-  }
-  setItem(key: string, value: string) {
-    this.values.set(key, value);
-  }
-  removeItem(key: string) {
-    this.values.delete(key);
-  }
+  getItem = (key: string) => this.values.get(key) ?? null;
+  setItem = (key: string, value: string) => void this.values.set(key, value);
 }
 
 const KEY = "leika.control-panel:ws://one:lab";
 
 describe("control panel session", () => {
-  it("starts docked left until the theme says otherwise", () => {
+  it("follows the theme, starting docked left, until the viewer arranges it", () => {
     const session = createControlPanelSession(new MemoryStorage());
     expect(session.store.get().placement).toBe("left");
-    session.sync("ws://one", "lab", "floating");
-    expect(session.store.get().placement).toBe("floating");
-  });
-
-  it("follows the theme until the viewer arranges the panel", () => {
-    const session = createControlPanelSession(new MemoryStorage());
     session.sync("ws://one", "lab", "right");
     expect(session.store.get()).toMatchObject({
       placement: "right",
       width: 320,
       collapsed: false,
     });
-
-    session.sync("ws://one", "lab", "left");
-    expect(session.store.get().placement).toBe("left");
+    session.sync("ws://one", "lab", "floating");
+    expect(session.store.get().placement).toBe("floating");
 
     session.save({ placement: "floating", right: 40, top: 60 });
     session.sync("ws://one", "lab", "right");
-    expect(session.store.get()).toMatchObject({
-      placement: "floating",
-      right: 40,
-      top: 60,
-    });
+    expect(session.store.get()).toMatchObject({ right: 40, top: 60 });
+    expect(session.store.get().placement).toBe("floating");
   });
 
-  it("remembers one arrangement per server and workspace", () => {
+  it("remembers one arrangement per server and workspace, and forgets it on reset", () => {
     const storage = new MemoryStorage();
     const first = createControlPanelSession(storage);
     first.sync("ws://one", "lab", "floating");
@@ -58,79 +40,70 @@ describe("control panel session", () => {
     expect(storage.values.size).toBe(0);
     first.save({ placement: "left", collapsed: true });
 
-    const reloaded = createControlPanelSession(storage);
-    reloaded.sync("ws://one", "lab", "right");
-    expect(reloaded.store.get()).toEqual({
+    const reloaded = () => {
+      const session = createControlPanelSession(storage);
+      session.sync("ws://one", "lab", "right");
+      return session;
+    };
+    expect(reloaded().store.get()).toEqual({
       placement: "left",
       right: 15,
       top: 15,
       width: 500,
       collapsed: true,
     });
-
     const other = createControlPanelSession(storage);
     other.sync("ws://one", "other", "right");
     expect(other.store.get().placement).toBe("right");
+
+    const session = reloaded();
+    session.reset();
+    expect(session.store.get()).toMatchObject({
+      placement: "right",
+      width: 320,
+      collapsed: false,
+    });
+    expect(reloaded().store.get().placement).toBe("right");
+    session.sync("ws://one", "lab", "floating");
+    expect(session.store.get().placement).toBe("floating");
   });
 
-  it("keeps the panel in place while the workspace is unknown", () => {
+  it("keeps the panel in place, and saves nothing, while the workspace is unknown", () => {
     const storage = new MemoryStorage();
     const session = createControlPanelSession(storage);
     session.sync("ws://one", "lab", "floating");
     session.save({ placement: "right" });
-
     session.sync("ws://one", null, "floating");
     expect(session.store.get().placement).toBe("right");
     session.save({ collapsed: true });
     expect(JSON.parse(storage.values.get(KEY)!).collapsed).toBe(false);
   });
 
-  it("forgets the arrangement on reset", () => {
-    const storage = new MemoryStorage();
-    const session = createControlPanelSession(storage);
-    session.sync("ws://one", "lab", "left");
-    session.save({ placement: "floating", width: 400, collapsed: true });
-
-    session.reset();
-    expect(storage.values.has(KEY)).toBe(false);
-    expect(session.store.get()).toMatchObject({
-      placement: "left",
-      width: 320,
-      collapsed: false,
-    });
+  it("works without storage", () => {
+    const session = createControlPanelSession(null);
     session.sync("ws://one", "lab", "right");
-    expect(session.store.get().placement).toBe("right");
+    session.save({ collapsed: true });
+    expect(session.store.get().collapsed).toBe(true);
   });
 });
 
-describe("readControlPanelLayout", () => {
-  it("ignores anything that is not a saved arrangement", () => {
-    const storage = new MemoryStorage();
-    for (const value of [
-      "{not json",
-      "null",
-      JSON.stringify({ placement: "top", right: 0, top: 0, width: 320 }),
-      JSON.stringify({ placement: "left", right: "0", top: 0, width: 320 }),
-      JSON.stringify({ placement: "left", right: 0, top: 0, width: 320 }),
-    ]) {
-      storage.values.set(KEY, value);
-      expect(readControlPanelLayout(storage, KEY)).toBeNull();
-    }
-    expect(readControlPanelLayout(null, KEY)).toBeNull();
+describe("parseControlPanelLayout", () => {
+  const layout = { placement: "left", right: 0, top: 0, width: 320 };
+
+  it.each([
+    undefined,
+    null,
+    "left",
+    { ...layout, placement: "top", collapsed: false },
+    { ...layout, right: "0", collapsed: false },
+    { ...layout, width: Infinity, collapsed: false },
+    layout,
+  ])("ignores %o, which is not a saved arrangement", (stored) => {
+    expect(parseControlPanelLayout(stored)).toBeNull();
   });
 
   it("clamps a saved width to the resizable range", () => {
-    const storage = new MemoryStorage();
-    storage.values.set(
-      KEY,
-      JSON.stringify({
-        placement: "left",
-        right: 0,
-        top: 0,
-        width: 5_000,
-        collapsed: false,
-      }),
-    );
-    expect(readControlPanelLayout(storage, KEY)?.width).toBe(600);
+    const wide = { ...layout, width: 5_000, collapsed: false };
+    expect(parseControlPanelLayout(wide)?.width).toBe(600);
   });
 });

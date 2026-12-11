@@ -1,30 +1,17 @@
-import * as React from "react";
+import React from "react";
 
 /** Subscribe to a CSS media query. */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = React.useState(
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      const media = window.matchMedia(query);
+      media.addEventListener("change", onChange);
+      return () => media.removeEventListener("change", onChange);
+    },
+    [query],
+  );
+  return React.useSyncExternalStore(
+    subscribe,
     () => window.matchMedia(query).matches,
   );
-  React.useEffect(() => {
-    const media = window.matchMedia(query);
-    const update = () => setMatches(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, [query]);
-  return matches;
-}
-
-/** Breakpoint below which the control panel becomes a bottom sheet. */
-export const MOBILE_MEDIA_QUERY = "(max-width: 36em)";
-
-export function useMobileView(): boolean {
-  return useMediaQuery(MOBILE_MEDIA_QUERY);
-}
-
-/** The OS-level preference behind the Theme setting's "auto" selection. */
-export const DARK_SCHEME_MEDIA_QUERY = "(prefers-color-scheme: dark)";
-
-export function usePrefersDarkMode(): boolean {
-  return useMediaQuery(DARK_SCHEME_MEDIA_QUERY);
 }

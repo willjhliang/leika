@@ -11,35 +11,91 @@ import {
   useControlPanelSession,
   useDockedWidth,
 } from "./ControlPanel/controlPanelLayout";
+import { accentForeground } from "./components/colorUtils";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
+import { createClientSettings } from "./ClientSettings";
+import { createGuiState } from "./ControlPanel/GuiState";
+import { FileDownloads } from "./fileDownload";
+import { FileUploads } from "./fileUpload";
 import { LeikaModal } from "./Modal";
 import { websocketServer } from "./SearchParamsUtils";
-import { useViewer } from "./ViewerContext";
-import { ViewerProvider } from "./ViewerProvider";
-import { WebsocketMessageProducer } from "./WebsocketInterface";
+import {
+  useViewer,
+  ViewerContext,
+  type ViewerContextContents,
+  warnDisconnectedSend,
+} from "./ViewerContext";
+import { connectViewer } from "./WebsocketInterface";
 import { Toaster } from "./components/ui/toast";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { useAccentColor } from "./hooks/useAccentColor";
 import { useColorScheme, type ColorScheme } from "./hooks/useColorScheme";
-import { useMobileView } from "./hooks/useMediaQuery";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { PageTabs } from "./PageTabs";
+import { VideoPlaybackRegistry } from "./viewport/videoPlayback";
+import { reportVideoTimelines } from "./viewport/videoTimeline";
+import { createViewportState } from "./viewport/ViewportState";
 import { ViewportWorkspace } from "./viewport/ViewportWorkspace";
 
+/** One viewer: its browser state and its transport resources. */
+function createViewer(server: string): ViewerContextContents {
+  const gui = createGuiState();
+  const viewport = createViewportState();
+  return {
+    server,
+    videoPlayback: new VideoPlaybackRegistry(),
+    useGui: gui.store,
+    useGuiConfig: gui.configStore,
+    guiActions: gui.actions,
+    useViewport: viewport.store,
+    viewportActions: viewport.actions,
+    useSettings: createClientSettings(),
+    mutable: {
+      current: {
+        sendMessage: warnDisconnectedSend,
+        downloads: new FileDownloads(),
+        uploads: new FileUploads(),
+      },
+    },
+  };
+}
+
 export function Root() {
+  const [viewer] = React.useState(() =>
+    createViewer(websocketServer(window.location.href)),
+  );
+  React.useEffect(() => {
+    const { videoPlayback, useViewport, mutable } = viewer;
+    const disconnect = connectViewer(viewer);
+    const reconcileVideos = () => videoPlayback.reconcile(useViewport.get());
+    reconcileVideos();
+    const unsubscribe = useViewport.subscribe(reconcileVideos);
+    document.addEventListener("visibilitychange", reconcileVideos);
+    const stopReporting = reportVideoTimelines(
+      viewer.useGui,
+      videoPlayback,
+      (message) => mutable.current.sendMessage(message),
+    );
+    return () => {
+      stopReporting();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", reconcileVideos);
+      videoPlayback.dispose();
+      disconnect();
+    };
+  }, [viewer]);
   return (
-    <ViewerProvider server={websocketServer(window.location.href)}>
-      <ViewerContents>
-        <WebsocketMessageProducer />
-      </ViewerContents>
-    </ViewerProvider>
+    <ViewerContext.Provider value={viewer}>
+      <ViewerContents />
+    </ViewerContext.Provider>
   );
 }
 
-/** Put the scheme on `<html>`, where `index.css` and portals read it,
- * without animating every transition through the change. */
-function useDocumentColorScheme(scheme: ColorScheme): void {
+/** Put the scheme and accent on `<html>`, where `index.css` and portals read
+ * them. Inline, the accent outranks both schemes' `--primary` pair. */
+function useDocumentTheme(scheme: ColorScheme, accent: string | null): void {
   React.useLayoutEffect(() => {
     const root = document.documentElement;
+    // Switch schemes without animating every transition through the change.
     const pause = document.createElement("style");
     pause.textContent = "*,*::before,*::after{transition:none!important}";
     document.head.appendChild(pause);
@@ -55,18 +111,29 @@ function useDocumentColorScheme(scheme: ColorScheme): void {
         .trim();
     setTimeout(() => pause.remove(), 1);
   }, [scheme]);
+  React.useEffect(() => {
+    const { style } = document.documentElement;
+    if (accent === null) {
+      style.removeProperty("--primary");
+      style.removeProperty("--primary-foreground");
+    } else {
+      style.setProperty("--primary", accent);
+      style.setProperty("--primary-foreground", accentForeground(accent));
+    }
+  }, [accent]);
 }
 
-function ViewerContents({ children }: { children: React.ReactNode }) {
+function ViewerContents() {
   const viewer = useViewer();
   const controlPanel = useControlPanelSession();
-  useAccentColor(viewer.useSettings((state) => state.accentColor));
-  useDocumentColorScheme(useColorScheme());
+  useDocumentTheme(
+    useColorScheme(),
+    viewer.useSettings((state) => state.accentColor),
+  );
 
   return (
     <TooltipProvider delay={500}>
       <ControlPanelContext.Provider value={controlPanel}>
-        {children}
         <LeikaModal />
         <FilePreviewHost />
         <CommandPalette />
@@ -77,7 +144,8 @@ function ViewerContents({ children }: { children: React.ReactNode }) {
 }
 
 function AppLayout() {
-  const mobile = useMobileView();
+  // Below this width the control panel becomes a bottom sheet.
+  const mobile = useMediaQuery("(max-width: 36em)");
   return (
     <div className="relative flex size-full overflow-hidden">
       <DockedToaster mobile={mobile} />

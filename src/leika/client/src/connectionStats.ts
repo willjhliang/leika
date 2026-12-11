@@ -1,12 +1,12 @@
-// The connection's running totals, what they read as, and the store between
-// the socket that counts them and the popout that shows them. The socket keeps
-// raw totals only; rates, medians and verdicts derive from snapshots.
+// The connection's running totals, kept by the socket, and the store between
+// it and the popout that shows them. Rates, medians and verdicts derive from
+// the two latest snapshots.
 
 import { useMemo } from "react";
 
 import { createStore } from "./store";
 
-/** Running totals for one page's connection. */
+/** Running totals for one page's connection, across reconnects. */
 export interface ConnectionCounters {
   /** The page's clock when this snapshot was taken. */
   atMs: number;
@@ -17,38 +17,23 @@ export interface ConnectionCounters {
   bytesSent: number;
   messagesReceived: number;
   messagesSent: number;
-  /** Recent round trips in milliseconds, oldest first, measured only while
-   * someone is watching. */
+  /** Recent round trips, oldest first, measured only while watched. */
   roundTripsMs: number[];
   /** Messages the page tried to send with the socket shut. */
   droppedSends: number;
 }
 
-export function emptyCounters(atMs: number): ConnectionCounters {
-  return {
-    atMs,
-    connectedSinceMs: null,
-    reconnects: 0,
-    bytesReceived: 0,
-    bytesSent: 0,
-    messagesReceived: 0,
-    messagesSent: 0,
-    roundTripsMs: [],
-    droppedSends: 0,
-  };
-}
-
-type ConnectionQuality = "good" | "fair" | "poor" | "unknown";
-
-/** 100 ms is where a response stops reading as instantaneous (Nielsen); 300 ms
- * is a round trip of ITU-T G.114's 150 ms one-way limit for interactive
- * traffic. */
-export function qualityOf(medianMs: number | null): ConnectionQuality {
-  if (medianMs === null) return "unknown";
-  if (medianMs <= 100) return "good";
-  if (medianMs <= 300) return "fair";
-  return "poor";
-}
+export const emptyCounters = (atMs: number): ConnectionCounters => ({
+  atMs,
+  connectedSinceMs: null,
+  reconnects: 0,
+  bytesReceived: 0,
+  bytesSent: 0,
+  messagesReceived: 0,
+  messagesSent: 0,
+  roundTripsMs: [],
+  droppedSends: 0,
+});
 
 /** The middle round trip: one stalled reply should not move it. */
 export function median(values: number[]): number | null {
@@ -60,100 +45,98 @@ export function median(values: number[]): number | null {
     : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-/** One reading of the connection, ready to display. */
-export interface ConnectionReading {
-  latencyMs: number | null;
-  medianLatencyMs: number | null;
-  quality: ConnectionQuality;
-  /** Bytes per second, or null until two snapshots exist. */
-  downBytesPerSec: number | null;
-  upBytesPerSec: number | null;
-  bytesReceived: number;
-  bytesSent: number;
-  messagesReceived: number;
-  messagesSent: number;
-  connectedForMs: number | null;
-  reconnects: number;
-  droppedSends: number;
+/** 100 ms is where a response stops reading as instantaneous (Nielsen); 300 ms
+ * is a round trip of ITU-T G.114's 150 ms one-way limit for interactive
+ * traffic. */
+export function quality(medianMs: number | null): string {
+  if (medianMs === null) return "Measuring...";
+  return medianMs <= 100 ? "Good" : medianMs <= 300 ? "Fair" : "Poor";
 }
-
-/** Read the latest counters against the snapshot before them, if any. */
-export function readConnection(
-  current: ConnectionCounters,
-  previous: ConnectionCounters | null,
-): ConnectionReading {
-  const elapsedSec =
-    previous === null ? 0 : (current.atMs - previous.atMs) / 1000;
-  // A zero interval or a restarted counter gives no rate at all.
-  const rate = (now: number, before: number): number | null => {
-    if (previous === null || elapsedSec <= 0) return null;
-    const delta = now - before;
-    return delta < 0 ? null : delta / elapsedSec;
-  };
-  const roundTrips = current.roundTripsMs;
-  const medianLatencyMs = median(roundTrips);
-  return {
-    latencyMs: roundTrips.at(-1) ?? null,
-    medianLatencyMs,
-    quality: qualityOf(medianLatencyMs),
-    downBytesPerSec: rate(current.bytesReceived, previous?.bytesReceived ?? 0),
-    upBytesPerSec: rate(current.bytesSent, previous?.bytesSent ?? 0),
-    bytesReceived: current.bytesReceived,
-    bytesSent: current.bytesSent,
-    messagesReceived: current.messagesReceived,
-    messagesSent: current.messagesSent,
-    connectedForMs:
-      current.connectedSinceMs === null
-        ? null
-        : Math.max(0, current.atMs - current.connectedSinceMs),
-    reconnects: current.reconnects,
-    droppedSends: current.droppedSends,
-  };
-}
-
-const BYTE_UNITS = ["B", "kB", "MB", "GB", "TB"];
 
 /** Decimal units, to three significant figures. */
 export function formatBytes(bytes: number): string {
-  let value = bytes;
+  const units = ["B", "kB", "MB", "GB", "TB"];
   let unit = 0;
-  while (value >= 1000 && unit < BYTE_UNITS.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  const decimals = unit === 0 || value >= 100 ? 0 : value >= 10 ? 1 : 2;
-  return `${value.toFixed(decimals)} ${BYTE_UNITS[unit]}`;
-}
-
-export function formatRate(bytesPerSec: number | null): string {
-  return bytesPerSec === null ? "--" : `${formatBytes(bytesPerSec)}/s`;
+  for (; bytes >= 1000 && unit < units.length - 1; unit += 1) bytes /= 1000;
+  const decimals = unit === 0 || bytes >= 100 ? 0 : bytes >= 10 ? 1 : 2;
+  return `${bytes.toFixed(decimals)} ${units[unit]}`;
 }
 
 /** Sub-millisecond round trips are real on localhost, so they keep decimals
  * rather than reading as "0 ms". */
 export function formatLatency(ms: number | null): string {
   if (ms === null) return "--";
-  if (ms < 1) return `${ms.toFixed(2)} ms`;
-  if (ms < 10) return `${ms.toFixed(1)} ms`;
-  return `${Math.round(ms)} ms`;
+  return ms < 1
+    ? `${ms.toFixed(2)} ms`
+    : ms < 10
+      ? `${ms.toFixed(1)} ms`
+      : `${Math.round(ms)} ms`;
 }
 
 export function formatDuration(ms: number | null): string {
   if (ms === null) return "--";
   const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
+  if (seconds < 60) return `${seconds}s`;
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-export const QUALITY_LABELS: Record<ConnectionQuality, string> = {
-  good: "Good",
-  fair: "Fair",
-  poor: "Poor",
-  unknown: "Measuring...",
-};
+export type ConnectionRow = { label: string; value: string; detail?: string };
+
+/** The connection pane's rows for the latest snapshot against the one before
+ * it. `status` stands in for the quality while the socket is not connected. */
+export function connectionRows(
+  current: ConnectionCounters | null,
+  previous: ConnectionCounters | null,
+  status: string | null,
+): ConnectionRow[] {
+  const seconds = current && previous && (current.atMs - previous.atMs) / 1000;
+  // A zero interval or a restarted counter gives no rate at all.
+  const traffic = (key: "bytesReceived" | "bytesSent") => {
+    if (current === null) return { value: "--" };
+    const delta = current[key] - (previous?.[key] ?? 0);
+    const rated = seconds !== null && seconds > 0 && delta >= 0;
+    const value = rated ? `${formatBytes(delta / seconds)}/s` : "--";
+    return { value, detail: `(${formatBytes(current[key])} total)` };
+  };
+  const trips = current?.roundTripsMs ?? [];
+  const middle = median(trips);
+  const since = current?.connectedSinceMs ?? null;
+  const reconnects = current?.reconnects ?? 0;
+  const dropped = current?.droppedSends ?? 0;
+  const rows: ConnectionRow[] = [
+    { label: "Quality", value: status ?? quality(middle) },
+    // The last round trip moves first when a link goes bad; the verdict is
+    // the median's.
+    {
+      label: "Latency",
+      value: formatLatency(trips.at(-1) ?? null),
+      detail: middle === null ? undefined : `(median ${formatLatency(middle)})`,
+    },
+    { label: "Down", ...traffic("bytesReceived") },
+    { label: "Up", ...traffic("bytesSent") },
+    {
+      label: "Messages",
+      value: current
+        ? `${current.messagesReceived} in, ${current.messagesSent} out`
+        : "--",
+    },
+    {
+      label: "Connected",
+      value: formatDuration(
+        since === null ? null : Math.max(0, current!.atMs - since),
+      ),
+      detail:
+        reconnects > 0
+          ? `(${reconnects} reconnect${reconnects === 1 ? "" : "s"})`
+          : undefined,
+    },
+  ];
+  if (dropped > 0)
+    rows.push({ label: "Dropped", value: `${dropped} sent while down` });
+  return rows;
+}
 
 const store = createStore<{
   /** Components asking for measurements; the socket pings only while there
@@ -168,24 +151,19 @@ export const connectionStats = {
   /** Start measuring, and return the function that stops. */
   watch: (): (() => void) => {
     store.set((state) => ({ watchers: state.watchers + 1 }));
-    return () =>
-      store.set((state) => ({ watchers: Math.max(0, state.watchers - 1) }));
+    return () => store.set((state) => ({ watchers: state.watchers - 1 }));
   },
-  record: (counters: ConnectionCounters): void => {
-    store.set((state) => ({ latest: counters, previous: state.latest }));
-  },
+  record: (counters: ConnectionCounters) =>
+    store.set((state) => ({ latest: counters, previous: state.latest })),
   /** Drop the snapshots of a connection that is being replaced. */
-  forget: (): void => {
-    store.set({ latest: null, previous: null });
-  },
+  forget: () => store.set({ latest: null, previous: null }),
 };
 
-/** The connection as it stands, or null before the first snapshot. */
-export function useConnectionReading(): ConnectionReading | null {
+export function useConnectionRows(status: string | null): ConnectionRow[] {
   const latest = store((state) => state.latest);
   const previous = store((state) => state.previous);
   return useMemo(
-    () => (latest === null ? null : readConnection(latest, previous)),
-    [latest, previous],
+    () => connectionRows(latest, previous, status),
+    [latest, previous, status],
   );
 }

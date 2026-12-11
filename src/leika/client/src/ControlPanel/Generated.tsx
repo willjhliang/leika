@@ -1,58 +1,84 @@
 import * as React from "react";
 
-import { useViewer } from "../ViewerContext";
-import { useThrottledMessageSender } from "../WebsocketUtils";
-import { GuiComponentContext } from "./GuiComponentContext";
-import { createGuiContainerOrderSelector } from "./guiContainerOrder";
-
 import ButtonComponent from "../components/Button";
-import SliderComponent from "../components/Slider";
-import NumberInputComponent from "../components/NumberInput";
-import TextInputComponent from "../components/TextInput";
-import ListComponent from "../components/List";
-import CheckboxComponent from "../components/Checkbox";
-import VectorComponent from "../components/Vector";
-import DropdownComponent from "../components/Dropdown";
-import ColorComponent from "../components/Color";
 import ButtonGroupComponent from "../components/ButtonGroup";
-import ToggleGroupComponent from "../components/ToggleGroup";
-import PlotlyComponent from "../components/PlotlyComponent";
-import TabGroupComponent from "../components/TabGroup";
+import CheckboxComponent from "../components/Checkbox";
+import ColorComponent from "../components/Color";
+import DividerComponent from "../components/Divider";
+import DropdownComponent from "../components/Dropdown";
 import FolderComponent from "../components/Folder";
 import FormComponent from "../components/Form";
-import MultiSliderComponent from "../components/MultiSlider";
-import UploadButtonComponent from "../components/UploadButton";
-import ProgressBarComponent from "../components/ProgressBar";
-import ImageComponent from "../components/Image";
 import HtmlComponent from "../components/Html";
-import VideoControlsComponent from "../components/VideoControls";
+import ImageComponent from "../components/Image";
+import ListComponent from "../components/List";
+import MultiSliderComponent from "../components/MultiSlider";
+import NumberInputComponent from "../components/NumberInput";
 import PlaybackComponent from "../components/Playback";
-import DividerComponent from "../components/Divider";
+import PlotlyComponent from "../components/PlotlyComponent";
+import ProgressBarComponent from "../components/ProgressBar";
+import SliderComponent from "../components/Slider";
+import TabGroupComponent from "../components/TabGroup";
+import TextInputComponent from "../components/TextInput";
+import ToggleGroupComponent from "../components/ToggleGroup";
+import UploadButtonComponent from "../components/UploadButton";
+import VectorComponent from "../components/Vector";
+import VideoControlsComponent from "../components/VideoControls";
+import { useViewer } from "../ViewerContext";
+import type { GuiComponentMessage } from "../WebsocketMessages";
+import { useThrottledMessageSender } from "../WebsocketUtils";
+import { GuiComponentContext } from "./GuiComponentContext";
 
-/** Root of generated inputs. */
+/** The component that draws each type of GUI element. */
+const COMPONENTS: {
+  [T in GuiComponentMessage["type"]]: React.ComponentType<
+    Extract<GuiComponentMessage, { type: T }>
+  >;
+} = {
+  GuiButtonGroupMessage: ButtonGroupComponent,
+  GuiButtonMessage: ButtonComponent,
+  GuiCheckboxMessage: CheckboxComponent,
+  GuiColorMessage: ColorComponent,
+  GuiDividerMessage: DividerComponent,
+  GuiDropdownMessage: DropdownComponent,
+  GuiFolderMessage: FolderComponent,
+  GuiFormMessage: FormComponent,
+  GuiHtmlMessage: HtmlComponent,
+  GuiImageMessage: ImageComponent,
+  GuiListMessage: ListComponent,
+  GuiMultiSliderMessage: MultiSliderComponent,
+  GuiNumberMessage: NumberInputComponent,
+  GuiPlaybackMessage: PlaybackComponent,
+  GuiPlotlyMessage: PlotlyComponent,
+  GuiProgressBarMessage: ProgressBarComponent,
+  GuiSliderMessage: SliderComponent,
+  GuiTabGroupMessage: TabGroupComponent,
+  GuiTextMessage: TextInputComponent,
+  GuiToggleGroupMessage: ToggleGroupComponent,
+  GuiUploadButtonMessage: UploadButtonComponent,
+  GuiVectorMessage: VectorComponent,
+  GuiVideoControlsMessage: VideoControlsComponent,
+};
+
+const NO_CHILDREN: string[] = [];
+
+/** A generated GUI: one container, and the services its controls share. */
 export default React.memo(function GeneratedGuiContainer({
   containerUuid,
 }: {
   containerUuid: string;
 }) {
-  const viewer = useViewer();
-  const updateGuiProps = viewer.guiActions.updateGuiProps;
+  const updateGuiProps = useViewer().guiActions.updateGuiProps;
   const messageSender = useThrottledMessageSender().send;
-
-  const setValue = React.useCallback(
-    (uuid: string, value: NonNullable<unknown>) => {
-      updateGuiProps(uuid, { value });
-      messageSender({
-        type: "GuiUpdateMessage",
-        uuid,
-        updates: { value },
-      });
-    },
-    [updateGuiProps, messageSender],
-  );
   const context = React.useMemo(
-    () => ({ GuiContainer, messageSender, setValue }),
-    [messageSender, setValue],
+    () => ({
+      GuiContainer,
+      messageSender,
+      setValue: (uuid: string, value: NonNullable<unknown>) => {
+        updateGuiProps(uuid, { value });
+        messageSender({ type: "GuiUpdateMessage", uuid, updates: { value } });
+      },
+    }),
+    [updateGuiProps, messageSender],
   );
   return (
     <GuiComponentContext.Provider value={context}>
@@ -66,19 +92,14 @@ const GuiContainer = React.memo(function GuiContainer({
   unwrapped = false,
 }: {
   containerUuid: string;
-  /** If true, render children directly into the nearest GUI stack. */
+  /** Render the children straight into the nearest GUI stack. */
   unwrapped?: boolean;
 }) {
-  const viewer = useViewer();
-  const selectOrder = React.useMemo(
-    () => createGuiContainerOrderSelector(containerUuid),
-    [containerUuid],
-  );
-  const guiIds = viewer.useGui(selectOrder);
-  const children = guiIds.map((uuid) => (
-    <GeneratedInput key={uuid} guiUuid={uuid} />
-  ));
-
+  const children = useViewer()
+    .useGui(
+      (state) => state.childrenFromContainerUuid[containerUuid] ?? NO_CHILDREN,
+    )
+    .map((uuid) => <GeneratedInput key={uuid} guiUuid={uuid} />);
   if (unwrapped) return <>{children}</>;
   return (
     <div
@@ -90,74 +111,18 @@ const GuiContainer = React.memo(function GuiContainer({
   );
 });
 
-/** A single generated GUI element. The keyed config subscription updates this
- * control independently; inserting or reordering siblings need not render it. */
-const GeneratedInput = React.memo(function GeneratedInput(props: {
+/** One GUI element, subscribed to its own config so that its updates render
+ * only it. Hiding unmounts: an element that comes back is rebuilt from the
+ * server's props, with no stale local state. */
+const GeneratedInput = React.memo(function GeneratedInput({
+  guiUuid,
+}: {
   guiUuid: string;
 }) {
-  const viewer = useViewer();
-  const conf = viewer.useGuiConfig(props.guiUuid);
-  if (conf === undefined) {
-    console.error("Tried to render non-existent component", props.guiUuid);
-    return null;
-  }
-  // Every GUI element carries `visible`, so it is honored once here rather
-  // than re-implemented in each component. Hiding unmounts: an element that
-  // comes back is rebuilt from the server's props, with no stale local state
-  // from before it was hidden.
-  if (!conf.props.visible) return null;
-  switch (conf.type) {
-    case "GuiFolderMessage":
-      return <FolderComponent {...conf} />;
-    case "GuiFormMessage":
-      return <FormComponent {...conf} />;
-    case "GuiTabGroupMessage":
-      return <TabGroupComponent {...conf} />;
-    case "GuiPlaybackMessage":
-      return <PlaybackComponent {...conf} />;
-    case "GuiVideoControlsMessage":
-      return <VideoControlsComponent {...conf} />;
-    case "GuiHtmlMessage":
-      return <HtmlComponent {...conf} />;
-    case "GuiDividerMessage":
-      return <DividerComponent />;
-    case "GuiPlotlyMessage":
-      return <PlotlyComponent {...conf} />;
-    case "GuiImageMessage":
-      return <ImageComponent {...conf} />;
-    case "GuiButtonMessage":
-      return <ButtonComponent {...conf} />;
-    case "GuiUploadButtonMessage":
-      return <UploadButtonComponent {...conf} />;
-    case "GuiSliderMessage":
-      return <SliderComponent {...conf} />;
-    case "GuiMultiSliderMessage":
-      return <MultiSliderComponent {...conf} />;
-    case "GuiNumberMessage":
-      return <NumberInputComponent {...conf} />;
-    case "GuiTextMessage":
-      return <TextInputComponent {...conf} />;
-    case "GuiListMessage":
-      return <ListComponent {...conf} />;
-    case "GuiCheckboxMessage":
-      return <CheckboxComponent {...conf} />;
-    case "GuiVectorMessage":
-      return <VectorComponent {...conf} />;
-    case "GuiDropdownMessage":
-      return <DropdownComponent {...conf} />;
-    case "GuiColorMessage":
-      return <ColorComponent {...conf} />;
-    case "GuiButtonGroupMessage":
-      return <ButtonGroupComponent {...conf} />;
-    case "GuiToggleGroupMessage":
-      return <ToggleGroupComponent {...conf} />;
-    case "GuiProgressBarMessage":
-      return <ProgressBarComponent {...conf} />;
-    default:
-      assertNeverType(conf);
-  }
+  const config = useViewer().useGuiConfig(guiUuid);
+  if (config === undefined || !config.props.visible) return null;
+  const Component = COMPONENTS[config.type] as React.ComponentType<
+    typeof config
+  >;
+  return <Component {...config} />;
 });
-
-function assertNeverType(x: never): never {
-  throw new Error(`Unexpected GUI component: ${JSON.stringify(x)}`);
-}

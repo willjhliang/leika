@@ -1,235 +1,191 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { build } from "vite";
-import { afterEach, describe, expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import {
   createThirdPartyNotices,
   packageRootForModule,
-  packageRootsForBundlerRuntime,
-  packageRootsForCssImports,
   renderThirdPartyNotices,
 } from "../vite-plugin-third-party-notices.mts";
 
-const temporaryDirectories: string[] = [];
+type Files = Record<string, string>;
+type PackageOptions = {
+  at?: string;
+  license?: string | null;
+  manifest?: object;
+  entry?: string;
+};
 
-function temporaryDirectory(): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "leika-notices-"));
-  temporaryDirectories.push(directory);
-  return directory;
-}
-
-function packageFixture(
-  parent: string,
-  name: string,
-  version: string,
-  licenseText?: string,
-): string {
-  const root = path.join(parent, "node_modules", ...name.split("/"));
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(
-    path.join(root, "package.json"),
-    JSON.stringify({
-      name,
-      version,
-      license: "MIT",
-      repository: { url: "https://example.test/" + name },
-    }),
-  );
-  fs.writeFileSync(path.join(root, "index.js"), "export default true;\n");
-  if (licenseText !== undefined) {
-    fs.writeFileSync(path.join(root, "LICENSE"), licenseText);
+/** Write `files` (relative path to content) into a fresh directory. */
+function project(files: Files): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "leika-notices-"));
+  onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
   }
   return root;
 }
 
-afterEach(() => {
-  for (const directory of temporaryDirectories.splice(0)) {
-    fs.rmSync(directory, { recursive: true, force: true });
+/** An installed package under `at`; `license: null` omits its LICENSE file. */
+function installed(name: string, options: PackageOptions = {}): Files {
+  const root = `${options.at ?? ""}node_modules/${name}/`;
+  const license =
+    options.license === undefined ? name + " license" : options.license;
+  return {
+    [root + "package.json"]: JSON.stringify({
+      name,
+      version: "1.0.0",
+      license: "MIT",
+      repository: { url: "https://example.test/" + name },
+      ...options.manifest,
+    }),
+    [root + "index.js"]: options.entry ?? "export default true;\n",
+    ...(license === null ? {} : { [root + "LICENSE"]: license }),
+  };
+}
+
+const packageRoots = (root: string, files: Files) =>
+  Object.keys(files)
+    .filter((file) => file.endsWith("package.json"))
+    .map((file) => path.join(root, path.dirname(file)));
+
+const noticeKeys = (notices: string) =>
+  notices
+    .split("=".repeat(80) + "\n")
+    .slice(1)
+    .map((block) => block.split("\n")[0]);
+
+it("lists every package of the main and worker builds, CSS and bundlers", async () => {
+  const root = project({
+    "src/index.css": [
+      '@import "css-runtime";',
+      "@import url('@scope/theme/theme.css') layer(theme);",
+      "@import url(css-runtime/print.css) print;",
+      '@import url("./local.css");',
+      '@import url("https://example.test/external.css");',
+    ].join("\n"),
+    "index.html": '<script type="module" src="/main.js"></script>\n',
+    "main.js": [
+      'import value from "main-runtime";',
+      'new Worker(new URL("./worker.js", import.meta.url), { type: "module" });',
+      "console.log(value);",
+    ].join("\n"),
+    "worker.js": [
+      'import "hast-util-to-string";',
+      'import value from "worker-runtime";',
+      "console.log(value);",
+    ].join("\n"),
+    ...installed("css-runtime"),
+    ...installed("@scope/theme"),
+    ...installed("esbuild"),
+    ...installed("rollup"),
+    ...installed("vite"),
+    ...installed("main-runtime", {
+      entry: 'export { default } from "@nested/dependency";\n',
+    }),
+    ...installed("@nested/dependency", { at: "node_modules/main-runtime/" }),
+    // A second, identical copy of css-runtime, bundled into the worker.
+    ...installed("worker-runtime", {
+      entry: 'export { default } from "css-runtime";\n',
+    }),
+    ...installed("css-runtime", { at: "node_modules/worker-runtime/" }),
+    // A tarball without a license file, which a reviewed override covers.
+    ...installed("hast-util-to-string", {
+      manifest: { version: "2.0.0" },
+      license: null,
+    }),
+  });
+  const { plugin, workerPlugins } = createThirdPartyNotices(
+    path.join(root, "src/index.css"),
+  );
+  const outDir = path.join(root, "build");
+
+  await build({
+    build: { outDir },
+    configFile: false,
+    logLevel: "silent",
+    plugins: [plugin],
+    root,
+    worker: { format: "es", plugins: workerPlugins },
+  });
+
+  const output = path.join(outDir, "THIRD_PARTY_NOTICES.txt");
+  const notices = fs.readFileSync(output, "utf8");
+  expect(notices).toMatch(/^LEIKA BROWSER CLIENT THIRD-PARTY NOTICES\n/);
+  expect(notices).toContain(
+    [
+      "css-runtime@1.0.0",
+      "Declared license: MIT",
+      "Repository: https://example.test/css-runtime",
+      "",
+      "-".repeat(80),
+      "License document: LICENSE",
+      "-".repeat(80),
+      "css-runtime license",
+      "",
+    ].join("\n"),
+  );
+  expect(notices).toContain(
+    "Source: https://github.com/rehypejs/rehype-minify/",
+  );
+  expect(notices).toContain("Copyright (c) 2016 Titus Wormer");
+  // Sorted, each once, with no local or remote stylesheet.
+  expect(noticeKeys(notices)).toEqual([
+    "@nested/dependency@1.0.0",
+    "@scope/theme@1.0.0",
+    "css-runtime@1.0.0",
+    "esbuild@1.0.0",
+    "hast-util-to-string@2.0.0",
+    "main-runtime@1.0.0",
+    "rollup@1.0.0",
+    "vite@1.0.0",
+    "worker-runtime@1.0.0",
+  ]);
+});
+
+it("maps module ids to package roots", () => {
+  const root = project(installed("@scope/example"));
+  const scoped = path.join(root, "node_modules/@scope/example");
+  const cases: [string, string | null][] = [
+    ["\0" + path.join(scoped, "dist/index.js") + "?commonjs-entry", scoped],
+    [path.join(scoped, "index.js").replaceAll("/", "\\"), scoped],
+    [path.join(root, "src/index.ts"), null],
+    [path.join(root, "node_modules/missing/index.js"), null],
+  ];
+  for (const [id, expected] of cases) {
+    expect(packageRootForModule(id), id).toBe(expected);
   }
 });
 
-describe("third-party notices", () => {
-  it("combines CSS, bundler, main, and worker production roots", async () => {
-    const directory = temporaryDirectory();
-    const css = path.join(directory, "src", "index.css");
-    fs.mkdirSync(path.dirname(css), { recursive: true });
-    fs.writeFileSync(css, '@import "css-runtime";\n');
-    packageFixture(directory, "css-runtime", "1.0.0", "css license");
-    packageFixture(directory, "esbuild", "1.0.0", "esbuild license");
-    packageFixture(directory, "rollup", "1.0.0", "rollup license");
-    packageFixture(directory, "vite", "1.0.0", "vite license");
-    packageFixture(directory, "main-runtime", "1.0.0", "main license");
-    packageFixture(directory, "worker-runtime", "1.0.0", "worker license");
-    fs.writeFileSync(
-      path.join(directory, "index.html"),
-      '<script type="module" src="/main.js"></script>\n',
-    );
-    fs.writeFileSync(
-      path.join(directory, "main.js"),
-      [
-        'import value from "main-runtime";',
-        'new Worker(new URL("./worker.js", import.meta.url), { type: "module" });',
-        "console.log(value);",
-      ].join("\n"),
-    );
-    fs.writeFileSync(
-      path.join(directory, "worker.js"),
-      'import value from "worker-runtime"; console.log(value);\n',
-    );
-    const notices = createThirdPartyNotices(css);
-    const output = path.join(directory, "build");
-
-    await build({
-      build: { outDir: output },
-      configFile: false,
-      logLevel: "silent",
-      plugins: [notices.plugin],
-      root: directory,
-      worker: { format: "es", plugins: notices.workerPlugins },
-    });
-    const source = fs.readFileSync(
-      path.join(output, "THIRD_PARTY_NOTICES.txt"),
-      "utf8",
-    );
-
-    for (const packageKey of [
-      "css-runtime@1.0.0",
-      "esbuild@1.0.0",
-      "main-runtime@1.0.0",
-      "rollup@1.0.0",
-      "vite@1.0.0",
-      "worker-runtime@1.0.0",
-    ]) {
-      expect(source).toContain(packageKey);
-    }
-  });
-
-  it("resolves scoped, nested, queried, and Windows-style module identifiers", () => {
-    const directory = temporaryDirectory();
-    const root = packageFixture(
-      directory,
-      "@scope/example",
-      "1.0.0",
-      "full text",
-    );
-    const nested = packageFixture(
-      path.join(directory, "node_modules", "parent"),
-      "@nested/example",
-      "2.0.0",
-      "nested full text",
-    );
-
-    expect(
-      packageRootForModule(
-        path.join(root, "dist", "index.js") + "?commonjs-entry",
-      ),
-    ).toBe(root);
-    expect(
-      packageRootForModule(path.join(nested, "index.js").replaceAll("/", "\\")),
-    ).toBe(nested);
-    expect(
-      packageRootForModule(path.join(directory, "src", "index.ts")),
-    ).toBeNull();
-  });
-
-  it("attributes virtual runtime helpers to their bundler generators", () => {
-    const directory = temporaryDirectory();
-    const reference = path.join(directory, "src", "index.css");
-    const esbuild = packageFixture(
-      directory,
-      "esbuild",
-      "0.28.1",
-      "esbuild license",
-    );
-    const vite = packageFixture(directory, "vite", "7.0.0", "vite license");
-    const rollup = packageFixture(
-      directory,
-      "rollup",
-      "4.0.0",
-      "rollup license",
-    );
-
-    expect(packageRootsForBundlerRuntime(reference)).toEqual(
-      [esbuild, rollup, vite].sort(),
-    );
-  });
-
-  it("discovers every bare CSS import without treating local files as packages", () => {
-    const directory = temporaryDirectory();
-    const css = path.join(directory, "src", "index.css");
-    fs.mkdirSync(path.dirname(css), { recursive: true });
-    const alpha = packageFixture(directory, "alpha", "1.0.0", "alpha license");
-    const beta = packageFixture(
-      directory,
-      "@scope/beta",
-      "2.0.0",
-      "beta license",
-    );
-    fs.writeFileSync(
-      css,
-      [
-        '@import "alpha";',
-        "@import url('@scope/beta/theme.css') layer(theme);",
-        "@import url(alpha/print.css) print;",
-        '@import url("./local.css");',
-        '@import url("https://example.test/external.css");',
-      ].join("\n"),
-    );
-
-    expect(packageRootsForCssImports(css)).toEqual([beta, alpha].sort());
-  });
-
-  it("preserves complete license documents and deterministic package order", () => {
-    const directory = temporaryDirectory();
-    const zeta = packageFixture(
-      directory,
-      "zeta",
-      "1.0.0",
-      "zeta full license",
-    );
-    const alpha = packageFixture(
-      directory,
-      "alpha",
-      "2.0.0",
-      "alpha full license",
-    );
-
-    const notices = renderThirdPartyNotices([zeta, alpha, alpha]);
-
-    expect(notices).toContain(
-      "the Vite/Rollup/esbuild generators of virtual runtime helper modules.",
-    );
-    expect(notices.indexOf("alpha@2.0.0")).toBeLessThan(
-      notices.indexOf("zeta@1.0.0"),
-    );
-    expect(notices.match(/^alpha@2\.0\.0$/gm)).toHaveLength(1);
-    expect(notices).toContain("alpha full license");
-    expect(notices).toContain("zeta full license");
-  });
-
-  it("rejects a bundled package without a full license document", () => {
-    const directory = temporaryDirectory();
-    const root = packageFixture(directory, "missing-license", "1.0.0");
-
-    expect(() => renderThirdPartyNotices([root])).toThrow(
-      "has no top-level license file",
-    );
-  });
-
-  it("uses reviewed exact-version overrides for npm tarballs that omit licenses", () => {
-    const client = fileURLToPath(new URL("..", import.meta.url));
-    const notices = renderThirdPartyNotices([
-      path.join(client, "node_modules", "hast-util-to-string"),
-      path.join(client, "node_modules", "react-remove-scroll-bar"),
-    ]);
-
-    expect(notices).toContain("hast-util-to-string@2.0.0");
-    expect(notices).toContain("Copyright (c) 2016 Titus Wormer");
-    expect(notices).toContain("react-remove-scroll-bar@2.3.8");
-    expect(notices).toContain("Copyright (c) 2025 Anton Korzunov");
-  });
+it.each([
+  [
+    "no license file or override",
+    installed("bare", { license: null }),
+    "Bundled package bare@1.0.0 has no top-level license file",
+  ],
+  [
+    "no license identifier",
+    installed("unlicensed", { manifest: { license: undefined } }),
+    "Bundled package unlicensed@1.0.0 lacks a license identifier",
+  ],
+  [
+    "no version",
+    installed("unversioned", { manifest: { version: undefined } }),
+    "Bundled package manifest lacks a string name/version",
+  ],
+  [
+    "conflicting copies",
+    {
+      ...installed("twin"),
+      ...installed("twin", { at: "node_modules/other/", license: "other" }),
+    },
+    "Conflicting bundled copies of twin@1.0.0",
+  ],
+])("rejects a package with %s", (_, files, message) => {
+  const roots = packageRoots(project(files), files);
+  expect(() => renderThirdPartyNotices(roots)).toThrow(message);
 });
