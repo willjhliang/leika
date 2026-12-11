@@ -47,11 +47,12 @@ import {
 const FORMATS: ColorFormat[] = ["hex", "rgb", "css", "hsl"];
 const CHECKERBOARD =
   'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYGAQYcAP3uCTZhw1gGGYhAGBZIA/nYDCgBDAm9BGDWAAJyRCgLaBCAAgXwixzAS0pgAAAABJRU5ErkJggg==") left center';
-// Matches a stock slider thumb's outline: 1px in `--input`. The block pointer
-// is a bare span, so it spells the border out; the slider thumbs already carry
-// it from the Slider base and only restate it here for the same reason.
+// A ring of white around the color it stands on, lifted the way a slider's
+// knob is, so it reads over any color in either theme. The block pointer is a
+// bare span, so it spells all of this out; on the slider thumbs it replaces
+// the knob's own white fill and shadow.
 const COLOR_POINTER_CLASS =
-  "size-4 rounded-full border border-input shadow-[0_0_0_1px_var(--background)]";
+  "size-4 rounded-full border-2 border-white shadow-[0_0_0_1px_oklch(0_0_0/18%),0_1px_3px_oklch(0_0_0/25%)]";
 // The footer packs the eyedropper, the format select, and the output fields
 // onto one popover line, so those controls run a step below stock form sizing.
 const FOOTER_CONTROL_CLASS = "h-6 text-xs font-normal leading-none";
@@ -515,7 +516,7 @@ function ColorPicker({
               FOOTER_CONTROL_CLASS,
               // `data-[size=sm]` outranks a plain height utility, so the
               // shared height has to be restated in the same variant.
-              "w-[4.5rem] shrink-0 rounded-lg px-2 data-[size=sm]:h-6",
+              "w-[4.5rem] shrink-0 px-2 data-[size=sm]:h-6",
             )}
             aria-label="Color format"
             data-leika-color-format

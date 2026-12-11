@@ -3,9 +3,9 @@
  * foreground heading; a panel full of those competes with the values, so
  * labels are muted and normal-weight instead. Layout is left to the caller.
  *
- * Also worn by the settings rows and by a media preview's title, which are
- * not GUI labels but are doing the same job: naming a thing without drowning
- * it out. Changing this changes all three.
+ * Also worn by things that are not GUI labels but do the same job -- the
+ * settings rows, say -- naming a thing without drowning it out. Changing this
+ * changes all of them.
  *
  * Its own module rather than `common.tsx` so that file keeps exporting only
  * components, which is what fast refresh needs to swap them in place. */

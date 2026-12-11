@@ -48,7 +48,9 @@ function Slider({
           data-slot="slider-track"
           style={trackStyle}
           className={cn(
-            "relative grow overflow-hidden rounded-full bg-muted select-none data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1",
+            // Leika: a thin translucent track, so it reads on the grey chrome
+            // as well as on a card, where the muted fill would vanish.
+            "relative grow overflow-hidden rounded-full bg-foreground/10 select-none data-horizontal:h-1 data-horizontal:w-full data-vertical:h-full data-vertical:w-1",
             trackClassName,
           )}
         >
@@ -67,9 +69,13 @@ function Slider({
             style={thumbStyle}
             className={cn(
               // The thumb is a div wrapping the range input that actually
-              // takes focus, so the focus border keys off the input via `has-`
+              // takes focus, so the focus ring keys off the input via `has-`
               // rather than off the thumb itself.
-              "relative block size-3 shrink-0 rounded-full border border-input bg-white transition-colors select-none after:absolute after:-inset-2 hover:border-ring has-[:focus-visible]:border-ring has-[:focus-visible]:outline-hidden active:border-ring disabled:pointer-events-none disabled:opacity-50",
+              //
+              // Leika: a macOS knob -- white in either theme, lifted by the
+              // raised elevation plus a firmer drop so it reads on a white
+              // card, ringed in the focus colour when the keys are on it.
+              "relative block size-3.5 shrink-0 rounded-full bg-white shadow-[var(--leika-shadow-raised),0_1px_3px_oklch(0_0_0/18%)] transition-shadow select-none after:absolute after:-inset-2 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/40 has-[:focus-visible]:outline-hidden disabled:pointer-events-none disabled:opacity-50",
               thumbClassName,
             )}
           />

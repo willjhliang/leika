@@ -22,7 +22,7 @@ const EDITABLE_ROWS = 3;
  * `text-sm` is also the base a markdown document is set from here: the panel's
  * own size, so prose lines up with the inputs above and below it. A preview
  * dialog, which has no inputs to line up with, sets a larger one. */
-const READING = "min-w-0 rounded-lg bg-muted px-2.5 text-sm";
+const READING = "min-w-0 rounded-md bg-muted px-2.5 text-sm";
 
 export default function TextInputComponent({
   uuid,

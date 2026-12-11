@@ -42,8 +42,10 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
           portal order. Raising only this popup would strand its own backdrop,
           previews, selects, and tooltips underneath it. */}
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+        {/* Titled the way a pane is: the panel's own size at medium weight,
+            beside the muted close. */}
         <DialogHeader>
-          <DialogTitle>{conf.title}</DialogTitle>
+          <DialogTitle className="text-sm">{conf.title}</DialogTitle>
         </DialogHeader>
         <GeneratedGuiContainer containerUuid={conf.uuid} />
       </DialogContent>

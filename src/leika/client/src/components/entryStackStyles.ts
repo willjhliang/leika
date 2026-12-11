@@ -24,10 +24,11 @@ export type EntryRow = {
 
 /** The shape a row's text box wears where it is drawn.
  *
- * Aloft it is a box of its own: full rounding, opaque -- and opaque at once,
- * or it is a see-through row for most of the drag. Otherwise it wears the
- * shape of the place it is DRAWN in, since rows an entry displaces take over
- * the ends it left.
+ * Aloft it is a box of its own: full rounding, lifted off the list by the
+ * floating elevation, and opaque at once -- its card fill always is, and it
+ * must not ease in, or it is a see-through row for most of the drag.
+ * Otherwise it wears the shape of the place it is DRAWN in, since rows an
+ * entry displaces take over the ends it left.
  */
 export function entryBoxClassName({ slot, aloft, count }: EntryRow) {
   return cn(
@@ -39,7 +40,7 @@ export function entryBoxClassName({ slot, aloft, count }: EntryRow) {
     // caret, when the browser rightly shows where the typing is going instead.
     "text-ellipsis",
     aloft
-      ? "bg-(--leika-panel-surface) pr-10 transition-none"
+      ? "pr-10 shadow-(--leika-shadow-floating) transition-none"
       : cn(slot > 0 && "rounded-t-none", slot < count - 1 && "rounded-b-none"),
   );
 }

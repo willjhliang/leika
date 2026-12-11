@@ -27,7 +27,9 @@ function ProgressTrack({ className, ...props }: ProgressPrimitive.Track.Props) {
   return (
     <ProgressPrimitive.Track
       className={cn(
-        "relative flex h-1 w-full items-center overflow-x-hidden rounded-full bg-muted",
+        // Leika: the thin translucent track the slider runs on, so it reads on
+        // the grey chrome as well as on a card.
+        "relative flex h-1 w-full items-center overflow-x-hidden rounded-full bg-foreground/10",
         className,
       )}
       data-slot="progress-track"

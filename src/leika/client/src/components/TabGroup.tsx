@@ -8,9 +8,13 @@ import { useViewer } from "../ViewerContext";
 import { GuiTabGroupMessage } from "../WebsocketMessages";
 import { IconHtml } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
+import { SEGMENT_TRACK_CLASS } from "./segmentedStyles";
 
 /** A GUI tab group: a strip of tabs over their containers, with every tab's
  * contents kept mounted so renderers and half-typed values survive a switch.
+ *
+ * The strip is Rex's segmented control, the same track a row of toggles is
+ * drawn on, with the selected tab raised off it.
  *
  * The strip wraps rather than scrolling: a tab whose words are cut off at an
  * edge, with no scrollbar to say there is more, is a tab nobody can read. It is
@@ -35,8 +39,7 @@ export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
   return (
     <Tabs value={activeTab} onValueChange={(next) => setSelected(String(next))}>
       <TabsList
-        variant="line"
-        className="h-auto! w-full min-w-0 flex-wrap justify-start"
+        className={cn(SEGMENT_TRACK_CLASS, "h-auto! w-full justify-start")}
         data-leika-tabs-list
       >
         {tabs.map((tab) => (
@@ -47,7 +50,9 @@ export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
             // A lone tab is the group's whole title and takes the whole row;
             // the cap exists so that in a CROWD no one tab hogs the strip.
             className={cn(
-              "min-w-0 flex-auto",
+              "h-6 min-w-0 flex-auto text-muted-foreground",
+              "data-active:bg-(--segment-on) data-active:shadow-(--leika-shadow-raised) group-data-[variant=default]/tabs-list:data-active:shadow-(--leika-shadow-raised)",
+              "dark:data-active:border-transparent dark:data-active:bg-(--segment-on)",
               tabs.length > 1 ? "max-w-[min(100%,14rem)]" : "max-w-full",
             )}
             data-leika-tab

@@ -283,6 +283,14 @@
   & [data-slot="input"] {
     @apply py-0;
   }
+
+  /* A segment sits inside its track's 2px inset, so the track is what takes
+     the row's 24px. More specific than the rule above, which it overrides. */
+  &
+    [data-leika-group-run]
+    > :is([data-slot="button"], [data-slot="toggle-group-item"]) {
+    @apply h-5;
+  }
 }
 
 /* How wide a document is, which is the one thing typeset leaves to whoever

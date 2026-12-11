@@ -8,7 +8,16 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 
-/** A folder's collapsible chrome. */
+/** A folder's collapsible chrome, drawn as a sidebar section in the manner of
+ * Rex's "Working" and "Done": a quiet label over its rows, with no card or
+ * rule around them, and clear space above it to say where one section ends
+ * and the next begins. The collapse chevron is furniture, so it stays out of
+ * sight until the pointer or the keys are on the heading -- except on a
+ * screen without hover, where nothing would ever bring it out.
+ *
+ * A section inside another is a step quieter: regular weight rather than
+ * medium, and closer to the rows above it, so the outer heading still reads
+ * as the one that divides the panel. */
 export function GuiSection({
   uuid,
   label,
@@ -27,23 +36,37 @@ export function GuiSection({
     <Accordion
       value={opened && !isEmpty ? [uuid] : []}
       onValueChange={(next) => setOpened(next.includes(uuid))}
+      // The section reaches a step past the column on either side, and its
+      // header and rows step back in by the same amount. Its contents clip
+      // while they animate open, and a raised control's edge and a focused
+      // field's ring are drawn OUTSIDE the box -- so a full-width row cut
+      // against the clip lost both sides of them. The step is the room they
+      // are drawn in.
+      className="-mx-1 w-auto pt-3 in-data-leika-section-contents:pt-1"
       data-leika-section="folder"
     >
       <AccordionItem value={uuid} disabled={isEmpty}>
-        {/* Header and contents both run a step tighter than the stock 2.5:
-            sections stack many rows deep in a narrow panel, so their padding
-            keeps the same rhythm as the controls they hold. */}
-        <AccordionTrigger data-leika-section-trigger className="min-w-0 py-2">
+        <AccordionTrigger
+          data-leika-section-trigger
+          className={[
+            "min-w-0 items-center px-1 py-1 text-xs text-muted-foreground hover:text-foreground hover:no-underline",
+            "in-data-leika-section-contents:font-normal",
+            "**:data-[slot=accordion-trigger-icon]:transition-opacity",
+            "[@media(hover:hover)]:**:data-[slot=accordion-trigger-icon]:opacity-0",
+            "hover:**:data-[slot=accordion-trigger-icon]:opacity-100",
+            "focus-visible:**:data-[slot=accordion-trigger-icon]:opacity-100",
+          ].join(" ")}
+        >
           <HoverScrollText>{label}</HoverScrollText>
         </AccordionTrigger>
-        {/* The top padding is not rhythm, it is clearance. A panel that
-            animates its own height has to clip, and a slider's thumb is drawn
-            4px above the 4px track it is centred on -- so a slider as the first
-            row sat flush against that clip and lost the top of its circle.
-            Stock `pt-0` is what put it there. The 4px here is exactly that
-            overhang, so the thumb lands on the clip edge rather than inside
-            it: enough to draw the whole circle, with nothing to spare. */}
-        <AccordionContent data-leika-section-contents className="pt-1 pb-2">
+        {/* The top padding is clearance as well as rhythm. A slider's knob is
+            drawn 5px above the 4px track it is centred on, and a focused
+            field's ring 3px outside its edge; as the first row, either sat
+            flush against the clip and lost its top. */}
+        <AccordionContent
+          data-leika-section-contents
+          className="px-1 pt-1.5 pb-1"
+        >
           {children}
         </AccordionContent>
       </AccordionItem>

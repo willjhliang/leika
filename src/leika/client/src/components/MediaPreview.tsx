@@ -10,7 +10,6 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { HintTooltip } from "./common";
-import { guiLabelClassName } from "./guiLabelStyles";
 import {
   PREVIEW_FULLSCREEN_ATTR,
   usePreviewFullscreen,
@@ -292,14 +291,9 @@ export function MediaPreview({
         {...{ [PREVIEW_FULLSCREEN_ATTR]: fullscreen ? "true" : undefined }}
       >
         <DialogHeader>
-          {/* Quiet, the way a GUI label is quiet, and for the same reason: it
-              names what is under it, and a name set as loudly as a heading
-              competes with the one thing the popup was opened to show. A
-              modal's title is a heading because a modal is a page of its own;
-              a preview's is a caption. */}
-          <DialogTitle className={cn(guiLabelClassName, "text-sm")}>
-            {title}
-          </DialogTitle>
+          {/* Titled the way a pane is: the panel's own size at medium weight,
+              so a preview reads as the pane it came from, opened out. */}
+          <DialogTitle className="text-sm">{title}</DialogTitle>
         </DialogHeader>
         <FullscreenCorner
           fullscreen={fullscreen}

@@ -28,8 +28,8 @@ import { isMac } from "./utils/platform";
 type CommandAction = {
   id: string;
   label: string;
-  /** Display form of the command's hotkey, if it has one. */
-  shortcut?: string;
+  /** The keys of the command's hotkey as they are drawn, one keycap each. */
+  shortcut?: string[];
   disabled?: boolean;
   onClick?: () => void;
   iconHtml?: string;
@@ -62,17 +62,17 @@ function hotkeyToStrings(
   ];
 }
 
-/** Format a hotkey for display (e.g. "R" + "cmd/ctrl+shift" -> "Cmd+Shift+R" or "Ctrl+Shift+R"). */
-function formatHotkey(key: HotkeyKey, modifier: KeyModifier | null): string {
-  return hotkeyParts(key, modifier)
-    .map((part) => {
-      const lower = part.toLowerCase();
-      if (lower === "cmd/ctrl") return isMac ? "⌘" : "Ctrl+";
-      if (lower === "shift") return isMac ? "⇧" : "Shift+";
-      if (lower === "alt") return isMac ? "⌥" : "Alt+";
-      return part;
-    })
-    .join("");
+/** The keys of a hotkey as they are drawn, one keycap each: the platform's
+ * symbols on a Mac (e.g. "R" + "cmd/ctrl+shift" -> ⌘ ⇧ R), their names
+ * elsewhere (Ctrl Shift R). */
+function hotkeyKeycaps(key: HotkeyKey, modifier: KeyModifier | null): string[] {
+  return hotkeyParts(key, modifier).map((part) => {
+    const lower = part.toLowerCase();
+    if (lower === "cmd/ctrl") return isMac ? "⌘" : "Ctrl";
+    if (lower === "shift") return isMac ? "⇧" : "Shift";
+    if (lower === "alt") return isMac ? "⌥" : "Alt";
+    return part;
+  });
 }
 
 /** Build searchable entries from the registered command map. */
@@ -91,7 +91,7 @@ function useCommandActions(
           // The hotkey rides in its own slot rather than being appended to the
           // label, which is what CommandShortcut is for.
           shortcut: hotkey
-            ? formatHotkey(hotkey, command.props.modifier)
+            ? hotkeyKeycaps(hotkey, command.props.modifier)
             : undefined,
           disabled,
           onClick: disabled ? undefined : () => onTrigger(command.uuid),
@@ -213,6 +213,9 @@ export function CommandPalette() {
                 id={"leika-command-" + action.id}
                 value={action.id}
                 keywords={action.keywords}
+                // Rounded a step inside the picker's own rounding, as Rex's
+                // rows are.
+                className="in-data-[slot=dialog-content]:rounded-md!"
                 data-leika-command-action
                 disabled={action.disabled}
                 onSelect={() => triggerAction(action)}
@@ -228,7 +231,16 @@ export function CommandPalette() {
                   {action.label}
                 </HoverScrollText>
                 {action.shortcut ? (
-                  <CommandShortcut>{action.shortcut}</CommandShortcut>
+                  <CommandShortcut className="flex gap-0.5 tracking-normal">
+                    {action.shortcut.map((keycap, index) => (
+                      <kbd
+                        key={index}
+                        className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-[4px] bg-muted px-1 font-sans text-[10px] leading-none font-medium text-muted-foreground group-data-selected/command-item:bg-card group-data-selected/command-item:shadow-(--leika-shadow-raised)"
+                      >
+                        {keycap}
+                      </kbd>
+                    ))}
+                  </CommandShortcut>
                 ) : null}
               </CommandItem>
             ))}
