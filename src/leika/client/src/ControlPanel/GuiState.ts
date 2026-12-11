@@ -3,7 +3,6 @@ import { createStore, createKeyedStore } from "../store";
 
 import {
   CommandUpdateMessage,
-  GuiCloseModalMessage,
   GuiComponentMessage,
   GuiFormSubmitMessage,
   GuiModalMessage,
@@ -58,7 +57,6 @@ export type GuiTab = Pick<GuiTabMessage, "uuid" | "props">;
 export type GuiStateMessage =
   | GuiComponentMessage
   | GuiModalMessage
-  | GuiCloseModalMessage
   | GuiRemoveMessage
   | GuiUpdateMessage
   | GuiTabMessage
@@ -73,7 +71,6 @@ export function isGuiStateMessage(
 ): message is GuiStateMessage {
   switch (message.type) {
     case "GuiModalMessage":
-    case "GuiCloseModalMessage":
     case "GuiRemoveMessage":
     case "GuiUpdateMessage":
     case "GuiTabMessage":
@@ -251,6 +248,12 @@ export function createGuiState() {
           break;
         }
         case "GuiRemoveMessage":
+          // A modal closes through the same removal as any container.
+          if (
+            modals?.has(message.uuid) ??
+            state.modals.some((modal) => modal.uuid === message.uuid)
+          )
+            editModals().delete(message.uuid);
           remove([...message.removed_uuids, message.uuid]);
           break;
         case "GuiTabMessage":
@@ -270,10 +273,6 @@ export function createGuiState() {
         }
         case "GuiModalMessage":
           editModals().set(message.uuid, message);
-          break;
-        case "GuiCloseModalMessage":
-          editModals().delete(message.uuid);
-          remove(message.removed_uuids);
           break;
         case "GuiFormSubmitMessage": {
           const previous = draft.lastFormSubmit ?? state.lastFormSubmit;

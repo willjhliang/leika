@@ -17,6 +17,15 @@ embedded Viser scene, and consume that click.
 .. autoclass:: GuiApi
    :members:
 
+.. autoclass:: GuiOptions
+   :members:
+
+.. autoclass:: GuiInputOptions
+   :members:
+
+.. autoclass:: GuiButtonOptions
+   :members:
+
 .. autoclass:: GuiContainer
    :members:
 

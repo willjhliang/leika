@@ -1,5 +1,8 @@
 from ._client_handle import ClientHandle as ClientHandle
 from ._gui_api import GuiApi as GuiApi
+from ._gui_api import GuiButtonOptions as GuiButtonOptions
+from ._gui_api import GuiInputOptions as GuiInputOptions
+from ._gui_api import GuiOptions as GuiOptions
 from ._gui_handles import CommandEvent as CommandEvent
 from ._gui_handles import CommandHandle as CommandHandle
 from ._gui_handles import FileContent as FileContent
@@ -33,13 +36,13 @@ from ._gui_handles import GuiToggleGroupHandle as GuiToggleGroupHandle
 from ._gui_handles import GuiUploadButtonHandle as GuiUploadButtonHandle
 from ._gui_handles import GuiVectorHandle as GuiVectorHandle
 from ._gui_handles import GuiVideoControlsHandle as GuiVideoControlsHandle
+from ._gui_handles import NotificationHandle as NotificationHandle
 from ._gui_handles import PlaybackEvent as PlaybackEvent
 from ._gui_handles import PlaybackState as PlaybackState
 from ._gui_handles import UploadedFile as UploadedFile
 from ._gui_handles import VideoTimelineEvent as VideoTimelineEvent
 from ._icons_enum import Icon as Icon
 from ._icons_enum import IconName as IconName
-from ._notification_handle import NotificationHandle as NotificationHandle
 from ._pages import Page as Page
 from ._pages import PageId as PageId
 from ._pages import Pages as Pages

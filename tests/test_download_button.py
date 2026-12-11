@@ -152,10 +152,10 @@ def test_a_download_button_is_busy_only_while_the_file_is_going_out(
     monkeypatch.setattr(server.gui, "_resolve_client", lambda _: client)
     press = _messages.GuiUpdateMessage(handle.id, {"value": True})
 
-    asyncio.run(server.gui._handle_gui_updates(ClientId(1), press))
+    asyncio.run(server.gui._handle_message(ClientId(1), press))
     assert client.sent == [("n.txt", b"done")]
     handle.content = failing
-    asyncio.run(server.gui._handle_gui_updates(ClientId(1), press))
+    asyncio.run(server.gui._handle_message(ClientId(1), press))
     assert "no data yet" in capsys.readouterr().err
     assert seen == [True, True]
     assert handle._busy is False and handle.disabled is False

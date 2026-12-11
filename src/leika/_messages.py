@@ -124,7 +124,7 @@ TagLiteral = Literal["GuiComponentMessage"]
 
 # Entity lifecycle markers, which drive coalescing and garbage collection.
 EntityType: TypeAlias = Literal[
-    "gui", "command", "notification", "modal", "page", "viewport", "viewport-content"
+    "gui", "command", "notification", "page", "viewport", "viewport-content"
 ]
 """Kinds of removable entities in the protocol."""
 
@@ -450,6 +450,26 @@ class _CreateGuiComponentMessage(
     uuid: str
 
 
+GUI_COMPONENT_MESSAGES: Dict[type, Any] = {}
+"""Each panel control's creation message, by the control's props type."""
+
+
+def _component_message(props: type, value: Any = None) -> Any:
+    """Declare the message that creates a panel control in its container:
+    ``Gui<Name>Message`` for ``Gui<Name>Props``, with a ``value`` field when
+    the control's value is synchronized."""
+    fields: list[tuple[str, Any]] = [("container_uuid", str), ("props", props)]
+    if value is not None:
+        fields.insert(0, ("value", value))
+    name = props.__name__.removesuffix("Props") + "Message"
+    message = dataclasses.make_dataclass(
+        name, fields, bases=(_CreateGuiComponentMessage,), namespace={"__module__": __name__}
+    )
+    message.__doc__ = None  # Not the generated signature, in the TypeScript.
+    GUI_COMPONENT_MESSAGES[props] = message
+    return message
+
+
 @dataclasses.dataclass
 class GuiRemoveMessage(
     Message,
@@ -508,57 +528,58 @@ class RemoveNotificationMessage(Message, entity=EntityLifecycle("notification", 
     uuid: str
 
 
+def _default(value: Any) -> Any:
+    """A GUI props default that leaves no class attribute behind: handles
+    subclass their props for typing, and a class attribute would shadow the
+    live props they read."""
+    return dataclasses.field(default_factory=lambda: value)
+
+
 ButtonColor = Literal["default", "inverse"]
 """The two roles a button or toggle can take."""
 
 
-@dataclasses.dataclass
-class GuiBaseProps:
+@dataclasses.dataclass(kw_only=True)
+class GuiLayoutProps:
+    """Props every panel control has. Controls are built by name, and their
+    options default as the ``add_*`` methods document."""
+
+    order: float
+    visible: bool = _default(True)
+
+
+@dataclasses.dataclass(kw_only=True)
+class GuiBaseProps(GuiLayoutProps):
     """Props shared by GUI inputs."""
 
-    order: float
-    label: Optional[str]
+    label: Optional[str] = _default(None)
     """Row label, or None for a control, such as a button, that fills its row."""
-    hint: Optional[str]
-    visible: bool
-    disabled: bool
+    hint: Optional[str] = _default(None)
+    disabled: bool = _default(False)
 
 
 @dataclasses.dataclass
-class GuiFolderProps:
-    order: float
+class GuiFolderProps(GuiLayoutProps):
     label: Optional[str]
     """Header, or None for a folder drawn without header or border."""
-    visible: bool
     expand_by_default: bool
     popup: bool
     """Whether the folder is one row whose children open in a popout."""
 
 
-@dataclasses.dataclass
-class GuiFolderMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiFolderProps
+GuiFolderMessage = _component_message(GuiFolderProps)
 
 
 @dataclasses.dataclass
-class GuiFormProps:
-    order: float
+class GuiFormProps(GuiLayoutProps):
     label: Optional[str]
     """Row label, or None for a row the trigger fills. Ignored when ``mini``."""
-    visible: bool
     mini: bool
     """Whether the form wraps one field, drawn as that field's row with a send
     button, instead of opening a popout."""
 
 
-@dataclasses.dataclass
-class GuiFormMessage(_CreateGuiComponentMessage):
-    """A container whose children's values are committed together, drawn as
-    one row that opens a popout."""
-
-    container_uuid: str
-    props: GuiFormProps
+GuiFormMessage = _component_message(GuiFormProps)
 
 
 @dataclasses.dataclass
@@ -580,26 +601,18 @@ class GuiFormSubmitMessage(Message, entity=EntityLifecycle("gui", "update_simple
 
 
 @dataclasses.dataclass
-class GuiHtmlProps:
-    order: float
+class GuiHtmlProps(GuiLayoutProps):
     content: str
-    visible: bool
 
 
-@dataclasses.dataclass
-class GuiHtmlMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiHtmlProps
-
+GuiHtmlMessage = _component_message(GuiHtmlProps)
 
 PlaybackAction = Literal["play", "pause", "seek", "step", "speed", "loop"]
 
 
 @dataclasses.dataclass
-class GuiPlaybackProps:
-    order: float
+class GuiPlaybackProps(GuiLayoutProps):
     label: str | None
-    visible: bool
     disabled: bool
     time: float
     """Current time in seconds, published by the application."""
@@ -614,10 +627,7 @@ class GuiPlaybackProps:
     """Application is preparing content; controls remain responsive."""
 
 
-@dataclasses.dataclass
-class GuiPlaybackMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiPlaybackProps
+GuiPlaybackMessage = _component_message(GuiPlaybackProps)
 
 
 @dataclasses.dataclass
@@ -628,22 +638,17 @@ class GuiPlaybackCommandMessage(Message):
 
 
 @dataclasses.dataclass
-class GuiVideoControlsProps:
-    order: float
+class GuiVideoControlsProps(GuiLayoutProps):
     label: str | None
     """Row label; labelled controls use the compact layout."""
     sync_group: str
     """Playback group driven, in each browser independently."""
-    visible: bool
-    _timeline: bool
+    _timeline: bool = _default(False)
     """(Private) Whether browsers report their timeline, as they do while the
     handle has a timeline callback."""
 
 
-@dataclasses.dataclass
-class GuiVideoControlsMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiVideoControlsProps
+GuiVideoControlsMessage = _component_message(GuiVideoControlsProps)
 
 
 @dataclasses.dataclass
@@ -663,82 +668,59 @@ class GuiVideoTimelineMessage(Message):
 
 
 @dataclasses.dataclass
-class GuiDividerProps:
-    order: float
-    visible: bool
+class GuiDividerProps(GuiLayoutProps):
+    pass
+
+
+GuiDividerMessage = _component_message(GuiDividerProps)
 
 
 @dataclasses.dataclass
-class GuiDividerMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiDividerProps
-
-
-@dataclasses.dataclass
-class GuiProgressBarProps:
-    order: float
+class GuiProgressBarProps(GuiLayoutProps):
     value: float
     """Percentage, from 0 to 100."""
     animated: bool
-    visible: bool
+
+
+GuiProgressBarMessage = _component_message(GuiProgressBarProps)
 
 
 @dataclasses.dataclass
-class GuiProgressBarMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiProgressBarProps
-
-
-@dataclasses.dataclass
-class GuiPlotlyProps:
-    order: float
+class GuiPlotlyProps(GuiLayoutProps):
     _plotly_json_str: str
     """(Private) The figure as JSON."""
     _theme_templates: str
     """JSON "light" and "dark" templates for a figure without its own."""
     aspect: float
     """Width over height."""
-    visible: bool
+
+
+GuiPlotlyMessage = _component_message(GuiPlotlyProps)
 
 
 @dataclasses.dataclass
-class GuiPlotlyMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiPlotlyProps
-
-
-@dataclasses.dataclass
-class GuiImageProps:
-    order: float
+class GuiImageProps(GuiLayoutProps):
     label: Optional[str]
     _data: bytes
     """(Private) Encoded image bytes, in ``_format``."""
     _format: Literal["jpeg", "png"]
-    visible: bool
+
+
+GuiImageMessage = _component_message(GuiImageProps)
 
 
 @dataclasses.dataclass
-class GuiImageMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiImageProps
+class GuiTabGroupProps(GuiLayoutProps):
+    pass
 
 
-@dataclasses.dataclass
-class GuiTabGroupProps:
-    order: float
-    visible: bool
-
-
-@dataclasses.dataclass
-class GuiTabGroupMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiTabGroupProps
+GuiTabGroupMessage = _component_message(GuiTabGroupProps)
 
 
 @dataclasses.dataclass
 class GuiTabProps:
     label: str
-    _icon_html: Optional[str]
+    _icon_html: Optional[str] = _default(None)
     """(Private) Icon HTML."""
 
 
@@ -772,47 +754,39 @@ class GuiTabUpdateMessage(
 @dataclasses.dataclass
 class GuiModalMessage(
     Message,
-    entity=EntityLifecycle("modal", "create", "uuid"),
+    entity=EntityLifecycle("gui", "create", "uuid"),
 ):
+    """A modal, which closes through ``GuiRemoveMessage`` like any container."""
+
     order: float
     uuid: str
     title: str
 
 
 @dataclasses.dataclass
-class GuiCloseModalMessage(
-    Message,
-    entity=EntityLifecycle("modal", "remove", "uuid"),
-):
-    uuid: str
-    removed_uuids: Tuple[str, ...] = ()
+class GuiCloseModalMessage(Message):
+    """Sent client -> server when a viewer dismisses a modal."""
 
-    @override
-    def purge_entities(self) -> tuple[tuple[str, object], ...]:
-        return (("modal", self.uuid), *(("gui", uuid) for uuid in self.removed_uuids))
+    uuid: str
 
 
 @dataclasses.dataclass
 class GuiButtonProps(GuiBaseProps):
     text: str
     """Text on the button's face; ``label`` names its row."""
-    color: ButtonColor
-    _icon_html: Optional[str]
+    color: ButtonColor = _default("default")
+    _icon_html: Optional[str] = _default(None)
     """(Private) Icon HTML."""
-    _hold_callback_freqs: Tuple[float, ...]
+    _hold_callback_freqs: Tuple[float, ...] = _default(())
     """(Private) Frequencies, in Hz, of hold callbacks."""
-    _prefetch: bool
+    _prefetch: bool = _default(False)
     """(Private) Whether a file button asks for its file when it scrolls into
     view (``GuiPreviewWarmMessage``)."""
-    _busy: bool
+    _busy: bool = _default(False)
     """(Private) Whether a file button is producing its file; drawn as disabled."""
 
 
-@dataclasses.dataclass
-class GuiButtonMessage(_CreateGuiComponentMessage):
-    value: bool
-    container_uuid: str
-    props: GuiButtonProps
+GuiButtonMessage = _component_message(GuiButtonProps)
 
 
 @dataclasses.dataclass
@@ -931,16 +905,13 @@ class GuiPreviewWatchMessage(Message):
 @dataclasses.dataclass
 class GuiUploadButtonProps(GuiBaseProps):
     text: str
-    color: ButtonColor
-    _icon_html: Optional[str]
     mime_type: str
     """MIME type of the files that can be uploaded."""
+    color: ButtonColor = _default("default")
+    _icon_html: Optional[str] = _default(None)
 
 
-@dataclasses.dataclass
-class GuiUploadButtonMessage(_CreateGuiComponentMessage):
-    container_uuid: str
-    props: GuiUploadButtonProps
+GuiUploadButtonMessage = _component_message(GuiUploadButtonProps)
 
 
 @dataclasses.dataclass
@@ -955,11 +926,7 @@ class GuiSliderProps(GuiBaseProps):
     marks: Optional[Tuple[GuiSliderMark, ...]]
 
 
-@dataclasses.dataclass
-class GuiSliderMessage(_CreateGuiComponentMessage):
-    value: float
-    container_uuid: str
-    props: GuiSliderProps
+GuiSliderMessage = _component_message(GuiSliderProps, float)
 
 
 @dataclasses.dataclass
@@ -975,11 +942,7 @@ class GuiMultiSliderProps(GuiBaseProps):
     marks: Optional[Tuple[GuiSliderMark, ...]]
 
 
-@dataclasses.dataclass
-class GuiMultiSliderMessage(_CreateGuiComponentMessage):
-    value: Tuple[float, ...]
-    container_uuid: str
-    props: GuiMultiSliderProps
+GuiMultiSliderMessage = _component_message(GuiMultiSliderProps, Tuple[float, ...])
 
 
 @dataclasses.dataclass
@@ -990,11 +953,7 @@ class GuiNumberProps(GuiBaseProps):
     max: Optional[float]
 
 
-@dataclasses.dataclass
-class GuiNumberMessage(_CreateGuiComponentMessage):
-    value: float
-    container_uuid: str
-    props: GuiNumberProps
+GuiNumberMessage = _component_message(GuiNumberProps, float)
 
 
 @dataclasses.dataclass
@@ -1011,12 +970,8 @@ class GuiToggleGroupProps(GuiBaseProps):
     """One flag per gap between toggles; see ``GuiButtonGroupProps.merge``."""
 
 
-@dataclasses.dataclass
-class GuiToggleGroupMessage(_CreateGuiComponentMessage):
-    value: Tuple[str, ...]
-    """The options on, in declaration order."""
-    container_uuid: str
-    props: GuiToggleGroupProps
+# The options on, in declaration order.
+GuiToggleGroupMessage = _component_message(GuiToggleGroupProps, Tuple[str, ...])
 
 
 @dataclasses.dataclass
@@ -1024,12 +979,10 @@ class GuiColorProps(GuiBaseProps):
     pass
 
 
-@dataclasses.dataclass
-class GuiColorMessage(_CreateGuiComponentMessage):
-    value: Union[Tuple[int, int, int], Tuple[int, int, int, int]]
-    """RGB or RGBA channels in [0, 255]."""
-    container_uuid: str
-    props: GuiColorProps
+# RGB or RGBA channels in [0, 255].
+GuiColorMessage = _component_message(
+    GuiColorProps, Union[Tuple[int, int, int], Tuple[int, int, int, int]]
+)
 
 
 @dataclasses.dataclass
@@ -1037,11 +990,7 @@ class GuiCheckboxProps(GuiBaseProps):
     pass
 
 
-@dataclasses.dataclass
-class GuiCheckboxMessage(_CreateGuiComponentMessage):
-    value: bool
-    container_uuid: str
-    props: GuiCheckboxProps
+GuiCheckboxMessage = _component_message(GuiCheckboxProps, bool)
 
 
 @dataclasses.dataclass
@@ -1052,12 +1001,8 @@ class GuiVectorProps(GuiBaseProps):
     precision: int
 
 
-@dataclasses.dataclass
-class GuiVectorMessage(_CreateGuiComponentMessage):
-    value: Tuple[float, ...]
-    """Two or three components."""
-    container_uuid: str
-    props: GuiVectorProps
+# Two or three components.
+GuiVectorMessage = _component_message(GuiVectorProps, Tuple[float, ...])
 
 
 @dataclasses.dataclass
@@ -1069,16 +1014,12 @@ class GuiTextProps(GuiBaseProps):
     editable: bool
     markdown: bool
     """Whether a read-only value is drawn as Markdown."""
-    _source: str
+    _source: str = _default("")
     """(Private) The Markdown to render, with relative image paths pointed at
     server URLs. Empty unless ``markdown``."""
 
 
-@dataclasses.dataclass
-class GuiTextMessage(_CreateGuiComponentMessage):
-    value: str
-    container_uuid: str
-    props: GuiTextProps
+GuiTextMessage = _component_message(GuiTextProps, str)
 
 
 @dataclasses.dataclass
@@ -1090,12 +1031,10 @@ class GuiListProps(GuiBaseProps):
     also keep their text."""
 
 
-@dataclasses.dataclass
-class GuiListMessage(_CreateGuiComponentMessage):
-    value: Union[Tuple[str, ...], Tuple[Tuple[str, bool], ...]]
-    """The entries, or with a mark, (text, marked) pairs."""
-    container_uuid: str
-    props: GuiListProps
+# The entries, or with a mark, (text, marked) pairs.
+GuiListMessage = _component_message(
+    GuiListProps, Union[Tuple[str, ...], Tuple[Tuple[str, bool], ...]]
+)
 
 
 @dataclasses.dataclass
@@ -1105,11 +1044,7 @@ class GuiDropdownProps(GuiBaseProps):
     """Whether the open dropdown has a search box."""
 
 
-@dataclasses.dataclass
-class GuiDropdownMessage(_CreateGuiComponentMessage):
-    value: str
-    container_uuid: str
-    props: GuiDropdownProps
+GuiDropdownMessage = _component_message(GuiDropdownProps, str)
 
 
 @dataclasses.dataclass
@@ -1121,11 +1056,7 @@ class GuiButtonGroupProps(GuiBaseProps):
     """One flag per gap between buttons: True joins the pair into one block."""
 
 
-@dataclasses.dataclass
-class GuiButtonGroupMessage(_CreateGuiComponentMessage):
-    value: str
-    container_uuid: str
-    props: GuiButtonGroupProps
+GuiButtonGroupMessage = _component_message(GuiButtonGroupProps)
 
 
 @dataclasses.dataclass
@@ -1421,8 +1352,6 @@ class FileTransferStartUpload(Message):
     source_component_uuid: str
     transfer_uuid: str
     filename: str
-    mime_type: str
-    part_count: int
     size_bytes: int
 
 
@@ -1502,8 +1431,8 @@ class CommandProps:
     hotkey: Optional[HotkeyKey]
     modifier: Optional[KeyModifier]
     """Modifiers held with the hotkey; None means none."""
-    _icon_html: Optional[str]
     disabled: bool
+    _icon_html: Optional[str] = _default(None)
     """Whether the command shows but cannot run."""
 
 

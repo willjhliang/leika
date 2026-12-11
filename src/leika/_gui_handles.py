@@ -7,6 +7,8 @@ failed queue leaves the handle unchanged.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -16,7 +18,11 @@ import numbers
 import time
 import uuid as uuid_module
 import warnings
+import weakref
+import zipfile
+from collections import deque
 from collections.abc import Coroutine, Iterator, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -36,10 +42,12 @@ import numpy as np
 from typing_extensions import Self, override
 
 from . import _messages
-from ._async_errors import callback_result_is_awaitable, print_async_exception
-from ._file_preview import iter_preview_text
-from ._file_transfer import validate_file_display_name
-from ._icons import svg_from_icon
+from ._async_errors import callback_result_is_awaitable, print_async_errors, print_async_exception
+from ._file_transfer import (
+    MARKDOWN_RENDER_MAX_BYTES,
+    iter_preview_text,
+    validate_file_display_name,
+)
 from ._icons_enum import IconName
 from ._image_encoding import _validate_image_encoding_options, prepare_image
 from ._markdown import _link_markdown_assets
@@ -51,7 +59,6 @@ from ._messages import (
     GuiButtonGroupProps,
     GuiButtonProps,
     GuiCheckboxProps,
-    GuiCloseModalMessage,
     GuiColorProps,
     GuiDividerProps,
     GuiDropdownProps,
@@ -85,8 +92,13 @@ from ._messages import (
     GuiVectorProps,
     GuiVideoControlsProps,
     Message,
+    NotificationProps,
+    NotificationShowMessage,
+    NotificationUpdateMessage,
     PlaybackAction,
+    RegisterCommandMessage,
     RemoveCommandMessage,
+    RemoveNotificationMessage,
     _normalize_key_modifier,
 )
 from ._plotly import plotly_figure, plotly_json
@@ -106,8 +118,31 @@ T = TypeVar("T")
 TGuiHandle = TypeVar("TGuiHandle", bound="_GuiHandle")
 NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
 
-MARKDOWN_RENDER_MAX_BYTES = 1024 * 1024
-"""The bundled browser's Markdown render limit, which previews are measured against."""
+_Reaction = Union[Tuple[Tuple[Callable[..., Any], ...], Any], None]
+"""Callbacks to run once a browser message is handled, with their event."""
+
+
+_ICONS_ARCHIVE = Path(__file__).resolve().parent / "_icons" / "lucide-icons.zip"
+
+
+@functools.lru_cache(maxsize=32)
+def svg_from_icon(icon_name: IconName) -> str:
+    """Read a Lucide icon and return it as an ``<svg />`` markup string.
+
+    Raises:
+        ValueError: If no icon with that name is bundled.
+    """
+    if not isinstance(icon_name, str):
+        raise TypeError("icon_name must be a string from leika.Icon.")
+    with zipfile.ZipFile(_ICONS_ARCHIVE) as zip_file:
+        try:
+            with zip_file.open(f"{icon_name}.svg") as icon_file:
+                return icon_file.read().decode("utf-8")
+        except KeyError:
+            raise ValueError(
+                f"Unknown icon {icon_name!r}. Names come from `leika.Icon.*`; "
+                "see https://lucide.dev/icons/ for the full set."
+            ) from None
 
 
 def _make_uuid() -> str:
@@ -290,7 +325,6 @@ class _GuiHandle(Generic[T]):
     """Base of every handle: identity, synchronized props, callbacks and retirement."""
 
     _impl: _GuiHandleState[T]
-    _message_type: ClassVar[type[Message]]
     _is_button: ClassVar[bool] = False
     """Whether the value is a press: never synchronized, and reported every time."""
 
@@ -402,15 +436,30 @@ class _GuiHandle(Generic[T]):
         if change.value_set:
             impl.update_timestamp = time.time()
 
+    def _accepts_input(self) -> bool:
+        """Whether a browser may act on this handle now."""
+        props = self._impl.props
+        return (
+            not self._impl.removed
+            and getattr(props, "visible", True)
+            and not getattr(props, "disabled", False)
+            and getattr(props, "editable", True)
+        )
+
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        """Act on a browser message naming this handle, holding the GUI lock,
+        and return the callbacks to run after it."""
+        del message, client, client_id
+        return None
+
     def _create_message(self) -> Message:
+        """A panel control's creation message; other handles override this."""
         impl = self._impl
-        fields = _field_names(self._message_type)
-        arguments: dict[str, Any] = {"uuid": impl.uuid, "props": impl.props}
-        if "container_uuid" in fields:
-            arguments["container_uuid"] = impl.parent_container_id
-        if "value" in fields:
-            arguments["value"] = impl.value
-        return self._message_type(**arguments)
+        message_type = _messages.GUI_COMPONENT_MESSAGES[type(impl.props)]
+        value = {"value": impl.value} if "value" in _field_names(message_type) else {}
+        return message_type(
+            uuid=impl.uuid, container_uuid=impl.parent_container_id, props=impl.props, **value
+        )
 
     def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
         del props
@@ -561,15 +610,20 @@ class GuiInputHandle(_Removable[T], Generic[T]):
         """Remove one update callback, or ``"all"`` of them."""
         self._remove_callback(callback)
 
-    def _accepts_input(self) -> bool:
-        """Whether a browser may change this input now."""
-        props = self._impl.props
-        return (
-            not self._impl.removed
-            and props.visible
-            and not props.disabled
-            and getattr(props, "editable", True)
-        )
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        """Apply a browser's value and echo it to the other browsers."""
+        if not isinstance(message, GuiUpdateMessage) or message.updates.keys() != {"value"}:
+            return None
+        try:
+            change = self._prepare({"value": self._client_value(message.updates["value"])})
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if change is None:
+            return None
+        # The source browser already shows its own edit.
+        self._commit(change, exclude_client=client_id)
+        return tuple(self._impl.callbacks), GuiEvent(client, client_id, self, change.value)
 
     def _client_value(self, value: Any) -> Any:
         """A browser's value, before the validation every value goes through.
@@ -592,8 +646,6 @@ class GuiCheckboxHandle(GuiInputHandle[bool], GuiCheckboxProps):
        :type: bool
     """
 
-    _message_type = _messages.GuiCheckboxMessage
-
     @override
     def _validate(self, props: Any, value: bool) -> tuple[Any, bool]:
         return props, _bool(value, "checkbox")
@@ -608,8 +660,6 @@ class GuiToggleGroupHandle(GuiInputHandle[Tuple[str, ...]], GuiToggleGroupProps)
        The options that are on, in declared order; at most one unless
        ``multiple``. Assign a tuple, or one option's text.
     """
-
-    _message_type = _messages.GuiToggleGroupMessage
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, tuple[str, ...]]:
@@ -678,8 +728,6 @@ class GuiListHandle(GuiInputHandle[TRows], Generic[TRows], GuiListProps):
        mark, a bare string is an unmarked row.
     """
 
-    _message_type = _messages.GuiListMessage
-
     @property
     def marked(self) -> Tuple[str, ...]:
         """The text of the marked rows, in order."""
@@ -711,7 +759,6 @@ class GuiTextHandle(GuiInputHandle[str], GuiTextProps):
        :type: str
     """
 
-    _message_type = _messages.GuiTextMessage
     _image_root: Path | None
 
     @override
@@ -749,8 +796,6 @@ class GuiNumberHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiNumber
        :type: IntOrFloat
     """
 
-    _message_type = _messages.GuiNumberMessage
-
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
         value = type(self._impl.value)(_finite_number(value))
@@ -781,8 +826,6 @@ class GuiSliderHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiSlider
        :type: IntOrFloat
     """
 
-    _message_type = _messages.GuiSliderMessage
-
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
         props = _check_slider_range(props)
@@ -800,8 +843,6 @@ class GuiMultiSliderHandle(
     .. attribute:: value
        :type: tuple[IntOrFloat, ...]
     """
-
-    _message_type = _messages.GuiMultiSliderMessage
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
@@ -836,8 +877,6 @@ class GuiColorHandle(GuiInputHandle[TColor], Generic[TColor], GuiColorProps):
        Channels in [0, 255]; assigned float channels in [0, 1] are scaled.
     """
 
-    _message_type = _messages.GuiColorMessage
-
     @override
     def _client_value(self, value: Any) -> Any:
         value = super()._client_value(value)
@@ -862,8 +901,6 @@ class GuiVectorHandle(GuiInputHandle[TVector], Generic[TVector], GuiVectorProps)
     .. attribute:: value
        :type: tuple[float, float] | tuple[float, float, float]
     """
-
-    _message_type = _messages.GuiVectorMessage
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
@@ -895,8 +932,6 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
        The selected option.
     """
 
-    _message_type = _messages.GuiDropdownMessage
-
     def __init__(self, impl: _GuiHandleState[StringType]) -> None:
         super().__init__(impl)
         self._open_callbacks: list[Callable[..., Any]] = []
@@ -921,6 +956,12 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
     @options.setter
     def options(self, options: Sequence[StringType]) -> None:  # type: ignore[override]
         self.update(options=options)
+
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        if isinstance(message, _messages.GuiDropdownOpenMessage):
+            return tuple(self._open_callbacks), GuiEvent(client, client_id, self, self.value)
+        return super()._receive(message, client, client_id)
 
     @override
     def _prepare(self, changes: dict[str, Any]) -> _Change | None:
@@ -961,7 +1002,6 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
        True once pressed; set it back to False to detect the next press.
     """
 
-    _message_type = _messages.GuiButtonMessage
     _is_button = True
 
     def __init__(self, impl: _GuiHandleState[bool]) -> None:
@@ -979,6 +1019,13 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
         if value is not True:
             raise ValueError("A browser button update must be a press.")
         return value
+
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        if isinstance(message, _messages.GuiButtonHoldMessage):
+            callbacks = tuple(self._hold_callbacks.get(message.frequency, ()))
+            return callbacks, GuiEvent(client, client_id, self, self._impl.value)
+        return super()._receive(message, client, client_id)
 
     def on_click(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
@@ -1069,7 +1116,6 @@ class GuiUploadButtonHandle(_HasIcon, GuiInputHandle[UploadedFile], GuiUploadBut
        The last uploaded file.
     """
 
-    _message_type = _messages.GuiUploadButtonMessage
     _is_button = True
 
     @override
@@ -1168,6 +1214,18 @@ class _GuiFileButtonHandle(GuiButtonHandle):
         # Raised at press time: a callable's return type is known only then.
         raise ValueError("Bytes have no name to save under; pass filename=, or return a Path.")
 
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        if not isinstance(message, GuiUpdateMessage):
+            return super()._receive(message, client, client_id)
+        if self._impl.props._busy:
+            return None
+        reaction = super()._receive(message, client, client_id)
+        if reaction is not None:
+            # Busy until the file is out, so one press sends one file.
+            self._update({"_busy": True})
+        return reaction
+
     def _finish_press(self) -> None:
         with self._impl.gui_api._lock:
             if not self._impl.removed and self._impl.props._busy:
@@ -1183,6 +1241,14 @@ class GuiDownloadButtonHandle(_GuiFileButtonHandle):
        True once pressed; set it back to False to detect the next press.
     """
 
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        reaction = super()._receive(message, client, client_id)
+        if reaction is None or not isinstance(message, GuiUpdateMessage):
+            return reaction
+        # The file is on its way before whatever else the press does.
+        return (self._send, *reaction[0]), reaction[1]
+
     def _send(self, event: GuiEvent[Any]) -> None:
         """Send the file to whoever pressed, then release the busy state."""
         try:
@@ -1197,6 +1263,21 @@ def _is_markdown(filename: str) -> bool:
     return Path(filename).suffix.lower() in (".md", ".markdown")
 
 
+_PreviewWork = Literal["warm", "preview", "reload", "watch"]
+
+
+@dataclasses.dataclass
+class _PreviewQueue:
+    """One client's preview work for one button, which one pool worker runs in order."""
+
+    client: ClientHandle
+    pending: deque[tuple[_PreviewWork, Callable[[], None]]] = dataclasses.field(
+        default_factory=deque
+    )
+    active: _PreviewWork | None = None
+    worker: Future[None] | None = None
+
+
 class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that shows a file in a dialog on the client that
     presses it.
@@ -1208,6 +1289,122 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     """
 
     _max_bytes: int
+    _PENDING_MAX = 32
+
+    def __init__(self, impl: _GuiHandleState[bool]) -> None:
+        super().__init__(impl)
+        self._queues: dict[ClientId, _PreviewQueue] = {}
+
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        if isinstance(message, _messages.GuiPreviewWarmMessage):
+            self._queue("warm", client, client_id, lambda: self._warm(client))
+        elif isinstance(message, _messages.GuiPreviewWatchMessage):
+            version = message.version
+            self._queue("watch", client, client_id, lambda: self._watch(client, version))
+        elif isinstance(message, _messages.GuiPreviewReloadMessage):
+            event = GuiEvent(client, client_id, self, self._impl.value)
+            self._queue("reload", client, client_id, lambda: self._reload(event))
+        else:
+            request = message if isinstance(message, GuiPreviewOpenMessage) else None
+            if request is not None:
+                # A press, with its busy state and on_click callbacks.
+                message = GuiUpdateMessage(self.id, {"value": True})
+            reaction = super()._receive(message, client, client_id)
+            if reaction is not None and isinstance(message, GuiUpdateMessage):
+                event = reaction[1]
+                if not self._queue(
+                    "preview", client, client_id, lambda: self._send(event, request)
+                ):
+                    self._finish_press()
+            return reaction
+        return None
+
+    def _queue(
+        self, kind: _PreviewWork, client: ClientHandle, client_id: ClientId, run: Callable[[], None]
+    ) -> bool:
+        """Queue preview work for one client, returning whether it was admitted.
+
+        One worker per client runs the work in order, so a slow warm or reload
+        cannot finish after a newer press and replace newer contents. Warm and
+        watch are advisory: dropped while other work is pending, and superseded
+        by a press or reload. Presses and reloads always run, up to 32 pending.
+        """
+        queue = self._queues.setdefault(client_id, _PreviewQueue(client))
+        if kind in ("warm", "watch"):
+            if queue.active is not None or queue.pending:
+                return False
+        else:
+            queue.pending = deque(
+                item for item in queue.pending if item[0] in ("preview", "reload")
+            )
+        if len(queue.pending) >= self._PENDING_MAX:
+            return False
+        queue.pending.append((kind, run))
+        if queue.worker is None:
+            try:
+                queue.worker = self._impl.gui_api._thread_executor.submit(
+                    self._drain, client_id, queue
+                )
+            except RuntimeError as error:  # The server is shutting down.
+                del self._queues[client_id]
+                print_async_exception(error)
+                return False
+            queue.worker.add_done_callback(print_async_errors)
+        return True
+
+    def _drain(self, client_id: ClientId, queue: _PreviewQueue) -> None:
+        """Run one client's queued preview work in order, on one pool worker."""
+        gui_api = self._impl.gui_api
+        while True:
+            with gui_api._lock:
+                queue.active = None
+                if self._queues.get(client_id) is not queue:
+                    return
+                if not queue.pending:
+                    del self._queues[client_id]
+                    return
+                kind, run = queue.pending.popleft()
+                queue.active = kind
+            try:
+                # Work can go stale while earlier work runs.
+                if not self._impl.removed and gui_api._resolve_client(client_id) is queue.client:
+                    run()
+            except BaseException as error:
+                print_async_exception(error)
+                if kind == "preview":
+                    # Close the loading dialog the click opened.
+                    with contextlib.suppress(Exception):
+                        queue.client._websock_connection.queue_message(
+                            _messages.GuiPreviewCancelMessage(self.id)
+                        )
+                        queue.client.gui.add_notification(
+                            "Could not preview file",
+                            "The file could not be prepared. Try again after checking its source.",
+                        )
+            finally:
+                if kind == "preview":
+                    self._finish_press()
+
+    def _discard_previews(self, client_id: ClientId | None = None) -> None:
+        """Drop queued preview work, of one client or all; a running worker
+        stops before its next item, its queue being gone."""
+        with self._impl.gui_api._lock:
+            dropped = [
+                self._queues.pop(key)
+                for key in tuple(self._queues)
+                if client_id is None or key == client_id
+            ]
+            for queue in dropped:
+                if queue.worker is not None:
+                    queue.worker.cancel()
+            if any(kind == "preview" for queue in dropped for kind, _ in queue.pending):
+                self._finish_press()
+
+    @override
+    def _retire(self) -> None:
+        super()._retire()
+        self._discard_previews()
 
     def _send_text_stream(
         self, client: ClientHandle, filename: str, content: bytes | Path, version: str | None
@@ -1409,7 +1606,6 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
        The option last pressed.
     """
 
-    _message_type = _messages.GuiButtonGroupMessage
     _is_button = True
 
     def on_click(
@@ -1432,8 +1628,6 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
 
 class GuiTabGroupHandle(_Removable[None], GuiTabGroupProps):
     """Handle for a tab group."""
-
-    _message_type = _messages.GuiTabGroupMessage
 
     def add_tab(self, label: str, icon: IconName | None = None) -> GuiTabHandle:
         """Add a tab, and return a handle to fill it with."""
@@ -1458,8 +1652,6 @@ class GuiTabHandle(_HasIcon, GuiContainer, _Removable[None], GuiTabProps):
 
 class GuiFolderHandle(GuiContainer, _Removable[None], GuiFolderProps):
     """Use as a context to place GUI elements into a folder."""
-
-    _message_type = _messages.GuiFolderMessage
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
@@ -1487,13 +1679,20 @@ class GuiFormHandle(GuiContainer, _Removable[None], GuiFormProps):
             print(name.value, age.value)
     """
 
-    _message_type = _messages.GuiFormMessage
-
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
         if props.mini != self._impl.props.mini:
             raise ValueError("A form cannot change between mini and regular after it is added.")
         return props, value
+
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        if isinstance(message, GuiFormSubmitMessage):
+            return self._submit(), GuiEvent(client, client_id, self)
+        # Only a regular form draws a Reset.
+        if not self.mini:
+            self.reset_form()
+        return None
 
     def _admit(self, child: _GuiHandle[Any]) -> None:
         """Enforce a mini form's one rule: a single, direct, editable field."""
@@ -1586,16 +1785,14 @@ class GuiModalHandle(GuiContainer):
         return GuiModalMessage(self._order, self._impl.uuid, self._title)
 
     @override
-    def _removal_message(self) -> Message:
-        return GuiCloseModalMessage(
-            self._impl.uuid, tuple(child.id for child in self._descendants())
-        )
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        """A browser dismissed the modal: close it for every browser."""
+        self.close()
+        return None
 
 
 class GuiProgressBarHandle(_Removable[None], GuiProgressBarProps):
     """Handle for a progress bar, whose ``value`` is a percentage."""
-
-    _message_type = _messages.GuiProgressBarMessage
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
@@ -1606,8 +1803,6 @@ class GuiProgressBarHandle(_Removable[None], GuiProgressBarProps):
 
 class GuiHtmlHandle(_Removable[None], GuiHtmlProps):
     """Handle for trusted raw HTML, which the browser injects unsanitized."""
-
-    _message_type = _messages.GuiHtmlMessage
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1644,8 +1839,6 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
     Nothing runs in the background: call :meth:`advance` from your render loop
     or publish the time yourself.
     """
-
-    _message_type = _messages.GuiPlaybackMessage
 
     @property
     def state(self) -> PlaybackState:
@@ -1685,6 +1878,20 @@ class GuiPlaybackHandle(_Removable[None], GuiPlaybackProps):
         # Bounds and playhead are coupled: retain one complete state, so a
         # reconnect cannot replay an old seek against another duration.
         return GuiUpdateMessage(self._impl.uuid, dataclasses.asdict(props))
+
+    @override
+    def _accepts_input(self) -> bool:
+        return super()._accepts_input() and self.duration > 0
+
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        try:
+            self._command(message.action, message.value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        value = message.value if message.action in ("seek", "step", "speed") else None
+        event = PlaybackEvent(client, client_id, self, message.action, value, self.state)
+        return tuple(self._impl.callbacks), event
 
     def advance(self, seconds: float) -> PlaybackState:
         """Advance by elapsed wall time × speed, respecting pause, buffering and
@@ -1755,12 +1962,32 @@ class VideoTimelineEvent:
 class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
     """Controls for a video group whose playback belongs to each browser."""
 
-    _message_type = _messages.GuiVideoControlsMessage
-
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
         validate_layout_id(props.sync_group, "sync_group")
         return props, value
+
+    @override
+    def _accepts_input(self) -> bool:
+        # Browsers report a timeline whether or not the controls are shown.
+        return not self._impl.removed and bool(self._impl.callbacks)
+
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        if message.time < 0 or message.duration < 0 or message.rate <= 0:
+            return None
+        event = VideoTimelineEvent(
+            client,
+            client_id,
+            self,
+            message.time,
+            message.duration,
+            message.playing,
+            message.rate,
+            message.loop,
+            message.changed,
+        )
+        return tuple(self._impl.callbacks), event
 
     def on_timeline(
         self, func: Callable[[VideoTimelineEvent], NoneOrCoroutine]
@@ -1793,13 +2020,10 @@ class GuiVideoControlsHandle(_Removable[None], GuiVideoControlsProps):
 class GuiDividerHandle(_Removable[None], GuiDividerProps):
     """Handle for a divider."""
 
-    _message_type = _messages.GuiDividerMessage
-
 
 class GuiPlotlyHandle(_Removable[None], GuiPlotlyProps):
     """Handle for a Plotly figure, kept as JSON rather than the caller's Figure."""
 
-    _message_type = _messages.GuiPlotlyMessage
     _config: dict[str, Any] | None
     """The Plotly config every serialization of this plot carries."""
 
@@ -1821,7 +2045,6 @@ class GuiPlotlyHandle(_Removable[None], GuiPlotlyProps):
 class GuiImageHandle(_Removable[None], GuiImageProps):
     """Handle for an image."""
 
-    _message_type = _messages.GuiImageMessage
     _image: np.ndarray
     _jpeg_quality: int | None
     _user_format: Literal["auto", "jpeg", "png"]
@@ -1892,10 +2115,13 @@ class CommandHandle(_HasIcon, _Removable[None], CommandProps):
     """Handle for a command in the command palette (Ctrl/Cmd+K), optionally
     bound to a hotkey. Experimental: this API may change."""
 
-    _message_type = _messages.RegisterCommandMessage
-
     def __str__(self) -> str:
         return self._impl.uuid
+
+    @override
+    def _create_message(self) -> Message:
+        impl = self._impl
+        return RegisterCommandMessage(impl.uuid, cast(str, impl.parent_container_id), impl.props)
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
@@ -1919,8 +2145,110 @@ class CommandHandle(_HasIcon, _Removable[None], CommandProps):
     def _removal_message(self) -> Message:
         return RemoveCommandMessage(self._impl.uuid)
 
+    @override
+    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        return tuple(self._impl.callbacks), CommandEvent(client, client_id, self)
+
     def on_trigger(
         self, func: Callable[[CommandEvent], NoneOrCoroutine]
     ) -> Callable[[CommandEvent], NoneOrCoroutine]:
         """Call ``func`` when the command is triggered."""
         return self._add_callback(func)
+
+
+_MAX_AUTO_CLOSE_SECONDS = 2_147_483.647
+"""The longest delay a browser timer accepts."""
+
+
+class NotificationHandle(_Removable[None], NotificationProps):
+    """Handle for a notification.
+
+    Each update restarts its auto-close deadline. Loading notifications, and
+    timeouts of None or 0, stay until a later update or removal.
+    """
+
+    _expiry_generation: int = 0
+    _expiry_timer: asyncio.TimerHandle | None = None
+    """The pending deadline; only the event loop touches it."""
+
+    @override
+    def _validate(self, props: Any, value: None) -> tuple[Any, None]:
+        seconds = props.auto_close_seconds
+        if seconds is not None:
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+                raise TypeError("auto_close_seconds must be a number or None.")
+            seconds = float(seconds)
+            if not math.isfinite(seconds) or not 0.0 <= seconds <= _MAX_AUTO_CLOSE_SECONDS:
+                raise ValueError(
+                    "auto_close_seconds must be within [0, 2147483.647] seconds or None."
+                )
+        return dataclasses.replace(props, auto_close_seconds=seconds), value
+
+    @override
+    def _create_message(self) -> Message:
+        return NotificationShowMessage(self._impl.uuid, self._impl.props)
+
+    @override
+    def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
+        # The full props each time, so the client shares the show path.
+        return NotificationUpdateMessage(self._impl.uuid, props)
+
+    @override
+    def _removal_message(self) -> Message:
+        return RemoveNotificationMessage(self._impl.uuid)
+
+    @override
+    def _prepare(self, changes: dict[str, Any]) -> _Change | None:
+        # Every update restarts the deadline, in the browser too, so even an
+        # unchanged one is published.
+        change = super()._prepare(changes)
+        if change is None:
+            props = self._impl.props
+            change = _Change(props, None, None, dataclasses.asdict(props), False)
+        return change
+
+    @override
+    def _apply(self, change: _Change) -> None:
+        super()._apply(change)
+        self._restart_expiry()
+
+    @override
+    def _retire(self) -> None:
+        super()._retire()
+        self._restart_expiry()
+
+    def _restart_expiry(self) -> None:
+        """Replace the deadline that mirrors the browser's timer, so a closed
+        notification is not replayed to browsers that connect later. The timer
+        holds this handle weakly."""
+        self._expiry_generation += 1
+        generation = self._expiry_generation
+        props = self._impl.props
+        delay = props.auto_close_seconds
+        if self._impl.removed or props.loading or not delay:
+            delay = None
+        handle = weakref.ref(self)
+        loop = self._impl.gui_api._event_loop
+
+        def expire() -> None:
+            notification = handle()
+            if notification is not None:
+                notification._expire(generation)
+
+        def install() -> None:
+            notification = handle()
+            if notification is None:
+                return
+            if notification._expiry_timer is not None:
+                notification._expiry_timer.cancel()
+            notification._expiry_timer = None if delay is None else loop.call_later(delay, expire)
+
+        loop.call_soon_threadsafe(install)
+
+    def _expire(self, generation: int) -> None:
+        with self._impl.gui_api._lock:
+            if self._impl.removed or generation != self._expiry_generation:
+                return
+            # The server can finish stopping between the timer and the removal.
+            with contextlib.suppress(RuntimeError):
+                self._remove()

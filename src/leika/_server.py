@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import secrets
 import threading
 import time
@@ -15,8 +16,8 @@ from urllib.parse import urlsplit
 
 from . import _client_autobuild, _messages
 from ._async_errors import await_user_callback, print_async_errors
-from ._client_handle import ClientHandle
-from ._file_transfer import PREVIEW_MAX_BYTES, validate_file_send
+from ._client_handle import ClientHandle, send_downloads, send_previews
+from ._file_transfer import PREVIEW_MAX_BYTES
 from ._pages import Pages, _page_name_from_label
 from ._share import CloudflaredTunnel, ShareTunnelError
 from ._transport._auth import HttpPasswordGuard
@@ -30,7 +31,6 @@ from ._transport._http_security import (
 from ._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
 from ._validation import (
     validate_layout_id,
-    validate_nonnegative_integer,
     validate_positive_integer,
 )
 
@@ -122,8 +122,8 @@ class Server:
         self._client_lock = threading.RLock()
         self._client_connect_cb: list[Callable[[ClientHandle], Any]] = []
         self._client_disconnect_cb: list[Callable[[ClientHandle], Any]] = []
-        self._gui_order_counter = 0
-        self._gui_order_lock = threading.Lock()
+        self._gui_orders = itertools.count(1)
+        """Implicit GUI orders, shared by every page's and client's GUI."""
         self._plotly_lock = threading.Lock()
         self._plotly_runtime_queued = False
         self._thread_executor = ThreadPoolExecutor(max_workers=32)
@@ -219,12 +219,6 @@ class Server:
         if address is not None and address.is_unspecified:
             host = "localhost"
         return f"http://{url_host(host)}:{self.port}"
-
-    def _next_gui_order(self) -> float:
-        """Allocate one deterministic implicit order across this server's GUIs."""
-        with self._gui_order_lock:
-            self._gui_order_counter += 1
-            return self._gui_order_counter
 
     def _ensure_plotly_runtime(self) -> None:
         """Queue Plotly's browser runtime once; replay brings it to later browsers."""
@@ -470,12 +464,7 @@ class Server:
             save_immediately: Save the file at once, rather than offer a link in
                 a notification.
         """
-        filename, content = validate_file_send(filename, content, chunk_size)
-        if type(save_immediately) is not bool:
-            raise TypeError("save_immediately must be a bool.")
-        disposition = "save" if save_immediately else "link"
-        for client in self.clients.values():
-            client._send_download(filename, content, chunk_size, disposition)
+        send_downloads(self.clients.values(), filename, content, chunk_size, save_immediately)
 
     def send_file_preview(
         self,
@@ -494,10 +483,7 @@ class Server:
             max_bytes: Size above which the file is not sent; see
                 :meth:`ClientHandle.send_file_preview`.
         """
-        filename, content = validate_file_send(filename, content, chunk_size)
-        validate_nonnegative_integer(max_bytes, "max_bytes")
-        for client in self.clients.values():
-            client._send_preview(filename, content, chunk_size=chunk_size, max_bytes=max_bytes)
+        send_previews(self.clients.values(), filename, content, chunk_size, max_bytes)
 
     def get_event_loop(self) -> asyncio.AbstractEventLoop:
         """The asyncio event loop of Leika's background thread."""

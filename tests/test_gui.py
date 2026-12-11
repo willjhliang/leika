@@ -15,8 +15,7 @@ import numpy as np
 import pytest
 
 import leika
-import leika._notification_handle as notification_impl
-from leika import _messages
+from leika import _gui_handles, _messages
 from leika._server import ClientHandle
 from leika._transport._websocket import ClientId
 
@@ -88,7 +87,7 @@ def _client_connection_stub(
 
 def _browser_update(server: leika.Server, handle: Any, value: object, client: int = 1) -> None:
     asyncio.run(
-        server.gui._handle_gui_updates(
+        server.gui._handle_message(
             ClientId(client), _messages.GuiUpdateMessage(handle.id, {"value": value})
         )
     )
@@ -103,8 +102,6 @@ def _start_upload(
             source_component_uuid=upload.id,
             transfer_uuid=transfer_uuid,
             filename=f"client-{client_id}.bin",
-            mime_type="application/octet-stream",
-            part_count=-(-size // (512 * 1024)),
             size_bytes=size,
         ),
     )
@@ -302,12 +299,12 @@ def test_gui_event_value_is_stable_across_interleaved_client_updates(
 
     async def run() -> None:
         first = asyncio.create_task(
-            server.gui._handle_gui_updates(
+            server.gui._handle_message(
                 ClientId(1), _messages.GuiUpdateMessage(checkbox.id, {"value": False})
             )
         )
         await first_entered.wait()
-        await server.gui._handle_gui_updates(
+        await server.gui._handle_message(
             ClientId(2), _messages.GuiUpdateMessage(checkbox.id, {"value": True})
         )
         release_first.set()
@@ -363,15 +360,11 @@ def test_wire_callbacks_await_sync_returned_and_callable_object_awaitables(
             return finish().__await__()
 
     async def run() -> None:
-        await server.gui._handle_gui_updates(
+        await server.gui._handle_message(
             ClientId(1), _messages.GuiUpdateMessage(checkbox.id, {"value": False})
         )
-        await server.gui._handle_gui_form_submit(
-            ClientId(1), _messages.GuiFormSubmitMessage(form.id)
-        )
-        await server.gui._handle_command_trigger(
-            ClientId(1), _messages.CommandTriggerMessage(command.id)
-        )
+        await server.gui._handle_message(ClientId(1), _messages.GuiFormSubmitMessage(form.id))
+        await server.gui._handle_message(ClientId(1), _messages.CommandTriggerMessage(command.id))
         await server.gui._run_upload_callbacks(
             ClientId(1),
             upload,
@@ -478,16 +471,12 @@ def test_a_raising_callback_skips_neither_its_peers_nor_publication(
     client_id = ClientId(7)
 
     async def run() -> None:
-        await server.gui._handle_gui_updates(
+        await server.gui._handle_message(
             client_id, _messages.GuiUpdateMessage(checkbox.id, {"value": False})
         )
-        await server.gui._handle_gui_form_submit(client_id, _messages.GuiFormSubmitMessage(form.id))
-        await server.gui._handle_gui_button_hold(
-            client_id, _messages.GuiButtonHoldMessage(button.id, 10.0)
-        )
-        await server.gui._handle_command_trigger(
-            client_id, _messages.CommandTriggerMessage(command.id)
-        )
+        await server.gui._handle_message(client_id, _messages.GuiFormSubmitMessage(form.id))
+        await server.gui._handle_message(client_id, _messages.GuiButtonHoldMessage(button.id, 10.0))
+        await server.gui._handle_message(client_id, _messages.CommandTriggerMessage(command.id))
 
     asyncio.run(run())
     assert continued == ["update", "submit", "hold", "command"]
@@ -772,7 +761,7 @@ def test_form_submission_and_its_browser_reset(server: leika.Server, browser: li
 
     def browser_reset(target: leika.GuiFormHandle) -> None:
         reset = _messages.GuiFormResetMessage(target.id)
-        asyncio.run(server.gui._handle_gui_form_reset(ClientId(1), reset))
+        asyncio.run(server.gui._handle_message(ClientId(1), reset))
 
     browser_reset(form)
     assert name.value == "Ada"
@@ -1376,9 +1365,7 @@ def test_malformed_or_unavailable_uploads_are_aborted(
             source_component_uuid=upload.id,
             transfer_uuid="invalid",
             filename="bad.bin",
-            mime_type="application/octet-stream",
-            part_count=0,
-            size_bytes=1,
+            size_bytes=-1,
         ),
     )
     _start_upload(server, 1, upload, "oversize", 64 * 1024 * 1024 + 1)
@@ -1752,7 +1739,7 @@ def test_notification_expiry_mirrors_browser_updates(
     loop.drain()
 
     # The longest browser timer is accepted, and nothing past it.
-    maximum = notification_impl._MAX_AUTO_CLOSE_SECONDS
+    maximum = _gui_handles._MAX_AUTO_CLOSE_SECONDS
     handle.auto_close_seconds = maximum
     props = handle._impl.props
     for invalid in (-1, float("nan"), float("inf"), True, maximum + 0.001):
@@ -1799,9 +1786,7 @@ def test_disabled_hidden_or_disconnected_controls_reject_stale_client_actions(
     holds: list[bool] = []
     button.on_hold(lambda event: holds.append(True))
     asyncio.run(
-        server.gui._handle_gui_button_hold(
-            ClientId(1), _messages.GuiButtonHoldMessage(button.id, 10.0)
-        )
+        server.gui._handle_message(ClientId(1), _messages.GuiButtonHoldMessage(button.id, 10.0))
     )
     assert holds == []
 
@@ -1822,22 +1807,13 @@ def test_disabled_hidden_or_disconnected_controls_reject_stale_client_actions(
     ):
         for kind in ("_warm", "_reload", "_watch"):
             monkeypatch.setattr(preview, kind, lambda *_, kind=kind: preview_calls.append(kind))
-        asyncio.run(
-            server.gui._handle_gui_preview_warm(
-                ClientId(1), _messages.GuiPreviewWarmMessage(preview.id)
-            )
-        )
-        asyncio.run(
-            server.gui._handle_gui_preview_reload(
-                ClientId(1), _messages.GuiPreviewReloadMessage(preview.id)
-            )
-        )
-        asyncio.run(
-            server.gui._handle_gui_preview_watch(
-                ClientId(1), _messages.GuiPreviewWatchMessage(preview.id, "version")
-            )
-        )
-    assert server.gui._preview_work_from_key == {}
+        for message in (
+            _messages.GuiPreviewWarmMessage(preview.id),
+            _messages.GuiPreviewReloadMessage(preview.id),
+            _messages.GuiPreviewWatchMessage(preview.id, "version"),
+        ):
+            asyncio.run(server.gui._handle_message(ClientId(1), message))
+        assert preview._queues == {}
     assert preview_calls == []
 
     # A client gone between queueing and dispatch changes nothing.
@@ -1929,7 +1905,7 @@ def test_gui_reset_is_one_admission_before_local_retirement(
     assert batches == [
         [
             _messages.GuiRemoveMessage(folder.id, (child.id,)),
-            _messages.GuiCloseModalMessage(modal.id, (modal_child.id,)),
+            _messages.GuiRemoveMessage(modal.id, (modal_child.id,)),
             _messages.RemoveCommandMessage(command.id),
             _messages.RemoveNotificationMessage(notification.id),
         ]
@@ -1944,11 +1920,11 @@ def test_command_shorthand_and_hotkey_rules(server: leika.Server, browser: list[
     assert str(command) == command.id
     assert command._icon_html is not None
     trigger = _messages.CommandTriggerMessage(command.id)
-    asyncio.run(server.gui._handle_command_trigger(ClientId(1), trigger))
+    asyncio.run(server.gui._handle_message(ClientId(1), trigger))
     assert ran.wait(2.0)
     command.disabled = True
     ran.clear()
-    asyncio.run(server.gui._handle_command_trigger(ClientId(1), trigger))
+    asyncio.run(server.gui._handle_message(ClientId(1), trigger))
     assert not ran.is_set()
     with pytest.raises(ValueError, match="modifier requires hotkey"):
         server.gui.add_command("Bad", modifier="shift")
@@ -2138,11 +2114,7 @@ def test_dropdown_open_callbacks_follow_input_lifecycle(server):
         seen.append((event.client, event.target, event.value))
 
     def open_menu(handle=dropdown, sender=client_id):
-        asyncio.run(
-            server.gui._handle_gui_dropdown_open(
-                sender, _messages.GuiDropdownOpenMessage(handle.id)
-            )
-        )
+        asyncio.run(server.gui._handle_message(sender, _messages.GuiDropdownOpenMessage(handle.id)))
 
     dropdown.on_open(refresh)
     open_menu()

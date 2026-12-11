@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from leika import _icons
+from leika import _gui_handles
 from scripts import generate
 
 
@@ -29,12 +29,12 @@ def test_generated_icons_load_their_svg(package: Path, monkeypatch: pytest.Monke
         path.write_bytes(content.encode() if isinstance(content, str) else content)
     icon = runpy.run_path(str(package / "_icons_enum.py"))["Icon"].ARROW_UP
     assert icon == "arrow-up"
-    monkeypatch.setattr(_icons, "ICONS_ARCHIVE", package / "_icons/lucide-icons.zip")
-    _icons.svg_from_icon.cache_clear()
+    monkeypatch.setattr(_gui_handles, "_ICONS_ARCHIVE", package / "_icons/lucide-icons.zip")
+    _gui_handles.svg_from_icon.cache_clear()
     try:
-        assert _icons.svg_from_icon(icon) == "<svg>arrow</svg>"
+        assert _gui_handles.svg_from_icon(icon) == "<svg>arrow</svg>"
     finally:
-        _icons.svg_from_icon.cache_clear()
+        _gui_handles.svg_from_icon.cache_clear()
 
 
 def test_icon_archive_is_byte_stable_and_compared_by_members(package: Path) -> None:

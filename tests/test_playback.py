@@ -51,7 +51,7 @@ def test_playback_commands_preserve_steps_and_snapshot_events(
     bar.on_update(events.append)
 
     async def command(action: _messages.PlaybackAction, value: float = 0) -> None:
-        await server.gui._handle_playback_command(
+        await server.gui._handle_message(
             ClientId(1), _messages.GuiPlaybackCommandMessage(bar.id, action, value)
         )
 
@@ -150,7 +150,7 @@ def test_video_timeline_reports_only_while_a_callback_is_registered(
         message = _messages.GuiVideoTimelineMessage(
             controls.id, time, duration, True, rate, False, time == 0.5
         )
-        asyncio.run(server.gui._handle_video_timeline(ClientId(3), message))
+        asyncio.run(server.gui._handle_message(ClientId(3), message))
 
     assert not controls._timeline
     timeline(0.5)
@@ -158,7 +158,8 @@ def test_video_timeline_reports_only_while_a_callback_is_registered(
     assert controls._timeline
     assert any(update.get("_timeline") for update in _queued_updates(server, controls.id))
     timeline(0.5)
-    for invalid in ((-1, 2, 1), (0.5, float("inf"), 1), (0.5, 2, 0), (float("nan"), 2, 1)):
+    # The decoder has already refused non-finite numbers.
+    for invalid in ((-1, 2, 1), (0.5, -1, 1), (0.5, 2, 0)):
         timeline(*invalid)
     assert [(e.client_id, e.target, e.time, e.duration) for e in events] == [
         (3, controls, 0.5, 2.0)

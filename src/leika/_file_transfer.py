@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
+import io
+import mimetypes
 import os
 import unicodedata
 from pathlib import Path
@@ -14,6 +17,19 @@ from ._validation import validate_positive_integer
 PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 """Default size past which a preview is not sent. The browser still applies
 lower renderer-specific limits (1 MiB Markdown and 16 MiB plain text)."""
+
+MARKDOWN_RENDER_MAX_BYTES = 1024 * 1024
+"""The bundled browser's Markdown render limit, which previews are measured against."""
+
+PREVIEW_TEXT_LEAD_BYTES = 8192
+_TEXT_EXTENSIONS = frozenset(
+    ".md .markdown .cfg .conf .csv .diff .ini .log .lock .patch .properties "
+    ".rst .tex .toml .tsv .txt .yaml .yml".split()
+)
+_TEXT_MIME_TYPES = frozenset(
+    "application/javascript application/json application/x-ndjson application/x-sh "
+    "application/xml application/yaml image/svg+xml".split()
+)
 
 _FILE_DISPLAY_NAME_MAX_CHARS = 255
 _FILE_DISPLAY_NAME_MAX_UTF8_BYTES = 1024
@@ -100,3 +116,43 @@ def file_parts(content: bytes | Path, chunk_size: int) -> Iterator[tuple[int, It
     with open(content, "rb") as file:
         size_bytes = os.fstat(file.fileno()).st_size
         yield size_bytes, _read_parts(file, size_bytes, chunk_size, content)
+
+
+def iter_preview_text(
+    filename: str, content: bytes | Path, max_bytes: int
+) -> Iterator[tuple[str, int, int, str, bool]]:
+    """Stream a text file as ``(mime, size, index, text, done)`` parts, read
+    ahead of the file's own transfer: a small first part, then larger ones.
+
+    Nothing for a file that is not text or is over ``max_bytes``, and only the
+    first part of one over the browser's render limit.
+    """
+    mime = mimetypes.guess_type(filename, strict=False)[0] or "application/octet-stream"
+    extension = Path(filename).suffix.lower()
+    if not (
+        mime.startswith("text/")
+        or mime in _TEXT_MIME_TYPES
+        or mime.endswith(("+json", "+xml", "+yaml"))
+        or extension in _TEXT_EXTENSIONS
+    ):
+        return
+    markdown = extension in (".md", ".markdown") or mime == "text/markdown"
+    render_limit = MARKDOWN_RENDER_MAX_BYTES if markdown else 16 * 1024 * 1024
+    with open(content, "rb") if isinstance(content, Path) else io.BytesIO(content) as stream:
+        size = len(content) if isinstance(content, bytes) else os.fstat(stream.fileno()).st_size
+        if size > max_bytes:
+            return
+        target = PREVIEW_TEXT_LEAD_BYTES if size > render_limit else size
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        offset = index = 0
+        while True:
+            count = min(PREVIEW_TEXT_LEAD_BYTES if index == 0 else 32 * 1024, target - offset)
+            data = stream.read(count)
+            if len(data) != count:
+                raise OSError(f"{filename} changed while its preview was being read")
+            offset += count
+            done = offset == target
+            yield mime, size, index, decoder.decode(data, final=offset == size), done
+            if done:
+                return
+            index += 1

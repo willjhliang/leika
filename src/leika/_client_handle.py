@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import mimetypes
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, ContextManager
+from typing import TYPE_CHECKING, Callable, ContextManager, Iterable
 from uuid import uuid4
 
 from . import _messages
@@ -21,6 +22,38 @@ if TYPE_CHECKING:
     from ._server import Server
 
 
+def send_downloads(
+    clients: Iterable[ClientHandle],
+    filename: str,
+    content: bytes | Path,
+    chunk_size: int,
+    save_immediately: bool,
+) -> None:
+    """Check a download once, even with no clients, then send it to each."""
+    filename, content = validate_file_send(filename, content, chunk_size)
+    if type(save_immediately) is not bool:
+        raise TypeError("save_immediately must be a bool")
+    disposition: _messages.FileDisposition = "save" if save_immediately else "link"
+    for client in clients:
+        client._run_file_transfer(
+            functools.partial(client._send_file, filename, content, chunk_size, disposition)
+        )
+
+
+def send_previews(
+    clients: Iterable[ClientHandle],
+    filename: str,
+    content: bytes | Path,
+    chunk_size: int,
+    max_bytes: int,
+) -> None:
+    """Check a preview once, even with no clients, then send it to each."""
+    filename, content = validate_file_send(filename, content, chunk_size)
+    _validate_nonnegative_integer(max_bytes, "max_bytes")
+    for client in clients:
+        client._send_preview(filename, content, chunk_size=chunk_size, max_bytes=max_bytes)
+
+
 class ClientHandle:
     """A connected browser, with its own GUI."""
 
@@ -32,6 +65,7 @@ class ClientHandle:
             thread_executor=server._thread_executor,
             event_loop=conn.get_message_buffer().event_loop,
             page_id=server.pages.default.page_id,
+            orders=server._gui_orders,
         )
         """This client's own GUI, which adds to its view of the default page."""
         self.client_id: int = conn.client_id
@@ -74,10 +108,7 @@ class ClientHandle:
             save_immediately: Save the file at once, rather than offer a link in
                 a notification.
         """
-        filename, content = validate_file_send(filename, content, chunk_size)
-        if type(save_immediately) is not bool:
-            raise TypeError("save_immediately must be a bool")
-        self._send_download(filename, content, chunk_size, "save" if save_immediately else "link")
+        send_downloads((self,), filename, content, chunk_size, save_immediately)
 
     def send_file_preview(
         self,
@@ -100,19 +131,7 @@ class ClientHandle:
                 to 16 MiB and Markdown up to 1 MiB, offering larger files as
                 downloads.
         """
-        filename, content = validate_file_send(filename, content, chunk_size)
-        _validate_nonnegative_integer(max_bytes, "max_bytes")
-        self._send_preview(filename, content, chunk_size=chunk_size, max_bytes=max_bytes)
-
-    def _send_download(
-        self,
-        filename: str,
-        content: bytes | Path,
-        chunk_size: int,
-        disposition: _messages.FileDisposition,
-    ) -> None:
-        """Send a download whose arguments are already checked."""
-        self._run_file_transfer(lambda: self._send_file(filename, content, chunk_size, disposition))
+        send_previews((self,), filename, content, chunk_size, max_bytes)
 
     def _send_preview(
         self,

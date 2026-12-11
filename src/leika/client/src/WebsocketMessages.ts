@@ -1,59 +1,42 @@
 // AUTOMATICALLY GENERATED message interfaces, from Python dataclass definitions.
 // This file should not be manually modified.
-/** GuiFolderMessage(uuid: 'str', container_uuid: 'str', props: 'GuiFolderProps')
- *
- * (automatically generated)
- */
 export interface GuiFolderMessage {
   type: "GuiFolderMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
-    label: string | null;
     visible: boolean;
+    label: string | null;
     expand_by_default: boolean;
     popup: boolean;
   };
 }
-/** A container whose children's values are committed together, drawn as
- * one row that opens a popout.
- *
- * (automatically generated)
- */
 export interface GuiFormMessage {
   type: "GuiFormMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
-    label: string | null;
     visible: boolean;
+    label: string | null;
     mini: boolean;
   };
 }
-/** GuiHtmlMessage(uuid: 'str', container_uuid: 'str', props: 'GuiHtmlProps')
- *
- * (automatically generated)
- */
 export interface GuiHtmlMessage {
   type: "GuiHtmlMessage";
   uuid: string;
   container_uuid: string;
-  props: { order: number; content: string; visible: boolean };
+  props: { order: number; visible: boolean; content: string };
 }
-/** GuiPlaybackMessage(uuid: 'str', container_uuid: 'str', props: 'GuiPlaybackProps')
- *
- * (automatically generated)
- */
 export interface GuiPlaybackMessage {
   type: "GuiPlaybackMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
-    label: string | null;
     visible: boolean;
+    label: string | null;
     disabled: boolean;
     time: number;
     duration: number;
@@ -64,98 +47,69 @@ export interface GuiPlaybackMessage {
     buffering: boolean;
   };
 }
-/** GuiVideoControlsMessage(uuid: 'str', container_uuid: 'str', props: 'GuiVideoControlsProps')
- *
- * (automatically generated)
- */
 export interface GuiVideoControlsMessage {
   type: "GuiVideoControlsMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     sync_group: string;
-    visible: boolean;
     _timeline: boolean;
   };
 }
-/** GuiDividerMessage(uuid: 'str', container_uuid: 'str', props: 'GuiDividerProps')
- *
- * (automatically generated)
- */
 export interface GuiDividerMessage {
   type: "GuiDividerMessage";
   uuid: string;
   container_uuid: string;
   props: { order: number; visible: boolean };
 }
-/** GuiProgressBarMessage(uuid: 'str', container_uuid: 'str', props: 'GuiProgressBarProps')
- *
- * (automatically generated)
- */
 export interface GuiProgressBarMessage {
   type: "GuiProgressBarMessage";
   uuid: string;
   container_uuid: string;
-  props: { order: number; value: number; animated: boolean; visible: boolean };
+  props: { order: number; visible: boolean; value: number; animated: boolean };
 }
-/** GuiPlotlyMessage(uuid: 'str', container_uuid: 'str', props: 'GuiPlotlyProps')
- *
- * (automatically generated)
- */
 export interface GuiPlotlyMessage {
   type: "GuiPlotlyMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     _plotly_json_str: string;
     _theme_templates: string;
     aspect: number;
-    visible: boolean;
   };
 }
-/** GuiImageMessage(uuid: 'str', container_uuid: 'str', props: 'GuiImageProps')
- *
- * (automatically generated)
- */
 export interface GuiImageMessage {
   type: "GuiImageMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     _data: Uint8Array<ArrayBuffer>;
     _format: "jpeg" | "png";
-    visible: boolean;
   };
 }
-/** GuiTabGroupMessage(uuid: 'str', container_uuid: 'str', props: 'GuiTabGroupProps')
- *
- * (automatically generated)
- */
 export interface GuiTabGroupMessage {
   type: "GuiTabGroupMessage";
   uuid: string;
   container_uuid: string;
   props: { order: number; visible: boolean };
 }
-/** GuiButtonMessage(uuid: 'str', value: 'bool', container_uuid: 'str', props: 'GuiButtonProps')
- *
- * (automatically generated)
- */
 export interface GuiButtonMessage {
   type: "GuiButtonMessage";
   uuid: string;
-  value: boolean;
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     text: string;
     color: "default" | "inverse";
@@ -165,30 +119,22 @@ export interface GuiButtonMessage {
     _busy: boolean;
   };
 }
-/** GuiUploadButtonMessage(uuid: 'str', container_uuid: 'str', props: 'GuiUploadButtonProps')
- *
- * (automatically generated)
- */
 export interface GuiUploadButtonMessage {
   type: "GuiUploadButtonMessage";
   uuid: string;
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     text: string;
+    mime_type: string;
     color: "default" | "inverse";
     _icon_html: string | null;
-    mime_type: string;
   };
 }
-/** GuiSliderMessage(uuid: 'str', value: 'float', container_uuid: 'str', props: 'GuiSliderProps')
- *
- * (automatically generated)
- */
 export interface GuiSliderMessage {
   type: "GuiSliderMessage";
   uuid: string;
@@ -196,9 +142,9 @@ export interface GuiSliderMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     min: number;
     max: number;
@@ -208,10 +154,6 @@ export interface GuiSliderMessage {
     marks: { value: number; label: string | null }[] | null;
   };
 }
-/** GuiMultiSliderMessage(uuid: 'str', value: 'Tuple[float, ...]', container_uuid: 'str', props: 'GuiMultiSliderProps')
- *
- * (automatically generated)
- */
 export interface GuiMultiSliderMessage {
   type: "GuiMultiSliderMessage";
   uuid: string;
@@ -219,9 +161,9 @@ export interface GuiMultiSliderMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     min: number;
     max: number;
@@ -232,10 +174,6 @@ export interface GuiMultiSliderMessage {
     marks: { value: number; label: string | null }[] | null;
   };
 }
-/** GuiNumberMessage(uuid: 'str', value: 'float', container_uuid: 'str', props: 'GuiNumberProps')
- *
- * (automatically generated)
- */
 export interface GuiNumberMessage {
   type: "GuiNumberMessage";
   uuid: string;
@@ -243,9 +181,9 @@ export interface GuiNumberMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     precision: number;
     step: number;
@@ -253,10 +191,6 @@ export interface GuiNumberMessage {
     max: number | null;
   };
 }
-/** GuiToggleGroupMessage(uuid: 'str', value: 'Tuple[str, ...]', container_uuid: 'str', props: 'GuiToggleGroupProps')
- *
- * (automatically generated)
- */
 export interface GuiToggleGroupMessage {
   type: "GuiToggleGroupMessage";
   uuid: string;
@@ -264,9 +198,9 @@ export interface GuiToggleGroupMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     color: ("default" | "inverse")[];
     options: string[];
@@ -275,10 +209,6 @@ export interface GuiToggleGroupMessage {
     merge: boolean[];
   };
 }
-/** GuiColorMessage(uuid: 'str', value: 'Union[Tuple[int, int, int], Tuple[int, int, int, int]]', container_uuid: 'str', props: 'GuiColorProps')
- *
- * (automatically generated)
- */
 export interface GuiColorMessage {
   type: "GuiColorMessage";
   uuid: string;
@@ -286,16 +216,12 @@ export interface GuiColorMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
   };
 }
-/** GuiCheckboxMessage(uuid: 'str', value: 'bool', container_uuid: 'str', props: 'GuiCheckboxProps')
- *
- * (automatically generated)
- */
 export interface GuiCheckboxMessage {
   type: "GuiCheckboxMessage";
   uuid: string;
@@ -303,16 +229,12 @@ export interface GuiCheckboxMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
   };
 }
-/** GuiVectorMessage(uuid: 'str', value: 'Tuple[float, ...]', container_uuid: 'str', props: 'GuiVectorProps')
- *
- * (automatically generated)
- */
 export interface GuiVectorMessage {
   type: "GuiVectorMessage";
   uuid: string;
@@ -320,9 +242,9 @@ export interface GuiVectorMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     min: number[] | null;
     max: number[] | null;
@@ -330,10 +252,6 @@ export interface GuiVectorMessage {
     precision: number;
   };
 }
-/** GuiTextMessage(uuid: 'str', value: 'str', container_uuid: 'str', props: 'GuiTextProps')
- *
- * (automatically generated)
- */
 export interface GuiTextMessage {
   type: "GuiTextMessage";
   uuid: string;
@@ -341,9 +259,9 @@ export interface GuiTextMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     multiline: boolean;
     rows: number | null;
@@ -352,10 +270,6 @@ export interface GuiTextMessage {
     _source: string;
   };
 }
-/** GuiListMessage(uuid: 'str', value: 'Union[Tuple[str, ...], Tuple[Tuple[str, bool], ...]]', container_uuid: 'str', props: 'GuiListProps')
- *
- * (automatically generated)
- */
 export interface GuiListMessage {
   type: "GuiListMessage";
   uuid: string;
@@ -363,18 +277,14 @@ export interface GuiListMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     mark: "check" | "radio" | null;
     frozen: boolean;
   };
 }
-/** GuiDropdownMessage(uuid: 'str', value: 'str', container_uuid: 'str', props: 'GuiDropdownProps')
- *
- * (automatically generated)
- */
 export interface GuiDropdownMessage {
   type: "GuiDropdownMessage";
   uuid: string;
@@ -382,28 +292,23 @@ export interface GuiDropdownMessage {
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     options: string[];
     searchable: boolean;
   };
 }
-/** GuiButtonGroupMessage(uuid: 'str', value: 'str', container_uuid: 'str', props: 'GuiButtonGroupProps')
- *
- * (automatically generated)
- */
 export interface GuiButtonGroupMessage {
   type: "GuiButtonGroupMessage";
   uuid: string;
-  value: string;
   container_uuid: string;
   props: {
     order: number;
+    visible: boolean;
     label: string | null;
     hint: string | null;
-    visible: boolean;
     disabled: boolean;
     color: ("default" | "inverse")[];
     options: string[];
@@ -532,7 +437,7 @@ export interface GuiTabUpdateMessage {
   group_uuid: string;
   props: { label: string; _icon_html: string | null };
 }
-/** GuiModalMessage(order: 'float', uuid: 'str', title: 'str')
+/** A modal, which closes through ``GuiRemoveMessage`` like any container.
  *
  * (automatically generated)
  */
@@ -542,14 +447,13 @@ export interface GuiModalMessage {
   uuid: string;
   title: string;
 }
-/** GuiCloseModalMessage(uuid: 'str', removed_uuids: 'Tuple[str, ...]' = ())
+/** Sent client -> server when a viewer dismisses a modal.
  *
  * (automatically generated)
  */
 export interface GuiCloseModalMessage {
   type: "GuiCloseModalMessage";
   uuid: string;
-  removed_uuids: string[];
 }
 /** Sent client -> server at a hold callback's frequency while a button is held.
  *
@@ -907,8 +811,6 @@ export interface FileTransferStartUpload {
   source_component_uuid: string;
   transfer_uuid: string;
   filename: string;
-  mime_type: string;
-  part_count: number;
   size_bytes: number;
 }
 /** Start a file transfer to a client.
@@ -1046,8 +948,8 @@ export interface RegisterCommandMessage {
       | "alt+shift"
       | "cmd/ctrl+alt+shift"
       | null;
-    _icon_html: string | null;
     disabled: boolean;
+    _icon_html: string | null;
   };
 }
 /** Update a command's props.
@@ -1212,4 +1114,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "a7714099b9a1";
+export const LEIKA_PROTOCOL = "5e5ad75f5419";

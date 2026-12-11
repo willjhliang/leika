@@ -28,7 +28,6 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
         viewer.mutable.current.sendMessage({
           type: "GuiCloseModalMessage",
           uuid: conf.uuid,
-          removed_uuids: [],
         });
       }}
     >

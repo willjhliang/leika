@@ -312,7 +312,9 @@ def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> Non
                 _messages.GuiFolderMessage(
                     uuid="parent",
                     container_uuid="root",
-                    props=_messages.GuiFolderProps(0.0, "Parent", True, True, False),
+                    props=_messages.GuiFolderProps(
+                        order=0.0, label="Parent", expand_by_default=True, popup=False
+                    ),
                 ),
                 _text("child", "parent"),
                 _messages.GuiUpdateMessage("child", {"value": "updated"}),
@@ -352,7 +354,7 @@ def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> Non
                 _text("child", "modal"),
                 _messages.GuiUpdateMessage("child", {"value": "updated"}),
             ],
-            _messages.GuiCloseModalMessage("modal", removed_uuids=("child",)),
+            _messages.GuiRemoveMessage("modal", removed_uuids=("child",)),
             [],
             id="modal",
         ),

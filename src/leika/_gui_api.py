@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import builtins
-import contextlib
 import contextvars
 import dataclasses
-import math
 import threading
 import time
 from asyncio import AbstractEventLoop
 from collections import deque
-from collections.abc import Coroutine, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections.abc import Coroutine, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -18,19 +16,19 @@ from typing import (
     Callable,
     Iterable,
     Sequence,
+    TypedDict,
     TypeVar,
     cast,
     overload,
 )
 
 import numpy as np
-from typing_extensions import Literal, LiteralString, assert_never
+from typing_extensions import Literal, LiteralString, Unpack
 
 from . import _messages
-from ._async_errors import print_async_errors, print_async_exception
+from ._async_errors import await_user_callback, print_async_errors, print_async_exception
 from ._file_transfer import PREVIEW_MAX_BYTES, validate_file_display_name
 from ._gui_handles import (
-    CommandEvent,
     CommandHandle,
     FileContent,
     GuiButtonGroupHandle,
@@ -61,20 +59,17 @@ from ._gui_handles import (
     GuiUploadButtonHandle,
     GuiVectorHandle,
     GuiVideoControlsHandle,
-    PlaybackEvent,
+    NotificationHandle,
     UploadedFile,
-    VideoTimelineEvent,
     _file_content,
-    _GuiFileButtonHandle,
     _GuiHandle,
     _GuiHandleState,
     _make_uuid,
+    svg_from_icon,
 )
-from ._icons import svg_from_icon
 from ._icons_enum import IconName
 from ._image_encoding import _validate_image_encoding_options, prepare_image
 from ._messages import ButtonColor, FileTransferPartAck
-from ._notification_handle import NotificationHandle
 from ._plotly import plotly_config, plotly_json, plotly_theme_templates
 from ._validation import validate_finite_number as _validate_number
 from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
@@ -91,8 +86,6 @@ TString = TypeVar("TString", bound=str)
 TLiteralString = TypeVar("TLiteralString", bound=LiteralString)
 THandle = TypeVar("THandle", bound=_GuiHandle)
 
-_PreviewWorkKind = Literal["warm", "preview", "reload", "watch"]
-
 _FILE_UPLOAD_MAX_BYTES = 64 * 1024 * 1024
 """Largest file a browser may upload."""
 
@@ -100,8 +93,6 @@ _FILE_UPLOAD_PART_BYTES = 512 * 1024
 """Exact upload part size, except for the final part."""
 
 _PROTOCOL_IDENTIFIER_MAX_CHARS = 128
-_MIME_TYPE_MAX_CHARS = 255
-_PREVIEW_PENDING_PER_SOURCE_MAX = 32
 
 
 def _valid_protocol_identifier(value: object) -> bool:
@@ -110,34 +101,6 @@ def _valid_protocol_identifier(value: object) -> bool:
         and 0 < len(value) <= _PROTOCOL_IDENTIFIER_MAX_CHARS
         and all(32 <= ord(character) < 127 for character in value)
     )
-
-
-def _valid_mime_type(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) <= _MIME_TYPE_MAX_CHARS
-        and all(ord(character) >= 32 and ord(character) != 127 for character in value)
-    )
-
-
-@dataclasses.dataclass(frozen=True)
-class _PreviewWorkItem:
-    """One preview operation, already scoped to its originating browser."""
-
-    kind: _PreviewWorkKind
-    client_id: ClientId
-    client: ClientHandle
-    handle: GuiPreviewButtonHandle
-    run: Callable[[], None]
-
-
-@dataclasses.dataclass
-class _PreviewWorkState:
-    """FIFO owned by one ``(client_id, source_uuid)`` pair."""
-
-    pending: deque[_PreviewWorkItem] = dataclasses.field(default_factory=deque)
-    active_kind: _PreviewWorkKind | None = None
-    worker: Future[Any] | None = None
 
 
 @dataclasses.dataclass
@@ -163,6 +126,64 @@ def _compute_precision_digits(x: float) -> int:
     return digits
 
 
+def _promoted(value: Any, *bounds: object) -> Any:
+    """An int value as a float when a bound is a float: browser edits take the
+    stored value's type, so an int would truncate every edit."""
+    if type(value) is int and any(type(bound) is float for bound in bounds):
+        return float(value)
+    return value
+
+
+class GuiOptions(TypedDict, total=False):
+    """Keyword arguments that every ``add_*`` method for a panel control takes."""
+
+    order: float | None
+    """Position in its container, smallest first. By default, after every
+    control added before it."""
+    visible: bool
+    """Whether the control is shown; True by default."""
+
+
+class GuiInputOptions(GuiOptions, total=False):
+    """Keyword arguments that every input's ``add_*`` method takes."""
+
+    disabled: bool
+    """Whether the viewer cannot use it; False by default."""
+    hint: str | None
+    """Text shown on hover; none by default."""
+
+
+class GuiButtonOptions(GuiInputOptions, total=False):
+    """Keyword arguments that every ``add_*`` method for a button takes."""
+
+    label: str | None
+    """Row label. Without one, the button takes the panel's whole width."""
+    color: ButtonColor
+    """``"default"``, raised off the panel, or ``"inverse"``, filled with the
+    accent for a panel's main action."""
+    icon: IconName | None
+    """Icon beside the text."""
+
+
+_HANDLE_MESSAGES: dict[type[_messages.Message], type[_GuiHandle[Any]]] = {
+    _messages.GuiUpdateMessage: GuiInputHandle,
+    _messages.GuiDropdownOpenMessage: GuiDropdownHandle,
+    _messages.GuiButtonHoldMessage: GuiButtonHandle,
+    _messages.GuiPreviewOpenMessage: GuiPreviewButtonHandle,
+    _messages.GuiPreviewWarmMessage: GuiPreviewButtonHandle,
+    _messages.GuiPreviewReloadMessage: GuiPreviewButtonHandle,
+    _messages.GuiPreviewWatchMessage: GuiPreviewButtonHandle,
+    _messages.GuiPlaybackCommandMessage: GuiPlaybackHandle,
+    _messages.GuiVideoTimelineMessage: GuiVideoControlsHandle,
+    _messages.GuiFormSubmitMessage: GuiFormHandle,
+    _messages.GuiFormResetMessage: GuiFormHandle,
+    _messages.CommandTriggerMessage: CommandHandle,
+    _messages.GuiCloseModalMessage: GuiModalHandle,
+}
+"""Browser messages that act on the handle they name, by the handle type they
+act on. The handle's ``_receive`` does the acting."""
+
+
 class GuiApi:
     """Adds controls to a control panel.
 
@@ -184,7 +205,10 @@ class GuiApi:
         event_loop: AbstractEventLoop,
         *,
         page_id: str,
+        orders: Iterator[int],
     ) -> None:
+        """``orders`` counts the implicit orders that every GUI of one server
+        shares, so a client's controls interleave with the page's."""
         from ._server import Server
 
         self._owner = owner
@@ -199,9 +223,8 @@ class GuiApi:
         )
         self._thread_executor = thread_executor
         self._event_loop = event_loop
-        server = owner if isinstance(owner, Server) else owner._server
-        self._server = server
-        self._next_order = server._next_gui_order
+        self._server = owner if isinstance(owner, Server) else owner._server
+        self._orders = orders
 
         self._websock_interface = (
             owner._websock_server if isinstance(owner, Server) else owner._websock_connection
@@ -212,29 +235,16 @@ class GuiApi:
         """Every live handle in this scope, by UUID."""
         self._root_children: dict[str, _GuiHandle[Any]] = {}
         self._uploads: dict[tuple[ClientId, str], _Upload] = {}
-        self._preview_work_from_key: dict[tuple[ClientId, str], _PreviewWorkState] = {}
-        self._preview_work_lock = threading.RLock()
         self._callback_queue: deque[tuple[tuple[Callable[[Any], object], ...], object]] = deque()
         self._callback_draining = False
 
         register = self._websock_interface.register_handler
-        register(_messages.GuiUpdateMessage, self._handle_gui_updates)
-        register(_messages.GuiPlaybackCommandMessage, self._handle_playback_command)
-        register(_messages.GuiVideoTimelineMessage, self._handle_video_timeline)
+        for message_type in _HANDLE_MESSAGES:
+            register(message_type, self._handle_message)
         register(_messages.GuiRefreshMessage, self._handle_gui_refresh)
-        register(_messages.GuiDropdownOpenMessage, self._handle_gui_dropdown_open)
-        register(_messages.GuiButtonHoldMessage, self._handle_gui_button_hold)
-        register(_messages.GuiPreviewOpenMessage, self._handle_gui_preview_open)
-        register(_messages.GuiPreviewWarmMessage, self._handle_gui_preview_warm)
-        register(_messages.GuiPreviewReloadMessage, self._handle_gui_preview_reload)
-        register(_messages.GuiPreviewWatchMessage, self._handle_gui_preview_watch)
-        register(_messages.GuiFormSubmitMessage, self._handle_gui_form_submit)
-        register(_messages.GuiFormResetMessage, self._handle_gui_form_reset)
         register(_messages.FileTransferStartUpload, self._handle_file_transfer_start)
         register(_messages.FileTransferPart, self._handle_file_transfer_part)
         register(_messages.FileTransferAbort, self._handle_file_transfer_abort)
-        register(_messages.CommandTriggerMessage, self._handle_command_trigger)
-        register(_messages.GuiCloseModalMessage, self._handle_gui_close_modal)
 
     def _check_active_locked(self) -> None:
         if self._terminal:
@@ -284,13 +294,13 @@ class GuiApi:
         value: Any = None,
         /,
         *,
-        order: float | None,
+        order: float | None = None,
         icon: IconName | None = None,
         attributes: Mapping[str, Any] | None = None,
         **props: Any,
     ) -> THandle:
         """Add a panel control to the current container, built from its props
-        dataclass (the handle's base) and its order."""
+        dataclass (the handle's base), whose defaults fill the options not given."""
         props_type = next(
             base for base in handle_type.__mro__ if "__dataclass_fields__" in vars(base)
         )
@@ -322,8 +332,6 @@ class GuiApi:
             self._handles[parent]._impl.children.pop(impl.uuid, None)
         if isinstance(handle, GuiUploadButtonHandle):
             self._discard_file_uploads(source_component_uuid=impl.uuid)
-        if isinstance(handle, GuiPreviewButtonHandle):
-            self._discard_preview_work(source_component_uuid=impl.uuid)
 
     def _ancestor_form(self, container_uuid: str | None) -> GuiFormHandle | None:
         """The form enclosing a container, through folders, tab groups and tabs."""
@@ -379,42 +387,40 @@ class GuiApi:
     async def _run_callbacks(self, callbacks: Iterable[Callable[..., Any]], event: object) -> None:
         """Run a callback snapshot in order, outside the lock; failures are reported."""
         for callback in callbacks:
-            await self._server._await_user_callback(callback, event)
+            await await_user_callback(self._thread_executor, callback, event)
 
     def _apply_default_order(self, order: float | None) -> float:
         """Return a finite explicit order, or the next owner order."""
         if order is None:
-            return self._next_order()
+            return next(self._orders)
         return float(_validate_number(order, "order"))
 
     def _resolve_client(self, client_id: ClientId) -> ClientHandle | None:
         """The client that sent a message, or None if it has disconnected since."""
-        from ._client_handle import ClientHandle
-        from ._server import Server
+        client = self._server._client(client_id)
+        if self._owner is not self._server and client is not self._owner:
+            # A client's own GUI hears only its live connection, which an
+            # already-queued handler can outlive.
+            return None
+        return client
 
-        with self._server._client_lock:
-            connected = self._server._connected_clients.get(client_id)
-            if isinstance(self._owner, ClientHandle):
-                # A client GUI accepts only its own live connection, which an
-                # already-queued handler can outlive.
-                return self._owner if connected is self._owner else None
-            if isinstance(self._owner, Server):
-                return connected
-        assert_never(self._owner)
-
-    async def _handle_gui_dropdown_open(
-        self, client_id: ClientId, message: _messages.GuiDropdownOpenMessage
-    ) -> None:
+    async def _handle_message(self, client_id: ClientId, message: Any) -> None:
+        """Hand a browser message to the handle it names, if that handle
+        accepts input now, then run the callbacks it returns. Every GUI hears
+        every message, and the browser does not wait on one that names nothing."""
         client = self._resolve_client(client_id)
         if client is None:
             return
         with self._lock:
             handle = self._handles.get(message.uuid)
-            if not isinstance(handle, GuiDropdownHandle) or not handle._accepts_input():
+            if not isinstance(handle, _HANDLE_MESSAGES[type(message)]):
                 return
-            event = GuiEvent(client, client_id, handle, handle.value)
-            callbacks = tuple(handle._open_callbacks)
-        await self._run_callbacks(callbacks, event)
+            if not handle._accepts_input():
+                return
+            reaction = handle._receive(message, client, client_id)
+        if reaction is not None:
+            # User code never runs under the lock.
+            await self._run_callbacks(*reaction)
 
     async def _handle_gui_refresh(
         self, client_id: ClientId, message: _messages.GuiRefreshMessage
@@ -425,338 +431,13 @@ class GuiApi:
             if not isinstance(self._handles.get(message.uuid), GuiInputHandle):
                 return
         try:
-            await self._handle_gui_updates(
+            await self._handle_message(
                 client_id, _messages.GuiUpdateMessage(message.uuid, message.updates)
             )
         finally:
             # A no-op or rejected value must also settle the panes' refresh.
             for page in self._server.pages:
                 page.panes._ack_refresh(message.uuid, message.request_id, client_id)
-
-    async def _handle_gui_updates(
-        self,
-        client_id: ClientId,
-        message: _messages.GuiUpdateMessage,
-        *,
-        preview_request: _messages.GuiPreviewOpenMessage | None = None,
-    ) -> None:
-        """Apply one browser value, echo it to the other browsers, then run callbacks."""
-        client = self._resolve_client(client_id)
-        if client is None or message.updates.keys() != {"value"}:
-            return
-        with self._lock:
-            handle = self._handles.get(message.uuid)
-            if not isinstance(handle, GuiInputHandle) or not handle._accepts_input():
-                return
-            try:
-                change = handle._prepare({"value": handle._client_value(message.updates["value"])})
-            except (TypeError, ValueError, OverflowError):
-                return
-            file_button = isinstance(handle, _GuiFileButtonHandle)
-            if change is None or (file_button and handle._impl.props._busy):
-                return
-            # The source browser already shows its own edit.
-            handle._commit(change, exclude_client=client_id)
-            if file_button:
-                # Busy until the file is out, so one press sends one file.
-                handle._update({"_busy": True})
-            event = GuiEvent(client, client_id, handle, change.value)
-            callbacks = tuple(handle._impl.callbacks)
-
-        if isinstance(handle, GuiDownloadButtonHandle):
-            # The file is on its way before whatever else the press does.
-            callbacks = (handle._send, *callbacks)
-        if isinstance(handle, GuiPreviewButtonHandle):
-            preview = handle
-            try:
-                accepted = self._queue_preview_work(
-                    "preview",
-                    client_id,
-                    client,
-                    preview,
-                    lambda: preview._send(event, preview_request),
-                )
-            except BaseException:
-                preview._finish_press()
-                raise
-            if not accepted:
-                preview._finish_press()
-        # User code never runs under the registry/state lock.
-        await self._run_callbacks(callbacks, event)
-
-    async def _handle_playback_command(
-        self, client_id: ClientId, message: _messages.GuiPlaybackCommandMessage
-    ) -> None:
-        client = self._resolve_client(client_id)
-        if client is None:
-            return
-        with self._lock:
-            handle = self._handles.get(message.uuid)
-            if (
-                not isinstance(handle, GuiPlaybackHandle)
-                or handle._impl.removed
-                or handle.disabled
-                or not handle.visible
-                or handle.duration == 0
-            ):
-                return
-            try:
-                handle._command(message.action, message.value)
-            except (TypeError, ValueError, OverflowError):
-                return
-            event = PlaybackEvent(
-                client,
-                client_id,
-                handle,
-                message.action,
-                message.value if message.action in ("seek", "step", "speed") else None,
-                handle.state,
-            )
-            callbacks = tuple(handle._impl.callbacks)
-        await self._run_callbacks(callbacks, event)
-
-    async def _handle_video_timeline(
-        self, client_id: ClientId, message: _messages.GuiVideoTimelineMessage
-    ) -> None:
-        client = self._resolve_client(client_id)
-        numbers = (message.time, message.duration, message.rate)
-        if (
-            client is None
-            or not all(math.isfinite(number) for number in numbers)
-            or message.time < 0
-            or message.duration < 0
-            or message.rate <= 0
-        ):
-            return
-        with self._lock:
-            handle = self._handles.get(message.uuid)
-            if not isinstance(handle, GuiVideoControlsHandle) or not handle._impl.callbacks:
-                return
-            event = VideoTimelineEvent(
-                client,
-                client_id,
-                handle,
-                message.time,
-                message.duration,
-                message.playing,
-                message.rate,
-                message.loop,
-                message.changed,
-            )
-            callbacks = tuple(handle._impl.callbacks)
-        await self._run_callbacks(callbacks, event)
-
-    async def _handle_gui_button_hold(
-        self, client_id: ClientId, message: _messages.GuiButtonHoldMessage
-    ) -> None:
-        client = self._resolve_client(client_id)
-        if client is None:
-            return
-        with self._lock:
-            handle = self._handles.get(message.uuid)
-            if not isinstance(handle, GuiButtonHandle) or not handle._accepts_input():
-                return
-            callbacks = tuple(handle._hold_callbacks.get(message.frequency, ()))
-            event = GuiEvent(client, client_id, handle, handle._impl.value)
-        await self._run_callbacks(callbacks, event)
-
-    def _preview_button_for(
-        self, uuid: str, client_id: ClientId
-    ) -> tuple[GuiPreviewButtonHandle, ClientHandle] | None:
-        """The preview button a message names and the client that sent it, or
-        None for any mismatch, which the browser does not wait on."""
-        client = self._resolve_client(client_id)
-        if client is None:
-            return None
-        with self._lock:
-            handle = self._handles.get(uuid)
-            if not isinstance(handle, GuiPreviewButtonHandle) or not handle._accepts_input():
-                return None
-            return handle, client
-
-    def _queue_preview_work(
-        self,
-        kind: _PreviewWorkKind,
-        client_id: ClientId,
-        client: ClientHandle,
-        handle: GuiPreviewButtonHandle,
-        run: Callable[[], None],
-    ) -> bool:
-        """Queue preview work, returning whether it was admitted.
-
-        One worker drains one FIFO per ``(client, source)``, so a slow warm or
-        reload cannot finish after a newer press and replace newer contents.
-        Warm and watch are advisory: dropped while other work is pending, and
-        superseded by a press or reload. Presses and reloads always run.
-        """
-        item = _PreviewWorkItem(kind, client_id, client, handle, run)
-        key = (client_id, handle._impl.uuid)
-
-        with self._preview_work_lock:
-            state = self._preview_work_from_key.setdefault(key, _PreviewWorkState())
-            has_work = state.active_kind is not None or bool(state.pending)
-            if kind in ("warm", "watch") and has_work:
-                return False
-            if kind in ("preview", "reload"):
-                state.pending = deque(
-                    queued for queued in state.pending if queued.kind not in ("warm", "watch")
-                )
-            if len(state.pending) >= _PREVIEW_PENDING_PER_SOURCE_MAX:
-                return False
-            state.pending.append(item)
-            if state.worker is not None:
-                return True
-            try:
-                state.worker = self._thread_executor.submit(self._run_preview_work, key, state)
-            except BaseException:
-                self._preview_work_from_key.pop(key, None)
-                raise
-            state.worker.add_done_callback(print_async_errors)
-            return True
-
-    def _run_preview_work(self, key: tuple[ClientId, str], state: _PreviewWorkState) -> None:
-        """Drain one preview FIFO, on exactly one pool worker."""
-        while True:
-            with self._preview_work_lock:
-                if self._preview_work_from_key.get(key) is not state:
-                    return
-                if not state.pending:
-                    self._preview_work_from_key.pop(key, None)
-                    return
-                item = state.pending.popleft()
-                state.active_kind = item.kind
-
-            try:
-                # An item can go stale while an earlier one runs.
-                if (
-                    not item.handle._impl.removed
-                    and self._resolve_client(item.client_id) is item.client
-                ):
-                    item.run()
-            except BaseException as error:
-                print_async_exception(error)
-                if item.kind == "preview":
-                    # Close the loading dialog the click opened.
-                    with contextlib.suppress(Exception):
-                        item.client._websock_connection.queue_message(
-                            _messages.GuiPreviewCancelMessage(item.handle._impl.uuid)
-                        )
-                        item.client.gui.add_notification(
-                            "Could not preview file",
-                            "The file could not be prepared. Try again after checking its source.",
-                        )
-            finally:
-                if item.kind == "preview":
-                    item.handle._finish_press()
-                with self._preview_work_lock:
-                    if self._preview_work_from_key.get(key) is state:
-                        state.active_kind = None
-
-    def _discard_preview_work(
-        self,
-        *,
-        client_id: ClientId | None = None,
-        source_component_uuid: str | None = None,
-    ) -> None:
-        """Drop queued preview work for a disconnected client or removed source."""
-        workers: list[Future[Any]] = []
-        discarded_presses: list[GuiPreviewButtonHandle] = []
-        with self._preview_work_lock:
-            stale = [
-                key
-                for key in self._preview_work_from_key
-                if (client_id is None or key[0] == client_id)
-                and (source_component_uuid is None or key[1] == source_component_uuid)
-            ]
-            for key in stale:
-                state = self._preview_work_from_key.pop(key)
-                discarded_presses.extend(
-                    item.handle for item in state.pending if item.kind == "preview"
-                )
-                state.pending.clear()
-                if state.worker is not None:
-                    workers.append(state.worker)
-
-        # A running worker stops before its next item, its state being gone.
-        for worker in workers:
-            worker.cancel()
-        # Release discarded presses outside the preview lock: it takes the GUI lock.
-        for handle in discarded_presses:
-            handle._finish_press()
-
-    async def _handle_gui_preview_open(
-        self, client_id: ClientId, message: _messages.GuiPreviewOpenMessage
-    ) -> None:
-        if self._preview_button_for(message.uuid, client_id) is None:
-            return
-        # A press, with its busy state, ordering and on_click callbacks.
-        await self._handle_gui_updates(
-            client_id,
-            _messages.GuiUpdateMessage(message.uuid, {"value": True}),
-            preview_request=message,
-        )
-
-    async def _handle_gui_preview_warm(
-        self, client_id: ClientId, message: _messages.GuiPreviewWarmMessage
-    ) -> None:
-        """A preview button scrolled into view: send its file ahead of a press."""
-        found = self._preview_button_for(message.uuid, client_id)
-        if found is None:
-            return
-        handle, client = found
-        self._queue_preview_work("warm", client_id, client, handle, lambda: handle._warm(client))
-
-    async def _handle_gui_preview_reload(
-        self, client_id: ClientId, message: _messages.GuiPreviewReloadMessage
-    ) -> None:
-        """A reader asked an open preview for the file again."""
-        found = self._preview_button_for(message.uuid, client_id)
-        if found is None:
-            return
-        handle, client = found
-        event = GuiEvent(client, client_id, handle, handle._impl.value)
-        self._queue_preview_work("reload", client_id, client, handle, lambda: handle._reload(event))
-
-    async def _handle_gui_preview_watch(
-        self, client_id: ClientId, message: _messages.GuiPreviewWatchMessage
-    ) -> None:
-        """An open preview asks whether its file has changed."""
-        found = self._preview_button_for(message.uuid, client_id)
-        if found is None:
-            return
-        handle, client = found
-        version = message.version
-        self._queue_preview_work(
-            "watch", client_id, client, handle, lambda: handle._watch(client, version)
-        )
-
-    def _form_for(
-        self, client_id: ClientId, uuid: str
-    ) -> tuple[GuiFormHandle, ClientHandle] | None:
-        client = self._resolve_client(client_id)
-        with self._lock:
-            form = self._handles.get(uuid)
-            if client is None or not isinstance(form, GuiFormHandle) or form._impl.removed:
-                return None
-            return form, client
-
-    async def _handle_gui_form_submit(
-        self, client_id: ClientId, message: _messages.GuiFormSubmitMessage
-    ) -> None:
-        """Publish a browser form submit, then run the form's callbacks."""
-        found = self._form_for(client_id, message.uuid)
-        if found is None:
-            return
-        form, client = found
-        await self._run_callbacks(form._submit(), GuiEvent(client, client_id, form))
-
-    async def _handle_gui_form_reset(
-        self, client_id: ClientId, message: _messages.GuiFormResetMessage
-    ) -> None:
-        found = self._form_for(client_id, message.uuid)
-        # Only a visible regular form draws a Reset.
-        if found is not None and found[0].visible and not found[0].mini:
-            found[0].reset_form()
 
     def _queue_to_client(self, client_id: ClientId, message: _messages.Message) -> bool:
         """Send upload flow control to the uploading browser only."""
@@ -781,11 +462,7 @@ class GuiApi:
                 return None
             try:
                 validate_file_display_name(message.filename)
-                metadata_valid = (
-                    message.size_bytes >= 0
-                    and message.part_count == -(-message.size_bytes // _FILE_UPLOAD_PART_BYTES)
-                    and _valid_mime_type(message.mime_type)
-                )
+                metadata_valid = message.size_bytes >= 0
             except (TypeError, ValueError):
                 metadata_valid = False
             if not metadata_valid:
@@ -897,42 +574,20 @@ class GuiApi:
             self._terminal = True
             for handle in self._handles.values():
                 handle._impl.removed = True
+                if isinstance(handle, GuiPreviewButtonHandle):
+                    handle._discard_previews()
             self._handles.clear()
             self._root_children.clear()
             self._uploads.clear()
             self._callback_queue.clear()
-        self._discard_preview_work()
 
     def _discard_client_work(self, client_id: ClientId) -> None:
         """Discard work owned by a browser that has disconnected."""
-        self._discard_file_uploads(client_id=client_id)
-        self._discard_preview_work(client_id=client_id)
-
-    async def _handle_command_trigger(
-        self, client_id: ClientId, message: _messages.CommandTriggerMessage
-    ) -> None:
-        """Run a triggered command's callbacks."""
-        client = self._resolve_client(client_id)
-        if client is None:
-            return
         with self._lock:
-            handle = self._handles.get(message.uuid)
-            if not isinstance(handle, CommandHandle) or handle._impl.removed or handle.disabled:
-                return
-            callbacks = tuple(handle._impl.callbacks)
-        event = CommandEvent(client, client_id, handle)
-        await self._run_callbacks(callbacks, event)
-
-    async def _handle_gui_close_modal(
-        self, client_id: ClientId, message: _messages.GuiCloseModalMessage
-    ) -> None:
-        """A client dismissed a modal: close it for every client. Absent when
-        it was already closed."""
-        del client_id
-        with self._lock:
-            handle = self._handles.get(message.uuid)
-            if isinstance(handle, GuiModalHandle) and not handle._impl.removed:
-                handle.close()
+            self._discard_file_uploads(client_id=client_id)
+            for handle in self._handles.values():
+                if isinstance(handle, GuiPreviewButtonHandle):
+                    handle._discard_previews(client_id)
 
     def _get_container_uuid(self) -> str:
         """Container that new GUI elements in this execution context belong to."""
@@ -1079,38 +734,30 @@ class GuiApi:
         self,
         label: str | None,
         *,
-        order: float | None = None,
         expand_by_default: bool = True,
         popup: bool = False,
-        visible: bool = True,
+        **kwargs: Unpack[GuiOptions],
     ) -> GuiFolderHandle:
         """Add a folder; fill it inside ``with folder:``.
 
         Args:
             label: Folder header, or None for a headerless group.
-            order: Optional ordering, smallest values first.
             expand_by_default: Whether the folder starts open. Ignored without
                 a label or with ``popup``.
             popup: Draw the folder as one labelled row whose children open in a
                 popout. Needs a label.
-            visible: Whether the folder is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
             GuiFolderHandle,
-            order=order,
             label=label,
             expand_by_default=expand_by_default,
             popup=popup,
-            visible=visible,
+            **kwargs,
         )
 
     def add_form(
-        self,
-        *,
-        label: str | None = None,
-        mini: bool = False,
-        order: float | None = None,
-        visible: bool = True,
+        self, *, label: str | None = None, mini: bool = False, **kwargs: Unpack[GuiOptions]
     ) -> GuiFormHandle:
         """Add a form, whose fields are submitted together; see
         :class:`GuiFormHandle`. Fill it inside ``with form:``.
@@ -1130,29 +777,21 @@ class GuiApi:
             mini: Wrap exactly one direct editable field, drawn as that field's
                 row with a send button and no popout or Reset. Anything else
                 added inside raises :class:`ValueError`.
-            order: Optional ordering, smallest values first.
-            visible: Whether the form is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
         # Nested <form> elements are invalid HTML. Modals render in a separate
         # portal, where the walk stops and a fresh <form> is well-formed.
         if self._ancestor_form(self._get_container_uuid()) is not None:
             raise ValueError("Nested forms are not supported.")
-        return self._add_control(
-            GuiFormHandle, order=order, label=label, visible=visible, mini=mini
-        )
+        return self._add_control(GuiFormHandle, label=label, mini=mini, **kwargs)
 
-    def add_modal(
-        self,
-        title: str,
-        *,
-        order: float | None = None,
-    ) -> GuiModalHandle:
+    def add_modal(self, title: str, *, order: float | None = None) -> GuiModalHandle:
         """Show a modal window over whichever page each viewer has selected;
         fill it inside ``with modal:``.
 
         Args:
             title: Title of the modal.
-            order: Optional ordering, smallest values first.
+            order: Optional ordering among modals, smallest values first.
         """
         return self._add(
             GuiModalHandle,
@@ -1161,27 +800,15 @@ class GuiApi:
             attributes={"_order": self._apply_default_order(order), "_title": title},
         )
 
-    def add_tab_group(
-        self,
-        *,
-        order: float | None = None,
-        visible: bool = True,
-    ) -> GuiTabGroupHandle:
+    def add_tab_group(self, **kwargs: Unpack[GuiOptions]) -> GuiTabGroupHandle:
         """Add a tab group; add tabs with :meth:`GuiTabGroupHandle.add_tab`.
 
         Args:
-            order: Optional ordering, smallest values first.
-            visible: Whether the tab group is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
-        return self._add_control(GuiTabGroupHandle, order=order, visible=visible)
+        return self._add_control(GuiTabGroupHandle, **kwargs)
 
-    def add_html(
-        self,
-        content: str,
-        *,
-        order: float | None = None,
-        visible: bool = True,
-    ) -> GuiHtmlHandle:
+    def add_html(self, content: str, **kwargs: Unpack[GuiOptions]) -> GuiHtmlHandle:
         """Add trusted raw HTML.
 
         The browser injects it unsanitized, so it can act with the page's
@@ -1189,10 +816,9 @@ class GuiApi:
 
         Args:
             content: Trusted HTML to display.
-            order: Optional ordering, smallest values first.
-            visible: Whether the HTML is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
-        return self._add_control(GuiHtmlHandle, order=order, content=content, visible=visible)
+        return self._add_control(GuiHtmlHandle, content=content, **kwargs)
 
     def add_playback(
         self,
@@ -1206,8 +832,7 @@ class GuiApi:
         fps: float | None = None,
         buffering: bool = False,
         disabled: bool = False,
-        order: float | None = None,
-        visible: bool = True,
+        **kwargs: Unpack[GuiOptions],
     ) -> GuiPlaybackHandle:
         """Add play, pause, seek, speed and loop controls for a timeline that
         Python owns; see :class:`GuiPlaybackHandle`. For videos, whose clock the
@@ -1229,14 +854,11 @@ class GuiApi:
             fps: Frame rate, which enables frame stepping.
             buffering: Whether content is being prepared; pause and seek still work.
             disabled: Whether the controls are disabled.
-            order: Optional ordering, smallest values first.
-            visible: Whether the controls are visible.
+            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
             GuiPlaybackHandle,
-            order=order,
             label=label,
-            visible=visible,
             disabled=disabled,
             time=time,
             duration=duration,
@@ -1245,15 +867,11 @@ class GuiApi:
             loop=loop,
             fps=fps,
             buffering=buffering,
+            **kwargs,
         )
 
     def add_video_controls(
-        self,
-        label: str | None = None,
-        *,
-        sync_group: str,
-        order: float | None = None,
-        visible: bool = True,
+        self, label: str | None = None, *, sync_group: str, **kwargs: Unpack[GuiOptions]
     ) -> GuiVideoControlsHandle:
         """Add playback controls for a group of videos.
 
@@ -1267,31 +885,19 @@ class GuiApi:
                 Frame steps need every video to declare the same ``fps``.
             sync_group: The group, which videos join by passing the same
                 ``sync_group``; nonempty, at most 1,024 UTF-16 units.
-            order: Optional ordering, smallest values first.
-            visible: Whether the controls are visible.
+            **kwargs: See :class:`GuiOptions`.
         """
         return self._add_control(
-            GuiVideoControlsHandle,
-            order=order,
-            label=label,
-            sync_group=sync_group,
-            visible=visible,
-            _timeline=False,
+            GuiVideoControlsHandle, label=label, sync_group=sync_group, **kwargs
         )
 
-    def add_divider(
-        self,
-        *,
-        order: float | None = None,
-        visible: bool = True,
-    ) -> GuiDividerHandle:
+    def add_divider(self, **kwargs: Unpack[GuiOptions]) -> GuiDividerHandle:
         """Add a horizontal divider line.
 
         Args:
-            order: Optional ordering, smallest values first.
-            visible: Whether the divider is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
-        return self._add_control(GuiDividerHandle, order=order, visible=visible)
+        return self._add_control(GuiDividerHandle, **kwargs)
 
     def add_image(
         self,
@@ -1300,8 +906,7 @@ class GuiApi:
         label: str | None = None,
         format: Literal["auto", "png", "jpeg"] = "auto",
         jpeg_quality: int | None = None,
-        order: float | None = None,
-        visible: bool = True,
+        **kwargs: Unpack[GuiOptions],
     ) -> GuiImageHandle:
         """Add an image.
 
@@ -1311,19 +916,17 @@ class GuiApi:
             format: Transport format; ``"auto"`` uses PNG for RGBA images and
                 JPEG for RGB.
             jpeg_quality: JPEG quality, when JPEG is used.
-            order: Optional ordering, smallest values first.
-            visible: Whether the image is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
         _validate_image_encoding_options(format, jpeg_quality)
         snapshot, resolved_format, data = prepare_image(image, format, jpeg_quality)
         return self._add_control(
             GuiImageHandle,
-            order=order,
             label=label,
             _data=data,
             _format=resolved_format,
-            visible=visible,
             attributes={"_image": snapshot, "_jpeg_quality": jpeg_quality, "_user_format": format},
+            **kwargs,
         )
 
     def add_plotly(
@@ -1332,8 +935,7 @@ class GuiApi:
         *,
         config: Mapping[str, Any] | None = None,
         aspect: float = 1.0,
-        order: float | None = None,
-        visible: bool = True,
+        **kwargs: Unpack[GuiOptions],
     ) -> GuiPlotlyHandle:
         """Add a Plotly figure. Requires the ``plotly`` package.
 
@@ -1344,36 +946,37 @@ class GuiApi:
             config: Plotly config, such as ``{"displayModeBar": False}``; see
                 https://plotly.com/javascript/configuration-options/
             aspect: Width-to-height ratio of the plot.
-            order: Optional ordering, smallest values first.
-            visible: Whether the plot is visible.
+            **kwargs: See :class:`GuiOptions`.
         """
         config = plotly_config(config)
         json_str = plotly_json(figure, config)
         self._server._ensure_plotly_runtime()
         return self._add_control(
             GuiPlotlyHandle,
-            order=order,
             _plotly_json_str=json_str,
             _theme_templates=plotly_theme_templates(),
             aspect=aspect,
-            visible=visible,
             attributes={"_config": config},
+            **kwargs,
+        )
+
+    def add_progress_bar(
+        self, initial_value: float, *, animated: bool = False, **kwargs: Unpack[GuiOptions]
+    ) -> GuiProgressBarHandle:
+        """Add a progress bar.
+
+        Args:
+            initial_value: Starting percentage, from 0 to 100; assign the
+                handle's ``value`` to move it.
+            animated: Whether the bar shows an animated loading state.
+            **kwargs: See :class:`GuiOptions`.
+        """
+        return self._add_control(
+            GuiProgressBarHandle, value=initial_value, animated=animated, **kwargs
         )
 
     @overload
-    def add_button(
-        self,
-        text: str,
-        *,
-        label: str | None = None,
-        color: Literal["default", "inverse"] = "default",
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        merge: bool | Sequence[bool] = True,
-        icon: IconName | None = None,
-        order: float | None = None,
-    ) -> GuiButtonHandle: ...
+    def add_button(self, text: str, **kwargs: Unpack[GuiButtonOptions]) -> GuiButtonHandle: ...
 
     @overload
     def add_button(
@@ -1383,12 +986,8 @@ class GuiApi:
         *,
         label: str | None = None,
         color: ButtonColor | Sequence[ButtonColor] = "default",
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
         merge: bool | Sequence[bool] = True,
-        icon: None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiButtonGroupHandle: ...
 
     def add_button(
@@ -1397,12 +996,9 @@ class GuiApi:
         *,
         label: str | None = None,
         color: ButtonColor | Sequence[ButtonColor] = "default",
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
         merge: bool | Sequence[bool] = True,
         icon: IconName | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiButtonHandle | GuiButtonGroupHandle:
         """Add a button, or a row of them.
 
@@ -1419,13 +1015,10 @@ class GuiApi:
                 rests flat until hovered); ``"inverse"`` fills with the accent,
                 for a panel's main action. A row takes one role, or a sequence
                 with one per button.
-            disabled: Whether the button is disabled.
-            visible: Whether the button is visible.
-            hint: Optional hint shown on hover.
             merge: Whether neighbouring buttons in a row share one segmented
                 track. A row takes one bool, or a sequence with one per gap.
             icon: Optional icon, for a single button.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
         if not isinstance(text, str):
             if icon is not None:
@@ -1434,75 +1027,20 @@ class GuiApi:
             return self._add_control(
                 GuiButtonGroupHandle,
                 options[0] if options else None,
-                order=order,
                 label=label,
-                hint=hint,
-                disabled=disabled,
-                visible=visible,
                 color=color,
                 options=options,
                 merge=merge,
+                **kwargs,
             )
         if not isinstance(merge, bool) or not isinstance(color, str):
             raise ValueError("color= and merge= take one value for a single button.")
-        return self._add_button(
-            GuiButtonHandle,
-            text,
-            label=label,
-            color=color,
-            disabled=disabled,
-            visible=visible,
-            hint=hint,
-            icon=icon,
-            order=order,
-        )
-
-    def _add_button(
-        self,
-        handle_type: type[THandle],
-        text: str,
-        *,
-        label: str | None,
-        color: ButtonColor,
-        disabled: bool,
-        visible: bool,
-        hint: str | None,
-        icon: IconName | None,
-        order: float | None,
-        prefetch: bool = False,
-        attributes: Mapping[str, Any] | None = None,
-    ) -> THandle:
-        """A single button, or a file button built on one."""
         return self._add_control(
-            handle_type,
-            False,
-            order=order,
-            icon=icon,
-            attributes=attributes,
-            label=label,
-            hint=hint,
-            visible=visible,
-            disabled=disabled,
-            text=text,
-            color=color,
-            _icon_html=None,
-            _hold_callback_freqs=(),
-            _prefetch=prefetch,
-            _busy=False,
+            GuiButtonHandle, False, text=text, label=label, color=color, icon=icon, **kwargs
         )
 
     def add_upload_button(
-        self,
-        text: str,
-        *,
-        label: str | None = None,
-        color: Literal["default", "inverse"] = "default",
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        icon: IconName | None = None,
-        mime_type: str = "*/*",
-        order: float | None = None,
+        self, text: str, *, mime_type: str = "*/*", **kwargs: Unpack[GuiButtonOptions]
     ) -> GuiUploadButtonHandle:
         """Add a button that uploads a file from the browser.
 
@@ -1512,28 +1050,15 @@ class GuiApi:
 
         Args:
             text: Text on the button.
-            label: Optional row label; see :meth:`add_button`.
-            color: ``"default"`` or ``"inverse"``; see :meth:`add_button`.
-            disabled: Whether the button is disabled.
-            visible: Whether the button is visible.
-            hint: Optional hint shown on hover.
-            icon: Optional icon.
             mime_type: MIME type filter for the files offered.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiButtonOptions`.
         """
         return self._add_control(
             GuiUploadButtonHandle,
             UploadedFile("", b""),
-            order=order,
-            icon=icon,
-            label=label,
-            hint=hint,
-            visible=visible,
-            disabled=disabled,
             text=text,
-            color=color,
-            _icon_html=None,
             mime_type=mime_type,
+            **kwargs,
         )
 
     def add_download_button(
@@ -1542,13 +1067,7 @@ class GuiApi:
         content: FileContent,
         *,
         filename: str | None = None,
-        label: str | None = None,
-        color: Literal["default", "inverse"] = "default",
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        icon: IconName | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiButtonOptions],
     ) -> GuiDownloadButtonHandle:
         """Add a button that saves a file on the client that presses it.
 
@@ -1563,25 +1082,14 @@ class GuiApi:
                 returning either, run in the callback thread pool.
             filename: Name to save under; optional only for a path, whose
                 name is the default.
-            label: Optional row label; see :meth:`add_button`.
-            color: ``"default"`` or ``"inverse"``; see :meth:`add_button`.
-            disabled: Whether the button is disabled.
-            visible: Whether the button is visible.
-            hint: Optional hint shown on hover.
-            icon: Optional icon.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiButtonOptions`.
         """
-        return self._add_button(
+        return self._add_control(
             GuiDownloadButtonHandle,
-            text,
-            label=label,
-            color=color,
-            disabled=disabled,
-            visible=visible,
-            hint=hint,
-            icon=icon,
-            order=order,
+            False,
+            text=text,
             attributes={"_content": _file_content(content, filename), "_filename": filename},
+            **kwargs,
         )
 
     def add_preview_button(
@@ -1590,14 +1098,8 @@ class GuiApi:
         content: FileContent,
         *,
         filename: str | None = None,
-        label: str | None = None,
-        color: Literal["default", "inverse"] = "default",
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        icon: IconName | None = None,
         max_bytes: int = PREVIEW_MAX_BYTES,
-        order: float | None = None,
+        **kwargs: Unpack[GuiButtonOptions],
     ) -> GuiPreviewButtonHandle:
         """Add a button that shows a file in a dialog on the client that
         presses it.
@@ -1614,33 +1116,22 @@ class GuiApi:
             content: What to show, as in :meth:`add_download_button`.
             filename: Name to show it under, whose extension picks the viewer;
                 optional only for a path, whose name is the default.
-            label: Optional row label; see :meth:`add_button`.
-            color: ``"default"`` or ``"inverse"``; see :meth:`add_button`.
-            disabled: Whether the button is disabled.
-            visible: Whether the button is visible.
-            hint: Optional hint shown on hover.
-            icon: Optional icon.
             max_bytes: Size past which the file is not sent and the viewer is
                 told why.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiButtonOptions`.
         """
         _validate_nonnegative_integer(max_bytes, "max_bytes")
-        return self._add_button(
+        return self._add_control(
             GuiPreviewButtonHandle,
-            text,
-            label=label,
-            color=color,
-            disabled=disabled,
-            visible=visible,
-            hint=hint,
-            icon=icon,
-            order=order,
-            prefetch=True,
+            False,
+            text=text,
+            _prefetch=True,
             attributes={
                 "_content": _file_content(content, filename),
                 "_filename": filename,
                 "_max_bytes": max_bytes,
             },
+            **kwargs,
         )
 
     def add_toggle(
@@ -1653,12 +1144,9 @@ class GuiApi:
         multiple: bool = False,
         required: bool | None = None,
         merge: bool | Sequence[bool] = True,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiToggleGroupHandle:
-        """Add a row of toggles: buttons that stay pressed.
+        """Add a row of options: buttons that stay pressed.
 
         The value is the tuple of options that are on. For one true/false
         value, use :meth:`add_checkbox`.
@@ -1674,11 +1162,8 @@ class GuiApi:
             required: Whether one option must stay on. Unset, a single-choice
                 row requires one, like a radio group, and a ``multiple`` row
                 does not, like checkboxes.
-            merge: Whether neighbouring toggles share a track; see :meth:`add_button`.
-            disabled: Whether the toggles are disabled.
-            visible: Whether the toggles are visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            merge: Whether neighbouring options share a track; see :meth:`add_button`.
+            **kwargs: See :class:`GuiInputOptions`.
         """
         if isinstance(text, str):
             raise ValueError(
@@ -1692,47 +1177,26 @@ class GuiApi:
         return self._add_control(
             GuiToggleGroupHandle,
             initial_value,
-            order=order,
             label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
             color=color,
             options=options,
             multiple=multiple,
             required=required,
             merge=merge,
+            **kwargs,
         )
 
     def add_checkbox(
-        self,
-        label: str,
-        initial_value: bool,
-        *,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        self, label: str, initial_value: bool, **kwargs: Unpack[GuiInputOptions]
     ) -> GuiCheckboxHandle:
         """Add a checkbox.
 
         Args:
             label: Label beside the checkbox.
             initial_value: Whether it starts checked.
-            disabled: Whether the checkbox is disabled.
-            visible: Whether the checkbox is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
-        return self._add_control(
-            GuiCheckboxHandle,
-            initial_value,
-            order=order,
-            label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
-        )
+        return self._add_control(GuiCheckboxHandle, initial_value, label=label, **kwargs)
 
     def add_text(
         self,
@@ -1744,10 +1208,7 @@ class GuiApi:
         multiline: bool = False,
         rows: int | None = None,
         image_root: Path | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiTextHandle:
         """Add text for the viewer to edit or read.
 
@@ -1770,27 +1231,20 @@ class GuiApi:
                 editable box take three lines and read-only text fit itself.
                 Only with ``multiline``.
             image_root: Optional base directory for relative Markdown images.
-            disabled: Whether an editable box is disabled.
-            visible: Whether the text is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
         if image_root is not None and not isinstance(image_root, Path):
             raise TypeError("image_root must be a pathlib.Path or None.")
         return self._add_control(
             GuiTextHandle,
             initial_value,
-            order=order,
             label=label,
-            hint=hint,
-            visible=visible,
-            disabled=disabled,
             multiline=multiline,
             rows=rows,
             editable=editable,
             markdown=markdown,
-            _source="",
             attributes={"_image_root": image_root},
+            **kwargs,
         )
 
     @overload
@@ -1801,10 +1255,7 @@ class GuiApi:
         *,
         mark: None = None,
         frozen: bool = False,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiListHandle[tuple[str, ...]]: ...
 
     @overload
@@ -1815,10 +1266,7 @@ class GuiApi:
         *,
         mark: Literal["check", "radio"],
         frozen: bool = False,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiListHandle[tuple[tuple[str, bool], ...]]: ...
 
     def add_list(
@@ -1828,10 +1276,7 @@ class GuiApi:
         *,
         mark: Literal["check", "radio"] | None = None,
         frozen: bool = False,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiListHandle[Any]:
         """Add an editable list of text rows, each optionally marked.
 
@@ -1850,21 +1295,10 @@ class GuiApi:
             mark: What each row carries: nothing, a ``"check"`` box, or a
                 ``"radio"`` button of which at most one is selected.
             frozen: Fix the rows' number and order, and with a mark their text.
-            disabled: Whether the list is disabled.
-            visible: Whether the list is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
         return self._add_control(
-            GuiListHandle,
-            initial_value,
-            order=order,
-            label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
-            mark=mark,
-            frozen=frozen,
+            GuiListHandle, initial_value, label=label, mark=mark, frozen=frozen, **kwargs
         )
 
     def add_number(
@@ -1875,10 +1309,7 @@ class GuiApi:
         min: IntOrFloat | None = None,
         max: IntOrFloat | None = None,
         step: IntOrFloat | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiNumberHandle[IntOrFloat]:
         """Add a number input.
 
@@ -1888,16 +1319,9 @@ class GuiApi:
             min: Optional minimum.
             max: Optional maximum.
             step: Step size; inferred from the other numbers when unset.
-            disabled: Whether the input is disabled.
-            visible: Whether the input is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
-        value = _validate_number(initial_value, "initial_value")
-        # Browser edits are cast to the type of the stored value, so an int
-        # value with float bounds would truncate every edit. Promote it.
-        if type(value) is int and float in (type(min), type(max), type(step)):
-            value = float(value)
+        value = _promoted(_validate_number(initial_value, "initial_value"), min, max, step)
         if step is None:
             step = cast(
                 IntOrFloat,
@@ -1906,15 +1330,12 @@ class GuiApi:
         return self._add_control(
             GuiNumberHandle,
             value,
-            order=order,
             label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
             precision=_compute_precision_digits(step),
             step=step,
             min=min,
             max=max,
+            **kwargs,
         )
 
     @overload
@@ -1926,10 +1347,7 @@ class GuiApi:
         min: tuple[float, float] | None = None,
         max: tuple[float, float] | None = None,
         step: float | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiVectorHandle[tuple[float, float]]: ...
 
     @overload
@@ -1941,10 +1359,7 @@ class GuiApi:
         min: tuple[float, float, float] | None = None,
         max: tuple[float, float, float] | None = None,
         step: float | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiVectorHandle[tuple[float, float, float]]: ...
 
     @overload
@@ -1956,10 +1371,7 @@ class GuiApi:
         min: tuple[float, ...] | np.ndarray | None = None,
         max: tuple[float, ...] | np.ndarray | None = None,
         step: float | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiVectorHandle[tuple[float, ...]]: ...
 
     def add_vector(
@@ -1970,10 +1382,7 @@ class GuiApi:
         min: tuple[float, ...] | np.ndarray | None = None,
         max: tuple[float, ...] | np.ndarray | None = None,
         step: float | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiVectorHandle[Any]:
         """Add an input for a vector of two or three components.
 
@@ -1983,10 +1392,7 @@ class GuiApi:
             min: Optional minimum of each component.
             max: Optional maximum of each component.
             step: Step size; inferred from the other numbers when unset.
-            disabled: Whether the input is disabled.
-            visible: Whether the input is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
         if step is None:
             components = [
@@ -1998,15 +1404,12 @@ class GuiApi:
         return self._add_control(
             GuiVectorHandle,
             initial_value,
-            order=order,
             label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
             min=min,
             max=max,
             step=step,
             precision=_compute_precision_digits(step),
+            **kwargs,
         )
 
     @overload
@@ -2016,11 +1419,8 @@ class GuiApi:
         options: Sequence[TLiteralString],
         *,
         initial_value: TLiteralString | None = None,
-        disabled: bool = False,
-        visible: bool = True,
         searchable: bool = False,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiDropdownHandle[TLiteralString]: ...
 
     @overload
@@ -2030,11 +1430,8 @@ class GuiApi:
         options: Sequence[TString],
         *,
         initial_value: TString | None = None,
-        disabled: bool = False,
-        visible: bool = True,
         searchable: bool = False,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiDropdownHandle[TString]: ...
 
     def add_dropdown(
@@ -2043,11 +1440,8 @@ class GuiApi:
         options: Sequence[TLiteralString] | Sequence[TString],
         *,
         initial_value: TLiteralString | TString | None = None,
-        disabled: bool = False,
-        visible: bool = True,
         searchable: bool = False,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiDropdownHandle[Any]:
         """Add a dropdown.
 
@@ -2055,49 +1449,18 @@ class GuiApi:
             label: Label beside the dropdown.
             options: Options to choose from.
             initial_value: Starting option; the first when unset.
-            disabled: Whether the dropdown is disabled.
-            visible: Whether the dropdown is visible.
             searchable: Whether the open dropdown has a search box, for lists
                 too long to scan. Without one, the open list keeps the selected
                 option under the cursor.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
         return self._add_control(
             GuiDropdownHandle,
             initial_value,
-            order=order,
             label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
             options=options,
             searchable=searchable,
-        )
-
-    def add_progress_bar(
-        self,
-        initial_value: float,
-        *,
-        visible: bool = True,
-        animated: bool = False,
-        order: float | None = None,
-    ) -> GuiProgressBarHandle:
-        """Add a progress bar.
-
-        Args:
-            initial_value: Starting percentage, from 0 to 100; assign the
-                handle's ``value`` to move it.
-            visible: Whether the bar is visible.
-            animated: Whether the bar shows an animated loading state.
-            order: Optional ordering, smallest values first.
-        """
-        return self._add_control(
-            GuiProgressBarHandle,
-            order=order,
-            value=initial_value,
-            animated=animated,
-            visible=visible,
+            **kwargs,
         )
 
     def add_slider(
@@ -2110,10 +1473,7 @@ class GuiApi:
         step: IntOrFloat,
         marks: tuple[IntOrFloat | tuple[IntOrFloat, str], ...] | None = None,
         show_value: bool = False,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiSliderHandle[IntOrFloat]:
         """Add a slider.
 
@@ -2126,30 +1486,19 @@ class GuiApi:
             marks: Optional marks below the slider, each a number or a
                 ``(number, label)`` pair.
             show_value: Whether to show an editable number box beside the slider.
-            disabled: Whether the slider is disabled.
-            visible: Whether the slider is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
-        value = initial_value
-        # Browser edits are cast to the type of the stored value, so an int
-        # value with float bounds would truncate every edit. Promote it.
-        if type(value) is int and float in (type(min), type(max), type(step)):
-            value = float(value)
         return self._add_control(
             GuiSliderHandle,
-            value,
-            order=order,
+            _promoted(initial_value, min, max, step),
             label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
             min=min,
             max=max,
             step=step,
             precision=_compute_precision_digits(step),
             show_value=show_value,
             marks=marks,
+            **kwargs,
         )
 
     def add_multi_slider(
@@ -2163,10 +1512,7 @@ class GuiApi:
         min_range: IntOrFloat | None = None,
         fixed_endpoints: bool = False,
         marks: tuple[IntOrFloat | tuple[IntOrFloat, str], ...] | None = None,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiMultiSliderHandle[IntOrFloat]:
         """Add a slider with several thumbs.
 
@@ -2180,23 +1526,16 @@ class GuiApi:
             fixed_endpoints: Whether the first and last thumbs are fixed.
             marks: Optional marks below the slider, each a number or a
                 ``(number, label)`` pair.
-            disabled: Whether the slider is disabled.
-            visible: Whether the slider is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
-        values = tuple(_validate_number(value, "initial_value entries") for value in initial_value)
-        # As in add_slider, any float argument makes the values floats.
-        if float in (type(min), type(max), type(step), type(min_range)):
-            values = tuple(float(value) for value in values)
+        values = tuple(
+            _promoted(_validate_number(value, "initial_value entries"), min, max, step, min_range)
+            for value in initial_value
+        )
         return self._add_control(
             GuiMultiSliderHandle,
             values,
-            order=order,
             label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
             min=min,
             max=max,
             step=step,
@@ -2204,6 +1543,7 @@ class GuiApi:
             precision=_compute_precision_digits(step),
             fixed_endpoints=fixed_endpoints,
             marks=marks,
+            **kwargs,
         )
 
     @overload
@@ -2211,11 +1551,7 @@ class GuiApi:
         self,
         label: str,
         initial_value: tuple[float, float, float],
-        *,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiColorHandle[tuple[int, int, int]]: ...
 
     @overload
@@ -2223,22 +1559,11 @@ class GuiApi:
         self,
         label: str,
         initial_value: tuple[float, float, float, float],
-        *,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        **kwargs: Unpack[GuiInputOptions],
     ) -> GuiColorHandle[tuple[int, int, int, int]]: ...
 
     def add_color(
-        self,
-        label: str,
-        initial_value: tuple[float, ...],
-        *,
-        disabled: bool = False,
-        visible: bool = True,
-        hint: str | None = None,
-        order: float | None = None,
+        self, label: str, initial_value: tuple[float, ...], **kwargs: Unpack[GuiInputOptions]
     ) -> GuiColorHandle[Any]:
         """Add a color picker: RGB for three channels, RGBA for four.
 
@@ -2246,17 +1571,6 @@ class GuiApi:
             label: Label beside the picker.
             initial_value: Starting color, whose channel count the picker
                 keeps: integers in [0, 255], or floats in [0, 1] scaled to match.
-            disabled: Whether the picker is disabled.
-            visible: Whether the picker is visible.
-            hint: Optional hint shown on hover.
-            order: Optional ordering, smallest values first.
+            **kwargs: See :class:`GuiInputOptions`.
         """
-        return self._add_control(
-            GuiColorHandle,
-            initial_value,
-            order=order,
-            label=label,
-            hint=hint,
-            disabled=disabled,
-            visible=visible,
-        )
+        return self._add_control(GuiColorHandle, initial_value, label=label, **kwargs)

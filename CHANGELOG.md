@@ -205,6 +205,11 @@ versioning.
   `configure_theme(theme="dark"/"light")`. The default `theme=None` is equivalent
   to `"auto"`. The API selects the Settings **Theme** option, and viewers can
   change it afterwards; **Auto** always follows the browser's OS preference.
+- GUI: the keyword arguments that the `add_*` methods share are typed once,
+  as `leika.GuiOptions` (`order`, `visible`), `leika.GuiInputOptions` (also
+  `disabled`, `hint`) and `leika.GuiButtonOptions` (also a button's `label`,
+  `color`, `icon`), which wrappers can reuse to forward them. Calls are
+  unchanged.
 
 ## 0.4.0 — 2026-08-19
 

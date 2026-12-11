@@ -20,9 +20,8 @@ import pytest
 from PIL import Image
 
 import leika
-from leika import _file_preview, _messages
-from leika._file_preview import iter_preview_text
-from leika._file_transfer import PREVIEW_MAX_BYTES
+from leika import _file_transfer, _messages
+from leika._file_transfer import PREVIEW_MAX_BYTES, iter_preview_text
 from leika._gui_handles import GuiEvent, GuiPreviewButtonHandle
 from leika._transport._websocket import ClientId
 
@@ -328,17 +327,13 @@ def _deliver(
     server: leika.Server, client_id: ClientId, handle: GuiPreviewButtonHandle, kind: str
 ) -> None:
     """Hand the GUI one preview message from a browser."""
-    gui = server.gui
-    handler, message = {
-        "warm": (gui._handle_gui_preview_warm, _messages.GuiPreviewWarmMessage(handle.id)),
-        "press": (gui._handle_gui_updates, _messages.GuiUpdateMessage(handle.id, {"value": True})),
-        "reload": (gui._handle_gui_preview_reload, _messages.GuiPreviewReloadMessage(handle.id)),
-        "watch": (
-            gui._handle_gui_preview_watch,
-            _messages.GuiPreviewWatchMessage(handle.id, "old-version"),
-        ),
+    message = {
+        "warm": _messages.GuiPreviewWarmMessage(handle.id),
+        "press": _messages.GuiUpdateMessage(handle.id, {"value": True}),
+        "reload": _messages.GuiPreviewReloadMessage(handle.id),
+        "watch": _messages.GuiPreviewWatchMessage(handle.id, "old-version"),
     }[kind]
-    asyncio.run(handler(client_id, message))  # type: ignore[operator]
+    asyncio.run(server.gui._handle_message(client_id, message))
 
 
 def test_preview_work_for_one_client_and_source_is_fifo(
@@ -438,11 +433,11 @@ def test_disconnecting_drops_queued_preview_work(
         assert handle._busy is True
         _deliver(server, client_id, handle, "reload")
         _deliver(server, client_id, handle, "reload")
-        with server.gui._preview_work_lock:
-            worker = server.gui._preview_work_from_key[(client_id, handle.id)].worker
+        with server.gui._lock:
+            worker = handle._queues[client_id].worker
         asyncio.run(server._on_disconnect(SimpleNamespace(client_id=client_id)))  # type: ignore[arg-type]
-        with server.gui._preview_work_lock:
-            assert (client_id, handle.id) not in server.gui._preview_work_from_key
+        with server.gui._lock:
+            assert client_id not in handle._queues
         # The dropped press reopens the button.
         assert handle._busy is False
     finally:
@@ -471,14 +466,14 @@ def test_text_lead_reads_only_a_bounded_prefix(tmp_path: Path, size_bytes: int) 
             finally:
                 reads.extend(tracked.read.call_args_list)
 
-    with mock.patch.object(_file_preview, "open", tracked_open, create=True):
+    with mock.patch.object(_file_transfer, "open", tracked_open, create=True):
         with contextlib.closing(iter_preview_text(path.name, path, size_bytes)) as parts:
             lead = next(parts)
-    assert reads == [mock.call(_file_preview.PREVIEW_TEXT_LEAD_BYTES)]
+    assert reads == [mock.call(_file_transfer.PREVIEW_TEXT_LEAD_BYTES)]
     assert lead is not None
     assert lead[1] == size_bytes
     assert lead[3].startswith("# First screen")
-    assert len(lead[3]) == _file_preview.PREVIEW_TEXT_LEAD_BYTES
+    assert len(lead[3]) == _file_transfer.PREVIEW_TEXT_LEAD_BYTES
 
 
 def test_text_lead_does_not_cut_a_utf8_character() -> None:

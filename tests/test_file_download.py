@@ -73,7 +73,6 @@ class _Client:
     """The members the sending methods touch, with the real sending methods."""
 
     _send_file = ClientHandle._send_file
-    _send_download = ClientHandle._send_download
     _send_preview = ClientHandle._send_preview
     _run_file_transfer = ClientHandle._run_file_transfer
     _cancel_outgoing_file_transfer = ClientHandle._cancel_outgoing_file_transfer

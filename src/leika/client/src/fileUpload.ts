@@ -34,9 +34,7 @@ export async function sendFileUpload(
       transfer_uuid: transferUuid,
       source_component_uuid: componentUuid,
       filename: file.name,
-      mime_type: file.type,
       size_bytes: file.size,
-      part_count: partCount,
     });
     await upload.acknowledged(ackTimeoutMs);
 

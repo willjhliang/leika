@@ -217,13 +217,7 @@ describe("createGuiState", () => {
       component("leaf", "folder", 0),
     ]);
 
-    gui.actions.applyMessages([
-      {
-        type: "GuiCloseModalMessage",
-        uuid: "modal",
-        removed_uuids: ["folder", "leaf"],
-      },
-    ]);
+    gui.actions.applyMessages([removal("modal", ["folder", "leaf"])]);
 
     expect(gui.store.get().modals).toEqual([]);
     expect(gui.configStore.get("folder")).toBeUndefined();

@@ -105,6 +105,7 @@ class Pages:
                 thread_executor=server._thread_executor,
                 event_loop=server._event_loop,
                 page_id=page_id,
+                orders=server._gui_orders,
             )
             page = Page(self, page_id, name, panes, gui)
             self._page_from_page_id[page_id] = page
