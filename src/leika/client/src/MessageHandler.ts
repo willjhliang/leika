@@ -15,8 +15,45 @@ import {
   showNotification,
   updateNotification,
 } from "./notifications";
+import { type Persisted, persisted } from "./utils/persisted";
 import type { ViewerContextContents } from "./ViewerContext";
-import type { Message } from "./WebsocketMessages";
+import type { Message, ThemeConfigurationMessage } from "./WebsocketMessages";
+
+type ConfiguredTheme = ThemeConfigurationMessage["theme"];
+const THEMES: readonly ConfiguredTheme[] = ["auto", "light", "dark"];
+
+/** The theme each workspace last configured, as this browser last saw it,
+ * kept per page so that a change another tab already recorded still reaches
+ * this one. */
+const seenThemes = new Map<string, Persisted<ConfiguredTheme>>();
+
+/** Set the viewer's Theme setting, the one Settings sets, from a configured
+ * theme when this browser first sees it and again when Python changes it.
+ * A reload or reconnect replays the same theme, so the viewer's own choice
+ * stays. */
+function applyConfiguredTheme(
+  viewer: ViewerContextContents,
+  theme: ConfiguredTheme,
+): void {
+  const { workspaceId } = viewer.useGui.get();
+  if (workspaceId === null) return;
+  const key = `leika.configured-theme:${viewer.server}:${workspaceId}`;
+  let seen = seenThemes.get(key);
+  if (seen === undefined) {
+    seen = persisted(key, (stored) =>
+      THEMES.includes(stored as ConfiguredTheme)
+        ? (stored as ConfiguredTheme)
+        : null,
+    );
+    seenThemes.set(key, seen);
+  }
+  if (seen.get() === theme) return;
+  seen.set(theme);
+  if (theme !== null)
+    viewer.useSettings.set({
+      darkMode: theme === "auto" ? null : theme === "dark",
+    });
+}
 
 /** Apply server messages in order. GUI messages commit as one transaction,
  * in order among themselves; no other message reads GUI state. */
@@ -63,10 +100,7 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
       return viewport.finishPageStream(message.page_id, message.generation);
     case "ThemeConfigurationMessage":
       guiActions.setTheme(message);
-      // The same preference Settings sets: the latest choice wins.
-      return viewer.useSettings.set({
-        darkMode: message.theme === "auto" ? null : message.theme === "dark",
-      });
+      return applyConfiguredTheme(viewer, message.theme);
     case "RunJavascriptMessage":
       return runPlotlyBootstrap(message.source);
     case "NotificationShowMessage":

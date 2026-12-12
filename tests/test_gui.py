@@ -20,7 +20,7 @@ from leika import _messages
 from leika._messages import GuiSliderMark
 from leika._server import ClientHandle
 from leika._transport._websocket import ClientId
-from leika._validation import validate_layout_id, validate_unicode_string
+from leika._validation import validate_layout_id
 
 from .utils import queued_messages
 
@@ -98,6 +98,10 @@ def _slider(gui: leika.GuiApi) -> Any:
     return gui.add_slider("Range", 0.5, min=0.0, max=1.0, step=0.1)
 
 
+def _whole_slider(gui: leika.GuiApi) -> Any:
+    return gui.add_slider("Count", 2, min=0, max=10, step=1)
+
+
 def _plane(gui: leika.GuiApi) -> Any:
     return gui.add_vector("Plane", (0.0, 0.0), min=(-1.0, -1.0), max=(1.0, 1.0))
 
@@ -121,7 +125,7 @@ ADD_ERRORS = [
     (lambda gui: gui.add_button(("same", "same")), ValueError, "unique"),
     (lambda gui: gui.add_button(("valid", None)), TypeError, "strings"),
     (lambda gui: gui.add_button(("a", "b", "c"), merge=(True,)), ValueError, "one flag per gap"),
-    (lambda gui: gui.add_button(("a", "b"), merge=(1,)), TypeError, "must be bools"),
+    (lambda gui: gui.add_button(("a", "b"), merge=(1,)), TypeError, "entry must be a bool"),
     (lambda gui: gui.add_button(("a", "b"), color=("inverse",)), ValueError, "one role per option"),
     (
         lambda gui: gui.add_button(("a", "b"), color=("inverse", "blue")),
@@ -251,6 +255,12 @@ def test_invalid_controls_are_refused_before_publication(
 CREATED = [
     (lambda gui: gui.add_slider("Fixed", 1.0, min=1.0, max=1.0, step=0.1), {"step": 0.1}),
     (lambda gui: gui.add_slider("Narrow", 0, min=0, max=2, step=5), {"step": 2}),
+    (
+        lambda gui: gui.add_slider("Half", 0.0, min=0.0, max=0.5, step=1.0),
+        {"step": 0.5, "_precision": 1},
+    ),
+    (lambda gui: gui.add_number("N", 0.25), {"step": 0.01, "_precision": 2}),
+    (lambda gui: gui.add_color("C", (0.0, 0.5, 1.0)), {"_initial_value": (0, 127, 255)}),
     (lambda gui: gui.add_vector("V", (0.0, 0.0), max=np.array([1.5, 1.0])), {"step": 0.1}),
     (
         lambda gui: gui.add_preview_button("E", b"", filename="e.txt", max_bytes=0),
@@ -265,10 +275,10 @@ CREATED = [
     ),
     (lambda gui: gui.add_toggle(("A", "B"), multiple=True), {"value": ()}),
     (lambda gui: gui.add_toggle(("A", "B"), multiple=True, required=True), {"value": ("A",)}),
-    (lambda gui: gui.add_toggle(("A", "B", "C"), color="default"), {"color": ("default",) * 3}),
+    (lambda gui: gui.add_toggle(("A", "B", "C"), color="default"), {"color": "default"}),
     (
         lambda gui: gui.add_button(("R", "S"), color=("default", "inverse")),
-        {"color": ("default", "inverse"), "merge": (True,)},
+        {"color": ("default", "inverse"), "merge": True},
     ),
     (lambda gui: gui.add_dropdown("Once", iter(("x", "y"))), {"options": ("x", "y"), "value": "x"}),
     (lambda gui: gui.add_list(), {"value": (), "marked": ()}),
@@ -353,6 +363,17 @@ CHANGE_ERRORS = [
     ),
     (lambda gui: gui.add_text("T", ""), {"markdown": True}, ValueError, "read-only"),
     (lambda gui: gui.add_progress_bar(50), {"value": 101}, ValueError, r"\[0, 100\]"),
+    (lambda gui: gui.add_number("N", 1.0), {"precision": 2}, TypeError, "property 'precision'"),
+    (_whole_slider, {"value": 2.5}, ValueError, "whole number"),
+    (_whole_slider, {"step": 0.25}, ValueError, "whole number"),
+    (_whole_slider, {"min": 0.5}, ValueError, "whole number"),
+    (lambda gui: gui.add_number("N", 1), {"max": 10.5}, ValueError, "whole number"),
+    (
+        lambda gui: gui.add_multi_slider("M", (0, 4), min=0, max=10, step=1),
+        {"value": (0, 2.5)},
+        ValueError,
+        "whole number",
+    ),
     (_slider, {"value": 2.0}, ValueError, "outside"),
     (_slider, {"step": 0}, ValueError, "greater than zero"),
     (_slider, {"min": 0.6, "max": 0.5}, ValueError, "at least min"),
@@ -412,13 +433,17 @@ def test_invalid_changes_raise_and_change_nothing(
 
 NORMALIZED = [
     (lambda gui: gui.add_toggle(("A", "B")), {"value": "B"}, {"value": ("B",)}),
-    (lambda gui: gui.add_color("C", (1, 2, 3)), {"value": (0, 0.5, 300)}, {"value": (0, 127, 255)}),
+    (
+        lambda gui: gui.add_color("C", (1, 2, 3)),
+        {"value": (0, 0.5, 300)},
+        {"value": (0, 127, 255), "_initial_value": (1, 2, 3)},
+    ),
     (_plane, {"value": np.array([0.5, -0.5])}, {"value": (0.5, -0.5)}),
     (_plane, {"min": np.array([-1.0, -2.0])}, {"min": (-1.0, -2.0)}),
     (
         lambda gui: gui.add_toggle(("A", "B", "C")),
         {"color": "inverse"},
-        {"color": ("inverse",) * 3},
+        {"color": "inverse"},
     ),
     (
         lambda gui: gui.add_toggle(("A", "B")),
@@ -430,7 +455,25 @@ NORMALIZED = [
         {"marks": (0.25, (0.75, "high"))},
         {"marks": (GuiSliderMark(0.25, None), GuiSliderMark(0.75, "high"))},
     ),
-    (_slider, {"min": 0.25, "max": 0.75, "step": 0.05}, {"min": 0.25, "max": 0.75, "step": 0.05}),
+    (
+        _slider,
+        {"min": 0.25, "max": 0.75, "step": 0.05},
+        {"min": 0.25, "max": 0.75, "step": 0.05, "_precision": 2},
+    ),
+    # The browser rounds typed and dragged values to the step's decimals.
+    (_whole_slider, {"step": 2}, {"_precision": 0}),
+    (
+        lambda gui: gui.add_slider("S", 0.0, min=0.0, max=10.0, step=1.0),
+        {"max": 0.5},
+        {"step": 0.5, "_precision": 1},
+    ),
+    (
+        lambda gui: gui.add_multi_slider("M", (0.0, 1.0), min=0.0, max=1.0, step=0.5),
+        {"step": 0.125},
+        {"_precision": 3},
+    ),
+    (lambda gui: gui.add_number("N", 0.5), {"step": 0.001}, {"_precision": 3}),
+    (_plane, {"step": 0.05}, {"_precision": 2}),
     (
         lambda gui: gui.add_command("C"),
         {"hotkey": "K", "modifier": "shift+cmd/ctrl"},
@@ -497,6 +540,7 @@ BROWSER_IGNORED = [
     (lambda gui: gui.add_number("N", 1.0), "1"),
     (_slider, True),
     (_slider, "1"),
+    (_whole_slider, 2.5),
     (_plane, [True, True]),
     (_plane, ["1", "1"]),
     (_plane, [2.0, 2.0]),
@@ -609,6 +653,34 @@ def test_assignments_report_the_value_they_leave(server: leika.Server) -> None:
     _wait_for(lambda: seen == [("alpha", "beta", "gamma"), ("gamma", "alpha"), "c"])
     dropdown.options = ("d", "c")
     assert dropdown.value == "c"
+
+
+def test_rows_take_new_options_of_any_count(server: leika.Server) -> None:
+    """A row's single color and merge answer for any number of options; per
+    option ones must come with the options they describe."""
+    buttons = server.gui.add_button(("a", "b"), color="inverse", merge=False)
+    toggles = server.gui.add_toggle(("a", "b", "c"), multiple=True, initial_value=("a", "c"))
+    picked = server.gui.add_toggle(("a", "b"))
+    pressed: list[Any] = []
+    buttons.on_click(lambda event: pressed.append(event.value))
+    buttons.value = "b"
+    _wait_for(lambda: pressed == ["b"])
+
+    buttons.options = ("a", "b", "c")
+    assert (buttons.color, buttons.merge, buttons.value) == ("inverse", False, "b")
+    # Without the option last pressed, the row starts over on its first, unpressed.
+    buttons.options = ("x", "y")
+    assert buttons.value == "x"
+    toggles.options = ("c", "d", "a", "e")
+    assert toggles.value == ("c", "a")
+    picked.options = ("x", "y", "z")
+    assert picked.value == ("x",)
+    picked.update(options=("x", "y"), color=("default", "inverse"), merge=(False,))
+    with pytest.raises(ValueError, match="one role per option: 3"):
+        picked.options = ("x", "y", "z")
+    assert picked.options == ("x", "y")
+    buttons.value = "y"
+    _wait_for(lambda: pressed == ["b", "y"])
 
 
 def test_controls_containers_and_programmatic_callbacks(server: leika.Server) -> None:
@@ -957,6 +1029,21 @@ def test_form_submission_and_its_browser_reset(server: leika.Server, browser: li
     query.value = "typed"
     _send(server, _messages.GuiFormResetMessage(mini.id))
     assert query.value == "typed"
+    # A mini form's Send takes input only while its form shows and its field
+    # takes input, as the browser draws and enables it.
+    sent: list[str] = []
+    mini.on_submit(lambda _: sent.append(query.value))
+    for handle, change in (
+        (query, {"visible": False}),
+        (query, {"disabled": True}),
+        (query, {"editable": False}),
+        (mini, {"visible": False}),
+    ):
+        handle.update(**change)
+        _send(server, _messages.GuiFormSubmitMessage(mini.id))
+        handle.update(**{name: not value for name, value in change.items()})
+    _send(server, _messages.GuiFormSubmitMessage(mini.id))
+    assert sent == ["typed"]
     form.remove_submit_callback()
     assert form._impl.callbacks == []
 
@@ -1203,21 +1290,21 @@ def test_server_stop_retires_every_handle(server: leika.Server) -> None:
             late()
 
 
-def test_theme_follows_the_browser_and_docks_left_unless_configured(
+def test_theme_is_the_viewers_and_docks_left_unless_configured(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent = _record(monkeypatch, server)
     server.gui.configure_theme()
-    server.gui.configure_theme(theme=None)
+    server.gui.configure_theme(theme="auto")
     server.gui.configure_theme(theme="light")
     server.gui.configure_theme(theme="dark", control_layout="floating")
     server.gui.configure_theme(control_layout="right")
     assert [(message.theme, message.control_layout) for message in sent] == [
-        ("auto", "left"),
+        (None, "left"),
         ("auto", "left"),
         ("light", "left"),
         ("dark", "floating"),
-        ("auto", "right"),
+        (None, "right"),
     ]
 
 
@@ -1329,8 +1416,8 @@ def _start_upload(server: leika.Server, client: int, upload: Any, transfer: str,
     return server.gui._handle_file_transfer_start(ClientId(client), message)
 
 
-def _upload_part(server: leika.Server, client: int, upload: Any, transfer: str, data: bytes) -> Any:
-    part = _messages.FileTransferPart(upload.id, transfer, 0, data)
+def _upload_part(server: leika.Server, client: int, transfer: str, data: bytes) -> Any:
+    part = _messages.FileTransferPart(transfer, 0, data)
     return server.gui._handle_file_transfer_part(ClientId(client), part)
 
 
@@ -1354,12 +1441,12 @@ def test_uploads_are_isolated_and_acknowledged_per_client(
     _start_upload(server, 2, upload, "same", 1)
     assert len(server.gui._uploads) == 2
     # The value is committed before the callbacks run.
-    completion = _upload_part(server, 1, upload, "same", b"a")
+    completion = _upload_part(server, 1, "same", b"a")
     assert upload.value == leika.UploadedFile("client-1.bin", b"a")
     assert len(server.gui._uploads) == 1
     asyncio.run(completion)
     # The same transfer UUID from another client remains independent.
-    asyncio.run(_upload_part(server, 2, upload, "same", b"c"))
+    asyncio.run(_upload_part(server, 2, "same", b"c"))
     assert uploaded == [("client-1.bin", b"a"), ("client-2.bin", b"c")]
     assert server.gui._uploads == {}
     assert broadcast == []  # Flow control goes to the uploader alone.
@@ -1391,7 +1478,7 @@ def test_malformed_or_unavailable_uploads_are_aborted(
     _start_upload(server, 1, upload, "negative", -1)
     _start_upload(server, 1, upload, "oversize", 64 * 1024 * 1024 + 1)
     _start_upload(server, 1, upload, "wrong-size", 1)
-    _upload_part(server, 1, upload, "wrong-size", b"too long")
+    _upload_part(server, 1, "wrong-size", b"too long")
     upload.disabled = True
     _start_upload(server, 1, upload, "disabled", 1)
     # A repeated start does not cancel the transfer already under way.
@@ -1401,7 +1488,7 @@ def test_malformed_or_unavailable_uploads_are_aborted(
     assert (ClientId(1), "active") in server.gui._uploads
     # Disabling the button aborts the transfer in flight.
     upload.disabled = True
-    _upload_part(server, 1, upload, "active", b"x")
+    _upload_part(server, 1, "active", b"x")
     assert [message.reason for message in browser if hasattr(message, "reason")] == [
         "Invalid upload metadata.",
         "Upload exceeds the 64 MiB limit.",
@@ -1429,7 +1516,7 @@ def test_upload_part_and_button_removal_are_serialized(
     monkeypatch.setattr(server.gui, "_resolve_client", lambda _: client)
     _start_upload(server, 1, upload, "race", 1)
     part_thread = threading.Thread(
-        target=lambda: asyncio.run(_upload_part(server, 1, upload, "race", b"a"))
+        target=lambda: asyncio.run(_upload_part(server, 1, "race", b"a"))
     )
     part_thread.start()
     assert ack_started.wait(2.0)
@@ -1743,29 +1830,6 @@ def test_commands_trigger_unless_disabled_and_take_icons(
         command.icon = "no-such-icon"  # type: ignore[assignment]
 
 
-def test_plotly_config_and_figure_are_independent_snapshots(server: leika.Server) -> None:
-    go = pytest.importorskip("plotly.graph_objects")
-    config: dict[str, Any] = {"displayModeBar": False, "modeBarButtonsToRemove": ["zoom"]}
-    handles = (
-        server.gui.add_plotly(go.Figure(), config=config),
-        server.panes.add_plotly(go.Figure(), config=config, pane_id="direct-config"),
-        server.panes.add_row().add_plotly(go.Figure(), config=config, pane_id="group-config"),
-        server.panes.add_grid(columns=1).add_plotly(go.Figure(), config=config, pane_id="grid"),
-    )
-    config["displayModeBar"] = True
-    config["modeBarButtonsToRemove"].append("pan")
-    gui, *panes = handles
-    for props in (gui._impl.props, *(pane._props for pane in panes)):
-        assert json.loads(props._plotly_json_str)["config"] == {
-            "displayModeBar": False,
-            "modeBarButtonsToRemove": ["zoom"],
-        }
-    for handle in handles:
-        handle.figure = go.Figure(go.Scatter(y=[1, 2]))
-    with pytest.raises(ValueError, match="aspect"):
-        gui.aspect = 0
-
-
 @pytest.mark.plotly
 def test_plotly_handles_retain_only_independent_json_snapshots(server: leika.Server) -> None:
     go = pytest.importorskip("plotly.graph_objects")
@@ -1775,12 +1839,15 @@ def test_plotly_handles_retain_only_independent_json_snapshots(server: leika.Ser
     gui_source.layout.template = None
     pane_source.layout.template = None
     references = (weakref.ref(gui_source), weakref.ref(pane_source))
-    gui = server.gui.add_plotly(gui_source, config={"displayModeBar": False})
-    pane = server.panes.add_plotly(pane_source, config={"displayModeBar": False}, pane_id="owned")
+    config: dict[str, Any] = {"displayModeBar": False, "modeBarButtonsToRemove": ["zoom"]}
+    gui = server.gui.add_plotly(gui_source, config=config)
+    pane = server.panes.add_plotly(pane_source, config=config, pane_id="owned")
     handles = ((gui, lambda: gui._impl.props), (pane, lambda: pane._props))
 
-    # Neither the caller's figure nor a getter's result reaches the handle
-    # until it is assigned back.
+    # Neither the caller's figure and config nor a getter's result reaches the
+    # handle until it is assigned back.
+    config["displayModeBar"] = True
+    config["modeBarButtonsToRemove"].append("pan")
     gui_source.add_trace(go.Bar(y=[9]))
     pane_source.add_trace(go.Scatter(y=[8]))
     reads = [handle.figure for handle, _ in handles]
@@ -1797,7 +1864,10 @@ def test_plotly_handles_retain_only_independent_json_snapshots(server: leika.Ser
         return json.loads(props()._plotly_json_str)
 
     for _, props in handles:
-        assert stored(props)["config"] == {"displayModeBar": False}
+        assert stored(props)["config"] == {
+            "displayModeBar": False,
+            "modeBarButtonsToRemove": ["zoom"],
+        }
         assert "template" not in stored(props)["layout"]
     # A mutable global default template reaches neither a read nor a write.
     template_name = "leika_oversized_getter_default"
@@ -1814,6 +1884,8 @@ def test_plotly_handles_retain_only_independent_json_snapshots(server: leika.Ser
     finally:
         pio.templates.default = old_default
         del pio.templates[template_name]
+    with pytest.raises(ValueError, match="aspect"):
+        gui.aspect = 0
 
 
 def test_refresh_bindings_acknowledge_same_value_and_bound_client_history(
@@ -2056,11 +2128,17 @@ def test_video_timeline_reports_only_while_a_callback_is_registered(
         controls.on_timeline(events.append)
 
 
-def test_layout_ids_and_unicode_strings_follow_the_browsers_rules() -> None:
+def test_layout_ids_follow_the_browsers_rules() -> None:
+    """Page, pane, workspace and sync group IDs all pass this one check."""
     assert validate_layout_id("😀" * 512, "id") == "😀" * 512
-    for invalid, match in (("😀" * 512 + "x", "1024 UTF-16"), ("__proto__", "reserved")):
+    with pytest.raises(TypeError, match="id must be a string"):
+        validate_layout_id(True, "id")
+    for invalid, match in (
+        ("", "must not be empty"),
+        ("😀" * 512 + "x", "1024 UTF-16"),
+        *((name, "reserved") for name in ("__proto__", "prototype", "constructor")),
+        ("abc\ud800", "surrogate"),
+        ("😀\udfffxyz", "surrogate"),
+    ):
         with pytest.raises(ValueError, match=match):
             validate_layout_id(invalid, "id")
-    for text in ("abc\ud800", "😀\udfffxyz"):
-        with pytest.raises(ValueError, match="surrogate"):
-            validate_unicode_string(text, "text")

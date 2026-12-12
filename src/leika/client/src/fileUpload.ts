@@ -114,7 +114,6 @@ export async function sendFileUpload(
       const bytes = await file.slice(start, start + chunk).arrayBuffer();
       sendMessage({
         type: "FileTransferPart",
-        source_component_uuid: componentUuid,
         transfer_uuid: transferUuid,
         part_index: start / chunk,
         content: new Uint8Array(bytes),

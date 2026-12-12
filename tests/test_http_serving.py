@@ -98,7 +98,7 @@ def test_assets_are_sandboxed_immutable_snapshots_released_on_stop(tmp_path: Pat
         server.register_http_asset(source)
 
 
-def test_asset_names_carry_content_hash_picture_size_and_safe_suffix(
+def test_assets_are_named_by_content_hash_and_safe_suffix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registry = HttpAssetRegistry()
@@ -106,7 +106,7 @@ def test_asset_names_carry_content_hash_picture_size_and_safe_suffix(
         picture = tmp_path / f"Figure.{format}"
         Image.new("RGB", (64, 36)).save(picture, format=format)
         digest = hashlib.sha256(picture.read_bytes()).hexdigest()
-        url = f"/leika-assets/{digest}-64x36.{format.lower()}"
+        url = f"/leika-assets/{digest}.{format.lower()}"
         assert registry.register(picture) == HttpAsset(url, (64, 36))
     # Neither an SVG nor a truncated picture declares a size to trust.
     odd = tmp_path / "notes.bad_suffix"

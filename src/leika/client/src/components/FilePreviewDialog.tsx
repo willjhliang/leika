@@ -465,7 +465,6 @@ function FilePreviewDialog({
           offset="right-34"
           onClick={() => setContentsWanted(!showContents)}
           aria-pressed={showContents}
-          data-leika-preview-contents
         >
           <TableOfContentsIcon />
         </PreviewCorner>

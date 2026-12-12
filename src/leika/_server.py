@@ -29,7 +29,7 @@ from ._transport._http_security import (
     url_host,
 )
 from ._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
-from ._validation import validate_layout_id, validate_positive_integer
+from ._validation import validate_bool, validate_layout_id, validate_positive_integer
 
 NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
 
@@ -90,8 +90,7 @@ class Server:
             ("share", share),
             ("verbose", verbose),
         ):
-            if type(flag) is not bool:
-                raise TypeError(f"{name} must be a bool.")
+            validate_bool(flag, name)
         normalized_allowed_hosts = _configured_allowed_hosts(allowed_hosts)
         # A shared dashboard holds data worth a password, which a non-loopback
         # bind would send in the clear beside the encrypted tunnel.
@@ -411,9 +410,7 @@ class Server:
 
     def register_http_asset(self, path: Path) -> str:
         """Serve a file over HTTP, behind the server's password, and return its
-        root-relative URL, cacheable forever: ``/leika-assets/<hash><suffix>``,
-        or ``/leika-assets/<hash>-<width>x<height><suffix>`` for a PNG, JPEG,
-        GIF or WebP whose header declares its size.
+        root-relative URL, cacheable forever: ``/leika-assets/<hash><suffix>``.
 
         Browsers fetch heavy content, such as a document's images, faster this
         way than inside a message. The file is read once: later changes to it

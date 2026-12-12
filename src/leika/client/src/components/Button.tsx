@@ -49,10 +49,11 @@ export default function ButtonComponent({
   }, []);
   // Holding ends on unmount, on new frequencies, and when disabled.
   React.useEffect(() => stopHolding, [disabled, holdFrequencies, stopHolding]);
-  const startHolding = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0 || holdFrequencies.length === 0) return;
-    if (holdTimers.current.length > 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+  /** Start holding, from the pointer or a held Space or Enter; false when
+   * there is nothing to hold or a hold is already running. */
+  const startHolding = () => {
+    if (holdFrequencies.length === 0 || holdTimers.current.length > 0)
+      return false;
     for (const frequency of holdFrequencies) {
       const hold = () =>
         messageSender({ type: "GuiButtonHoldMessage", uuid, frequency });
@@ -61,7 +62,10 @@ export default function ButtonComponent({
         setInterval(hold, Math.max(GUI_MESSAGE_THROTTLE_MS, 1000 / frequency)),
       );
     }
+    return true;
   };
+  const isHoldKey = (event: React.KeyboardEvent) =>
+    event.key === " " || event.key === "Enter";
 
   return (
     <GuiButtonRow {...{ uuid, label, hint, disabled }}>
@@ -92,10 +96,22 @@ export default function ButtonComponent({
             );
           }
         }}
-        onPointerDown={startHolding}
+        onPointerDown={(event) => {
+          if (event.button === 0 && startHolding())
+            event.currentTarget.setPointerCapture(event.pointerId);
+        }}
         onPointerUp={stopHolding}
         onPointerCancel={stopHolding}
         onLostPointerCapture={stopHolding}
+        // A held key repeats its keydown; the first starts holding, and
+        // releasing the key, or focus leaving, stops it.
+        onKeyDown={(event) => {
+          if (isHoldKey(event) && !event.repeat) startHolding();
+        }}
+        onKeyUp={(event) => {
+          if (isHoldKey(event)) stopHolding();
+        }}
+        onBlur={stopHolding}
         disabled={disabled}
       >
         {iconHtml === null ? null : <IconHtml html={iconHtml} />}

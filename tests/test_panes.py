@@ -242,8 +242,6 @@ def assign(handle: str, name: str, value: Any) -> Call:
     return lambda server, handles: setattr(getattr(handles, handle), name, value)
 
 
-_BAD_GROUPS: tuple[Any, ...] = ("", "__proto__", "a" * 1025, 3)
-_BAD_GROUP_ERRORS = (TypeError, ValueError)
 _BAD_FPS = (0, -1, float("inf"), float("nan"), True, "30")
 _BAD_URLS = ("javascript:alert(1)", "//example.org/a.mp4", "/\\example.org/a", "/a\nb", "local.mp4")
 _INVALID: dict[str, tuple[Call, Any, str]] = {
@@ -252,6 +250,8 @@ _INVALID: dict[str, tuple[Call, Any, str]] = {
     "loading": (add("image", FRAME, on="panes.add_grid", loading=1), TypeError, "loading must"),
     "unknown-option": (add("image", FRAME, tilte="x"), TypeError, "tilte"),
     "set-title": (assign("image", "title", 1), TypeError, "title must"),
+    "title-surrogate": (add("image", FRAME, title="x\ud800"), UnicodeEncodeError, "surrogates"),
+    "set-loading-surrogate": (assign("image", "loading", "\udfff"), UnicodeEncodeError, "surr"),
     "set-visible": (assign("image", "visible", "no"), TypeError, "visible"),
     "set-loading": (assign("image", "loading", 1), TypeError, "loading"),
     "update": (lambda s, h: h.image.update(FRAME, loading=1), TypeError, "loading"),
@@ -285,14 +285,8 @@ _INVALID: dict[str, tuple[Call, Any, str]] = {
     "video-fit": (add("video", "/a.mp4", fit="cover"), ValueError, "fit must"),
     "set-video-fit": (assign("clip", "fit", "contain"), ValueError, "fit must"),
     **{f"url-{url!r}": (add("video", url), ValueError, "URLs") for url in _BAD_URLS},
-    **{
-        f"group-{g!r}": (add("video", "/a.mp4", sync_group=g), _BAD_GROUP_ERRORS, "sync_group")
-        for g in _BAD_GROUPS
-    },
-    **{
-        f"set-group-{g!r}": (assign("clip", "sync_group", g), _BAD_GROUP_ERRORS, "sync_group")
-        for g in _BAD_GROUPS
-    },
+    "group": (add("video", "/a.mp4", sync_group="__proto__"), ValueError, "sync_group"),
+    "set-group": (assign("clip", "sync_group", "__proto__"), ValueError, "sync_group"),
     **{f"fps-{fps!r}": (add("video", "/a.mp4", fps=fps), ValueError, "fps") for fps in _BAD_FPS},
     **{f"set-fps-{fps!r}": (assign("clip", "fps", fps), ValueError, "fps") for fps in _BAD_FPS},
 }
@@ -514,11 +508,8 @@ def test_video_controls_labels_groups_and_removal(server: leika.Server) -> None:
         labels.append(controls.label)
     assert labels == [None, "Timeline", None]
     nested.sync_group = "other"
-    for group in _BAD_GROUPS:
-        with pytest.raises(_BAD_GROUP_ERRORS):
-            server.gui.add_video_controls("Playback", sync_group=group)
-        with pytest.raises(_BAD_GROUP_ERRORS):
-            controls.sync_group = group
+    with pytest.raises(ValueError, match="sync_group"):
+        controls.sync_group = "__proto__"
     assert controls.sync_group == "episode"
     creates = of_type(server, _messages.GuiVideoControlsMessage)
     assert {m.props.sync_group for m in creates} == {"episode"}  # Updates replay separately.
@@ -630,7 +621,7 @@ def test_viser_pane_owns_its_proxy_route(server: leika.Server) -> None:
     pane = server.panes.add_viser(target, minimize_gui=False, loading=True)
     route = pane.url
     assert route.startswith("/_leika/viser/") and route in proxy._endpoints
-    assert pane.port == 9876
+    assert (pane.port, pane.title) == (9876, "Viser")
     pane.update(target)  # The same server keeps its route, so its client stays loaded.
     assert pane.url == route
     pane.update("http://viser.example.com:9000", loading="Connecting")

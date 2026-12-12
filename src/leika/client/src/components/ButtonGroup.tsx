@@ -12,6 +12,7 @@ import type {
 import { GuiInputRow } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
 import {
+  itemSetting,
   RUN_CLASS,
   RUN_ITEM_CLASS,
   runsOf,
@@ -44,9 +45,10 @@ function GroupRun({
  * unnamed: every button reads its own text. */
 export default function ButtonGroupComponent({
   uuid,
-  props: { hint, label, disabled, options, color, merge },
+  props: { hint, label, disabled, options, color: colors, merge },
 }: GuiButtonGroupMessage) {
   const { setValue } = useGuiComponent();
+  const color = (index: number) => itemSetting(colors, index);
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
       {/* Wraps rather than scrolls, so no option hides behind an edge. */}
@@ -65,8 +67,8 @@ export default function ButtonGroupComponent({
                   {/* Filled buttons edge to edge would read as one bar, so a
                       joined pair of them is divided by a hairline. */}
                   {place > 0 &&
-                    color[index] === "inverse" &&
-                    color[run[place - 1]] === "inverse" && (
+                    color(index) === "inverse" &&
+                    color(run[place - 1]) === "inverse" && (
                       <Separator
                         orientation="vertical"
                         className="relative my-px h-auto bg-primary-foreground/25"
@@ -75,11 +77,11 @@ export default function ButtonGroupComponent({
                   <Button
                     // Our "default" is the outlined button; shadcn's
                     // `default` is filled.
-                    variant={color[index] === "inverse" ? "default" : "outline"}
+                    variant={color(index) === "inverse" ? "default" : "outline"}
                     className={cn(RUN_ITEM_CLASS, placement(place))}
                     disabled={disabled}
                     data-leika-button
-                    data-leika-button-color={color[index]}
+                    data-leika-button-color={color(index)}
                     onClick={() => setValue(uuid, options[index])}
                   >
                     <HoverScrollText>{options[index]}</HoverScrollText>
@@ -99,9 +101,19 @@ export default function ButtonGroupComponent({
 export function ToggleGroupComponent({
   uuid,
   value,
-  props: { hint, label, disabled, options, color, multiple, required, merge },
+  props: {
+    hint,
+    label,
+    disabled,
+    options,
+    color: colors,
+    multiple,
+    required,
+    merge,
+  },
 }: GuiToggleGroupMessage) {
   const { setValue } = useGuiComponent();
+  const color = (index: number) => itemSetting(colors, index);
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
       <ToggleGroup
@@ -120,7 +132,6 @@ export function ToggleGroupComponent({
         }}
         aria-label={label ?? undefined}
         className="w-full min-w-0 flex-wrap justify-start gap-1"
-        data-leika-toggle-group
       >
         {runsOf(options, merge).map((run) => (
           <GroupRun key={options[run[0]]} count={run.length}>
@@ -132,17 +143,17 @@ export function ToggleGroupComponent({
                   className={cn(
                     RUN_ITEM_CLASS,
                     "px-2",
-                    TOGGLE_CLASSES[color[index]],
+                    TOGGLE_CLASSES[color(index)],
                     placement(place),
                     // Filled toggles have no border to share, so a joined
                     // pair is parted by a line of the panel's surface.
                     place > 0 &&
-                      color[index] === "inverse" &&
-                      color[run[place - 1]] === "inverse" &&
+                      color(index) === "inverse" &&
+                      color(run[place - 1]) === "inverse" &&
                       "border-l-(--leika-panel-surface)",
                   )}
                   data-leika-toggle
-                  data-leika-button-color={color[index]}
+                  data-leika-button-color={color(index)}
                 >
                   <HoverScrollText>{options[index]}</HoverScrollText>
                 </ToggleGroupItem>

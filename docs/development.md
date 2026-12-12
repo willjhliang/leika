@@ -43,10 +43,11 @@ make package   # Packaging changes.
 make gallery   # Visual client or gallery-registry changes.
 ```
 
-CI runs these on every pull request. Unit tests must work without the optional
-plotting libraries unless marked `plotly` or `matplotlib`. `make package`
-builds the sdist and wheel into `dist/` and checks them with
-`scripts/check_dist.py` and `twine check --strict`.
+CI runs the first two lines on every pull request, and `make package` when a
+release is published. Unit tests must work without the optional plotting
+libraries unless marked `plotly` or `matplotlib`. `make package` builds the
+sdist and wheel into `dist/` and checks them with `scripts/check_dist.py` and
+`twine check --strict`.
 
 The Playwright suite in `tests/e2e` runs against the built client, building it
 when stale; install Chromium once with `python -m playwright install chromium`.
@@ -70,8 +71,9 @@ server API, `websockets.legacy.server`, on every supported release; upstream
 maintains it until November 2029 under its
 [migration policy](https://websockets.readthedocs.io/en/stable/howto/upgrade.html).
 Leika uses Pillow only to encode PNG and JPEG, never to decode, which keeps it
-clear of the decoders with known vulnerabilities in old Pillow releases. CI's minimum-versions job installs those versions on Python 3.10 and
-runs the unit tests and the Viser pane browser tests; to reproduce it:
+clear of the decoders with known vulnerabilities in old Pillow releases. CI's
+minimum-versions job installs those versions on Python 3.10 and runs the unit
+tests and the Viser pane browser tests; to reproduce it:
 
 ```bash
 python -m pip install -c tests/constraints/isaac51.txt -e ".[dev]"
@@ -80,17 +82,20 @@ python -m pip check
 
 ## Client UI
 
-Controls use the shadcn/ui Base/Nova preset on Base UI with its stock look.
-The app shell around them is styled after the Rex terminal app: grey window
-chrome with the pane workspace and the floating panel as rounded cards above
-it. `src/leika/client/components.json` pins the preset, the neutral base color
-and Lucide. The look lives in the theme tokens in
-`src/leika/client/src/index.css`, where one base rule gives the shell its own
-radius, type and weights, and `--leika-pane-*` and `--leika-panel-radius` size
-its cards. The components in `src/leika/client/src/components/ui` are
-generated, then trimmed to the variants and props the client uses;
-`slotted()` in `src/leika/client/src/lib/utils.ts` builds their plain
-wrappers. Compose them directly rather than through a wrapper layer. After
+Controls use the shadcn/ui Base/Nova preset on Base UI. They keep its stock
+look except where they meet the shell: icon buttons are round, bare (ghost)
+buttons hover with the shell's round `--leika-tint`, and a folder's title is a
+pill above its outlined rows. The app shell around them is styled after the Rex
+terminal app: grey window chrome with the pane workspace and the floating panel
+as rounded cards above it, and pills and round buttons `--leika-header-control`
+tall. `src/leika/client/components.json` pins the preset, the neutral base
+color and Lucide. The look lives in the theme tokens in
+`src/leika/client/src/index.css`, where one base rule gives the shell Rex's
+type weights and tabular figures, and `--leika-pane-*` and
+`--leika-panel-radius` size its cards. The components in
+`src/leika/client/src/components/ui` are generated, then trimmed to the
+variants and props the client uses; `slotted()` in
+`src/leika/client/src/lib/utils.ts` builds their plain wrappers. Compose them directly rather than through a wrapper layer. After
 `npm ci`, add one from the client directory with the pinned CLI, which runs
 the local package rather than downloading one, and trim it the same way:
 

@@ -90,7 +90,10 @@ def _icon_enums(icon_names: list[str]) -> tuple[str, str]:
         "# Not an enum.Enum subclass: importing an enum with thousands of names can cost\n"
         "# hundreds of milliseconds at import time.\n"
     )
-    summary = "'Enum' class for referencing Lucide icons."
+    summary = (
+        'Lucide icon names: ``Icon.ARROW_DOWN`` is ``"arrow-down"``. Browse the\n'
+        "    set at https://lucide.dev/icons/."
+    )
     names = [(enum_name_from_icon(icon), icon) for icon in icon_names]
     stub = f'{head}{note}class Icon:\n    """{summary}"""\n\n' + "".join(
         f'    {name}: IconName = IconName("{icon}")\n' for name, icon in names
@@ -103,9 +106,7 @@ def _icon_enums(icon_names: list[str]) -> tuple[str, str]:
         '            return IconName(__name.lower().replace("_", "-"))\n'
         "        else:\n"
         "            raise AttributeError()\n\n\n"
-        f'{note}class Icon(metaclass=_IconStringConverter):\n    """{summary}\n\n    Attributes:\n'
-        + "".join(f"        {name} (IconName): The :code:`{icon}` icon.\n" for name, icon in names)
-        + '    """\n'
+        f'{note}class Icon(metaclass=_IconStringConverter):\n    """{summary}"""\n'
     )
     return stub, source
 

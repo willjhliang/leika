@@ -143,7 +143,7 @@ def test_the_gear_and_status_reach_the_docked_and_mobile_chromes(leika_server, g
     expect(handle).to_have_attribute("aria-expanded", "true")
 
 
-def test_content_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page):
+def test_content_fit_sizes_image_and_video_panes_and_titles_overlay_them(leika_server, leika_page):
     """Content fit applies to image and video panes that did not ask for one.
     Titles, off by default, overlay each pane's content and show only while the
     pointer is over their pane or keyboard focus is inside them; on, they always
@@ -367,10 +367,10 @@ def test_the_scheme_follows_the_browser_until_the_viewer_chooses(leika_server, p
 
 @pytest.mark.parametrize("theme", [None, "auto", "light", "dark"])
 def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, gui, page, theme):
-    """Every `configure_theme` call applies, even after the viewer changed
-    the scheme. An explicit theme overrides the OS, a stored choice and a
-    stale `?darkMode` bookmark, and the viewer's Auto hands the scheme back to
-    the OS live."""
+    """On a browser's first visit, a configured theme overrides the OS, a
+    stored choice and a stale `?darkMode` bookmark, and the viewer's Auto
+    hands the scheme back to the OS live. test_configured_theme.py covers
+    later visits and changes."""
     prefers = "dark" if theme == "light" else "light"
     expected = theme if theme in ("light", "dark") else prefers
     label = (theme or "auto").title()
@@ -387,14 +387,6 @@ def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, gu
     selection = pane.get_by_role("combobox", name="Theme", exact=True)
     expect(selection).to_contain_text(label)
     wait_for_scheme(page, expected)
-
-    alternate = "Light" if expected == "dark" else "Dark"
-    for _ in range(2):
-        choose(page, pane, "theme", alternate)
-        wait_for_scheme(page, alternate.lower())
-        gui.configure_theme(theme=theme)
-        expect(selection).to_contain_text(label)
-        wait_for_scheme(page, expected)
 
     choose(page, pane, "theme", "Auto")
     wait_for_scheme(page, prefers)

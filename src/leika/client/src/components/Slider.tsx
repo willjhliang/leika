@@ -21,7 +21,15 @@ export default function SliderComponent(
   message: GuiSliderMessage | GuiMultiSliderMessage,
 ) {
   const { uuid, value, props } = message;
-  const { label, hint, disabled, min, max, step, precision } = props;
+  const {
+    label,
+    hint,
+    disabled,
+    min,
+    max,
+    step,
+    _precision: precision,
+  } = props;
   const multi = message.type === "GuiMultiSliderMessage" ? message.props : null;
   const { setValue } = useGuiComponent();
   const [dragging, startDrag] = usePointerDrag();

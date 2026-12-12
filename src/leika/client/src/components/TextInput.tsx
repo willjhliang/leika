@@ -82,7 +82,6 @@ export default function TextInputComponent({
             : undefined
         }
         data-leika-text-reading
-        data-leika-text-markdown={markdown || undefined}
       >
         {markdown ? (
           <ErrorBoundary

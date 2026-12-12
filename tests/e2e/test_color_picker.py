@@ -149,6 +149,38 @@ def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(gui, 
     leika_page.mouse.up()
     assert plot_trigger.inner_text() == shown
     assert color.value == sent
+    # Nor do its arrow keys, while the area keeps focus.
+    selection.focus()
+    selection.press("Shift+ArrowRight")
+    leika_page.wait_for_timeout(200)
+    assert plot_trigger.inner_text() == shown
+    assert color.value == sent
+
+
+def test_reset_restores_the_declared_color_in_every_mount(gui, leika_page):
+    color = gui.add_color("Tint", initial_value=(10, 20, 30))
+    reset = leika_page.locator("[data-leika-color-reset]")
+    expect(trigger(leika_page, "Tint")).to_contain_text("rgb(10, 20, 30)")
+    expect(reset).to_have_count(0)
+    color.value = (200, 100, 50)
+    expect(reset).to_be_visible()
+    # A round icon button, bare until hovered, as is the eyedropper.
+    picker = open_picker(leika_page, "Tint")
+    for button in (reset, picker.locator("[data-leika-color-eyedropper]")):
+        expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        expect(button).to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
+    picker.press("Escape")
+
+    # Mounted again, or in a reloaded page, it still knows the declared color.
+    color.visible = False
+    expect(trigger(leika_page, "Tint")).to_have_count(0)
+    color.visible = True
+    expect(reset).to_be_visible()
+    leika_page.reload()
+    expect(reset).to_be_visible()
+    reset.click()
+    wait_until(lambda: color.value == (10, 20, 30))
+    expect(reset).to_have_count(0)
 
 
 def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(gui, leika_page):

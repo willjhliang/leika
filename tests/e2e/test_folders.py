@@ -32,10 +32,20 @@ def title(page: Page, name: str) -> Locator:
     return page.locator("[data-leika-section-trigger]", has_text=name)
 
 
-def test_a_folder_title_is_a_shell_pill_whose_name_lines_up_with_the_rows(leika_server, leika_page):
+def outline_left(pill: Locator) -> float:
+    """The left edge of the outline around the pill's folder's rows."""
+    return pill.evaluate(
+        """pill => pill.closest("[data-leika-section]")
+            .querySelector("[data-leika-section-contents] > div")
+            .getBoundingClientRect().left"""
+    )
+
+
+def test_a_folder_title_is_a_shell_pill_flush_with_its_outline(leika_server, leika_page):
     """A folder's title is drawn like the header's page menu: its height and
-    weight, bare until hovered. Its name starts where the labels of the rows
-    beside it do, at the top level and inside another folder."""
+    weight, bare until hovered. Its left edge is its outline's, at the top
+    level and inside another folder, so it keeps the panel's margin and its
+    name lines up with the labels inside."""
     page, gui = leika_page, leika_server.gui
     leika_server.pages.add("Analysis", page_id="analysis")
     gui.add_slider("Gain", min=0.0, max=1.0, step=0.1, initial_value=0.5)
@@ -53,14 +63,16 @@ def test_a_folder_title_is_a_shell_pill_whose_name_lines_up_with_the_rows(leika_
             "font-weight", menu.evaluate("e => getComputedStyle(e).fontWeight")
         )
         expect(pill).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        assert abs(box(pill)["x"] - outline_left(pill)) < 0.5, name
 
-    for name, beside in (("Outer", "Gain"), ("Inner", "Inside")):
-        label = find_gui_row(page, beside).locator("label", has_text=beside)
-        assert abs(text_left(title(page, name), name) - text_left(label, beside)) < 1, name
+    # Its name is within the outline's border of the labels inside.
+    for name, inside in (("Outer", "Inside"), ("Inner", "Deep")):
+        label = find_gui_row(page, inside).locator("label", has_text=inside)
+        assert abs(text_left(title(page, name), name) - text_left(label, inside)) <= 1, name
 
-    # The pill reaches into the gutter, so it must still be whole on screen.
+    # The top-level outline, and so the pill, keeps the panel's margin.
     panel = box(page.get_by_test_id("control-panel"))
-    assert box(title(page, "Outer"))["x"] >= panel["x"]
+    assert box(title(page, "Outer"))["x"] - panel["x"] >= 12
 
 
 def test_python_opens_and_closes_a_folder_in_browsers_already_open(gui, leika_page):

@@ -109,11 +109,8 @@ def test_pages_scope_pane_ids_placement_updates_and_removal(server: leika.Server
     [
         ("", "empty-name", ValueError, "must not be empty"),
         (1, "bad-name", TypeError, "page name must be a string"),
-        ("Bad id", "", ValueError, "must not be empty"),
-        ("Bad id", True, TypeError, "Page ID must be a string"),
+        ("bad\ud800", "bad-name", UnicodeEncodeError, "surrogates"),
         ("Bad id", "constructor", ValueError, "reserved browser"),
-        ("Bad id", "bad\ud800", ValueError, "surrogate"),
-        ("Bad id", "😀" * 512 + "x", ValueError, "1024 UTF-16"),
         ("Main", "taken-name", ValueError, "Page name 'Main' already exists"),
     ],
 )
@@ -124,8 +121,6 @@ def test_page_validation_is_transactional(
     with pytest.raises(error, match=match):
         server.pages.add(name, page_id=page_id)
     assert (tuple(server.pages), _retained(server)) == before
-    # Exactly at the limit is fine.
-    assert server.pages.add("Limit", page_id="😀" * 512).page_id == "😀" * 512
 
 
 def test_failed_page_changes_leave_no_trace(

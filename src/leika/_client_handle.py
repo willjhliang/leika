@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import mimetypes
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, ContextManager, Iterable
@@ -13,9 +12,16 @@ from uuid import uuid4
 
 from . import _messages
 from ._async_errors import print_async_errors
-from ._file_transfer import PREVIEW_MAX_BYTES, file_parts, format_bytes, validate_file_send
+from ._file_transfer import (
+    PREVIEW_MAX_BYTES,
+    file_parts,
+    format_bytes,
+    guess_mime_type,
+    validate_file_send,
+)
 from ._gui_api import GuiApi
 from ._transport._websocket import WebsockClientConnection
+from ._validation import validate_bool
 from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
 
 if TYPE_CHECKING:
@@ -31,8 +37,7 @@ def send_downloads(
 ) -> None:
     """Check a download once, even with no clients, then send it to each."""
     filename, content = validate_file_send(filename, content, chunk_size)
-    if type(save_immediately) is not bool:
-        raise TypeError("save_immediately must be a bool")
+    validate_bool(save_immediately, "save_immediately")
     disposition: _messages.FileDisposition = "save" if save_immediately else "link"
     for client in clients:
         client._run_file_transfer(
@@ -211,8 +216,7 @@ class ClientHandle:
                         disposition=disposition,
                         transfer_uuid=transfer_uuid,
                         filename=filename,
-                        mime_type=mimetypes.guess_type(filename, strict=False)[0]
-                        or "application/octet-stream",
+                        mime_type=guess_mime_type(filename),
                         part_count=-(-size_bytes // chunk_size),
                         size_bytes=size_bytes,
                         source_uuid=source_uuid,
@@ -229,9 +233,7 @@ class ClientHandle:
                     # Reserving waits on the browser, which may abort meanwhile.
                     if not buffer.reserve_file_bytes(len(part)):
                         return None
-                    message = _messages.FileTransferPart(
-                        None, transfer_uuid=transfer_uuid, part_index=index, content=part
-                    )
+                    message = _messages.FileTransferPart(transfer_uuid, index, part)
                     if cancelled.is_set() or not connection.queue_reserved_file_message(
                         message, len(part)
                     ):

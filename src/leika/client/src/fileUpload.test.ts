@@ -34,7 +34,6 @@ function harness(size: number, signal?: AbortSignal) {
   const ack = (transferredBytes: number) =>
     uploads.acceptAck({
       type: "FileTransferPartAck",
-      source_component_uuid: "upload-button",
       transfer_uuid: "transfer",
       transferred_bytes: transferredBytes,
       total_bytes: size,

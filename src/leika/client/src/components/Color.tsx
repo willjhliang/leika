@@ -1,5 +1,3 @@
-import * as React from "react";
-
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GuiColorMessage } from "../WebsocketMessages";
 import { ColorRow } from "./ColorPicker";
@@ -11,10 +9,9 @@ import { GuiInputRow } from "./common";
 export default function ColorComponent({
   uuid,
   value,
-  props: { label, hint, disabled },
+  props: { label, hint, disabled, _initial_value: initial },
 }: GuiColorMessage) {
   const { setValue } = useGuiComponent();
-  const [initial] = React.useState(value);
   const alpha = value.length === 4;
   const update = (next: GuiColorMessage["value"]) => {
     if (!colorEqual(next, value)) setValue(uuid, next);

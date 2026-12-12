@@ -20,8 +20,6 @@ _SHARE_URL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _PROCESS_STOP_TIMEOUT_SECONDS = 5.0
-# A cloudflared that exits this soon after printing its URL never served it.
-_STARTUP_STABILITY_SECONDS = 0.05
 
 
 class ShareTunnelError(RuntimeError):
@@ -83,14 +81,8 @@ class CloudflaredTunnel:
         self._process = process
         # The child would otherwise outlive a program that never calls close().
         atexit.register(self.close)
-        try:
-            threading.Thread(target=self._read_output, args=(process,), daemon=True).start()
-        except Exception as error:
-            self.close()
-            raise ShareTunnelError(f"Failed to read cloudflared's output: {error}") from error
-        if self._url_event.wait(timeout):
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=_STARTUP_STABILITY_SECONDS)
+        threading.Thread(target=self._read_output, args=(process,), daemon=True).start()
+        self._url_event.wait(timeout)
         with self._lock:
             url = self._url if process.poll() is None else None
             output = "".join(self._recent_lines).strip()

@@ -149,9 +149,9 @@ export interface GuiSliderMessage {
     min: number;
     max: number;
     step: number;
-    precision: number;
     show_value: boolean;
     marks: { value: number; label: string | null }[] | null;
+    _precision: number;
   };
 }
 export interface GuiMultiSliderMessage {
@@ -169,9 +169,9 @@ export interface GuiMultiSliderMessage {
     max: number;
     step: number;
     min_range: number | null;
-    precision: number;
     fixed_endpoints: boolean;
     marks: { value: number; label: string | null }[] | null;
+    _precision: number;
   };
 }
 export interface GuiNumberMessage {
@@ -185,10 +185,10 @@ export interface GuiNumberMessage {
     label: string | null;
     hint: string | null;
     disabled: boolean;
-    precision: number;
     step: number;
     min: number | null;
     max: number | null;
+    _precision: number;
   };
 }
 export interface GuiToggleGroupMessage {
@@ -202,11 +202,11 @@ export interface GuiToggleGroupMessage {
     label: string | null;
     hint: string | null;
     disabled: boolean;
-    color: ("default" | "inverse")[];
+    color: "default" | "inverse" | ("default" | "inverse")[];
     options: string[];
     multiple: boolean;
     required: boolean;
-    merge: boolean[];
+    merge: boolean | boolean[];
   };
 }
 export interface GuiColorMessage {
@@ -220,6 +220,7 @@ export interface GuiColorMessage {
     label: string | null;
     hint: string | null;
     disabled: boolean;
+    _initial_value: [number, number, number] | [number, number, number, number];
   };
 }
 export interface GuiCheckboxMessage {
@@ -249,7 +250,7 @@ export interface GuiVectorMessage {
     min: number[] | null;
     max: number[] | null;
     step: number;
-    precision: number;
+    _precision: number;
   };
 }
 export interface GuiTextMessage {
@@ -310,9 +311,9 @@ export interface GuiButtonGroupMessage {
     label: string | null;
     hint: string | null;
     disabled: boolean;
-    color: ("default" | "inverse")[];
+    color: "default" | "inverse" | ("default" | "inverse")[];
     options: string[];
-    merge: boolean[];
+    merge: boolean | boolean[];
   };
 }
 /** Remove one GUI element or tab, and every descendant it lists, atomically.
@@ -517,10 +518,12 @@ export interface GuiPreviewTextMessage {
   part_index: number;
   done: boolean;
 }
-/** Server->client: one validated image for an existing text stream.
+/** Server->client: where one image a streamed Markdown file links is served.
  *
- * Published in document order, before later images finish preparing.
- * The final file transfer still owns complete, downloadable contents.
+ * ``source`` is the destination as the document writes it and ``url`` the
+ * asset it was registered as. Published in document order as each image is
+ * registered, before later ones finish. The final file transfer still owns
+ * complete, downloadable contents.
  *
  *
  * (automatically generated)
@@ -794,14 +797,15 @@ export interface PageUpdateMessage {
   page_id: string;
   name: string;
 }
-/** Configure where the control panel starts and the initial theme.
+/** Configure where the control panel starts and the Theme setting
+ * viewers start on.
  *
  * (automatically generated)
  */
 export interface ThemeConfigurationMessage {
   type: "ThemeConfigurationMessage";
   control_layout: "floating" | "left" | "right";
-  theme: "auto" | "light" | "dark";
+  theme: "auto" | "light" | "dark" | null;
 }
 /** Start an upload from a client.
  *
@@ -835,7 +839,6 @@ export interface FileTransferStartDownload {
  */
 export interface FileTransferPart {
   type: "FileTransferPart";
-  source_component_uuid: string | null;
   transfer_uuid: string;
   part_index: number;
   content: Uint8Array<ArrayBuffer>;
@@ -855,7 +858,6 @@ export interface FileTransferAbort {
  */
 export interface FileTransferPartAck {
   type: "FileTransferPartAck";
-  source_component_uuid: string | null;
   transfer_uuid: string;
   transferred_bytes: number;
   total_bytes: number;
@@ -1115,4 +1117,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "f326477305a1";
+export const LEIKA_PROTOCOL = "cec99455bbdb";

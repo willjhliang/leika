@@ -33,7 +33,7 @@ export function CheckboxComponent({
 export function NumberInputComponent({
   uuid,
   value,
-  props: { label, hint, disabled, precision, min, max, step },
+  props: { label, hint, disabled, _precision: precision, min, max, step },
 }: GuiNumberMessage) {
   const { setValue } = useGuiComponent();
   return (
@@ -56,7 +56,7 @@ export function NumberInputComponent({
 export function VectorComponent({
   uuid,
   value,
-  props: { hint, label, disabled, min, max, step, precision },
+  props: { hint, label, disabled, min, max, step, _precision: precision },
 }: GuiVectorMessage) {
   const { setValue } = useGuiComponent();
   return (

@@ -329,7 +329,6 @@ def _wire_value(value: Any, annotation: Any, inbound: bool) -> Any:
 # Bounds on what one decoded browser message may contain, beyond the
 # transport's 4 MiB frame limit.
 _DECODED_NODE_LIMIT = 100_000
-_DECODED_CONTAINER_ITEMS_LIMIT = 65_536
 _DECODED_DEPTH_LIMIT = 64
 _DECODED_PAYLOAD_BYTES_LIMIT = 4 * 1024 * 1024
 _JAVASCRIPT_SAFE_INTEGER_MAX = (1 << 53) - 1
@@ -337,16 +336,19 @@ _JAVASCRIPT_SAFE_INTEGER_MAX = (1 << 53) - 1
 
 def _check_decoded_shape(value: object) -> None:
     """Bound decoded amplification and reject values outside JSON plus bytes."""
-    nodes = 0
+    nodes = 1
     payload_bytes = 0
     stack: list[tuple[object, int]] = [(value, 0)]
     while stack:
         item, depth = stack.pop()
-        nodes += 1
-        if nodes > _DECODED_NODE_LIMIT:
-            raise ValueError("decoded protocol message contains too many values")
         if depth > _DECODED_DEPTH_LIMIT:
             raise ValueError("decoded protocol message is nested too deeply")
+        if type(item) is dict or type(item) is list:
+            # Children count before they are stacked, so a container too large
+            # is refused before it costs memory.
+            nodes += len(item) * (2 if type(item) is dict else 1)
+            if nodes > _DECODED_NODE_LIMIT:
+                raise ValueError("decoded protocol message contains too many values")
         if item is None or type(item) is bool:
             pass
         elif type(item) is str:
@@ -360,15 +362,11 @@ def _check_decoded_shape(value: object) -> None:
         elif type(item) is bytes:
             payload_bytes += len(item)
         elif type(item) is dict:
-            if len(item) > _DECODED_CONTAINER_ITEMS_LIMIT:
-                raise ValueError("decoded protocol mapping contains too many items")
             if any(type(key) is not str for key in item):
                 raise TypeError("decoded protocol mapping keys must be strings")
             stack.extend((key, depth + 1) for key in item)
             stack.extend((child, depth + 1) for child in item.values())
         elif type(item) is list:
-            if len(item) > _DECODED_CONTAINER_ITEMS_LIMIT:
-                raise ValueError("decoded protocol sequence contains too many items")
             stack.extend((child, depth + 1) for child in item)
         else:
             raise TypeError(f"unsupported decoded protocol value: {type(item).__name__}")
@@ -509,8 +507,11 @@ class GuiBaseProps(GuiLayoutProps):
 @dataclasses.dataclass
 class GuiFolderProps(GuiLayoutProps):
     label: Optional[str]
-    """Header, or None for a folder drawn without header or border."""
+    """Title of the folder's toggle pill, or None for rows grouped without
+    pill or outline."""
     expand_by_default: bool
+    """Whether the folder is open; a change opens or closes it in every open
+    browser, and a viewer can still toggle it."""
     popup: bool
     """Whether the folder is one row whose children open in a popout."""
 
@@ -801,10 +802,12 @@ class GuiPreviewTextMessage(Message):
 
 @dataclasses.dataclass
 class GuiPreviewImageMessage(Message):
-    """Server->client: one validated image for an existing text stream.
+    """Server->client: where one image a streamed Markdown file links is served.
 
-    Published in document order, before later images finish preparing.
-    The final file transfer still owns complete, downloadable contents.
+    ``source`` is the destination as the document writes it and ``url`` the
+    asset it was registered as. Published in document order as each image is
+    registered, before later ones finish. The final file transfer still owns
+    complete, downloadable contents.
     """
 
     uuid: str
@@ -867,11 +870,12 @@ class GuiSliderProps(GuiBaseProps):
     min: float
     max: float
     step: float
-    precision: int
-    """Decimal places shown."""
     show_value: bool
     """Whether to show the editable number box beside the slider."""
     marks: Optional[Tuple[GuiSliderMark, ...]]
+    _precision: int = _default(0)
+    """(Private) Decimal places the browser rounds typed and dragged values
+    to, derived from ``step``."""
 
 
 GuiSliderMessage = _component_message(GuiSliderProps, float)
@@ -884,10 +888,12 @@ class GuiMultiSliderProps(GuiBaseProps):
     step: float
     min_range: Optional[float]
     """Smallest allowed gap between handles."""
-    precision: int
     fixed_endpoints: bool
     """Whether the first and last handles are fixed."""
     marks: Optional[Tuple[GuiSliderMark, ...]]
+    _precision: int = _default(0)
+    """(Private) Decimal places the browser rounds typed and dragged values
+    to, derived from ``step``."""
 
 
 GuiMultiSliderMessage = _component_message(GuiMultiSliderProps, Tuple[float, ...])
@@ -895,10 +901,12 @@ GuiMultiSliderMessage = _component_message(GuiMultiSliderProps, Tuple[float, ...
 
 @dataclasses.dataclass
 class GuiNumberProps(GuiBaseProps):
-    precision: int
     step: float
     min: Optional[float]
     max: Optional[float]
+    _precision: int = _default(0)
+    """(Private) Decimal places the browser rounds typed and dragged values
+    to, derived from ``step``."""
 
 
 GuiNumberMessage = _component_message(GuiNumberProps, float)
@@ -906,31 +914,34 @@ GuiNumberMessage = _component_message(GuiNumberProps, float)
 
 @dataclasses.dataclass
 class GuiToggleGroupProps(GuiBaseProps):
-    color: Tuple[ButtonColor, ...]
-    """One colorway per toggle."""
+    color: Union[ButtonColor, Tuple[ButtonColor, ...]]
+    """One colorway for every toggle, or one per toggle."""
     options: Tuple[str, ...]
     multiple: bool
     """Whether several options may be on; otherwise turning one on turns the
     rest off."""
     required: bool
     """Whether one option must stay on."""
-    merge: Tuple[bool, ...]
-    """One flag per gap between toggles; see ``GuiButtonGroupProps.merge``."""
+    merge: Union[bool, Tuple[bool, ...]]
+    """One flag for every gap between toggles, or one per gap; see
+    ``GuiButtonGroupProps.merge``."""
 
 
 # The options on, in declaration order.
 GuiToggleGroupMessage = _component_message(GuiToggleGroupProps, Tuple[str, ...])
 
 
+ColorChannels: TypeAlias = Union[Tuple[int, int, int], Tuple[int, int, int, int]]
+"""RGB or RGBA channels in [0, 255]."""
+
+
 @dataclasses.dataclass
 class GuiColorProps(GuiBaseProps):
-    pass
+    _initial_value: ColorChannels
+    """(Private) The value the row was added with, which its reset restores."""
 
 
-# RGB or RGBA channels in [0, 255].
-GuiColorMessage = _component_message(
-    GuiColorProps, Union[Tuple[int, int, int], Tuple[int, int, int, int]]
-)
+GuiColorMessage = _component_message(GuiColorProps, ColorChannels)
 
 
 @dataclasses.dataclass
@@ -946,7 +957,9 @@ class GuiVectorProps(GuiBaseProps):
     min: Optional[Tuple[float, ...]]
     max: Optional[Tuple[float, ...]]
     step: float
-    precision: int
+    _precision: int = _default(0)
+    """(Private) Decimal places the browser rounds typed and dragged values
+    to, derived from ``step``."""
 
 
 # Two or three components.
@@ -997,11 +1010,13 @@ GuiDropdownMessage = _component_message(GuiDropdownProps, str)
 
 @dataclasses.dataclass
 class GuiButtonGroupProps(GuiBaseProps):
-    color: Tuple[ButtonColor, ...]
-    """One colorway per button, so a row can put its accent on one action."""
+    color: Union[ButtonColor, Tuple[ButtonColor, ...]]
+    """One colorway for every button, or one per button, so a row can put its
+    accent on one action."""
     options: Tuple[str, ...]
-    merge: Tuple[bool, ...]
-    """One flag per gap between buttons: True joins the pair into one block."""
+    merge: Union[bool, Tuple[bool, ...]]
+    """One flag for every gap between buttons, or one per gap: True joins the
+    pair into one block."""
 
 
 GuiButtonGroupMessage = _component_message(GuiButtonGroupProps)
@@ -1283,12 +1298,14 @@ class PageUpdateMessage(
 
 @dataclasses.dataclass
 class ThemeConfigurationMessage(Message):
-    """Configure where the control panel starts and the initial theme."""
+    """Configure where the control panel starts and the Theme setting
+    viewers start on."""
 
     control_layout: Literal["floating", "left", "right"]
     """Where the control panel starts on desktop; the viewer may move it."""
-    theme: Literal["auto", "light", "dark"]
-    """The viewer's initial Theme setting; ``"auto"`` follows the browser."""
+    theme: Optional[Literal["auto", "light", "dark"]]
+    """The Theme setting a browser takes on its first visit and when this
+    changes, ``"auto"`` following the browser; None leaves the viewer's own."""
 
     @override
     def redundancy_key(self) -> str:
@@ -1327,7 +1344,6 @@ class FileTransferStartDownload(Message):
 class FileTransferPart(Message):
     """One part of a file transfer, in either direction."""
 
-    source_component_uuid: Optional[str]
     transfer_uuid: str
     part_index: int
     content: bytes
@@ -1345,7 +1361,6 @@ class FileTransferAbort(Message):
 class FileTransferPartAck(Message):
     """Acknowledge the bytes of an upload the server has received."""
 
-    source_component_uuid: Optional[str]
     transfer_uuid: str
     transferred_bytes: int
     total_bytes: int

@@ -253,7 +253,7 @@ def test_closed_buffer_returns_queued_file_capacity_and_refuses_everything() -> 
     buffer = _buffer(loop=loop)
     buffer.register_client(1)
     assert buffer.reserve_file_bytes(3)
-    assert buffer.push(_messages.FileTransferPart(None, "t", 0, b"abc"), file_bytes=3)
+    assert buffer.push(_messages.FileTransferPart("t", 0, b"abc"), file_bytes=3)
     assert buffer.push(_named("rm-1"))
     assert len(buffer) == 2
 
@@ -519,7 +519,7 @@ def test_file_reservation_blocks_at_capacity_until_release_or_shutdown(
 @run_async
 async def test_reserved_windows_keep_order_and_own_capacity_until_sent() -> None:
     buffer = _live_buffer(persistent=False)
-    parts = [_messages.FileTransferPart(None, "transfer", index, b"ab") for index in range(2)]
+    parts = [_messages.FileTransferPart("transfer", index, b"ab") for index in range(2)]
     for message, size in ((parts[0], 2), (_named("g1"), 0), (parts[1], 2)):
         assert not size or buffer.reserve_file_bytes(size)
         assert buffer.push(message, file_bytes=size)

@@ -17,13 +17,14 @@ import numpy as np
 from typing_extensions import Literal, TypeAlias, Unpack
 
 from . import _messages
-from ._image_encoding import _validate_image_encoding_options, prepare_image
+from ._image_encoding import prepare_image
 from ._plotly import plotly_config, plotly_figure, plotly_json, plotly_theme_templates
 from ._validation import (
+    validate_bool,
     validate_layout_id,
     validate_positive_integer,
     validate_positive_number,
-    validate_unicode_string,
+    validate_string,
 )
 
 if TYPE_CHECKING:
@@ -52,7 +53,8 @@ class PaneOptions(TypedDict, total=False):
     """Stable ID that keeps the pane's place in browser-saved layouts across
     restarts; a UUID by default."""
     title: str
-    """Header title; each kind of pane has its own default."""
+    """Title in the pill over the pane's corner, which drags the pane; each
+    kind of pane has its own default."""
     visible: bool
     """Whether the pane is in its page's layout; True by default."""
     loading: PaneLoading
@@ -61,18 +63,12 @@ class PaneOptions(TypedDict, total=False):
 
 
 def _title(value: object) -> str:
-    return validate_unicode_string(value, "pane title")
-
-
-def _bool(value: object, name: str) -> bool:
-    if type(value) is not bool:
-        raise TypeError(f"{name} must be a bool")
-    return cast(bool, value)
+    return validate_string(value, "pane title")
 
 
 def _loading(value: object) -> PaneLoading:
     if type(value) is str:
-        return validate_unicode_string(value, "pane loading message")
+        return validate_string(value, "pane loading message")
     if type(value) is not bool:
         raise TypeError("loading must be a bool or string")
     return cast(bool, value)
@@ -114,7 +110,7 @@ def _viser_embed_target(target: str | Any) -> str | tuple[str, int]:
     """Normalize a Viser target: an http(s) URL to embed, or a duck-typed
     ``ViserServer``'s ``(host, port)``, which Leika proxies."""
     if isinstance(target, str):
-        target = validate_unicode_string(target, "Viser target URL")
+        target = validate_string(target, "Viser target URL")
         try:
             if target != target.strip() or any(ord(c) <= 32 or ord(c) == 127 for c in target):
                 raise ValueError
@@ -196,7 +192,9 @@ class PaneHandle:
     releases the content but keeps the title, visibility and refresh bindings.
     Handles returned by ``add_image``, ``add_video`` and the like also have that
     kind's ``update`` and properties; after ``clear()``, ``update`` restores the
-    renderer with its previous settings.
+    renderer with its previous settings. Each kind names the settings that are
+    properties, which change live; the others change only through its
+    ``set_*`` method, which takes every setting again.
     """
 
     # Each handle class also describes one renderer: this class the empty pane,
@@ -376,7 +374,7 @@ class PaneHandle:
 
     @property
     def title(self) -> str:
-        """Title in the pane's header."""
+        """Title in the pane's title pill."""
         self._check_not_removed()
         return self._props.title
 
@@ -392,7 +390,7 @@ class PaneHandle:
 
     @visible.setter
     def visible(self, value: bool) -> None:
-        self._set_prop("visible", _bool(value, "visible"))
+        self._set_prop("visible", validate_bool(value, "visible"))
 
     @property
     def loading(self) -> PaneLoading:
@@ -573,7 +571,8 @@ class _FittedPaneHandle(PaneHandle):
 
 
 class ImagePaneHandle(_FittedPaneHandle):
-    """An image pane."""
+    """An image pane. ``fit`` changes live; ``format`` and ``jpeg_quality``
+    change through :meth:`PaneHandle.set_image`."""
 
     _props_type = _messages.ViewportImageProps
     _message_type = _messages.ViewportImageMessage
@@ -581,7 +580,7 @@ class ImagePaneHandle(_FittedPaneHandle):
 
     @staticmethod
     def _validate(format: object, jpeg_quality: object, fit: object) -> dict[str, Any]:
-        _validate_image_encoding_options(format, jpeg_quality)
+        # prepare_image checks format and jpeg_quality before anything changes.
         return {"format": format, "jpeg_quality": jpeg_quality, "fit": _fit(fit)}
 
     @staticmethod
@@ -622,13 +621,16 @@ class ImagePaneHandle(_FittedPaneHandle):
                 current one, and False reveals the image in the same update.
             jpeg_quality: JPEG quality from 0 to 100 for this image only.
         """
-        _validate_image_encoding_options("auto", jpeg_quality)
         frame = {} if jpeg_quality is None else {"jpeg_quality": jpeg_quality}
         self._publish(ImagePaneHandle, image, None, loading, frame)
 
 
 class VideoPaneHandle(_FittedPaneHandle):
-    """A browser-native video player. Media travels over HTTP, not the websocket."""
+    """A browser-native video player. Media travels over HTTP, not the websocket.
+
+    ``sync_group``, ``fps`` and ``fit`` change live; ``autoplay``, ``loop``,
+    ``muted`` and ``controls`` change through :meth:`PaneHandle.set_video`.
+    """
 
     _props_type = _messages.ViewportVideoProps
     _message_type = _messages.ViewportVideoMessage
@@ -645,10 +647,10 @@ class VideoPaneHandle(_FittedPaneHandle):
         fit: object,
     ) -> dict[str, Any]:
         return {
-            "autoplay": _bool(autoplay, "autoplay"),
-            "loop": _bool(loop, "loop"),
-            "muted": _bool(muted, "muted"),
-            "controls": _bool(controls, "controls"),
+            "autoplay": validate_bool(autoplay, "autoplay"),
+            "loop": validate_bool(loop, "loop"),
+            "muted": validate_bool(muted, "muted"),
+            "controls": validate_bool(controls, "controls"),
             "sync_group": _sync_group(sync_group),
             "fps": _fps(fps),
             "fit": _fit(fit),
@@ -742,7 +744,8 @@ class MatplotlibPaneHandle(PaneHandle):
 
 
 class PlotlyPaneHandle(PaneHandle):
-    """An interactive Plotly pane, which keeps the figure's JSON, not the figure."""
+    """An interactive Plotly pane, which keeps the figure's JSON, not the
+    figure. Its ``config`` changes through :meth:`PaneHandle.set_plotly`."""
 
     _props_type = _messages.ViewportPlotlyProps
     _message_type = _messages.ViewportPlotlyMessage
@@ -780,7 +783,8 @@ class PlotlyPaneHandle(PaneHandle):
 
 
 class ViserPaneHandle(PaneHandle):
-    """A pane embedding a Viser client."""
+    """A pane embedding a Viser client. ``minimize_gui`` changes through
+    :meth:`PaneHandle.set_viser`."""
 
     _props_type = _messages.ViewportViserProps
     _message_type = _messages.ViewportViserMessage
@@ -788,7 +792,7 @@ class ViserPaneHandle(PaneHandle):
 
     @staticmethod
     def _validate(minimize_gui: object) -> dict[str, Any]:
-        return {"minimize_gui": _bool(minimize_gui, "minimize_gui")}
+        return {"minimize_gui": validate_bool(minimize_gui, "minimize_gui")}
 
     @staticmethod
     def _prepare(
@@ -877,7 +881,7 @@ class _PaneAdder:
         loading: PaneLoading = False,
     ) -> H:
         props = _messages.ViewportEmptyProps(
-            _title(title), _bool(visible, "visible"), _loading(loading)
+            _title(title), validate_bool(visible, "visible"), _loading(loading)
         )
         pane_id = str(uuid.uuid4()) if pane_id is None else validate_layout_id(pane_id, "Pane ID")
         handle = handle_type(self._panes, pane_id, props)
@@ -1010,10 +1014,10 @@ class _PaneAdder:
                 ``get_host()``, or an absolute http(s) URL of a Viser client.
             minimize_gui: Dock a Viser server's own control panel to the right edge
                 and minimize it, on Viser versions with ``gui.main_panel``.
-            **kwargs: See :class:`PaneOptions`; the title is "viser" by default.
+            **kwargs: See :class:`PaneOptions`; the title is "Viser" by default.
         """
         settings = ViserPaneHandle._validate(minimize_gui)
-        return self._add(ViserPaneHandle, target, settings, **{"title": "viser", **kwargs})
+        return self._add(ViserPaneHandle, target, settings, **{"title": "Viser", **kwargs})
 
 
 class PaneGroup(_PaneAdder):

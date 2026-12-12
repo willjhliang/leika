@@ -36,7 +36,6 @@ const part = (
   transferUuid = "transfer",
 ): FileTransferPart => ({
   type: "FileTransferPart",
-  source_component_uuid: null,
   transfer_uuid: transferUuid,
   part_index: index,
   content: new Uint8Array(bytes),

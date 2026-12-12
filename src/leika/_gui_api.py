@@ -62,13 +62,14 @@ from ._gui_handles import (
     GuiVideoControlsHandle,
     NotificationHandle,
     UploadedFile,
+    _decimal_digits,
     _file_content,
     _GuiHandle,
     _GuiHandleState,
     svg_from_icon,
 )
 from ._icons_enum import IconName
-from ._image_encoding import _validate_image_encoding_options, prepare_image
+from ._image_encoding import prepare_image
 from ._messages import ButtonColor
 from ._plotly import plotly_config, plotly_json, plotly_theme_templates
 from ._validation import validate_finite_number as _validate_number
@@ -109,15 +110,7 @@ class _Upload:
 
 def _compute_step(x: float | None) -> float:
     """The increment of a number's last decimal digit: 12 -> 1, 12.02 -> 0.01."""
-    return 1.0 if x is None else 10.0 ** (-_compute_precision_digits(x))
-
-
-def _compute_precision_digits(x: float) -> int:
-    """Decimal digits a number uses, up to 7: 12 -> 0, 0.007 -> 3."""
-    digits = 0
-    while x != round(x, ndigits=digits) and digits < 7:
-        digits += 1
-    return digits
+    return 1.0 if x is None else 10.0 ** (-_decimal_digits(x))
 
 
 def _promoted(value: Any, *bounds: object) -> Any:
@@ -482,10 +475,9 @@ class GuiApi:
             if upload is None:
                 return None
             received = len(upload.content)
+            # The decoder has checked the types, and the key names the handle.
             if not (
-                message.source_component_uuid == upload.handle.id
-                and message.part_index == received // _UPLOAD_PART_BYTES
-                and isinstance(message.content, bytes)
+                message.part_index == received // _UPLOAD_PART_BYTES
                 and len(message.content) == min(_UPLOAD_PART_BYTES, upload.size - received) > 0
             ):
                 del self._uploads[key]
@@ -507,18 +499,18 @@ class GuiApi:
         done = len(upload.content) == upload.size
         acknowledged = self._queue_to_client(
             client_id,
-            _messages.FileTransferPartAck(
-                handle.id, transfer_uuid, len(upload.content), upload.size
-            ),
+            _messages.FileTransferPartAck(transfer_uuid, len(upload.content), upload.size),
         )
         if done or not acknowledged:
             self._uploads.pop((client_id, transfer_uuid), None)
         if not done or not acknowledged:
             return None
-        value = UploadedFile(upload.filename, bytes(upload.content))
-        handle._impl.value = value
-        handle._impl.update_timestamp = time.time()
-        return self._run_upload_callbacks(client_id, handle, value, tuple(handle._impl.callbacks))
+        change = handle._prepare({"value": UploadedFile(upload.filename, bytes(upload.content))})
+        assert change is not None  # An upload is a press, which always sets the value.
+        handle._commit(change)
+        return self._run_upload_callbacks(
+            client_id, handle, change.value, tuple(handle._impl.callbacks)
+        )
 
     async def _run_upload_callbacks(
         self,
@@ -603,22 +595,26 @@ class GuiApi:
         control_layout: Literal["floating", "left", "right"] = "left",
         theme: Literal["auto", "light", "dark"] | None = None,
     ) -> None:
-        """Configure the viewer's appearance, for the whole workspace.
+        """Configure the viewer's appearance, for the whole workspace. Each
+        call replaces the previous configuration.
 
         Args:
             control_layout: Where the control panel starts: docked to the
                 ``"left"`` or ``"right"`` edge, or ``"floating"`` over the
                 canvas. Viewers can still move or collapse it, and phones
                 always show it as a bottom sheet.
-            theme: The viewer's starting Theme setting, which viewers can
-                change. ``None`` or ``"auto"`` follows each browser's OS.
+            theme: The Theme setting viewers start on, ``"auto"`` following
+                each browser's OS. A browser takes it on its first visit and
+                again whenever a call changes it; otherwise the viewer's own
+                choice stays, through reloads and reconnects. ``None`` leaves
+                each viewer's setting as it is.
         """
         if type(control_layout) is not str or control_layout not in ("floating", "left", "right"):
             raise ValueError("control_layout must be 'floating', 'left', or 'right'.")
         if theme is not None and (type(theme) is not str or theme not in ("auto", "light", "dark")):
             raise ValueError("theme must be None, 'auto', 'light', or 'dark'.")
         self._websock_interface.queue_message_or_raise(
-            _messages.ThemeConfigurationMessage(control_layout, theme or "auto")
+            _messages.ThemeConfigurationMessage(control_layout, theme)
         )
 
     def add_notification(
@@ -696,9 +692,11 @@ class GuiApi:
         """Add a folder; fill it inside ``with folder:``.
 
         Args:
-            label: Folder header, or None for a headerless group.
-            expand_by_default: Whether the folder starts open. Ignored without
-                a label or with ``popup``.
+            label: Title of the pill that opens and closes the folder, whose
+                rows are outlined; None groups the rows with neither.
+            expand_by_default: Whether the folder starts open. Setting it later
+                opens or closes the folder in every open browser. Ignored
+                without a label or with ``popup``.
             popup: Draw the folder as one labelled row whose children open in a
                 popout. Needs a label.
         """
@@ -729,8 +727,9 @@ class GuiApi:
             label: Label beside the button that opens the form. Without one,
                 the button takes the whole row. Ignored for a mini form.
             mini: Wrap exactly one direct editable field, drawn as that field's
-                row with a send button and no popout or Reset. Anything else
-                added inside raises :class:`ValueError`.
+                row with a send button and no popout or Reset. The button sends
+                only while the field is shown, enabled and editable. Anything
+                else added inside raises :class:`ValueError`.
         """
         # Nested <form> elements are invalid HTML. Modals render in a separate
         # portal, where the walk stops and a fresh <form> is well-formed.
@@ -860,7 +859,6 @@ class GuiApi:
                 JPEG for RGB.
             jpeg_quality: JPEG quality, when JPEG is used.
         """
-        _validate_image_encoding_options(format, jpeg_quality)
         snapshot, resolved_format, data = prepare_image(image, format, jpeg_quality)
         return self._add_control(
             GuiImageHandle,
@@ -1259,7 +1257,9 @@ class GuiApi:
         step: IntOrFloat | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiNumberHandle[IntOrFloat]:
-        """Add a number input.
+        """Add a number input. It holds ints when the initial value and any
+        min, max and step given are ints, else floats; one of ints keeps its
+        step and bounds whole.
 
         Args:
             step: Step size; inferred from the other numbers when unset.
@@ -1267,12 +1267,10 @@ class GuiApi:
         value = _promoted(_validate_number(initial_value, "initial_value"), min, max, step)
         if step is None:
             step = cast(IntOrFloat, builtins.min(map(_compute_step, (value, min, max))))
-        precision = _compute_precision_digits(step)
         return self._add_control(
             GuiNumberHandle,
             value,
             label=label,
-            precision=precision,
             step=step,
             min=min,
             max=max,
@@ -1335,7 +1333,6 @@ class GuiApi:
         if step is None:
             bounds = [*(() if min is None else min), *(() if max is None else max)]
             step = builtins.min(_compute_step(float(x)) for x in [*initial_value, *bounds])
-        precision = _compute_precision_digits(step)
         return self._add_control(
             GuiVectorHandle,
             initial_value,
@@ -1343,7 +1340,6 @@ class GuiApi:
             min=min,
             max=max,
             step=step,
-            precision=precision,
             **_options(kwargs, GuiInputOptions),
         )
 
@@ -1408,8 +1404,9 @@ class GuiApi:
         show_value: bool = False,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiSliderHandle[IntOrFloat]:
-        """Add a slider. The min, max, step and initial value should have
-        matching types.
+        """Add a slider. It holds ints when the initial value, min, max and
+        step are all ints, else floats; one of ints keeps its step and bounds
+        whole.
 
         Args:
             marks: Optional marks below the slider, each a number or a
@@ -1425,7 +1422,6 @@ class GuiApi:
             min=min,
             max=max,
             step=step,
-            precision=_compute_precision_digits(step),
             show_value=show_value,
             marks=marks,
             **_options(kwargs, GuiInputOptions),
@@ -1444,7 +1440,8 @@ class GuiApi:
         marks: tuple[IntOrFloat | tuple[IntOrFloat, str], ...] | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiMultiSliderHandle[IntOrFloat]:
-        """Add a slider with several thumbs.
+        """Add a slider with several thumbs, of ints or floats as
+        :meth:`add_slider` decides.
 
         Args:
             initial_value: Starting values, in ascending order.
@@ -1464,7 +1461,6 @@ class GuiApi:
             max=max,
             step=step,
             min_range=min_range,
-            precision=_compute_precision_digits(step),
             fixed_endpoints=fixed_endpoints,
             marks=marks,
             **_options(kwargs, GuiInputOptions),
@@ -1496,5 +1492,9 @@ class GuiApi:
                 keeps: integers in [0, 255], or floats in [0, 1] scaled to match.
         """
         return self._add_control(
-            GuiColorHandle, initial_value, label=label, **_options(kwargs, GuiInputOptions)
+            GuiColorHandle,
+            initial_value,
+            label=label,
+            _initial_value=initial_value,
+            **_options(kwargs, GuiInputOptions),
         )

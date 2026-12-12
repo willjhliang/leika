@@ -34,8 +34,8 @@ Items marked breaking need call sites updated.
   hides a pane's stale content as soon as a bound input changes, and
   `has_viewers` lets producers skip routine work nobody sees. A hidden pane
   keeps its renderer, so a Viser scene or a video keeps its state.
-- Workspace: zoom fills the page with one pane from its header's zoom button,
-  a header double-click or ⌘E/Ctrl+E, and Escape restores the layout.
+- Workspace: zoom fills the page with one pane from its zoom button, a
+  double-click on its title pill or ⌘E/Ctrl+E, and Escape restores the layout.
 - Dropdowns: `GuiDropdownHandle.on_open()` runs a callback when a viewer opens
   the menu, so it can refresh `options`; `remove_open_callback()` removes it.
 - Remote access: with `allowed_hosts=None`, `Server()` reads host names to
@@ -80,6 +80,10 @@ Items marked breaking need call sites updated.
   (use `FileContent`), `Server.add_notification()` and
   `ClientHandle.add_notification()` (use `.gui.add_notification()`), and
   `GuiFormHandle.actions`.
+- GUI (breaking): `precision` is no longer an argument or property of
+  `add_number()`, `add_vector()`, `add_slider()` and `add_multi_slider()`;
+  the decimals shown follow `step`. A control of ints refuses a fractional
+  value, step, min or max with `ValueError` instead of truncating it.
 - GUI (breaking): a removed handle keeps its last state for reading and
   refuses updates and callbacks. Each property change is validated once and
   published in one message before it commits, and assigning a misspelled
@@ -103,42 +107,49 @@ Items marked breaking need call sites updated.
 - Panes (breaking): `server.stop()` leaves pane handles as they are instead of
   retiring them, and `PaneHandle` is no longer generic.
 - Theme (breaking): replace `configure_theme(dark_mode=True/False)` with
-  `configure_theme(theme="dark"/"light")`. The default `theme=None` is
-  equivalent to `"auto"`, as `dark_mode="auto"` was. The API selects the
-  Settings **Theme** option, and viewers can change it afterwards; **Auto**
-  always follows the browser's OS preference.
+  `configure_theme(theme="dark"/"light"/"auto")`, which sets the Settings
+  **Theme** option a browser starts on. It applies on the browser's first
+  visit and again whenever a call changes it, never on a reload or reconnect,
+  so a viewer's own choice stays. The default `theme=None` leaves each
+  viewer's setting as it is; **Auto** follows the OS.
 - Control panel (breaking): the panel docks to the left edge as a full-height
   sidebar by default: `configure_theme(control_layout=...)` now defaults to
   `"left"`, and `"floating"` restores the floating window. GUI tabs can no
   longer be torn out, reordered, stacked, or split; tab groups always render
   inline. The panel still floats, docks to the left or right edge, and resizes
-  its width. A header click collapses it. Docked, it collapses into its edge,
-  as dragging its inner edge well past its narrowest also does, and a button
-  on that edge brings it back. Floating, it collapses to its header, which
-  fades to the connection status a second after the pointer leaves. The
-  phone's bottom sheet shares the same collapsed state. Each browser
-  remembers the arrangement per server and `workspace_id`, and
-  `control_layout` places the panel until the viewer moves it. Saved panel
-  layouts reset once.
+  its width from a side edge, by dragging or with the arrow keys. A header click
+  collapses it. Docked, it collapses into its edge, as dragging its inner edge
+  well past its narrowest also does, and a button on that edge brings it back.
+  Floating, it collapses to its header, which fades to the connection status a
+  second after the pointer leaves unless one of its menus is open. The phone's
+  bottom sheet shares the same collapsed state and, on a page without controls,
+  shows only its header. Each browser remembers the arrangement per server and
+  `workspace_id`, and `control_layout` places the panel until the viewer moves
+  it. Saved panel layouts reset once.
 - Transport (breaking): `leika.infra` is removed. The WebSocket and HTTP
   server is now private; use `leika.Server`. Custom message roots and
   low-level servers are no longer supported.
 - Server (breaking): `remove_client_connect_callback()` and
   `remove_client_disconnect_callback()` are removed, and duplicate
   `allowed_hosts` names now collapse instead of raising.
-- Workspace: panes are cards in the style of the Rex terminal app, each with
-  its title in a pill, which drags the pane, and a round zoom button beside
-  it, sized like the control panel header's and shown on hover or, with the
-  Pane titles setting, always.
+- Workspace: panes are cards in the style of the Rex terminal app. A pane's
+  title is a pill that drags the pane, or a round grip when it has no title,
+  with a round zoom button beside it, and a lone video's playback bar is
+  raised the same way at its foot. These, a list row's grip and remove, and a
+  media preview's expand button show while the pointer is over their pane, row
+  or preview, while keyboard focus is in it or one of its menus is open, and
+  always on touch screens; the Pane titles setting keeps pane titles shown.
   Settings gain a Pane style choice: Comfortable cards, or Compact panes
-  joined into one surface divided by hairlines. The control panel's frame
-  follows the same style, with equal margins on every side: its header leads
-  with Leika's mark and the page menu. Its page menu and folder titles are
+  joined into one surface divided by hairlines, which also squares folder
+  outlines and shrinks the header controls. The control panel has equal
+  margins on every side, and its header leads with Leika's mark, a link to
+  the documentation, and the page menu. The page menu and folder titles are
   pills, the connection status is its dot alone while connected, and icon
-  buttons everywhere are circles, bare until a round tint on hover; folders outline their contents like a pane. The other
-  controls keep their look, and open dropdown menus widen to fit their longest
-  option. Pane boundaries snap to a grid that aligns
-  equal splits of two to six panes, and only the resize cursor marks the gap
+  buttons everywhere are circles, bare until a round tint on hover. Folders
+  outline their contents like a pane. The other controls keep their look, on
+  the colour of the surface they sit on, and open dropdown menus widen to fit
+  their longest option. Pane boundaries snap to a grid that aligns equal
+  splits of two to six panes, and only the resize cursor marks the gap
   between two panes.
 - Panes (breaking): `ImageFit` is renamed `ContentFit`, and the Image fit
   setting is now Content fit, which video panes follow too; `add_video()`,
@@ -157,7 +168,8 @@ Items marked breaking need call sites updated.
   or SSH forward needs only Leika's port. A password-protected server refuses
   a Viser server that is not bound to loopback, and clients cannot request a
   Viser share tunnel through the proxy. The proxy uses the new `httpcore`
-  dependency, which Leika imports only once a Viser pane is added.
+  dependency, which Leika imports only once a Viser pane is added. A Viser
+  pane is titled "Viser" by default.
 - Dependencies: Leika supports simulator environments pinned to WebSockets 12
   and Pillow 11.3, and the `examples` extra accepts Viser 0.2.11 or newer.
 - Limits: Leika no longer limits what its own program sends; only browser
@@ -182,10 +194,16 @@ Items marked breaking need call sites updated.
   notifications, which now apply exactly as the server sends them, without
   dropping the connection. A cached page is no longer evicted early under
   memory pressure.
-- GUI: a form's Reset and Submit are drawn by the browser rather than added
-  as a row of buttons, so children may use any order. A file button stays busy
-  while it sends without changing its `disabled` property, and the progress
-  bar is display only. A notification shown again updates its toast in place.
+- GUI: a form's Reset and Submit are drawn by the browser rather than added as a
+  row of buttons, so children may use any order. A file button stays busy while
+  it sends without changing its `disabled` property, and the progress bar is
+  display only. A mini form refuses a submit while it or its field is hidden,
+  disabled or read-only. A notification shown again updates its toast in place.
+- GUI: button and toggle rows accept new `options` of any count. A single
+  `color` or `merge` covers every option, and per-option sequences must
+  match. A toggle row given new options keeps those still on, and a required
+  row left with none turns on its first. Changing a folder's
+  `expand_by_default` opens or closes it in open browsers.
 - GUI: a browser update other than a press no longer fires a button's
   `on_click`; disabling or hiding an upload button aborts an upload in flight;
   and a disabled or hidden preview button no longer reloads or watches its
@@ -230,7 +248,9 @@ Items marked breaking need call sites updated.
   queue and send limits.
 - HTTP: a page built from different code than the server is turned away with
   one "Protocol mismatch" reason that covers both the schema and the package
-  version. The client page is served only at `/` and `/index.html`. Behind a
+  version. The client page is served only at `/` and `/index.html`.
+  `Server.register_http_asset()` names every asset
+  `/leika-assets/<hash><suffix>`, without an image's size. Behind a
   password, every response, runtime assets included, is `no-store` for
   browsers and CDNs.
 - Build: the `leika-build-client` console script and the `LEIKA_CLIENT_BUILD`
@@ -255,7 +275,13 @@ Items marked breaking need call sites updated.
 - Markdown: an image inside the label of an unfinished image, as in
   `![a ![b](c.png)](`, now shows its local file.
 - Password page: it follows the light or dark theme a viewer chose in
-  Settings; it read an older storage key, so it followed only the OS.
+  Settings, in the app's current colours; it read an older storage key, so it
+  followed only the OS.
+- Buttons: `on_hold` fires while Space or Enter is held on a focused button.
+- Colours: a colour row's Reset restores the declared value after a hide and
+  show or a reload, and a disabled colour picker ignores arrow keys. Settings'
+  accent Default swatch shows the theme's real accent in either scheme.
+- Command palette: it shows each command's description.
 
 ## 0.4.0 — 2026-08-19
 

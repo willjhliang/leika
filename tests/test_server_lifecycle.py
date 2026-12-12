@@ -24,8 +24,8 @@ from leika._transport._websocket import ClientId, WebsockClientConnection, Webso
 from .serving import wait_for, websock_server, ws_connect
 
 
-def _local_server(**kwargs: Any) -> leika.Server:
-    return leika.Server(host="127.0.0.1", port=0, verbose=False, **kwargs)
+def _local_server() -> leika.Server:
+    return leika.Server(host="127.0.0.1", port=0, verbose=False)
 
 
 def _unstarted_server(host: str, **attributes: Any) -> leika.Server:
@@ -236,15 +236,7 @@ class _RichStr(str):
         *(({flag: 1}, None) for flag in ("share", "verbose", "allow_embedding")),
         ({"label": 1}, None),
         ({"allowed_hosts": ["bad_host"]}, None),
-        # Workspace IDs follow the browser's layout ID rules.
-        ({"workspace_id": ""}, None),
-        ({"workspace_id": True}, None),
-        ({"workspace_id": "😀" * 512 + "x"}, "1024 UTF-16"),
-        ({"workspace_id": "bad\ud800"}, "surrogate"),
-        *(
-            ({"workspace_id": name}, "reserved browser")
-            for name in ("__proto__", "prototype", "constructor")
-        ),
+        ({"workspace_id": "constructor"}, "reserved browser"),
     ],
 )
 def test_invalid_constructor_inputs_fail_before_build_or_workers(
@@ -257,11 +249,6 @@ def test_invalid_constructor_inputs_fail_before_build_or_workers(
     with pytest.raises((TypeError, ValueError), match=match):
         leika.Server(**kwargs)
     assert not built
-
-
-def test_workspace_id_may_use_exactly_the_browsers_1024_utf16_units() -> None:
-    with _local_server(workspace_id="😀" * 512) as server:
-        assert server.workspace_id == "😀" * 512
 
 
 def test_client_build_failure_occurs_before_executor_allocation(

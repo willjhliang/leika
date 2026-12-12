@@ -35,6 +35,18 @@ _FILE_DISPLAY_NAME_MAX_CHARS = 255
 _FILE_DISPLAY_NAME_MAX_UTF8_BYTES = 1024
 
 
+def guess_mime_type(filename: str) -> str:
+    """The MIME type a file is sent to the browser with, guessed from its name."""
+    return mimetypes.guess_type(filename, strict=False)[0] or "application/octet-stream"
+
+
+def is_markdown(filename: str) -> bool:
+    """Whether the browser renders a file as Markdown, as its preview decides:
+    by the name's extension or the MIME type guessed from it."""
+    extension = Path(filename).suffix.lower()
+    return extension in (".md", ".markdown") or guess_mime_type(filename) == "text/markdown"
+
+
 def validate_file_display_name(filename: object) -> str:
     """Return a display basename or raise a clear argument error."""
     if type(filename) is not str:
@@ -127,7 +139,7 @@ def iter_preview_text(
     Nothing for a file that is not text or is over ``max_bytes``, and only the
     first part of one over the browser's render limit.
     """
-    mime = mimetypes.guess_type(filename, strict=False)[0] or "application/octet-stream"
+    mime = guess_mime_type(filename)
     extension = Path(filename).suffix.lower()
     if not (
         mime.startswith("text/")
@@ -136,8 +148,7 @@ def iter_preview_text(
         or extension in _TEXT_EXTENSIONS
     ):
         return
-    markdown = extension in (".md", ".markdown") or mime == "text/markdown"
-    render_limit = MARKDOWN_RENDER_MAX_BYTES if markdown else 16 * 1024 * 1024
+    render_limit = MARKDOWN_RENDER_MAX_BYTES if is_markdown(filename) else 16 * 1024 * 1024
     with open(content, "rb") if isinstance(content, Path) else io.BytesIO(content) as stream:
         size = len(content) if isinstance(content, bytes) else os.fstat(stream.fileno()).st_size
         if size > max_bytes:

@@ -215,6 +215,8 @@ function ColorPicker({
           backgroundRepeat: "no-repeat",
         }}
         onKeyDown={(event) => {
+          // Python may disable the picker while the area has focus.
+          if (disabled) return;
           const step = event.shiftKey ? 10 : 1;
           const moves: Record<string, Partial<color.Hsv>> = {
             ArrowLeft: { s: percent(hsv.s - step) },
@@ -287,7 +289,7 @@ function ColorPicker({
         <span className="relative inline-flex shrink-0">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="icon-xs"
             disabled={disabled}
             aria-hidden={!eyedropper}
@@ -319,7 +321,6 @@ function ColorPicker({
               className="absolute inset-0 size-full min-h-0 min-w-0 cursor-pointer appearance-none border-0 p-0 opacity-0"
               value={color.hexColor(rgb)}
               onChange={(event) => pick(event.currentTarget.value)}
-              data-leika-color-native
             />
           )}
         </span>
@@ -475,7 +476,7 @@ export function ColorRow({
       {onReset === null ? null : (
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon-xs"
           className="shrink-0"
           aria-label={`Reset ${label}`}

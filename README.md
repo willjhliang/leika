@@ -58,8 +58,8 @@ port is taken. For a server on another machine, forward the port
 Two more [examples](https://github.com/willjhliang/leika/tree/main/examples)
 run the same way. `showcase.py` replays a recorded simulation of a robot hand
 turning a cube, with a 3D scene and camera clips on one timeline, and needs
-`leika[examples]`. `custom_playback.py` drives content that Python renders
-from a playback bar.
+`leika[examples]` with Viser 1.1 or newer (`pip install "viser>=1.1"`).
+`custom_playback.py` drives content that Python renders from a playback bar.
 
 ## Documentation
 

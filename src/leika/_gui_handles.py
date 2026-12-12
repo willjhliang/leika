@@ -43,9 +43,14 @@ from typing_extensions import Self, override
 
 from . import _messages
 from ._async_errors import callback_result_is_awaitable, print_async_errors, print_async_exception
-from ._file_transfer import MARKDOWN_RENDER_MAX_BYTES, iter_preview_text, validate_file_display_name
+from ._file_transfer import (
+    MARKDOWN_RENDER_MAX_BYTES,
+    is_markdown,
+    iter_preview_text,
+    validate_file_display_name,
+)
 from ._icons_enum import IconName
-from ._image_encoding import _validate_image_encoding_options, prepare_image
+from ._image_encoding import prepare_image
 from ._markdown import _link_markdown_assets
 from ._messages import (
     ButtonColor,
@@ -82,8 +87,8 @@ from ._messages import (
 )
 from ._plotly import plotly_figure, plotly_json
 from ._transport._websocket import ClientId
+from ._validation import validate_bool, validate_layout_id
 from ._validation import validate_finite_number as _finite_number
-from ._validation import validate_layout_id
 from ._validation import validate_positive_number as _positive_number
 
 if TYPE_CHECKING:
@@ -150,12 +155,6 @@ def _option(options: tuple[str, ...], value: Any, name: str) -> str:
     raise ValueError(f"{name} value must be one of {options!r}; got {value!r}.")
 
 
-def _bool(value: Any, name: str) -> bool:
-    if type(value) is not bool:
-        raise TypeError(f"{name} value must be a bool; got {value!r}.")
-    return value
-
-
 def _role(color: Any) -> ButtonColor:
     if type(color) is not str or color not in ("default", "inverse"):
         raise ValueError(
@@ -165,16 +164,11 @@ def _role(color: Any) -> ButtonColor:
     return cast(ButtonColor, color)
 
 
-def _flag(flag: Any) -> bool:
-    if type(flag) is not bool:
-        raise TypeError("merge= sequence entries must be bools.")
-    return flag
-
-
 def _per_item(value: Any, count: int, single: type, check: Callable[[Any], Any], what: str) -> Any:
-    """One entry per item, checked; a single value answers for every item."""
+    """A single value, checked, which answers for every item however many
+    there are; or a sequence of one entry per item."""
     if isinstance(value, single):
-        return (check(value),) * count
+        return check(value)
     entries = tuple(check(entry) for entry in value)
     if len(entries) != count:
         raise ValueError(f"{what}: {count} for this row, but got {len(entries)}.")
@@ -182,11 +176,17 @@ def _per_item(value: Any, count: int, single: type, check: Callable[[Any], Any],
 
 
 def _row(props: Any, name: str) -> tuple[Any, tuple[str, ...]]:
-    """A button or toggle row's props with options, roles and merge flags normalized."""
+    """A button or toggle row's props with options, roles and merge flags checked."""
     options = _options(props.options, name)
     count = len(options)
     color = _per_item(props.color, count, str, _role, "color= takes one role per option")
-    merge = _per_item(props.merge, max(0, count - 1), bool, _flag, "merge= takes one flag per gap")
+    merge = _per_item(
+        props.merge,
+        max(0, count - 1),
+        bool,
+        lambda flag: validate_bool(flag, "merge= entry"),
+        "merge= takes one flag per gap",
+    )
     return dataclasses.replace(props, options=options, color=color, merge=merge), options
 
 
@@ -229,14 +229,43 @@ def _slider_marks(marks: Any) -> tuple[GuiSliderMark, ...] | None:
     return tuple(normalized)
 
 
-def _slider_range(props: Any) -> Any:
+def _decimal_digits(x: float) -> int:
+    """Decimal digits a number uses, up to 7: 12 -> 0, 0.007 -> 3."""
+    digits = 0
+    while x != round(x, ndigits=digits) and digits < 7:
+        digits += 1
+    return digits
+
+
+def _number(value: Any, kind: type, name: str = "value") -> Any:
+    """A finite number as a control's type, which an int control keeps whole."""
+    number = _finite_number(value, name)
+    if kind is int and not float(number).is_integer():
+        raise ValueError(f"{name} must be a whole number for a control of ints; got {number}.")
+    return kind(number)
+
+
+def _stepped(props: Any, step: float, kind: type) -> Any:
+    """A numeric control's props with ``step`` and the precision it implies,
+    the decimal places the browser rounds typed and dragged values to. An int
+    control's step and bounds are whole, so no browser edit makes a fraction."""
+    if kind is int:
+        for name, bound in (("step", step), ("min", props.min), ("max", props.max)):
+            if bound is not None and not float(bound).is_integer():
+                raise ValueError(
+                    f"{name} must be a whole number for a control of ints; got {bound}."
+                )
+    return dataclasses.replace(props, step=step, _precision=_decimal_digits(step))
+
+
+def _slider_range(props: Any, kind: type) -> Any:
     """Check a slider's range, clamp its step to the range, and normalize its marks."""
     step = _positive_number(props.step, "step")
     if _finite_number(props.min, "min") > _finite_number(props.max, "max"):
         raise ValueError(f"max= must be at least min=; got {props.min} > {props.max}.")
     if props.max > props.min:
         step = min(step, props.max - props.min)
-    return dataclasses.replace(props, step=step, marks=_slider_marks(props.marks))
+    return _stepped(dataclasses.replace(props, marks=_slider_marks(props.marks)), step, kind)
 
 
 def _list_rows(value: Any, mark: Any) -> Any:
@@ -625,7 +654,7 @@ class GuiCheckboxHandle(GuiInputHandle[bool], GuiCheckboxProps):
 
     @override
     def _validate(self, props: Any, value: bool) -> tuple[Any, bool]:
-        return props, _bool(value, "checkbox")
+        return props, validate_bool(value, "checkbox value")
 
 
 class GuiToggleGroupHandle(GuiInputHandle[Tuple[str, ...]], GuiToggleGroupProps):
@@ -635,12 +664,25 @@ class GuiToggleGroupHandle(GuiInputHandle[Tuple[str, ...]], GuiToggleGroupProps)
        :type: tuple[str, ...]
 
        The options that are on, in declared order; at most one unless
-       ``multiple``. Assign a tuple, or one option's text.
+       ``multiple``. Assign a tuple, or one option's text. New ``options``
+       keep those still on, and a required row left with none turns on its
+       first.
     """
 
     @override
+    def _prepare(self, changes: dict[str, Any]) -> _Change | None:
+        if "options" in changes and "value" not in changes:
+            changes = {**changes, "value": None}
+        return super()._prepare(changes)
+
+    @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, tuple[str, ...]]:
+        """None keeps the options still on, or turns on a required row's first."""
         props, options = _row(props, "Toggle")
+        if value is None:
+            value = tuple(option for option in self._impl.value if option in options)
+            if props.required and not value:
+                value = options[:1]
         wanted = (value,) if isinstance(value, str) else _strings(value, "Toggle value")
         unknown = [option for option in wanted if option not in options]
         if unknown:
@@ -738,8 +780,9 @@ class GuiNumberHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiNumber
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
-        value = type(self._impl.value)(_finite_number(value))
-        _positive_number(props.step, "step")
+        kind = type(self._impl.value)
+        value = _number(value, kind)
+        props = _stepped(props, _positive_number(props.step, "step"), kind)
         if props.min is not None and props.max is not None and props.min > props.max:
             raise ValueError(f"max= must be at least min=; got {props.min} > {props.max}.")
         if props.min is not None and value < props.min:
@@ -758,8 +801,9 @@ class GuiSliderHandle(GuiInputHandle[IntOrFloat], Generic[IntOrFloat], GuiSlider
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
-        props = _slider_range(props)
-        value = type(self._impl.value)(_finite_number(value))
+        kind = type(self._impl.value)
+        props = _slider_range(props, kind)
+        value = _number(value, kind)
         if not props.min <= value <= props.max:
             raise ValueError(f"value {value} is outside [{props.min}, {props.max}].")
         return props, value
@@ -776,11 +820,11 @@ class GuiMultiSliderHandle(
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, Any]:
-        props = _slider_range(props)
+        kind = type(self._impl.value[0]) if self._impl.value else float
+        props = _slider_range(props, kind)
         if isinstance(value, (str, bytes)):
             raise ValueError("value must be a sequence of numbers.")
-        number = type(self._impl.value[0]) if self._impl.value else float
-        values = tuple(number(_finite_number(item, "value entries")) for item in value)
+        values = tuple(_number(item, kind, "value entries") for item in value)
         gaps = [right - left for left, right in zip(values, values[1:])]
         if not values:
             raise ValueError("value must contain at least one slider value.")
@@ -820,11 +864,15 @@ class GuiColorHandle(GuiInputHandle[TColor], Generic[TColor], GuiColorProps):
         channels = len(self._impl.value)
         if channels not in (3, 4):
             raise ValueError(f"A color has 3 (RGB) or 4 (RGBA) channels, got {channels}.")
-        scaled = (
-            channel * 255 if isinstance(channel, (float, np.floating)) else channel
-            for channel in _reals(value, channels, "color")
-        )
-        return props, tuple(max(0, min(255, int(channel))) for channel in scaled)
+
+        def color(given: Any) -> tuple[int, ...]:
+            scaled = (
+                channel * 255 if isinstance(channel, (float, np.floating)) else channel
+                for channel in _reals(given, channels, "color")
+            )
+            return tuple(max(0, min(255, int(channel))) for channel in scaled)
+
+        return dataclasses.replace(props, _initial_value=color(props._initial_value)), color(value)
 
 
 TVector = TypeVar("TVector", bound=Tuple[float, ...])
@@ -845,7 +893,7 @@ class GuiVectorHandle(GuiInputHandle[TVector], Generic[TVector], GuiVectorProps)
         vector = _vector(value, length)
         low = None if props.min is None else _vector(props.min, length, "min")
         high = None if props.max is None else _vector(props.max, length, "max")
-        _positive_number(props.step, "step")
+        props = _stepped(props, _positive_number(props.step, "step"), float)
         if low is not None and high is not None and any(lo > hi for lo, hi in zip(low, high)):
             raise ValueError("Each vector min component must be at most its max component.")
         if low is not None and any(item < lo for item, lo in zip(vector, low)):
@@ -932,7 +980,7 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     @override
     def _validate(self, props: Any, value: bool) -> tuple[Any, bool]:
         _role(props.color)
-        return props, _bool(value, "button")
+        return props, validate_bool(value, "button value")
 
     @override
     def _client_value(self, value: Any) -> Any:
@@ -964,8 +1012,9 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     def on_hold(
         self, func: _HoldCallback | None = None, callback_hz: float = 10.0
     ) -> Callable[[_HoldCallback], _HoldCallback] | _HoldCallback:
-        """Call ``func`` when the button is pressed, then repeatedly until it
-        is released. Use as ``@button.on_hold`` or
+        """Call ``func`` when the button is pressed, with the pointer or a
+        held Space or Enter, then repeatedly until it is released. Use as
+        ``@button.on_hold`` or
         ``@button.on_hold(callback_hz=30.0)``, or call directly.
 
         Args:
@@ -1008,7 +1057,8 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
     .. attribute:: value
        :type: str
 
-       The option last pressed.
+       The option last pressed. New ``options`` without it make it the first
+       option, which is no press.
     """
 
     _is_button = True
@@ -1018,6 +1068,17 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
         """Call ``func`` when any button in the row is pressed."""
         return self._add_callback(func)
+
+    @override
+    def _prepare(self, changes: dict[str, Any]) -> _Change | None:
+        """New options without the option last pressed start the row over on
+        its first, as a new row starts, which is no press."""
+        if "options" in changes and "value" not in changes:
+            options = _options(changes["options"], "Button")
+            if self._impl.value not in options:
+                change = super()._prepare({**changes, "options": options, "value": options[0]})
+                return None if change is None else dataclasses.replace(change, value_set=False)
+        return super()._prepare(changes)
 
     @override
     def _validate(self, props: Any, value: Any) -> tuple[Any, str]:
@@ -1397,7 +1458,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         # browser's copy.
         cache_key = None
         if isinstance(prepared, bytes) and len(prepared) <= MARKDOWN_RENDER_MAX_BYTES:
-            if _is_markdown(filename):
+            if is_markdown(filename):
                 cache_key = hashlib.sha256(filename.encode() + b"\0" + prepared).hexdigest()
         reused = cached_key is not None and cached_key == cache_key
         client._websock_connection.queue_message(
@@ -1420,7 +1481,6 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         self, client: ClientHandle, filename: str, content: bytes | Path, version: str | None
     ) -> str | None:
         """Stream a text file's text ahead of its transfer; the stream's ID."""
-        filename = validate_file_display_name(filename)
         stream_uuid = f"{self.id}:{version}" if version is not None else str(uuid.uuid4())
         for mime, size, index, text, done in iter_preview_text(filename, content, self._max_bytes):
             message = _messages.GuiPreviewTextMessage(
@@ -1441,7 +1501,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
         server and linked by URL, each announced on the text stream as soon as
         it is ready. Bytes have no directory and pass unchanged.
         """
-        if not isinstance(content, Path) or not _is_markdown(filename):
+        if not isinstance(content, Path) or not is_markdown(filename):
             return content
         limit = min(self._max_bytes, MARKDOWN_RENDER_MAX_BYTES)
         with open(content, "rb") as file:
@@ -1467,10 +1527,6 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
             image_ready,
         ).encode("utf-8")
         return linked if len(linked) <= MARKDOWN_RENDER_MAX_BYTES else content
-
-
-def _is_markdown(filename: str) -> bool:
-    return Path(filename).suffix.lower() in (".md", ".markdown")
 
 
 class GuiTabGroupHandle(_GuiHandle[None], GuiTabGroupProps):
@@ -1534,8 +1590,14 @@ class GuiFormHandle(GuiContainer, GuiFormProps):
 
     @override
     def _accepts_input(self) -> bool:
-        # A submit reaches a hidden form too, as submit_form() does.
-        return not self._impl.removed
+        # A submit reaches a hidden regular form too, as submit_form() does. A
+        # mini form's comes from the Send beside its field, which the browser
+        # draws only while the form shows and enables only while the field
+        # takes input.
+        impl = self._impl
+        if impl.removed or not impl.props.mini:
+            return not impl.removed
+        return impl.props.visible and all(f._accepts_input() for f in impl.children.values())
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
@@ -1898,7 +1960,6 @@ class GuiImageHandle(_GuiHandle[None], GuiImageProps):
 
     @format.setter
     def format(self, value: Literal["auto", "jpeg", "png"]) -> None:
-        _validate_image_encoding_options(value, self._jpeg_quality)
         self._encode(None, value)
 
     def _encode(self, image: np.ndarray | None, user_format: Any) -> None:

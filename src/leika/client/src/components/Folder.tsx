@@ -126,13 +126,13 @@ export default function FolderComponent({
     >
       <AccordionItem value={uuid} disabled={isEmpty}>
         {/* A pill of its name and chevron, like the panel header's page
-            menu: bare until hovered. It reaches into the gutter, so its name
-            lines up with the labels of the rows beside it. */}
+            menu: bare until hovered, and flush with the outline below it, so
+            its name lines up with the labels inside. */}
         <AccordionTrigger
           data-leika-section-trigger
           className={cn(
             HEADER_CONTROL_CLASS,
-            "my-1 -ml-2.5 max-w-full min-w-0 flex-none items-center gap-1.5 px-2.5 py-0 text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
+            "my-1 max-w-full min-w-0 flex-none items-center gap-1.5 px-2.5 py-0 text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
           )}
         >
           <HoverScrollText>{label}</HoverScrollText>

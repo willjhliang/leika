@@ -155,7 +155,7 @@ export function createGuiState() {
     theme: {
       type: "ThemeConfigurationMessage",
       control_layout: "left",
-      theme: "auto",
+      theme: null,
     },
     websocketState: "inactive",
     connectionError: null,

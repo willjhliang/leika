@@ -323,6 +323,9 @@ def capture_all(directory: Path) -> None:
                 )
                 for entry in (entry for entries in GROUPS.values() for entry in entries):
                     server.gui.reset()
+                    # A click on the empty canvas after the last entry's keys,
+                    # so focus a dialog takes on opening draws no ring.
+                    page.mouse.click(950, 690)
                     set_scheme(page, "light")
                     exec(textwrap.dedent(entry.code), dict(namespace))  # noqa: S102 -- own registry
                     page.wait_for_timeout(250)

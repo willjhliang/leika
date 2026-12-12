@@ -20,7 +20,7 @@ def _checkbox(**overrides: Any) -> dict[str, Any]:
 
 
 def _part(index: object) -> dict[str, Any]:
-    fields = {"source_component_uuid": "upload", "transfer_uuid": "t", "content": b""}
+    fields = {"transfer_uuid": "t", "content": b""}
     return {"type": "FileTransferPart", "part_index": index, **fields}
 
 
@@ -67,7 +67,6 @@ def test_encoding_carries_numpy_scalars_and_tuples_as_plain_values() -> None:
         max=1.0,
         step=0.1,
         min_range=None,
-        precision=1,
         fixed_endpoints=False,
         marks=(m.GuiSliderMark(0.0, "low"),),
     )
@@ -84,8 +83,8 @@ _TAB = m.GuiTabMessage("tab", "group", m.GuiTabProps("Label", None))
 @pytest.mark.parametrize(
     ("message", "match"),
     [
-        (m.FileTransferPart(None, "transfer", 1.5, b""), "part_index"),  # type: ignore[arg-type]
-        (m.FileTransferPart(None, "transfer", True, b""), "part_index"),
+        (m.FileTransferPart("transfer", 1.5, b""), "part_index"),  # type: ignore[arg-type]
+        (m.FileTransferPart("transfer", True, b""), "part_index"),
         (m.GuiVectorMessage("vector", (1.0,), "root", None), "props"),  # type: ignore[arg-type]
         (m.ThemeConfigurationMessage("bottom", "light"), "control_layout"),  # type: ignore[arg-type]
         (m.GuiFolderMessage("folder", "root", _TAB.props), "props"),  # type: ignore[arg-type]
@@ -153,7 +152,7 @@ def test_lifecycle_purges_and_entities_and_other_messages_never_coalesce() -> No
         (_checkbox(props={**_checkbox()["props"], "extra": True}), TypeError, None),
         (_theme("bottom", "light"), TypeError, None),
         (_theme("left", True), TypeError, None),
-        (_theme("left", None), TypeError, None),
+        (_theme("left", "sepia"), TypeError, None),
         # Integer fields take exactly an int.
         *((_part(index), TypeError, None) for index in (True, "1", 1.0, None)),
         # Numbers are finite and JavaScript-safe.
@@ -176,8 +175,7 @@ def test_malformed_messages_are_rejected(
 @pytest.mark.parametrize(
     ("limit", "value", "updates", "match"),
     [
-        ("_DECODED_NODE_LIMIT", 4, [None, None], "too many values"),
-        ("_DECODED_CONTAINER_ITEMS_LIMIT", 2, [1, 2, 3], "too many items"),
+        ("_DECODED_NODE_LIMIT", 8, [None, None], "too many values"),
         ("_DECODED_DEPTH_LIMIT", 2, [[[None]]], "nested too deeply"),
         ("_DECODED_PAYLOAD_BYTES_LIMIT", 8, {"x": "12345678"}, "payload is too large"),
     ],
@@ -188,13 +186,3 @@ def test_decoded_shape_is_bounded(
     monkeypatch.setattr(m, limit, value)
     with pytest.raises(ValueError, match=match):
         _decode(_update(updates))
-
-
-def test_valid_one_mi_utf16_text_round_trips_within_four_mib_payload_budget() -> None:
-    # U+0800 costs three UTF-8 bytes but one UTF-16 code unit. This is the
-    # worst ordinary GuiText round-trip under the browser's one-Mi-unit cap.
-    value = "ࠀ" * (1024 * 1024)
-    encoded = m.GuiUpdateMessage("text", {"value": value}).encode()
-    assert 2 * 1024 * 1024 < len(encoded) < 4 * 1024 * 1024
-    decoded = m.decode_message(encoded)
-    assert isinstance(decoded, m.GuiUpdateMessage) and decoded.updates == {"value": value}

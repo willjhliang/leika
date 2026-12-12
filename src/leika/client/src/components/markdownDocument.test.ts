@@ -40,7 +40,7 @@ const html = (markdown: string, controlled = false) =>
     controlled,
   );
 const asset = (width: number, height: number) =>
-  `/leika-assets/${"a".repeat(64)}-${width}x${height}.png?w=${width}&h=${height}`;
+  `/leika-assets/${"a".repeat(64)}.png?w=${width}&h=${height}`;
 const figure = (linkedBy?: { href: string }) =>
   createElement(MarkdownImage, { alt: "Plot", linkedBy, src: asset(8, 8) });
 const surfaceOf = (drawn: string) =>

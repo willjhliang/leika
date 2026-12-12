@@ -109,7 +109,6 @@ export function CommandPalette() {
                 key={uuid}
                 id={"leika-command-" + uuid}
                 value={uuid}
-                // Descriptions are not shown, but they stay searchable.
                 keywords={[props.label, props.description ?? ""]}
                 className="in-data-[slot=dialog-content]:rounded-md!"
                 data-leika-command-action
@@ -130,9 +129,17 @@ export function CommandPalette() {
                     dangerouslySetInnerHTML={{ __html: props._icon_html }}
                   />
                 )}
-                <HoverScrollText className="flex-1">
-                  {props.label}
-                </HoverScrollText>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <HoverScrollText>{props.label}</HoverScrollText>
+                  {props.description && (
+                    <HoverScrollText
+                      className="text-xs text-muted-foreground"
+                      data-leika-command-description
+                    >
+                      {props.description}
+                    </HoverScrollText>
+                  )}
+                </span>
                 {props.hotkey && (
                   <CommandShortcut className="flex gap-0.5 tracking-normal">
                     {keycaps(props.hotkey, props.modifier).map(

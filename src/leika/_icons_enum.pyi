@@ -8,7 +8,8 @@ IconName = NewType("IconName", str)
 # Not an enum.Enum subclass: importing an enum with thousands of names can cost
 # hundreds of milliseconds at import time.
 class Icon:
-    """'Enum' class for referencing Lucide icons."""
+    """Lucide icon names: ``Icon.ARROW_DOWN`` is ``"arrow-down"``. Browse the
+    set at https://lucide.dev/icons/."""
 
     A_ARROW_DOWN: IconName = IconName("a-arrow-down")
     A_ARROW_UP: IconName = IconName("a-arrow-up")

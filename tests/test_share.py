@@ -4,7 +4,6 @@ import subprocess
 import sys
 import threading
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -122,20 +121,6 @@ def test_early_exit_surfaces_cloudflared_output(monkeypatch: pytest.MonkeyPatch)
     assert time.monotonic() - start < 10
 
 
-def test_banner_followed_by_exit_is_not_published_as_a_live_tunnel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The fake's interpreter teardown can outlast the 50 ms stability window
-    # under load, so the window spans the timeout; the wait still returns as
-    # soon as the child exits.
-    monkeypatch.setattr(leika._share, "_STARTUP_STABILITY_SECONDS", 2.0)
-    _fake_cloudflared(monkeypatch, _banner("https://already-dead.trycloudflare.com"))
-    tunnel = CloudflaredTunnel(1234)
-    with pytest.raises(ShareTunnelError):
-        tunnel.start(timeout=2)
-    assert tunnel.url is None
-
-
 def test_share_requires_and_generates_a_password(fake_tunnels: list) -> None:
     server = leika.Server(host="127.0.0.1", port=0, verbose=False, share=True)
     try:
@@ -210,22 +195,6 @@ def test_concurrent_close_takes_process_ownership_once() -> None:
         thread.join(timeout=1)
     assert all(not thread.is_alive() for thread in threads)
     assert (process.terminate_calls, process.wait_calls) == (1, 1)
-
-
-def test_reader_start_failure_closes_cloudflared(monkeypatch: pytest.MonkeyPatch) -> None:
-    process = _Process()
-    monkeypatch.setattr(leika._share.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(leika._share.subprocess, "Popen", lambda *args, **kwargs: process)
-    tunnel = CloudflaredTunnel(1234)
-
-    class Unstartable(threading.Thread):
-        def start(self) -> None:
-            raise RuntimeError("can't start new thread")
-
-    monkeypatch.setattr(leika._share, "threading", SimpleNamespace(Thread=Unstartable))
-    with pytest.raises(ShareTunnelError, match="can't start new thread"):
-        tunnel.start(timeout=1)
-    assert (process.terminate_calls, tunnel.url) == (1, None)
 
 
 def test_process_cleanup_is_bounded_and_escalates_to_kill(monkeypatch: pytest.MonkeyPatch) -> None:

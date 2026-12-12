@@ -1,11 +1,24 @@
 import * as React from "react";
 
-/** The options split into runs of joined controls, as indices; `merge[i]`
- * joins option `i` to option `i + 1`. */
-export function runsOf(options: string[], merge: boolean[]): number[][] {
+/** A row's setting for its item `index`: one value answers for every item,
+ * or an array holds one per item. */
+export function itemSetting<T extends string | boolean>(
+  setting: T | T[],
+  index: number,
+): T {
+  return Array.isArray(setting) ? setting[index] : setting;
+}
+
+/** The options split into runs of joined controls, as indices; the merge
+ * flag of gap `i` joins option `i` to option `i + 1`. */
+export function runsOf(
+  options: string[],
+  merge: boolean | boolean[],
+): number[][] {
   const runs: number[][] = [];
   options.forEach((_, index) => {
-    if (index > 0 && merge[index - 1]) runs[runs.length - 1].push(index);
+    if (index > 0 && itemSetting(merge, index - 1))
+      runs[runs.length - 1].push(index);
     else runs.push([index]);
   });
   return runs;
@@ -73,7 +86,7 @@ export function useRunPlacement(
  * order. */
 export const TOGGLE_CLASSES: Record<"default" | "inverse", string> = {
   default: [
-    "border border-border bg-background text-foreground",
+    "border border-border bg-(--leika-panel-surface) text-foreground",
     "hover:bg-muted hover:text-foreground",
     "aria-pressed:bg-muted! aria-pressed:text-foreground",
     "dark:border-input dark:bg-input/30 dark:hover:bg-input/50",

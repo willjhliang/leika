@@ -67,7 +67,7 @@ const text = (part: Partial<GuiPreviewTextMessage> = {}) =>
     done: false,
     ...part,
   });
-const FIGURE = `/leika-assets/${"a".repeat(64)}-8x6.png?w=8&h=6`;
+const FIGURE = `/leika-assets/${"a".repeat(64)}.png?w=8&h=6`;
 const image = (stream: string, source = "plot é.png") =>
   receiveFilePreviewImage({
     type: "GuiPreviewImageMessage",

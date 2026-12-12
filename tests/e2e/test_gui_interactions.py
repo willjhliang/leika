@@ -243,7 +243,7 @@ def test_forms_open_from_one_row_into_a_popout_or_send_from_a_mini_row(gui, leik
     assert_submit_is_last()
     page.keyboard.press("Escape")
 
-    # The mini form's square send button ends its field's row.
+    # The mini form's round send button ends its field's row.
     search = find_gui_input(page, "Search")
     send = page.locator("[data-leika-form-send]")
     expect(search).to_be_visible()
@@ -457,6 +457,52 @@ def test_slider_thumbs_place_when_shown_and_the_number_box_is_opt_in(gui, leika_
     expect(plain_row.get_by_label("Trail value")).to_have_value("0.5")
 
 
+def test_typed_numbers_keep_the_decimals_of_the_current_step(gui, leika_page):
+    """A step changed from Python, or clamped to a narrow range, sets the
+    decimals a typed value keeps."""
+    rate = gui.add_number("Rate", initial_value=1.0, step=1.0)
+    half = gui.add_slider("Half", 0.0, min=0.0, max=0.5, step=1.0, show_value=True)
+    rate.step = 0.25
+    find_gui_input(leika_page, "Rate").fill("2.25")
+    wait_until(lambda: rate.value == 2.25)
+    find_gui_row(leika_page, "Half").get_by_label("Half value").fill("0.5")
+    wait_until(lambda: half.value == 0.5)
+
+
+def test_a_button_held_by_pointer_or_key_repeats_until_released(gui, leika_page):
+    button = gui.add_button("Jog")
+    holds: list[float] = []
+    button.on_hold(lambda event: holds.append(time.monotonic()), callback_hz=20)
+    target = leika_page.get_by_role("button", name="Jog")
+
+    def released_after(hold) -> None:
+        holds.clear()
+        hold()
+        wait_until(lambda: len(holds) >= 3)
+        leika_page.wait_for_timeout(200)  # Calls already sent still land.
+        count = len(holds)
+        leika_page.wait_for_timeout(300)
+        assert len(holds) == count
+
+    def pointer() -> None:
+        target.hover()
+        leika_page.mouse.down()
+        leika_page.wait_for_timeout(400)
+        leika_page.mouse.up()
+
+    def key(name: str):
+        def press() -> None:
+            target.focus()
+            leika_page.keyboard.down(name)
+            leika_page.wait_for_timeout(400)
+            leika_page.keyboard.up(name)
+
+        return press
+
+    for hold in (pointer, key("Space"), key("Enter")):
+        released_after(hold)
+
+
 def test_command_palette_opens_from_the_header_and_keyboard(gui, leika_page):
     """The header offers the palette once the page has commands, without
     folding the panel; Mod+K opens it with fuzzy search, Enter runs the
@@ -479,6 +525,11 @@ def test_command_palette_opens_from_the_header_and_keyboard(gui, leika_page):
     trigger.click()
     palette = leika_page.locator("[data-leika-command-palette]")
     expect(palette).to_contain_text("Reset layout")
+    # Each description reads under its label, quieter.
+    reset = palette.locator("[data-leika-command-action]", has_text="Reset layout")
+    description = reset.locator("[data-leika-command-description]")
+    expect(description).to_have_text("Restore the default pane arrangement")
+    assert box(description)["y"] >= box(reset.get_by_text("Reset layout", exact=True))["y"] + 8
     expect(leika_page.locator("[data-leika-collapsed]")).to_have_count(0)
     leika_page.keyboard.press("Escape")
     expect(palette).to_have_count(0)
@@ -853,6 +904,24 @@ def test_a_toggle_row_holds_one_or_many(gui, leika_page):
     clearable_row.nth(0).click()
     wait_until(lambda: clearable.value == ())
     expect(clearable_row.nth(0)).to_have_attribute("aria-pressed", "false")
+
+
+def test_rows_given_new_options_keep_one_color_and_merge_for_all(gui, leika_page):
+    toggles = gui.add_toggle(("A", "B"), label="Toggles", color="inverse", merge=False)
+    buttons = gui.add_button(("A", "B"), label="Buttons", color="inverse")
+    toggles.options = ("A", "B", "C")
+    buttons.options = ("A", "B", "C")
+    for label, item in (("Toggles", "[data-leika-toggle]"), ("Buttons", "[data-leika-button]")):
+        row = find_gui_row(leika_page, label).locator(item)
+        expect(row).to_have_count(3)
+        for index in range(3):
+            expect(row.nth(index)).to_have_attribute("data-leika-button-color", "inverse")
+    # Parted toggles take a run each; joined buttons share one.
+    toggle_row = find_gui_row(leika_page, "Toggles")
+    expect(toggle_row.locator("[data-leika-group-run]")).to_have_count(3)
+    expect(find_gui_row(leika_page, "Buttons").locator("[data-leika-group-run]")).to_have_count(1)
+    toggle_row.locator("[data-leika-toggle]").nth(2).click()
+    wait_until(lambda: toggles.value == ("C",))
 
 
 def test_a_multiline_text_input_keeps_its_height_and_scrolls_its_own_text(gui, leika_page):

@@ -5,12 +5,12 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, NewType, cast
+from typing import TYPE_CHECKING, NewType
 
 from . import _messages
 from ._gui_api import GuiApi
 from ._panes import Panes
-from ._validation import validate_layout_id, validate_renderer_string
+from ._validation import validate_layout_id, validate_string
 
 if TYPE_CHECKING:
     from ._server import Server
@@ -20,7 +20,7 @@ PageId = NewType("PageId", str)
 
 
 def _validate_page_name(value: object) -> str:
-    name = cast(str, validate_renderer_string(value, "page name"))
+    name = validate_string(value, "page name")
     if not name:
         raise ValueError("page name must not be empty.")
     return name
@@ -49,7 +49,7 @@ class Page:
 
     @property
     def name(self) -> str:
-        """Unique name shown on the page's tab."""
+        """Unique name listed in the control panel's page menu."""
         with self._owner._lock:
             return self._name
 
@@ -104,7 +104,7 @@ class Pages:
         """Add a page, with its own panes and GUI.
 
         Args:
-            name: Unique name shown on the page's tab.
+            name: Unique name listed in the control panel's page menu.
             page_id: Stable ID that keeps the page's browser-saved layout across
                 restarts; a UUID by default.
         """

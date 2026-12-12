@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from leika._image_encoding import _validate_image_encoding_options, prepare_image
+from leika._image_encoding import prepare_image
 
 
 def test_rgb_and_rgba_auto_formats() -> None:
@@ -37,19 +37,6 @@ def test_jpeg_drops_rgba_alpha_with_a_warning() -> None:
     assert image_format == "jpeg"
     with Image.open(BytesIO(payload)) as decoded:
         assert decoded.mode == "RGB" and decoded.size == (3, 2)
-
-
-def test_encoding_options_reject_builtin_subclasses() -> None:
-    class String(str):
-        pass
-
-    class Integer(int):
-        pass
-
-    with pytest.raises(ValueError, match="format must be"):
-        _validate_image_encoding_options(cast(Any, String("png")), None)
-    with pytest.raises(ValueError, match="jpeg_quality must be"):
-        _validate_image_encoding_options("jpeg", cast(Any, Integer(85)))
 
 
 @pytest.mark.parametrize(

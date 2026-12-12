@@ -51,7 +51,7 @@ const drawn = (document: RenderedDocument) =>
     createElement(Fragment, null, ...document.blocks.map((b) => b.element)),
   );
 const asset = (width: number, height: number) =>
-  `/leika-assets/${"a".repeat(64)}-${width}x${height}.png?w=${width}&h=${height}`;
+  `/leika-assets/${"a".repeat(64)}.png?w=${width}&h=${height}`;
 const inlined = (fill: string) => `data:image/png;base64,${fill.repeat(2000)}`;
 
 describe("what a document may contain", () => {

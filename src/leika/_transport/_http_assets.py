@@ -59,11 +59,7 @@ class HttpAssetRegistry:
         suffix = path.suffix.lower()
         if not re.fullmatch(r"\.[a-z0-9]{1,16}", suffix):
             suffix = ""
-        # A picture's name carries its declared size, so the browser can
-        # reserve its room.
-        pixel_size = image_pixel_size(content)
-        size = "" if pixel_size is None else f"-{pixel_size[0]}x{pixel_size[1]}"
-        name = hashlib.sha256(content).hexdigest() + size + suffix
+        name = hashlib.sha256(content).hexdigest() + suffix
         with self._lock:
             if self._closed:
                 raise RuntimeError("Cannot register HTTP assets after server shutdown.")
@@ -72,4 +68,4 @@ class HttpAssetRegistry:
             self._bytes += len(content)
             while self._bytes > _HTTP_ASSET_CACHE_MAX_BYTES:
                 self._bytes -= len(self._snapshots.pop(next(iter(self._snapshots))))
-        return HttpAsset(_HTTP_ASSET_URL_PREFIX + name, pixel_size)
+        return HttpAsset(_HTTP_ASSET_URL_PREFIX + name, image_pixel_size(content))
