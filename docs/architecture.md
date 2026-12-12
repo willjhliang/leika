@@ -87,10 +87,15 @@ Each outbound producer, the connection's own and the broadcast one, sends a
 WebSocket ping after its batch and nothing more until the pong. One batch per
 producer is in flight and updates waiting meanwhile coalesce, so stale frames
 cannot build up on a slow link, at the cost of a round trip per batch. The pong
-acknowledges bytes, not rendering. A batch carries at most 128 messages,
-closing once its encoded messages pass 8 MiB. The browser decodes each frame as
-it arrives and applies the queued messages once per animation frame, or on a
-100 ms timer while the tab is hidden.
+acknowledges bytes, not rendering. An idle producer sends a new message at
+once. Otherwise each batch waits for its slot: slots come 1/60 s apart, counted
+from the previous slot rather than from a late send, and a batch may take its
+slot a quarter of that early, so a stream of updates leaves at most 60 times a
+second and a steady 60 Hz stream keeps every update. A flush or a page
+subscription sends at once, and a batch it sends early takes no slot. A batch
+carries at most 128 messages, closing once its encoded messages pass 8 MiB. The
+browser decodes each frame as it arrives and applies the queued messages once
+per animation frame, or on a 100 ms timer while the tab is hidden.
 
 After a retryable connection loss the browser keeps the displayed page while a
 fresh catalog and page stream replay. Panes whose IDs and sources match keep

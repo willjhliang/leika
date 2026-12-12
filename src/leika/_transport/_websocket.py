@@ -33,7 +33,7 @@ from ._auth import HttpPasswordGuard
 from ._http import HttpRequestHandler
 from ._http_assets import HttpAsset, HttpAssetRegistry
 from ._http_security import HttpRequestPolicy
-from ._message_buffer import AsyncMessageBuffer
+from ._message_buffer import AsyncMessageBuffer, MessageWindow
 from ._typescript import protocol_fingerprint
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
@@ -412,8 +412,7 @@ class WebsockServer(WebsockMessageHandler):
             _log(
                 f"Connection rejected. {reason} The page was built from different code than"
                 " this process runs: restart the Python program if its code changed, or"
-                " rebuild the client if the page is stale.",
-                style="bold red",
+                " rebuild the client if the page is stale."
             )
             await connection.close(1002, reason[:123])
             return
@@ -468,10 +467,8 @@ class WebsockServer(WebsockMessageHandler):
                 _log(f"Connection closed ({client_id}, {len(active_client_ids) - 1} total)")
 
 
-def _log(text: str, style: str = "bold") -> None:
-    import rich
-
-    rich.print(f"[{style}](leika)[/{style}] {text}")
+def _log(text: str) -> None:
+    print(f"(leika) {text}")
 
 
 async def _run_connection_tasks(*awaitables: Awaitable[object]) -> None:
@@ -498,20 +495,24 @@ async def _message_producer(
     MessagePack array of the already-encoded messages. After each send the producer
     awaits the peer's pong, since send() may only fill a socket buffer; updates keep
     coalescing meanwhile, so a slow link gets fewer, newer frames and holds back no one.
+    An idle producer holds neither its last window nor that window's frame.
     """
     compressor = zstandard.ZstdCompressor(level=1)
     async with contextlib.aclosing(buffer.window_generator(client_id)) as windows:
         async for window in windows:
             try:
-                payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in window.messages])
-                await websocket.send(
-                    len(payload).to_bytes(8, "little") + compressor.compress(payload)
-                )
+                await websocket.send(_frame(compressor, window))
                 await (await websocket.ping())
                 buffer.mark_messages_sent(client_id, window.last_message_id)
             finally:
                 if window.file_parts:
                     buffer.release_file_bytes(window.file_bytes, window.file_parts)
+            del window
+
+
+def _frame(compressor: zstandard.ZstdCompressor, window: MessageWindow) -> bytes:
+    payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in window.messages])
+    return len(payload).to_bytes(8, "little") + compressor.compress(payload)
 
 
 async def _message_consumer(

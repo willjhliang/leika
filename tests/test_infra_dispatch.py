@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import threading
 import time
 from concurrent.futures import Future
@@ -15,7 +16,7 @@ from websockets.sync.client import ClientConnection
 
 from leika import _messages
 from leika._transport import _websocket as websocket_impl
-from leika._transport._message_buffer import AsyncMessageBuffer
+from leika._transport._message_buffer import AsyncMessageBuffer, MessageWindow
 from leika._transport._websocket import (
     ClientId,
     WebsockClientConnection,
@@ -391,6 +392,22 @@ async def test_backpressure_holds_a_connection_local_buffer_until_receipt() -> N
     receipt.set_result(0.0)
     assert await socket.values() == [99]
     buffer.set_done()
+
+
+@run_async
+async def test_an_idle_producer_keeps_neither_its_last_window_nor_its_frame() -> None:
+    buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=False)
+    socket = _RecordingSocket(automatic_receipts=True)
+    assert buffer.push(_messages.PlotlyRuntimeMessage("x" * 1_000_000))
+    producer = asyncio.ensure_future(_message_producer(socket, buffer, 1))  # type: ignore[arg-type]
+    await asyncio.wait_for(socket.frames.get(), timeout=1)
+    await asyncio.sleep(0.05)  # Past the batching delay: idle, waiting for a message.
+    gc.collect()
+    assert not [item for item in gc.get_objects() if isinstance(item, MessageWindow)]
+    held = producer.get_coro().cr_frame.f_locals.values()  # type: ignore[union-attr]
+    assert not [value for value in held if isinstance(value, bytes)]
+    buffer.set_done()
+    await producer
 
 
 @run_async

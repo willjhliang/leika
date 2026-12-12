@@ -455,11 +455,12 @@ class _GuiHandle(Generic[T]):
         )
         updates: dict[str, Any] = {}
         if props is not None:
-            _messages.check_wire_types(props)
+            # Fields still holding the committed props' objects passed this check.
+            _messages.check_wire_types(props, old)
             updates = {
-                field.name: getattr(props, field.name)
+                field.name: new
                 for field in dataclasses.fields(props)
-                if getattr(props, field.name) != getattr(old, field.name)
+                if (new := getattr(props, field.name)) != getattr(old, field.name)
             }
         value_changed = value != self._impl.value
         if value_changed and not self._is_button:

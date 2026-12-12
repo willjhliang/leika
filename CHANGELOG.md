@@ -242,6 +242,17 @@ Items marked breaking need call sites updated.
   frame. Plotly panes and plots decode their NumPy arrays once, so a resize,
   theme or margin change redraws a large figure several times faster, and
   large figures serialize up to twice as fast in Python.
+- Latency: a message to an idle connection goes out at once, so browser edits
+  are answered about 17 ms sooner, and opening, reconnecting to or switching
+  pages no longer waits out the 1/60 s batching delay (a reconnect to a ready
+  page: 19 ms to 2 ms on localhost). Busy streams are paced in 1/60 s slots,
+  so a steady 60 Hz stream arrives without dropped updates (a 720p image
+  stream: 54.9 to 59.6 fps). With the default `verbose=True`, the first
+  browser's page appears about 150 ms sooner.
+- Server cost: setting GUI values takes about 35-40% less Python time, and a
+  10,000-option dropdown about 75% less. An idle browser no longer holds a
+  copy of its last message batch in server memory (about 1.7 MB on a large
+  page).
 - Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
   time and its frame steps hold their space before their content arrives, and
   numbers in the panel, its popups and modals use tabular figures, so nothing
@@ -299,6 +310,8 @@ Items marked breaking need call sites updated.
   pane is titled "Viser" by default.
 - Dependencies: Leika supports simulator environments pinned to WebSockets 12
   and Pillow 11.3, and the `examples` extra accepts Viser 0.2.11 or newer.
+  Rich is no longer a dependency, so connection log lines are plain text, and
+  Pygments moved to the `docs` extra.
 - Limits: Leika no longer limits what its own program sends; only browser
   input stays bounded and validated, including the 64 MiB upload limit.
   Removed in Python: GUI limits (4,096 components per scope, 1,024 commands,

@@ -10,7 +10,7 @@ import dataclasses
 import functools
 import math
 from types import UnionType
-from typing import Any, ClassVar, Dict, Iterator, Optional, Tuple, Union, cast
+from typing import Any, Callable, ClassVar, Dict, Iterator, Optional, Tuple, Union, cast
 
 import msgspec.msgpack
 import numpy as np
@@ -234,93 +234,145 @@ def _wire_fields(cls: type) -> tuple[tuple[str, Any], ...]:
     return tuple((field.name, hints[field.name]) for field in dataclasses.fields(cls))
 
 
-def check_wire_types(record: object) -> None:
-    """Check each field of a wire dataclass against its annotation."""
-    _wire_record(type(record), record, inbound=False)
+def check_wire_types(record: object, checked: object = None) -> None:
+    """Check each field of a wire dataclass against its annotation, except a
+    field holding the very object it holds in ``checked``, an already checked
+    record of the same type."""
+    if type(checked) is not type(record):
+        checked = None
+    for name, check in _field_checks(type(record), False).items():
+        value = getattr(record, name)
+        if checked is not None and value is getattr(checked, name):
+            continue
+        try:
+            check(value)
+        except TypeError as error:
+            raise TypeError(f"{type(record).__name__}.{name}: {error}") from None
 
 
 def _record_from_wire(cls: type, mapping: dict[str, Any]) -> Any:
-    return _wire_record(cls, mapping, inbound=True)
+    return _wire_check(cls, True)(mapping)
 
 
-def _wire_record(cls: type, value: Any, inbound: bool) -> Any:
-    """Check an outbound dataclass's fields, or build one from a decoded mapping."""
-    fields = dict(_wire_fields(cls))
-    if inbound:
-        unknown = value.keys() - fields.keys()
-        if unknown:
-            raise TypeError(f"unexpected field(s) for {cls.__name__}: {sorted(unknown)!r}")
-        return cls(**{key: _wire_value(item, fields[key], True) for key, item in value.items()})
-    for name, annotation in fields.items():
-        try:
-            _wire_value(getattr(value, name), annotation, False)
-        except TypeError as error:
-            raise TypeError(f"{cls.__name__}.{name}: {error}") from None
-    return value
+@functools.cache
+def _field_checks(cls: type, inbound: bool) -> dict[str, Callable[[Any], Any]]:
+    """A wire dataclass's field checks, by field name, in order."""
+    return {name: _wire_check(annotation, inbound) for name, annotation in _wire_fields(cls)}
 
 
 def _type_error(annotation: object, value: object) -> TypeError:
     return TypeError(f"expected {annotation!r}, got {type(value).__name__}")
 
 
-def _wire_value(value: Any, annotation: Any, inbound: bool) -> Any:
-    """Check one value against its wire annotation; inbound, also rebuild it
-    from decoded MessagePack, whose arrays become tuples.
+@functools.cache
+def _wire_check(annotation: Any, inbound: bool) -> Callable[[Any], Any]:
+    """The check of one value against its wire annotation, which returns the
+    value; inbound, it also rebuilds the value from decoded MessagePack, whose
+    arrays become tuples. Built once per annotation, as messages are checked
+    on every update.
 
     Scalars are exact: a bool is not an int. Outbound, numpy scalars stand in
     for Python numbers; inbound, an integer fills a float field. ``Any`` values
     stay dynamic: handlers validate each property update.
     """
+
+    def fail(value: Any) -> Any:
+        raise _type_error(annotation, value)
+
     if annotation is Any:
-        return value
+        return lambda value: value
     if annotation is int or annotation is float:
+        exact = (int,) if annotation is int else (int, float)
         if inbound:
-            valid = type(value) in ((int,) if annotation is int else (int, float))
-        else:
-            numbers = (
-                (int, np.integer) if annotation is int else (int, float, np.integer, np.floating)
-            )
-            valid = isinstance(value, numbers) and not isinstance(value, bool)
-        if not valid:
-            raise _type_error(annotation, value)
-        return float(value) if inbound and annotation is float else value
+            convert = float if annotation is float else int
+            # An int is already exact, so int() returns it unchanged.
+            return lambda value: convert(value) if type(value) in exact else fail(value)
+        numbers = (int, np.integer) if annotation is int else (int, float, np.integer, np.floating)
+        return lambda value: (
+            value
+            if type(value) in exact or (isinstance(value, numbers) and not isinstance(value, bool))
+            else fail(value)
+        )
     if annotation in (type(None), bool, str, bytes):
-        if type(value) is not annotation:
-            raise _type_error(annotation, value)
-        return value
+        return lambda value: value if type(value) is annotation else fail(value)
     origin = get_origin(annotation)
     args = get_args(annotation)
     if origin is Union or origin is UnionType:
-        for option in args:
-            try:
-                return _wire_value(value, option, inbound)
-            except TypeError:
-                pass
-        raise _type_error(annotation, value)
+        # An exact type, such as None in an Optional, is checked first and
+        # without raising: no other option accepts or converts its values.
+        exact = tuple(option for option in args if option in (type(None), bool, str, bytes))
+        options = tuple(_wire_check(option, inbound) for option in args if option not in exact)
+
+        def check_union(value: Any) -> Any:
+            if type(value) in exact:
+                return value
+            for option in options:
+                try:
+                    return option(value)
+                except TypeError:
+                    pass
+            return fail(value)
+
+        return check_union
     if origin is Literal:
-        if not any(type(value) is type(option) and value == option for option in args):
-            raise _type_error(annotation, value)
-        return value
+        allowed = frozenset((type(option), option) for option in args)
+
+        def check_literal(value: Any) -> Any:
+            try:
+                known = (type(value), value) in allowed
+            except TypeError:  # Unhashable, so no option.
+                known = False
+            return value if known else fail(value)
+
+        return check_literal
     if origin is tuple:
-        if type(value) is not (list if inbound else tuple):
-            raise _type_error(annotation, value)
+        sequence = list if inbound else tuple
         if len(args) == 2 and args[1] is Ellipsis:
-            args = (args[0],) * len(value)
-        elif len(value) != len(args):
-            raise TypeError(f"expected {annotation!r} with {len(args)} items, got {len(value)}")
-        return tuple(_wire_value(item, arg, inbound) for item, arg in zip(value, args))
+            check_item = _wire_check(args[0], inbound)
+            return lambda value: (
+                tuple(map(check_item, value)) if type(value) is sequence else fail(value)
+            )
+        checks = tuple(_wire_check(arg, inbound) for arg in args)
+
+        def check_items(value: Any) -> Any:
+            if type(value) is not sequence:
+                return fail(value)
+            if len(value) != len(checks):
+                raise TypeError(f"expected {annotation!r} with {len(args)} items, got {len(value)}")
+            return tuple(check(item) for check, item in zip(checks, value))
+
+        return check_items
     if origin is dict:
-        if type(value) is not dict:
-            raise _type_error(annotation, value)
-        return {
-            _wire_value(key, args[0], inbound): _wire_value(item, args[1], inbound)
-            for key, item in value.items()
-        }
+        check_key, check_value = _wire_check(args[0], inbound), _wire_check(args[1], inbound)
+        return lambda value: (
+            {check_key(key): check_value(item) for key, item in value.items()}
+            if type(value) is dict
+            else fail(value)
+        )
     if dataclasses.is_dataclass(annotation):
-        if type(value) is not (dict if inbound else annotation):
-            raise _type_error(annotation, value)
-        return _wire_record(cast(type, annotation), value, inbound)
-    raise TypeError(f"unsupported protocol annotation: {annotation!r}")
+        cls = cast(type, annotation)
+
+        def check_record(value: Any) -> Any:
+            if type(value) is not cls:
+                return fail(value)
+            check_wire_types(value)
+            return value
+
+        def build(value: Any) -> Any:
+            if type(value) is not dict:
+                return fail(value)
+            fields = _field_checks(cls, True)
+            unknown = value.keys() - fields.keys()
+            if unknown:
+                raise TypeError(f"unexpected field(s) for {cls.__name__}: {sorted(unknown)!r}")
+            return cls(**{key: fields[key](item) for key, item in value.items()})
+
+        return build if inbound else check_record
+
+    def unsupported(value: Any) -> Any:
+        raise TypeError(f"unsupported protocol annotation: {annotation!r}")
+
+    return unsupported
 
 
 # Bounds on what one decoded browser message may contain, beyond the

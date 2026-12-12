@@ -207,7 +207,9 @@ class AsyncMessageBuffer:
         with self._lock:
             if self.done or client_id not in self._sent_through:
                 return False
+            # The browser waits on this page, so it skips the batching delay.
             self._wake_locked()
+            self._schedule_locked(self.flush_event)
             self._scope_requests[client_id] = request
             return True
 
@@ -325,6 +327,8 @@ class AsyncMessageBuffer:
         # messages through ``cutoff``, then begin, the scope's messages and ready.
         replay: deque[int | QueuedMessage] = deque()
         prefix = cutoff = 0
+        next_start = 0.0  # The next window's slot, on the loop's clock.
+        early = self.window_duration_sec / 4
         flush_wait = self.event_loop.create_task(self.flush_event.wait())
         try:
             while not self.done:
@@ -384,9 +388,19 @@ class AsyncMessageBuffer:
                         else:
                             cursor = high_water
 
-                # Wait out the batching delay once caught up.
-                caught_up = not records or (not replay and cursor == high_water)
+                # A window that catches up holds the next one back until its
+                # slot; a message waking an idle stream goes at once. Slots
+                # come once per batching delay, counted from the previous slot
+                # rather than from a late send, and a window may take one a
+                # quarter delay early (the generic cell rate algorithm), so
+                # timer lateness neither builds up nor merges a steady 60 Hz
+                # stream's updates. Windows sent earlier than that, flushed or
+                # replayed, take no slot.
+                caught_up = bool(records) and not replay and cursor == high_water
                 if records:
+                    now = self.event_loop.time()
+                    if now >= next_start - early:
+                        next_start = max(next_start, now) + self.window_duration_sec
                     file_sizes = [record.file_bytes for record in records if record.file_bytes]
                     yield MessageWindow(tuple(records), cursor, sum(file_sizes), len(file_sizes))
                 else:
@@ -396,7 +410,8 @@ class AsyncMessageBuffer:
                     self.message_event.clear()
                 if caught_up:
                     completed, _ = await asyncio.wait(
-                        [flush_wait], timeout=self.window_duration_sec
+                        [flush_wait],
+                        timeout=max(0.0, next_start - early - self.event_loop.time()),
                     )
                     if flush_wait in completed and not self.done:
                         self.flush_event.clear()

@@ -315,6 +315,55 @@ async def test_flush_cuts_the_batching_delay_and_closing_ends_windows() -> None:
 
 
 @run_async
+async def test_a_message_waking_an_idle_stream_goes_at_once() -> None:
+    buffer = _live_buffer(persistent=False, window_duration_sec=60)
+    client = _Client(buffer, 1)
+    assert await client.receive() == []
+    assert buffer.push(_named("g1"))
+    assert await client.receive() == [_wire("g1")]
+    # The window just sent holds the next one back for the batching delay.
+    assert buffer.push(_named("g2"))
+    assert await client.receive() == []
+    buffer.set_done()
+
+
+@run_async
+async def test_window_slots_keep_their_pace_through_late_sends_and_flushes() -> None:
+    buffer = _live_buffer(persistent=False, window_duration_sec=0.05)
+    client = _Client(buffer, 1)
+    assert buffer.push(_named("g1"))
+    assert await client.receive(1) == [_wire("g1")]
+    # A send and receipt that outlast the delay leave none of it to wait.
+    assert buffer.push(_named("g2"))
+    await asyncio.sleep(0.1)
+    assert await client.receive(1) == [_wire("g2")]
+    # A slot may be taken a quarter of the delay early.
+    await asyncio.sleep(0.04)
+    assert buffer.push(_named("g3"))
+    assert await client.receive(1) == [_wire("g3")]
+    # Flushed windows take no slot, so they push no later window back.
+    for name in ("f1", "f2", "f3", "f4"):
+        assert buffer.push(_named(name))
+        buffer.flush()
+        assert await client.receive(1) == [_wire(name)]
+    await asyncio.sleep(0.05)
+    assert buffer.push(_named("g4"))
+    assert await client.receive(1) == [_wire("g4")]
+    buffer.set_done()
+
+
+@run_async
+async def test_a_page_request_skips_the_batching_delay() -> None:
+    buffer = _live_buffer(window_duration_sec=60)
+    client = _Client(buffer, 1)
+    assert buffer.push_many([_named("g1"), _named("a.1")])
+    assert await client.receive() == [_wire("g1")]
+    assert buffer.request_delivery_scope(1, "a", _named("begin:a"), _named("ready:a"))
+    assert await client.receive() == [_wire("begin:a", "a.1", "ready:a")]
+    buffer.set_done()
+
+
+@run_async
 async def test_messages_are_encoded_once_and_shared_by_every_client() -> None:
     buffer = _live_buffer()
     message = _messages.GuiUpdateMessage("slider", {"value": 1})
