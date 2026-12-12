@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import assert_dialog_on_top, open_leika, wait_until
+from .utils import assert_dialog_on_top, wait_until
 
 
 def dialog(page: Page) -> Locator:
@@ -79,21 +79,3 @@ def test_a_preview_opened_from_a_modal_owns_the_top_layer(leika_server, leika_pa
     outer.locator('[data-slot="dialog-close"]').click()
     expect(outer).to_have_count(0)
     wait_until(lambda: modal._impl.removed, timeout=5.0)
-
-
-def test_dismissing_closes_the_modal_for_every_client(leika_server, page):
-    """A modal on `server.gui` is global, so its dismissal is too."""
-    handle = leika_server.gui.add_modal("Details")
-    with handle:
-        leika_server.gui.add_text(None, "Shared across clients.", editable=False, markdown=True)
-    second = page.context.new_page()
-    try:
-        for each in (page, second):
-            open_leika(each, leika_server.url)
-            expect(dialog(each)).to_be_visible()
-        page.locator('[data-slot="dialog-close"]').click()
-        expect(dialog(page)).to_have_count(0)
-        expect(dialog(second)).to_have_count(0)
-        wait_until(lambda: handle._impl.removed, timeout=5.0)
-    finally:
-        second.close()

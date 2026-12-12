@@ -1,9 +1,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, box
-
-VIDEOS = "[...document.querySelectorAll('video')]"
+from .utils import CLIP, VIDEOS, box
 
 
 def at_frame(frame: int) -> str:
@@ -202,7 +200,7 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     assert box(full)["height"] == 32
 
 
-def test_timeline_reports_each_browsers_presented_frames(leika_page, leika_server):
+def test_timeline_reports_each_browsers_presented_frames_and_steps(leika_page, leika_server):
     controls = leika_server.gui.add_video_controls(sync_group="episode")
     grid = leika_server.panes.add_grid(columns=2)
     for i in range(2):
@@ -247,16 +245,7 @@ def test_timeline_reports_each_browsers_presented_frames(leika_page, leika_serve
     finally:
         other.close()
 
-
-def test_frame_steps_present_consecutive_frames(leika_page, leika_server):
-    leika_server.gui.add_video_controls(sync_group="episode")
-    leika_server.panes.add_video(CLIP, title="Camera", sync_group="episode", fps=30)
-    page = leika_page
-    wait_for_videos(page, 1, "v.currentTime > .1")
-    page.get_by_role("button", name="Pause Playback", exact=True).click()
-    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
-    seek.focus()
-    seek.press("Home")
+    # Frame steps present consecutive frames.
     page.wait_for_function(f"{VIDEOS}[0].currentTime < 1 / 30 && !{VIDEOS}[0].seeking")
     # The frame each step presents, as requestVideoFrameCallback reports it.
     page.evaluate("""() => {

@@ -9,14 +9,20 @@ import time
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
-from playwright.sync_api import BrowserType, Locator, Page, Route, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 import leika
 
-from .utils import assert_dialog_on_top, find_free_port, wait_until
+from .utils import (
+    assert_dialog_on_top,
+    find_free_port,
+    open_leika,
+    record_frames,
+    recorded_frames,
+    wait_until,
+)
 
 # Scrolls the element's reading frame to put the element `offset` pixels below its top.
 _SCROLL_TO = """(el, offset) => {
@@ -45,6 +51,10 @@ def _dialog(page: Page) -> Locator:
 
 def _frame(page: Page) -> Locator:
     return _dialog(page).locator('[data-slot="file-preview-reading-frame"]')
+
+
+def _download(dialog: Locator, filename: str) -> Locator:
+    return dialog.get_by_role("link", name=f"Download {filename}")
 
 
 def _press(page: Page, label: str) -> Locator:
@@ -92,20 +102,19 @@ def _hold(
         release.set()
 
 
-def test_each_kind_opens_in_its_viewer(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path
-) -> None:
+def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
     """Each viewer, the download corner, and one Escape closing the dialog."""
     readings = tmp_path / "readings.csv"
     readings.write_bytes(b"time,signal\n0,0.5\n")
-    gui = leika_server.gui
     # Hinted openers: a focused tooltip trigger would swallow the next Escape.
     gui.add_preview_button("Show field", _png(8, 6), filename="field.png", hint="A picture")
     gui.add_preview_button("Show readings", readings, hint="A table")
-    gui.add_preview_button(
-        "Show notes", b"# Heading\n\nSome **bold** prose.\n", filename="notes.md", hint="Docs"
-    )
+    notes = b"# Heading\n\nSome **bold** prose.\n"
+    gui.add_preview_button("Show notes", notes, filename="notes.md", hint="Docs")
     gui.add_preview_button("Show weights", bytes(range(4)), filename="weights.bin", hint="Weights")
+    gui.add_button("Send it", hint="Sends").on_click(
+        lambda event: event.client.send_file_preview("sent.md", b"# Sent\n")
+    )
     dialog = _dialog(leika_page)
 
     def image() -> None:
@@ -126,11 +135,17 @@ def test_each_kind_opens_in_its_viewer(
         expect(dialog).to_contain_text("no viewer for this kind of file")
         expect(dialog).to_contain_text("4 B")
 
+    def sent() -> None:
+        # A file a script sent has nothing to reload.
+        expect(dialog.get_by_role("heading", name="Sent", exact=True)).to_be_visible()
+        expect(dialog.get_by_role("button", name="Reload")).to_have_count(0)
+
     for label, filename, check in (
         ("Show field", "field.png", image),
         ("Show readings", "readings.csv", text),
         ("Show notes", "notes.md", markdown),
         ("Show weights", "weights.bin", unsupported),
+        ("Send it", "sent.md", sent),
     ):
         _press(leika_page, label)
         expect(dialog.locator('[data-slot="dialog-title"]')).to_have_text(filename)
@@ -141,14 +156,14 @@ def test_each_kind_opens_in_its_viewer(
                  document.querySelector('[data-slot="dialog-content"]')"""
         )
         with leika_page.expect_download() as download:
-            dialog.get_by_role("link", name=f"Download {filename}").click()
+            _download(dialog, filename).click()
         assert download.value.suggested_filename == filename
         _close(leika_page)
         # Focus is not returned to the opener, which would draw a ring and tooltip.
         assert leika_page.evaluate("document.activeElement === document.body")
 
 
-def test_previews_work_on_an_http_hostname(browser_type: BrowserType) -> None:
+def test_previews_work_on_an_http_hostname(browser_type):
     if browser_type.name != "chromium":
         pytest.skip("This test uses Chromium's local hostname mapping.")
     documents = [
@@ -173,33 +188,17 @@ def test_previews_work_on_an_http_hostname(browser_type: BrowserType) -> None:
             for label, filename, _, selector in documents:
                 dialog = _press(page, label)
                 expect(dialog.locator(selector)).to_have_text("HTTP preview")
-                expect(dialog.get_by_role("link", name=f"Download {filename}")).to_be_visible()
+                expect(_download(dialog, filename)).to_be_visible()
                 _close(page)
             assert errors == []
 
 
-def test_a_file_a_script_sent_has_nothing_to_reload(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
-    leika_server.gui.add_button("Send it").on_click(
-        lambda event: event.client.send_file_preview("sent.md", b"# Sent\n")
-    )
-    dialog = _press(leika_page, "Send it")
-    expect(dialog).to_contain_text("Sent")
-    expect(dialog.get_by_role("button", name="Reload")).to_have_count(0)
-    expect(dialog.get_by_role("link", name="Download sent.md")).to_be_visible()
-
-
-def test_a_file_that_cannot_be_shown_closes_the_popup_with_a_notice(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_a_file_that_cannot_be_shown_closes_the_popup_with_a_notice(gui, leika_page):
     def fail(_: leika.GuiEvent) -> bytes:
         raise OSError("test source is unavailable")
 
-    leika_server.gui.add_preview_button("Show unavailable", fail, filename="missing.md")
-    leika_server.gui.add_preview_button(
-        "Show capture", b"x" * 4096, filename="capture.bin", max_bytes=1024
-    )
+    gui.add_preview_button("Show unavailable", fail, filename="missing.md")
+    gui.add_preview_button("Show capture", b"x" * 4096, filename="capture.bin", max_bytes=1024)
     toasts = leika_page.locator('[data-slot="toast"]')
     for label, notice in (
         ("Show unavailable", "Could not preview file"),
@@ -210,9 +209,7 @@ def test_a_file_that_cannot_be_shown_closes_the_popup_with_a_notice(
         expect(_dialog(leika_page)).to_have_count(0)
 
 
-def test_popup_opens_before_the_server_prepares_the_file(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_popup_opens_before_the_server_prepares_the_file(gui, leika_page):
     release = threading.Event()
     calls = 0
 
@@ -222,7 +219,7 @@ def test_popup_opens_before_the_server_prepares_the_file(
         assert release.wait(timeout=10), "test did not release file preparation"
         return b"# Ready after preparation\n"
 
-    leika_server.gui.add_preview_button("Prepare report", prepare, filename="report.md")
+    gui.add_preview_button("Prepare report", prepare, filename="report.md")
     dialog = _dialog(leika_page)
     reload = dialog.get_by_role("button", name="Reload", exact=True)
     try:
@@ -237,30 +234,24 @@ def test_popup_opens_before_the_server_prepares_the_file(
             expect(control).to_have_css("opacity", "0.5")
             control.evaluate("element => element.click()")
         _settle(leika_page)
-        reload_box = reload.bounding_box()
-        download_box = download.bounding_box()
+        reload_box, download_box = reload.bounding_box(), download.bounding_box()
         dialog.evaluate("element => { window.loadingPopup = element; }")
     finally:
         release.set()
 
     expect(dialog.get_by_role("heading", name="Ready after preparation")).to_be_visible()
     expect(reload).to_be_enabled()
-    download = dialog.get_by_role("link", name="Download report.md")
-    expect(download).to_be_enabled()
+    expect(_download(dialog, "report.md")).to_be_enabled()
     assert reload.bounding_box() == reload_box
-    assert download.bounding_box() == download_box
+    assert _download(dialog, "report.md").bounding_box() == download_box
     assert calls == 1
     assert dialog.evaluate("element => element === window.loadingPopup")
 
 
 @pytest.mark.parametrize("size_bytes", [512 * 1024, 8 * 1024 * 1024])
 def test_first_screen_is_readable_while_the_rest_is_still_preparing(
-    leika_server: leika.Server,
-    leika_page: Page,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    size_bytes: int,
-) -> None:
+    gui, leika_page, tmp_path, monkeypatch, size_bytes
+):
     report = tmp_path / "progressive.md"
     first = b"# Read this immediately\n\nThe first screen is ready.\n\n"
     paragraph = b"Later paragraph. " + b"More readable text. " * 50 + b"\n\n"
@@ -268,7 +259,7 @@ def test_first_screen_is_readable_while_the_rest_is_still_preparing(
         first + paragraph * (size_bytes // len(paragraph)) + b"\n\n## Last streamed section\n"
     )
     # A callable is never warmed, so this is a cold first press.
-    handle = leika_server.gui.add_preview_button("Read progressively", lambda _: report)
+    handle = gui.add_preview_button("Read progressively", lambda _: report)
     with _hold(monkeypatch, handle, "_prepared") as (preparing, release):
         dialog = _press(leika_page, "Read progressively")
         heading = dialog.get_by_role("heading", name="Read this immediately")
@@ -279,7 +270,7 @@ def test_first_screen_is_readable_while_the_rest_is_still_preparing(
             # Within the render limit, the end streams in while preparation is held.
             last = dialog.get_by_role("heading", name="Last streamed section")
             expect(last).to_have_count(1, timeout=10000)
-            expect(dialog.get_by_role("link", name="Download progressive.md")).to_have_count(0)
+            expect(_download(dialog, "progressive.md")).to_have_count(0)
         else:
             # Past it, the first screen stays and says why the rest is not drawn.
             limit = "progressive.md is over the 1 MiB in-browser markdown render limit."
@@ -287,32 +278,47 @@ def test_first_screen_is_readable_while_the_rest_is_still_preparing(
         assert not release.is_set()
 
 
-def test_cached_first_screen_opens_without_waiting_for_the_server(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "cached.md"
-    path.write_text("# Cached first screen\n\n" + "Paragraph.\n\n" * 2000)
-    handle = leika_server.gui.add_preview_button("Read cached", path)
-    dialog = _press(leika_page, "Read cached")
-    expect(dialog.get_by_role("link", name="Download cached.md")).to_be_visible()
-    leika_page.keyboard.press("Escape")
+def test_a_cached_document_opens_at_once_and_refreshes_in_place(
+    gui, leika_page, tmp_path, monkeypatch
+):
+    """A reopened document shows without waiting for the server, and a rewrite
+    of its file never pulls the reader's scroll back, not even for a frame."""
+    document = tmp_path / "cached-scroll.md"
+    (tmp_path / "figure.png").write_bytes(_png(8, 6))
+    body = "# Cached first screen\n\n" + ("A readable paragraph. " * 30 + "\n\n") * 200
+    tail = "\n\n![Final figure](figure.png)\n"
+    document.write_text(body + "## Original ending\n" + tail)
+    handle = gui.add_preview_button("Read cached scroll", document)
+    dialog = _press(leika_page, "Read cached scroll")
+    expect(dialog.locator("img")).to_have_count(1)
+    expect(_download(dialog, "cached-scroll.md")).to_be_visible()
+    _close(leika_page)
+
     with _hold(monkeypatch, handle, "_resolve") as (_, release):
-        _press(leika_page, "Read cached")
+        _press(leika_page, "Read cached scroll")
         heading = dialog.get_by_role("heading", name="Cached first screen")
         expect(heading).to_be_visible(timeout=1000)
         assert not release.is_set()
+    expect(dialog.locator("img")).to_have_count(1)
+    frame = _frame(leika_page)
+    frame.evaluate("el => { el.scrollTop = el.scrollHeight / 2; }")
+    _settle(leika_page)
+    initial = frame.evaluate("el => el.scrollTop")
+    assert initial > 1000
+    record_frames(leika_page, "frame => frame.scrollTop", frame.element_handle())
+    document.write_text(body + "## Updated ending\n" + tail)
+    expect(dialog.get_by_role("heading", name="Updated ending")).to_have_count(1, timeout=10_000)
+    _settle(leika_page)
+    assert min(recorded_frames(leika_page)) == pytest.approx(initial, abs=2)
+    assert frame.evaluate("el => el.scrollTop") == pytest.approx(initial, abs=2)
 
 
-def test_large_markdown_paints_the_popup_before_decoding(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_large_markdown_paints_the_popup_before_decoding(gui, leika_page):
     source = "# Large report\n\n" + ("A long paragraph. " * 180 + "\n\n") * 200
     assert 512 * 1024 < len(source.encode()) < 1024 * 1024
     # A provider cannot warm, so this is the first open of an uncached
     # document. Decoding resolves at once, to expose work racing the first paint.
-    leika_server.gui.add_preview_button(
-        "Show large report", lambda _: source.encode(), filename="large.md"
-    )
+    gui.add_preview_button("Show large report", lambda _: source.encode(), filename="large.md")
     leika_page.evaluate(
         """source => {
           const nativeText = Blob.prototype.text;
@@ -341,26 +347,38 @@ def test_large_markdown_paints_the_popup_before_decoding(
     assert leika_page.evaluate("window.previewPaint.framesAtDecode") >= 2
 
 
-def test_a_link_within_a_document_scrolls_it_and_leaves_the_address(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
-    """Distant blocks are deferred, not unmounted, so an anchor still finds them."""
-    source = "\n\n".join(
-        [
-            "# Start",
-            "[Jump to the tail](#tail) or [elsewhere](#nowhere)",
-            *(f"Paragraph {index} of the report." for index in range(320)),
-            "## Tail",
-            *(f"Closing paragraph {index}." for index in range(40)),
-        ]
+def test_links_within_a_document_scroll_it_and_a_reopened_one_mounts_early_figures_first(
+    leika_server, gui, page, tmp_path
+):
+    """Distant blocks are deferred, not unmounted, so an anchor still finds
+    them; the address belongs to the app, not the file."""
+    (tmp_path / "figure.png").write_bytes(_png(8, 6))
+    document = tmp_path / "batches.md"
+    document.write_text(
+        "\n\n".join(
+            [
+                "# Start",
+                "![Early figure](figure.png)",
+                "[Jump to the end](#end) or [elsewhere](#nowhere)",
+                *(f"Paragraph {index} of the report." for index in range(2000)),
+                "## End",
+                *(f"Closing paragraph {index}." for index in range(40)),
+            ]
+        )
     )
-    leika_server.gui.add_preview_button("Show long notes", source.encode(), filename="long.md")
-    address = leika_page.url
+    page.add_init_script("""document.addEventListener('load', event => {
+        if (event.target instanceof HTMLImageElement && event.target.alt === 'Early figure') {
+            window.earlyFigureParagraphs = document.querySelectorAll('[role=dialog] .typeset p').length;
+        }
+    }, true);""")
+    gui.add_preview_button("Cached batches", lambda _: document)
+    open_leika(page, leika_server.url)
+    address = page.url
 
-    dialog = _press(leika_page, "Show long notes")
+    dialog = _press(page, "Cached batches")
     blocks = dialog.locator(".typeset > p")
-    expect(blocks).to_have_count(361)
-    styles = blocks.nth(300).evaluate(
+    expect(blocks).to_have_count(2042)
+    styles = blocks.nth(1500).evaluate(
         """el => {
           const style = getComputedStyle(el);
           return {visibility: style.contentVisibility, size: style.containIntrinsicBlockSize};
@@ -368,32 +386,38 @@ def test_a_link_within_a_document_scrolls_it_and_leaves_the_address(
     )
     assert styles["visibility"] == "auto", styles
     assert styles["size"].startswith("auto "), styles
+    expect(dialog.get_by_role("img", name="Early figure")).to_have_js_property("naturalWidth", 8)
 
     # A link the document cannot answer does nothing.
-    frame = _frame(leika_page)
+    frame = _frame(page)
     dialog.get_by_role("link", name="elsewhere").click()
     assert frame.evaluate("el => el.scrollTop") == 0
-    assert leika_page.url == address
+    assert page.url == address
 
-    # The address belongs to the app, not the file: the frame scrolls the
-    # heading to its top and focuses it instead.
-    tail = dialog.get_by_role("heading", name="Tail", exact=True)
-    dialog.get_by_role("link", name="Jump to the tail").click()
-    expect(tail).to_be_focused()
-    leika_page.wait_for_function(
+    # The frame scrolls the heading to its top and focuses it instead.
+    end = dialog.get_by_role("heading", name="End", exact=True)
+    dialog.get_by_role("link", name="Jump to the end").click()
+    expect(end).to_be_focused()
+    page.wait_for_function(
         """heading => {
           const frame = heading.closest('[data-slot="file-preview-reading-frame"]');
           const offset = heading.getBoundingClientRect().top - frame.getBoundingClientRect().top;
           return offset >= 0 && offset < 40;
         }""",
-        arg=tail.element_handle(),
+        arg=end.element_handle(),
     )
-    assert leika_page.url == address
+    assert page.url == address
+    _close(page)
+
+    page.evaluate("window.earlyFigureParagraphs = null")
+    _press(page, "Cached batches")
+    page.wait_for_function("window.earlyFigureParagraphs !== null")
+    assert page.evaluate("window.earlyFigureParagraphs") < 1000
+    dialog.get_by_role("link", name="Jump to the end").click()
+    expect(end).to_be_in_viewport()
 
 
-def test_a_link_to_a_heading_finishes_flush_after_deferred_blocks_expand(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_a_link_to_a_heading_finishes_flush_after_deferred_blocks_expand(gui, leika_page):
     def tall_code_block(section: str, index: int) -> str:
         rows = "\n".join(
             f"{section} block {index:02d}, row {row:02d}: deferred layout has real height"
@@ -411,7 +435,7 @@ def test_a_link_to_a_heading_finishes_flush_after_deferred_blocks_expand(
             *(tall_code_block("closing", index) for index in range(16)),
         ]
     ).encode()
-    leika_server.gui.add_preview_button("Show shifting notes", source, filename="shifting.md")
+    gui.add_preview_button("Show shifting notes", source, filename="shifting.md")
     address = leika_page.url
 
     dialog = _press(leika_page, "Show shifting notes")
@@ -420,44 +444,29 @@ def test_a_link_to_a_heading_finishes_flush_after_deferred_blocks_expand(
     expect(link).to_be_visible()
     expect(tail).to_be_attached()
 
-    # The animated carry, whose destination moves as content-visibility replaces distant
-    # blocks' estimated sizes with real ones; the probe proves it moved during the carry.
+    # The animated carry, whose destination moves as content-visibility replaces
+    # distant blocks' estimated sizes with real ones: sample the reading frame's
+    # scroll and the heading's place in it on every frame of the carry.
     leika_page.emulate_media(reduced_motion="no-preference")
-    link.evaluate(
-        """(link, tail) => {
-          const frame = link.closest('[data-slot="file-preview-reading-frame"]');
-          const coordinate = () => tail.getBoundingClientRect().top
-            - frame.getBoundingClientRect().top + frame.scrollTop;
-          link.addEventListener("click", () => {
-            const started = performance.now();
-            const initialCoordinate = coordinate();
-            let previousScrollTop = frame.scrollTop;
-            const probe = { done: false, largestShiftWhileScrolling: 0 };
-            window.__leikaAnchorCarryProbe = probe;
-            const sample = now => {
-              const scrollTop = frame.scrollTop;
-              if (Math.abs(scrollTop - previousScrollTop) > 0.25) {
-                probe.largestShiftWhileScrolling = Math.max(
-                  probe.largestShiftWhileScrolling,
-                  Math.abs(coordinate() - initialCoordinate),
-                );
-              }
-              previousScrollTop = scrollTop;
-              if (now - started < 600) requestAnimationFrame(sample);
-              else probe.done = true;
-            };
-            requestAnimationFrame(sample);
-          }, { capture: true, once: true });
+    record_frames(
+        leika_page,
+        """tail => {
+          const frame = tail.closest('[data-slot="file-preview-reading-frame"]');
+          const top = tail.getBoundingClientRect().top - frame.getBoundingClientRect().top;
+          return [frame.scrollTop, top + frame.scrollTop];
         }""",
         tail.element_handle(),
     )
-
     link.click()
-    leika_page.wait_for_function(
-        "() => window.__leikaAnchorCarryProbe?.done === true", timeout=3_000
-    )
-    probe = leika_page.evaluate("() => window.__leikaAnchorCarryProbe")
-    assert probe["largestShiftWhileScrolling"] > 500, probe
+    leika_page.wait_for_timeout(600)
+    samples = recorded_frames(leika_page)
+    start = samples[0][1]
+    shifts = [
+        abs(place - start)
+        for (previous, _), (scroll, place) in zip(samples, samples[1:])
+        if abs(scroll - previous) > 0.25
+    ]
+    assert max(shifts, default=0) > 500, samples
 
     expect(tail).to_be_focused()
     settled = tail.evaluate(
@@ -475,9 +484,7 @@ def test_a_link_to_a_heading_finishes_flush_after_deferred_blocks_expand(
     assert leika_page.url == address
 
 
-def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path
-) -> None:
+def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, leika_page, tmp_path):
     (tmp_path / "figure.png").write_bytes(_png(1200, 600))
     before = "\n\n".join(
         f"Opening paragraph {index} keeps the figure below the first frame." for index in range(24)
@@ -504,7 +511,7 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(
             route.continue_()
 
     leika_page.route("**/leika-assets/**", hold)
-    leika_server.gui.add_preview_button("Show report", report)
+    gui.add_preview_button("Show report", report)
     _press(leika_page, "Show report")
 
     outer = leika_page.get_by_role("dialog", name="report.md", exact=True)
@@ -612,16 +619,14 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(
     _close(leika_page, outer)
 
 
-def test_a_preview_in_view_is_warmed_before_its_press(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path
-) -> None:
+def test_a_preview_in_view_is_warmed_before_its_press(gui, leika_page, tmp_path):
     """A path-backed document is sent ahead of its press, and the figures it
     names are fetched beside it rather than carried in the transfer."""
     docs = tmp_path / "docs"
     (docs / "figures").mkdir(parents=True)
     (docs / "figures" / "plot.png").write_bytes(_png(8, 6))
     (docs / "notes.md").write_text("# Warmed\n\n![plot](figures/plot.png)\n")
-    leika_server.gui.add_preview_button("Show warmed", docs / "notes.md")
+    gui.add_preview_button("Show warmed", docs / "notes.md")
 
     leika_page.wait_for_function(
         "() => performance.getEntriesByType('resource')"
@@ -637,8 +642,8 @@ def test_a_preview_in_view_is_warmed_before_its_press(
 
 
 def test_first_inline_image_loads_before_later_image_preparation_finishes(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    leika_server, leika_page, tmp_path, monkeypatch
+):
     (tmp_path / "first plot é.png").write_bytes(_png(8, 6))
     (tmp_path / "later.png").write_bytes(_png(16, 12))
     document = tmp_path / "ordered.md"
@@ -661,13 +666,13 @@ def test_first_inline_image_loads_before_later_image_preparation_finishes(
         first_link = dialog.get_by_role("link", name="First figure", exact=True)
         expect(first_link.locator("button")).to_have_count(0)
         release.set()
-        expect(dialog.get_by_role("link", name="Download ordered.md")).to_be_visible()
+        expect(_download(dialog, "ordered.md")).to_be_visible()
         expect(first).to_have_js_property("naturalWidth", 8)
 
 
 def test_streamed_blocks_extend_the_reader_and_keep_its_scroll_anchor(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    gui, leika_page, tmp_path, monkeypatch
+):
     from leika import _gui_handles
 
     (tmp_path / "figure.png").write_bytes(_png(600, 400))
@@ -686,12 +691,12 @@ def test_streamed_blocks_extend_the_reader_and_keep_its_scroll_anchor(
                 assert release_text.wait(15), "test did not release remaining text"
 
     monkeypatch.setattr(_gui_handles, "iter_preview_text", delayed_stream)
-    handle = leika_server.gui.add_preview_button("Stream report", lambda _: report)
+    handle = gui.add_preview_button("Stream report", lambda _: report)
     dialog = _dialog(leika_page)
     first = dialog.get_by_role("heading", name="Streamed report", exact=True)
     middle = dialog.get_by_role("heading", name="Keep reading here", exact=True)
     end = dialog.get_by_role("heading", name="End of streamed report")
-    download = dialog.get_by_role("link", name="Download streamed.md")
+    download = _download(dialog, "streamed.md")
 
     def anchored() -> None:
         """Earlier blocks kept their nodes, and the reader's anchor did not move."""
@@ -728,12 +733,8 @@ def test_streamed_blocks_extend_the_reader_and_keep_its_scroll_anchor(
 
 @pytest.mark.parametrize("callable_source", [False, True])
 def test_reopening_markdown_reuses_transfer_decode_and_parse_but_refreshes_changes(
-    leika_server: leika.Server,
-    page: Page,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    callable_source: bool,
-) -> None:
+    leika_server, page, tmp_path, monkeypatch, callable_source
+):
     from leika._client_handle import ClientHandle
 
     page.add_init_script(
@@ -783,7 +784,7 @@ def test_reopening_markdown_reuses_transfer_decode_and_parse_but_refreshes_chang
     page.goto(leika_server.url)
     dialog = _press(page, "Cached report")
     expect(dialog.locator("img")).to_have_count(1, timeout=15_000)
-    expect(dialog.get_by_role("link", name="Download cached.md")).to_be_visible()
+    expect(_download(dialog, "cached.md")).to_be_visible()
     button = page.get_by_role("button", name="Cached report", exact=True, include_hidden=True)
     expect(button).to_be_enabled()
     # Closing before the complete parse lands would leave nothing to reuse.
@@ -799,7 +800,7 @@ def test_reopening_markdown_reuses_transfer_decode_and_parse_but_refreshes_chang
         _press(page, "Cached report")
         expect(dialog.get_by_role("heading", name="Cached report")).to_be_visible(timeout=1_000)
         expect(dialog.locator("img")).to_have_count(1)
-        expect(dialog.get_by_role("link", name="Download cached.md")).to_be_visible()
+        expect(_download(dialog, "cached.md")).to_be_visible()
         assert checking.wait(2)
         assert page.evaluate(workers_and_decodes) == first_open
     expect(button).to_be_enabled()
@@ -827,83 +828,7 @@ def test_reopening_markdown_reuses_transfer_decode_and_parse_but_refreshes_chang
     # Reload still forces a reread, running a provider again.
     before_reload = len(transfers)
     dialog.get_by_role("button", name="Reload", exact=True).click()
-    deadline = time.monotonic() + 5
-    while len(transfers) == before_reload and time.monotonic() < deadline:
-        page.wait_for_timeout(10)
-    assert len(transfers) == before_reload + 1
-
-
-def test_refreshing_a_cached_document_keeps_the_readers_scroll_range(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path
-) -> None:
-    document = tmp_path / "cached-scroll.md"
-    (tmp_path / "figure.png").write_bytes(_png(8, 6))
-    body = "# Cached reading position\n\n" + ("A readable paragraph. " * 30 + "\n\n") * 200
-    tail = "\n\n![Final figure](figure.png)\n"
-    document.write_text(body + "## Original ending\n" + tail)
-    leika_server.gui.add_preview_button("Read cached scroll", document)
-    dialog = _press(leika_page, "Read cached scroll")
-    expect(dialog.locator("img")).to_have_count(1)
-    expect(dialog.get_by_role("link", name="Download cached-scroll.md")).to_be_visible()
-    _close(leika_page)
-
-    _press(leika_page, "Read cached scroll")
-    expect(dialog.locator("img")).to_have_count(1)
-    frame = _frame(leika_page)
-    frame.evaluate("el => { el.scrollTop = el.scrollHeight / 2; }")
-    _settle(leika_page)
-    # Sample the lowest scroll position on every frame through the refresh.
-    initial = frame.evaluate(
-        """el => {
-            window.minimumCachedScroll = el.scrollTop;
-            window.sampleCachedScroll = true;
-            const sample = () => {
-                window.minimumCachedScroll = Math.min(window.minimumCachedScroll, el.scrollTop);
-                if (window.sampleCachedScroll) requestAnimationFrame(sample);
-            };
-            requestAnimationFrame(sample);
-            return el.scrollTop;
-        }"""
-    )
-    assert initial > 1000
-    document.write_text(body + "## Updated ending\n" + tail)
-    expect(dialog.get_by_role("heading", name="Updated ending")).to_have_count(1, timeout=10_000)
-    _settle(leika_page)
-    minimum = leika_page.evaluate(
-        "() => { window.sampleCachedScroll = false; return window.minimumCachedScroll; }"
-    )
-    assert minimum == pytest.approx(initial, abs=2)
-    assert frame.evaluate("el => el.scrollTop") == pytest.approx(initial, abs=2)
-
-
-def test_reopened_document_mounts_early_figures_before_the_tail_and_keeps_anchors(
-    leika_server: leika.Server, page: Page, tmp_path: Path
-) -> None:
-    (tmp_path / "figure.png").write_bytes(_png(8, 6))
-    document = tmp_path / "batches.md"
-    document.write_text(
-        "# Cached batches\n\n![Early figure](figure.png)\n\n[Jump to the end](#end)\n\n"
-        + "A later paragraph.\n\n" * 2000
-        + "## End\n\nFinal paragraph.\n"
-    )
-    page.add_init_script("""document.addEventListener('load', event => {
-        if (event.target instanceof HTMLImageElement && event.target.alt === 'Early figure') {
-            window.earlyFigureParagraphs = document.querySelectorAll('[role=dialog] .typeset p').length;
-        }
-    }, true);""")
-    leika_server.gui.add_preview_button("Cached batches", lambda _: document)
-    page.goto(leika_server.url)
-    dialog = _press(page, "Cached batches")
-    end = dialog.get_by_role("heading", name="End", exact=True)
-    expect(end).to_have_count(1)
-    expect(dialog.get_by_role("img", name="Early figure")).to_have_js_property("naturalWidth", 8)
-    _close(page)
-    page.evaluate("window.earlyFigureParagraphs = null")
-    _press(page, "Cached batches")
-    page.wait_for_function("window.earlyFigureParagraphs !== null")
-    assert page.evaluate("window.earlyFigureParagraphs") < 1000
-    dialog.get_by_role("link", name="Jump to the end").click()
-    expect(end).to_be_in_viewport()
+    wait_until(lambda: len(transfers) == before_reload + 1, timeout=5)
 
 
 def _settled_rect(page: Page) -> dict[str, int]:
@@ -928,11 +853,8 @@ def _opened_size(page: Page, label: str) -> tuple[int, int]:
     return (rect["width"], rect["height"])
 
 
-def test_media_opens_at_its_own_shape_and_can_fill_the_window(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
     """Full window is remembered per preview, across closing and reopening."""
-    gui = leika_server.gui
     gui.add_preview_button("Show wide", _png(600, 200), filename="wide.png")
     gui.add_preview_button("Show tall", _png(200, 600), filename="tall.png")
     gui.add_preview_button("Show notes", b"# Hi\n", filename="notes.md")
@@ -987,16 +909,12 @@ def test_media_opens_at_its_own_shape_and_can_fill_the_window(
     assert _opened_size(leika_page, "Show tall") == tall
 
 
-def test_only_the_document_scrolls_not_the_dialog_around_it(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_only_the_document_scrolls_not_the_dialog_around_it(gui, leika_page):
     # Layout sizes the frame, so a title a long name wraps cannot make the popup a second
     # scroller, and overscroll containment keeps a document's end from scrolling the dialog.
     name = "a-report-with-a-name-long-enough-to-wrap-the-title-twice-over.md"
     body = "\n\n".join(f"Paragraph {index} of the report." for index in range(120))
-    leika_server.gui.add_preview_button(
-        "Show report", f"# Report\n\n{body}\n".encode(), filename=name
-    )
+    gui.add_preview_button("Show report", f"# Report\n\n{body}\n".encode(), filename=name)
 
     dialog = _press(leika_page, "Show report")
     expect(dialog).to_contain_text(name)
@@ -1008,25 +926,21 @@ def test_only_the_document_scrolls_not_the_dialog_around_it(
     assert dialog.evaluate(overflow) == 0, "the popup itself should not scroll"
 
     frame.hover()
-    for _ in range(30):
-        leika_page.mouse.wheel(0, 400)
-    leika_page.wait_for_timeout(200)
-    assert frame.evaluate("el => el.scrollTop") > 0
-    assert dialog.evaluate("el => el.scrollTop") == 0
-    for _ in range(30):
-        leika_page.mouse.wheel(0, -400)
-    leika_page.wait_for_timeout(200)
-    assert dialog.evaluate("el => el.scrollTop") == 0
+    for delta in (400, -400):
+        for _ in range(30):
+            leika_page.mouse.wheel(0, delta)
+        leika_page.wait_for_timeout(200)
+        if delta > 0:
+            assert frame.evaluate("el => el.scrollTop") > 0
+        assert dialog.evaluate("el => el.scrollTop") == 0
 
 
-def test_a_watched_file_is_shown_again_in_place_when_rewritten(
-    leika_server: leika.Server, leika_page: Page, tmp_path: Path
-) -> None:
+def test_a_watched_file_is_shown_again_in_place_when_rewritten(gui, leika_page, tmp_path):
     """A preview follows its file unprompted, in the same dialog and at the reader's place."""
     log = tmp_path / "log.txt"
     steps = "\n".join(f"step {index:04d}  loss=0.5" for index in range(400))
     log.write_text(f"status: running\n{steps}")
-    leika_server.gui.add_preview_button("Show log", log)
+    gui.add_preview_button("Show log", log)
 
     dialog = _press(leika_page, "Show log")
     expect(dialog).to_contain_text("step 0399")
@@ -1041,9 +955,7 @@ def test_a_watched_file_is_shown_again_in_place_when_rewritten(
     assert frame.evaluate("el => el.scrollTop") == 600
 
 
-def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(gui, leika_page):
     """Computed contents cannot be watched, so the Reload corner is a press."""
     presses = 0
 
@@ -1052,7 +964,7 @@ def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(
         presses += 1
         return f"# Reading {presses}\n".encode()
 
-    leika_server.gui.add_preview_button("Show reading", content, filename="reading.md")
+    gui.add_preview_button("Show reading", content, filename="reading.md")
     dialog = _press(leika_page, "Show reading")
     expect(dialog).to_contain_text("Reading 1")
     reload = dialog.get_by_role("button", name="Reload")
@@ -1111,38 +1023,47 @@ def _marked(page: Page) -> list[str]:
     return _contents(page).locator("a[aria-current]").all_inner_texts()
 
 
-def test_a_document_lists_its_contents_where_there_is_room(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_a_document_lists_its_contents_where_there_is_room_and_remembers_it_per_file(
+    gui, leika_page
+):
     """The contents list: offered by headings, shown beside the document where
-    there is room, marking the section at the top of the view."""
-    leika_page.set_viewport_size({"width": 900, "height": 800})
-    leika_server.gui.add_preview_button("Show notes", CONTENTS_DOCUMENT, filename="notes.md")
-    address = leika_page.url
+    there is room, marking the section at the top of the view. It and full
+    window are remembered per file across reloads."""
+    page = leika_page
+    page.set_viewport_size({"width": 900, "height": 800})
+    gui.add_preview_button("Show notes", CONTENTS_DOCUMENT, filename="notes.md")
+    gui.add_preview_button("Show other", CONTENTS_DOCUMENT, filename="other.md")
+    address = page.url
+    dialog = _dialog(page)
+    contents = _contents(page)
+    show = dialog.get_by_role("button", name="Show contents")
+    hide = dialog.get_by_role("button", name="Hide contents")
 
-    dialog = _press(leika_page, "Show notes")
+    _press(page, "Show notes")
     expect(dialog).to_contain_text("Training report")
-    expect(_contents(leika_page)).to_have_count(0)
+    expect(contents).to_have_count(0)
+    expect(show).to_have_attribute("aria-pressed", "false")
     # Offered for the headings; whether there is room is a question CSS answers.
-    contents = _show_contents(leika_page)
+    show.click()
+    expect(hide).to_have_attribute("aria-pressed", "true")
     expect(contents).to_be_hidden()
-    leika_page.set_viewport_size({"width": 1400, "height": 800})
+    page.set_viewport_size({"width": 1400, "height": 800})
     expect(contents).to_be_visible()
     # Three levels down from the shallowest heading, and no further.
     expect(contents.get_by_role("link")).to_have_text(
         ["Training report", "Setup", "Seeds", "Results"]
     )
-    _settle(leika_page)
+    _settle(page)
     assert contents.evaluate(
         "(list, text) => list.getBoundingClientRect().left >= text.getBoundingClientRect().right",
         dialog.locator(".typeset > p").first.element_handle(),
     ), "the list belongs in the right-hand margin"
-    assert _marked(leika_page) == ["Training report"]
+    assert _marked(page) == ["Training report"]
 
-    frame = _frame(leika_page)
+    frame = _frame(page)
     dialog.get_by_role("heading", name="Setup").evaluate(_SCROLL_TO, 0)
     expect(contents.get_by_role("link", name="Setup")).to_have_attribute("aria-current", "true")
-    assert _marked(leika_page) == ["Setup"]
+    assert _marked(page) == ["Setup"]
     # Colour marks the section; entries have no left rule.
     styles = contents.evaluate(
         """el => ({
@@ -1158,84 +1079,58 @@ def test_a_document_lists_its_contents_where_there_is_room(
     # An entry is followed like a link in the file, and the list stays put.
     contents.get_by_role("link", name="Results").click()
     expect(contents.get_by_role("link", name="Results")).to_have_attribute("aria-current", "true")
-    assert leika_page.url == address
+    assert page.url == address
     sticky = (
         "el => Math.round(el.getBoundingClientRect().top - el.closest("
         "'[data-slot=\"file-preview-reading-frame\"]').getBoundingClientRect().top)"
     )
     assert contents.evaluate(sticky) == 0
     frame.evaluate("el => { el.scrollTop = 0; }")
-    expect(contents.get_by_role("link", name="Training report")).to_have_attribute(
-        "aria-current", "true"
-    )
+    first_entry = contents.get_by_role("link", name="Training report")
+    expect(first_entry).to_have_attribute("aria-current", "true")
+    _close(page)
 
-
-def test_contents_and_full_window_are_remembered_per_file_across_reloads(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
-    leika_page.set_viewport_size({"width": 1400, "height": 800})
-    leika_server.gui.add_preview_button("Show notes", CONTENTS_DOCUMENT, filename="notes.md")
-    leika_server.gui.add_preview_button("Show other", CONTENTS_DOCUMENT, filename="other.md")
-    dialog = _dialog(leika_page)
-    show = dialog.get_by_role("button", name="Show contents")
-    hide = dialog.get_by_role("button", name="Hide contents")
-
-    _press(leika_page, "Show notes")
-    expect(show).to_have_attribute("aria-pressed", "false")
-    show.click()
-    expect(hide).to_have_attribute("aria-pressed", "true")
-    _close(leika_page)
-
-    _press(leika_page, "Show notes")
-    expect(_contents(leika_page)).to_be_visible()
+    _press(page, "Show notes")
+    expect(contents).to_be_visible()
     # A remembered list mounts with the popup. Its first heading measurement
     # must be settled and to scale: just above Seeds is still Setup.
-    _settle(leika_page)
+    _settle(page)
     # 40px: clear of the section line's 24px arrival slack whatever the fonts.
     dialog.get_by_role("heading", name="Seeds").evaluate(_SCROLL_TO, 40)
-    expect(_contents(leika_page).get_by_role("link", name="Setup")).to_have_attribute(
-        "aria-current", "true"
-    )
-    leika_page.get_by_role("button", name="Fill the window").click()
-    _close(leika_page)
+    expect(contents.get_by_role("link", name="Setup")).to_have_attribute("aria-current", "true")
+    page.get_by_role("button", name="Fill the window").click()
+    _close(page)
 
-    _press(leika_page, "Show other")
+    _press(page, "Show other")
     expect(dialog).to_contain_text("Training report")
-    expect(_contents(leika_page)).to_have_count(0)
+    expect(contents).to_have_count(0)
     expect(dialog).not_to_have_attribute("data-preview-fullscreen", "true")
-    _close(leika_page)
+    _close(page)
 
-    leika_page.reload()
-    _press(leika_page, "Show notes")
+    page.reload()
+    _press(page, "Show notes")
     expect(dialog).to_have_attribute("data-preview-fullscreen", "true")
     expect(hide).to_have_attribute("aria-pressed", "true")
-    expect(_contents(leika_page)).to_be_visible()
+    expect(contents).to_be_visible()
     # Turning both back off removes the file from the stored sets.
-    leika_page.get_by_role("button", name="Exit full window").click()
+    page.get_by_role("button", name="Exit full window").click()
     hide.click()
-    _close(leika_page)
+    _close(page)
 
-    leika_page.reload()
-    _press(leika_page, "Show notes")
+    page.reload()
+    _press(page, "Show notes")
     expect(show).to_have_attribute("aria-pressed", "false")
     expect(dialog).not_to_have_attribute("data-preview-fullscreen", "true")
-    expect(_contents(leika_page)).to_have_count(0)
+    expect(contents).to_have_count(0)
 
 
-def test_the_contents_mark_stays_on_screen_without_taking_the_lists_scroll(
-    leika_server: leika.Server, leika_page: Page
-) -> None:
+def test_the_contents_mark_stays_on_screen_without_taking_the_lists_scroll(gui, leika_page):
     leika_page.set_viewport_size({"width": 1400, "height": 800})
     sections = "".join(f"## Section {index}\n\nOne line about it.\n\n" for index in range(40))
-    gui = leika_server.gui
-    gui.add_preview_button(
-        "Show sections", f"# Report\n\n{_FILLER}{sections}".encode(), filename="sections.md"
-    )
-    gui.add_preview_button(
-        "Show short",
-        b"# Report\n\nOne paragraph.\n\n## Files\n\nAnd one more.\n",
-        filename="short.md",
-    )
+    sections_document = f"# Report\n\n{_FILLER}{sections}".encode()
+    gui.add_preview_button("Show sections", sections_document, filename="sections.md")
+    short = b"# Report\n\nOne paragraph.\n\n## Files\n\nAnd one more.\n"
+    gui.add_preview_button("Show short", short, filename="short.md")
     gui.add_preview_button("Show flat", CONTENTS_DOCUMENT.replace(b"#", b""), filename="flat.md")
     gui.add_preview_button("Show shot", _png(200, 120), filename="shot.png")
     dialog = _dialog(leika_page)

@@ -1,11 +1,10 @@
-"""Empty slots and renderer transitions preserve the browser workspace."""
+"""Empty slots, loading states and renderer transitions preserve the browser workspace."""
 
 import numpy as np
+import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP
-
-VIDEOS = "[...document.querySelectorAll('video')]"
+from .utils import CLIP, VIDEOS, box
 
 
 def geometry(page):
@@ -99,3 +98,89 @@ def test_clear_releases_iframe_and_preserves_loading_bindings(leika_server, leik
     pane.set_image(np.zeros((10, 12, 3), np.uint8), loading=False)
     expect(page.locator('[data-viewport-pane="preview"] img')).to_be_visible()
     expect(page.get_by_text("Waiting", exact=True)).to_have_count(0)
+
+
+def test_pane_loading_overlays_content_without_changing_layout_or_remounting(
+    leika_server, leika_page
+):
+    handle = leika_server.panes.add_image(
+        np.zeros((12, 16, 3), dtype=np.uint8), pane_id="video", title="Video", loading=True
+    )
+    pane = leika_page.locator('[data-viewport-pane="video"]')
+    image = pane.locator("img")
+    overlay = pane.locator("[data-viewport-pane-loading]")
+    renderer = pane.locator("[data-viewport-pane-renderer]")
+    expect(pane).to_have_attribute("aria-busy", "true")
+    expect(overlay).to_have_attribute("aria-label", "Loading")
+    expect(image).to_have_count(1)
+    before = box(pane)
+    image.evaluate("element => { element.dataset.mountIdentity = 'kept'; }")
+
+    # The renderer is its own low stacking context, so a library's very high
+    # z-index content cannot escape over the loading overlay.
+    expect(renderer).to_have_css("z-index", "0")
+    renderer.evaluate(
+        """element => {
+          const content = document.createElement("button");
+          Object.assign(content.style, {position: "absolute", inset: "0", zIndex: "2147483647"});
+          element.append(content);
+        }"""
+    )
+    assert overlay.evaluate(
+        """element => {
+          const bounds = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(
+            bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+        }"""
+    )
+    renderer.evaluate("element => element.lastElementChild.remove()")
+
+    handle.loading = "Indexing · 2,048 frames"
+    expect(overlay).to_have_text("Indexing · 2,048 frames")
+    handle.update(np.full((24, 32, 3), 127, dtype=np.uint8), loading=False)
+    expect(overlay).to_have_count(0)
+    expect(pane).not_to_have_attribute("aria-busy", "true")
+    expect(image).to_have_attribute("data-mount-identity", "kept")
+    assert box(pane) == before
+
+
+@pytest.mark.matplotlib
+def test_matplotlib_pane_renders_svg_and_rescales_without_a_redraw(leika_server, leika_page):
+    """The figure arrives as an SVG blob, so the browser rescales it without
+    Python sending a new figure."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    figure, axes = plt.subplots()
+    axes.plot([0, 1, 2], [1, 3, 2])
+    axes.set_title("First figure")
+    try:
+        handle = leika_server.panes.add_matplotlib(figure, pane_id="figure", title="Figure")
+        pane = leika_page.locator('[data-viewport-pane="figure"]')
+        image = leika_page.locator('[data-viewport-pane-content="figure"] img')
+        expect(leika_page.locator('[data-viewport-pane-title="figure"]')).to_have_text("Figure")
+        expect(image).to_have_count(1)
+        source = image.get_attribute("src")
+        assert source is not None and source.startswith("blob:")
+        assert image.evaluate("async (el) => (await (await fetch(el.src)).blob()).type") == (
+            "image/svg+xml"
+        )
+
+        before = box(image)["width"]
+        leika_page.set_viewport_size({"width": 700, "height": 600})
+        # The pane follows the viewport through a ResizeObserver, a frame or more later.
+        leika_page.wait_for_function(
+            """(width) => document.querySelector('[data-viewport-pane-content="figure"] img')
+                .getBoundingClientRect().width !== width""",
+            arg=before,
+        )
+        assert image.get_attribute("src") == source
+
+        image.evaluate("element => { element.dataset.leikaImageIdentity = 'kept'; }")
+        axes.set_title("Second figure")
+        handle.update(figure)
+        expect(image).not_to_have_attribute("src", source)
+        expect(image).to_have_attribute("data-leika-image-identity", "kept")
+        expect(image).to_have_count(1)
+        handle.remove()
+        expect(pane).to_have_count(0)
+    finally:
+        plt.close(figure)

@@ -26,10 +26,10 @@ def wait_for_shift(page: Page, content: Locator, pixels: float) -> None:
     )
 
 
-def test_overflowing_read_only_text_scrolls_only_while_hovered(leika_server, leika_page):
+def test_overflowing_read_only_text_scrolls_only_while_hovered(gui, leika_page):
     long_value = "A read-only value long enough to overflow its narrow control panel row"
-    summary = leika_server.gui.add_text("Summary", long_value, editable=False)
-    leika_server.gui.add_text("Result", "OK", editable=False)
+    summary = gui.add_text("Summary", long_value, editable=False)
+    gui.add_text("Result", "OK", editable=False)
 
     def surface(label: str) -> Locator:
         return find_gui_row(leika_page, label).locator(
@@ -71,16 +71,14 @@ def test_overflowing_read_only_text_scrolls_only_while_hovered(leika_server, lei
 
 
 @pytest.mark.parametrize("searchable", [False, True])
-def test_checklist_and_open_selection_option_use_the_same_hover_cycle(
-    searchable, leika_server, leika_page
-):
+def test_checklist_and_open_selection_option_use_the_same_hover_cycle(searchable, gui, leika_page):
     # Longer than the 32rem an open menu may widen to, so the option overflows.
     value = (
         "A shared long value that overflows the checklist row, the closed trigger, "
         "and the open menu even at its widest"
     )
-    leika_server.gui.add_list("Tasks", [value], frozen=True, mark="check")
-    leika_server.gui.add_dropdown("Choice", options=("Short", value), searchable=searchable)
+    gui.add_list("Tasks", [value], frozen=True, mark="check")
+    gui.add_dropdown("Choice", options=("Short", value), searchable=searchable)
 
     def expect_shared_cycle(surface: Locator) -> None:
         expect(surface).to_have_attribute(OVERFLOW, "")
@@ -113,8 +111,8 @@ def test_checklist_and_open_selection_option_use_the_same_hover_cycle(
     assert option.evaluate("element => element.scrollWidth <= element.clientWidth")
 
 
-def test_editable_radio_text_scrolls_on_hover_but_clicks_from_its_prefix(leika_server, leika_page):
-    leika_server.gui.add_list(
+def test_editable_radio_text_scrolls_on_hover_but_clicks_from_its_prefix(gui, leika_page):
+    gui.add_list(
         "Editable",
         ["An editable value long enough to travel well beyond its narrow field"],
         mark="radio",

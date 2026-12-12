@@ -1,16 +1,14 @@
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, box, wait_for_scheme
-
-VIDEOS = "[...document.querySelectorAll('video')]"
+from .utils import CLIP, VIDEOS, box, wait_for_scheme
 
 
 def wait_for_video(page, condition: str) -> None:
     page.wait_for_function(f"(v => v && ({condition}))(document.querySelector('video'))")
 
 
-def test_video_live_replay_seek_and_player_identity(leika_page, leika_server):
+def test_video_live_replay_seek_player_identity_and_visibility(leika_page, leika_server):
     pane = leika_server.panes.add_video(CLIP, pane_id="video", title="Task")
     video = leika_page.locator("video")
     expect(video).to_have_count(1)
@@ -30,27 +28,21 @@ def test_video_live_replay_seek_and_player_identity(leika_page, leika_server):
         expect(other.locator("video")).to_have_attribute("aria-label", "Renamed task")
     finally:
         other.close()
-    pane.remove()
-    expect(video).to_have_count(0)
 
-
-def test_video_manual_pause_survives_visibility(leika_page, leika_server):
-    pane = leika_server.panes.add_video(CLIP, pane_id="video", title="Task")
-    video = leika_page.locator("video")
-    wait_for_video(leika_page, "v.currentTime > .1")
-    video.evaluate("v => { window.pausedVideo = v; v.pause(); }")
+    # A manual pause survives hiding the pane; a playing video resumes.
     pane.visible = False
     expect(video).not_to_be_visible()
     pane.visible = True
     expect(video).to_be_visible()
     leika_page.wait_for_timeout(300)
-    assert video.evaluate("v => v === window.pausedVideo && v.paused")
-
+    assert video.evaluate("v => v === window.originalVideo && v.paused")
     video.evaluate("v => v.play()")
     pane.visible = False
     wait_for_video(leika_page, "v.paused")
     pane.visible = True
     wait_for_video(leika_page, "!v.paused")
+    pane.remove()
+    expect(video).to_have_count(0)
 
 
 def test_grid_players_are_independent_and_controls_optional(leika_page, leika_server):

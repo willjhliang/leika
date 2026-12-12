@@ -23,10 +23,9 @@ def assert_inside_viewport(page: Page, locator: Locator) -> None:
 
 
 @pytest.mark.parametrize("width", [320, 960])
-def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_server, page):
+def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_server, gui, page):
     kinds = ("button", "button-group", "toggle-group", "folder", "tabs", "image")
     labels = {kind: f"{kind}_" + "A_very_long_option_or_label_" * 6 for kind in kinds}
-    gui = leika_server.gui
     gui.add_button(labels["button"])
     gui.add_button((labels["button-group"], "Short"), label="Buttons")
     gui.add_toggle((labels["toggle-group"], "Short"), label="Toggles")
@@ -58,10 +57,10 @@ def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_serve
 
 
 @pytest.mark.parametrize("layout", ["floating", "left", "right"])
-def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server, page):
-    leika_server.gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
+def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server, gui, page):
+    gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
     for index in range(60):
-        leika_server.gui.add_checkbox(f"Control {index + 1}", initial_value=index % 2 == 0)
+        gui.add_checkbox(f"Control {index + 1}", initial_value=index % 2 == 0)
     open_leika(page, leika_server.url)
     panel = page.get_by_test_id("control-panel")
     expect(panel).to_have_attribute("data-leika-placement", layout)
@@ -86,15 +85,15 @@ def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server,
     assert_inside_viewport(page, panel)
 
 
-def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(leika_server, leika_page):
+def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     page = leika_page
-    with leika_server.gui.add_folder("First folder"):
-        leika_server.gui.add_slider("Spacing", min=0.0, max=1.0, step=0.01, initial_value=0.5)
-    with leika_server.gui.add_folder("Second folder"):
-        leika_server.gui.add_vector("Vector", initial_value=(1.0, 2.0, 3.0))
-    with leika_server.gui.add_folder("Tall section"):
+    with gui.add_folder("First folder"):
+        gui.add_slider("Spacing", min=0.0, max=1.0, step=0.01, initial_value=0.5)
+    with gui.add_folder("Second folder"):
+        gui.add_vector("Vector", initial_value=(1.0, 2.0, 3.0))
+    with gui.add_folder("Tall section"):
         for index in range(36):
-            leika_server.gui.add_checkbox(f"Tall control {index + 1}", initial_value=True)
+            gui.add_checkbox(f"Tall control {index + 1}", initial_value=True)
     last = page.get_by_text("Tall control 36", exact=True)
     expect(last).to_be_attached()
 
@@ -152,17 +151,15 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(leika_server, lei
     assert bounds["x"] + bounds["width"] <= 240.5
 
 
-def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(
-    leika_server, leika_page
-):
+def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(gui, leika_page):
     page = leika_page
-    leika_server.gui.configure_theme(control_layout="floating", theme="dark")
-    tabs = leika_server.gui.add_tab_group()
+    gui.configure_theme(control_layout="floating", theme="dark")
+    tabs = gui.add_tab_group()
     with tabs.add_tab("First mount"):
-        leika_server.gui.add_html("<span data-tab-mount-sentinel>original</span>")
-        field = leika_server.gui.add_text("Nested content", initial_value="ready")
+        gui.add_html("<span data-tab-mount-sentinel>original</span>")
+        field = gui.add_text("Nested content", initial_value="ready")
     with tabs.add_tab("Second mount"):
-        leika_server.gui.add_text(None, "Second panel", editable=False, markdown=True)
+        gui.add_text(None, "Second panel", editable=False, markdown=True)
 
     panel = page.get_by_test_id("control-panel")
     first_tab = page.get_by_role("tab", name="First mount", exact=True)
@@ -193,11 +190,11 @@ def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(
     expect(textbox).to_have_value("updated")
 
 
-def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, page):
+def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, gui, page):
     """Wrapping rather than scrolling: a tab or option cut off at an edge with
     no scrollbar is one nobody can read or knows is there."""
-    leika_server.gui.configure_theme(theme="dark")
-    tabs = leika_server.gui.add_tab_group()
+    gui.configure_theme(theme="dark")
+    tabs = gui.add_tab_group()
     tab_labels = (
         "Overview dashboard",
         "Experiment controls",
@@ -206,16 +203,14 @@ def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, page):
     )
     for index, label in enumerate(tab_labels):
         with tabs.add_tab(label):
-            leika_server.gui.add_text(
-                None, f"Panel content {index + 1}", editable=False, markdown=True
-            )
+            gui.add_text(None, f"Panel content {index + 1}", editable=False, markdown=True)
     options = (
         "Interactive preview",
         "Publication quality",
         "Diagnostic overlay",
         "Presentation mode",
     )
-    leika_server.gui.add_button(options, label="Many modes")
+    gui.add_button(options, label="Many modes")
 
     # 320px is the phone layout.
     page.set_viewport_size({"width": 320, "height": 700})
@@ -247,18 +242,16 @@ def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_nested_sections_expand_and_collapse(leika_server, leika_page):
+def test_nested_sections_expand_and_collapse(gui, leika_page):
     page = leika_page
-    with leika_server.gui.add_folder("Outer section"):
-        leika_server.gui.add_text("Outer input", initial_value="outer")
-        with leika_server.gui.add_folder("Inner section"):
-            leika_server.gui.add_slider(
-                "Inner input", min=0.0, max=1.0, step=0.1, initial_value=0.5
-            )
-            with leika_server.gui.add_folder("Deep section"):
-                leika_server.gui.add_checkbox("Deep input", initial_value=True)
-    with leika_server.gui.add_folder("Sibling section"):
-        leika_server.gui.add_text("Sibling input", initial_value="sibling")
+    with gui.add_folder("Outer section"):
+        gui.add_text("Outer input", initial_value="outer")
+        with gui.add_folder("Inner section"):
+            gui.add_slider("Inner input", min=0.0, max=1.0, step=0.1, initial_value=0.5)
+            with gui.add_folder("Deep section"):
+                gui.add_checkbox("Deep input", initial_value=True)
+    with gui.add_folder("Sibling section"):
+        gui.add_text("Sibling input", initial_value="sibling")
 
     def section(name: str) -> Locator:
         return page.get_by_text(name, exact=True).locator(

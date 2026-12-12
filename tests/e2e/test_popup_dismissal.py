@@ -52,10 +52,7 @@ def click_scene_twice(page, scene, closed) -> None:
 @pytest.mark.parametrize(
     "kind", ["select", "searchable", "settings", "connection", "color", "folder", "form"]
 )
-def test_popups_dismiss_over_an_iframe_without_clicking_through(
-    kind, leika_server, leika_page, scene
-):
-    gui = leika_server.gui
+def test_popups_dismiss_over_an_iframe_without_clicking_through(kind, gui, leika_page, scene):
     gui.add_text("Persistent", "unchanged")
     persistent = find_gui_row(leika_page, "Persistent").get_by_role("textbox")
     expect(persistent).to_be_visible()
@@ -85,11 +82,9 @@ def test_popups_dismiss_over_an_iframe_without_clicking_through(
 
 
 @pytest.mark.parametrize("searchable", [False, True])
-def test_nested_dropdown_selection_and_dismissal(searchable, leika_server, leika_page, scene):
-    with leika_server.gui.add_folder("Popup", popup=True):
-        dropdown = leika_server.gui.add_dropdown(
-            "Choice", ("First", "Second"), searchable=searchable
-        )
+def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, scene):
+    with gui.add_folder("Popup", popup=True):
+        dropdown = gui.add_dropdown("Choice", ("First", "Second"), searchable=searchable)
     outer_trigger = leika_page.locator("[data-leika-popup-trigger]")
     outer_trigger.click()
     parent = leika_page.locator("[data-leika-popup-popover]")

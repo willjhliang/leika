@@ -40,6 +40,11 @@ def leika_server(request: pytest.FixtureRequest) -> Generator[leika.Server, None
 
 
 @pytest.fixture()
+def gui(leika_server: leika.Server) -> leika.GuiApi:
+    return leika_server.gui
+
+
+@pytest.fixture()
 def page_errors() -> list[str]:
     """Uncaught errors in the test's page; any of them fails the test."""
     return []

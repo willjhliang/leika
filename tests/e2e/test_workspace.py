@@ -170,7 +170,8 @@ def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_
 
 def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     """Zoom is browser-local: the header button, a header double-click and
-    Mod+E toggle it, and Escape restores unless a popup takes the key."""
+    Mod+E toggle it, and Escape restores unless a popup takes the key. Header
+    focus rings show only for the keyboard."""
     page = leika_page
     leika_server.gui.add_dropdown("Choice", options=("alpha", "beta"))
     row = leika_server.panes.add_row()
@@ -259,16 +260,9 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     expect(pane(page, "first")).to_be_visible()
     expect(page.locator("[data-viewport-pane-zoomed]")).to_have_count(0)
 
-
-def test_header_focus_ring_shows_only_for_the_keyboard(leika_server, leika_page):
-    page = leika_page
-    row = leika_server.panes.add_row()
-    row.add_pane(pane_id="first", title="First")
-    row.add_pane(pane_id="second", title="Second")
+    # The header's focus ring shows only for the keyboard.
     header = pane(page, "first", "-header")
     zoomed = page.locator('[data-viewport-pane-zoomed="true"]')
-    expect(pane(page, "second")).to_be_visible()
-    # Left of the floating control panel, which covers the canvas's top right.
     grip = {"x": 60, "y": 16}
 
     def focus() -> list[object]:

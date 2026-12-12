@@ -13,9 +13,11 @@ def tab(page: Page, name: str) -> Locator:
     return page.get_by_role("tablist", name="Pages").get_by_role("tab", name=name, exact=True)
 
 
-def test_a_single_page_has_no_tab_bar(leika_server, page):
+def test_page_tabs_switch_scoped_panes_and_restore_the_active_page(leika_server, page):
     """With nowhere to switch there is no bar, and the panel header names the
-    one page instead."""
+    one page instead. Pages may reuse pane IDs without sharing content, and
+    the browser remembers which one it showed."""
+    leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="shared", title="Main pane")
     open_leika(page, leika_server.url)
     expect(page.locator("[data-leika-page-tabs]")).to_have_count(0)
     expect(page.get_by_role("tablist", name="Pages")).to_have_count(0)
@@ -24,19 +26,10 @@ def test_a_single_page_has_no_tab_bar(leika_server, page):
     expect(title).to_be_visible()
     expect(title).to_have_text("Main")
 
-
-def test_page_tabs_switch_scoped_panes_and_restore_the_active_page(leika_server, page):
-    """Pages may reuse pane IDs without sharing content, and the browser
-    remembers which one it showed."""
     analysis = leika_server.pages.add("Analysis", page_id="analysis")
     leika_server.pages.add("Rollouts", page_id="rollouts")
-    leika_server.panes.add_image(
-        np.zeros((8, 8, 3), dtype=np.uint8), pane_id="shared", title="Main pane"
-    )
-    analysis.panes.add_image(
-        np.full((8, 8, 3), 255, dtype=np.uint8), pane_id="shared", title="Analysis pane"
-    )
-    open_leika(page, leika_server.url)
+    white = np.full((8, 8, 3), 255, np.uint8)
+    analysis.panes.add_image(white, pane_id="shared", title="Analysis pane")
     shared_title = page.locator('[data-viewport-pane-title="shared"]')
 
     # One tab per page in the server's order, across the top of the canvas
@@ -245,24 +238,22 @@ def assert_page_refreshing(page: Page, refreshing: bool) -> None:
     assert padding == ["4px", "8px"]
     expect(page.locator("[data-viewport-page-refreshing]")).to_have_count(0)
     expect(live_status).to_have_count(1)
+    status, announcement = ("Loading", "Loading page") if refreshing else ("Connected", "")
+    expect(connection).to_have_attribute(
+        "aria-label", f"{announcement or status}; connection details"
+    )
+    expect(label).to_have_text(status)
+    expect(spinner).to_have_count(1 if refreshing else 0)
+    expect(live_status).to_have_text(announcement)
+    expect(workspace).to_have_attribute("aria-busy", "true" if refreshing else "false")
     if refreshing:
         expect(connection).to_have_attribute("data-leika-page-refreshing", "true")
-        expect(connection).to_have_attribute("aria-label", "Loading page; connection details")
-        expect(label).to_have_text("Loading")
-        expect(spinner).to_have_count(1)
         assert spinner.evaluate("e => getComputedStyle(e).color") == label.evaluate(
             "e => getComputedStyle(e).color"
         )
-        expect(live_status).to_have_text("Loading page")
-        expect(workspace).to_have_attribute("aria-busy", "true")
         expect(canvas).to_have_attribute("inert", "")
     else:
         expect(connection).not_to_have_attribute("data-leika-page-refreshing", "true")
-        expect(connection).to_have_attribute("aria-label", "Connected; connection details")
-        expect(label).to_have_text("Connected")
-        expect(spinner).to_have_count(0)
-        expect(live_status).to_have_text("")
-        expect(workspace).to_have_attribute("aria-busy", "false")
         expect(canvas).not_to_have_attribute("inert", "")
 
 

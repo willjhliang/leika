@@ -33,11 +33,10 @@ def click_selection_corner(selection: Locator) -> None:
     selection.click(position={"x": box(selection)["width"] - 8, "y": 8})
 
 
-def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(
-    leika_server, leika_page
-):
-    color = leika_server.gui.add_color("Plot color", initial_value=(10, 20, 30))
-    leika_server.gui.add_color("Disabled color", initial_value=(40, 50, 60), disabled=True)
+def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(gui, leika_page):
+    color = gui.add_color("Plot color", initial_value=(10, 20, 30))
+    gui.add_color("Disabled color", initial_value=(40, 50, 60), disabled=True)
+    accent = gui.add_color("Accent", initial_value=(38, 38, 38))
 
     plot_trigger = trigger(leika_page, "Plot color")
     expect(plot_trigger).to_have_attribute("data-slot", "popover-trigger")
@@ -101,11 +100,32 @@ def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(
     expect(trigger(leika_page, "Disabled color")).to_be_disabled()
     expect(find_gui_row(leika_page, "Disabled color")).to_have_attribute("data-disabled", "true")
 
+    # Hue is picker state: a grey has none to recover, and hue 360 is the red
+    # of hue 0, so a slider reading its position off the RGB was dead on greys
+    # and jumped to the far left at the far right.
+    accent_picker = open_picker(leika_page, "Accent")
+    hue = accent_picker.get_by_role("slider", name="Hue")
+    expect(hue).to_have_attribute("aria-valuenow", "0")
+    hue.focus()
+    for _ in range(5):
+        hue.press("ArrowRight")
+    expect(hue).to_have_attribute("aria-valuenow", "5")
+    assert accent.value == (38, 38, 38)
+    # Saturating keeps the hue chosen on the grey.
+    click_selection_corner(accent_picker.locator("[data-leika-color-selection]"))
+    wait_until(lambda: accent.value[0] > accent.value[2])
+    expect(hue).to_have_attribute("aria-valuenow", "5")
+    hue.press("End")
+    expect(hue).to_have_attribute("aria-valuenow", "360")
+    slider = accent_picker.locator('[data-leika-color-slider="hue"]')
+    track = box(slider.locator('[data-slot="slider-track"]'))
+    assert box(slider.locator('[data-slot="slider-thumb"]'))["x"] > track["x"] + track["width"] / 2
+    wait_until(lambda: accent.value[0] > 200 and accent.value[1] < 40)
+    hue.press("Escape")
+    expect(accent_picker).to_be_hidden()
 
-def test_color_format_survives_refresh(leika_server, leika_page):
-    leika_server.gui.add_color("Plot color", initial_value=(10, 20, 30))
+    # The format is a stored preference, returning to the default HEX too.
     picker = open_picker(leika_page, "Plot color")
-    # Returning to the default HEX is a stored preference too.
     for name in ("HSL", "HEX"):
         choose_format(leika_page, picker, name)
         leika_page.reload()
@@ -113,13 +133,11 @@ def test_color_format_survives_refresh(leika_server, leika_page):
         expect(picker.locator("[data-leika-color-format]")).to_contain_text(name)
 
 
-def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(
-    leika_server, leika_page
-):
+def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(gui, leika_page):
     page = leika_page
-    leika_server.gui.configure_theme(theme="dark")
+    gui.configure_theme(theme="dark")
     page.wait_for_function('() => document.documentElement.classList.contains("dark")')
-    color = leika_server.gui.add_color("Surface tint", initial_value=(10, 20, 30, 128))
+    color = gui.add_color("Surface tint", initial_value=(10, 20, 30, 128))
     page.set_viewport_size({"width": 240, "height": 700})
     popover = open_picker(page, "Surface tint")
     bounds = box(popover)
@@ -138,6 +156,21 @@ def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(
     assert box(selection)["width"] >= bounds["width"] - 34
     expect(output.first).to_have_value("#0A141E")
     expect(output.nth(1)).to_have_value("50")
+
+    # The block's gradients are sized to one box and painted into a larger one;
+    # with CSS's default `repeat`, each edge showed the opposite edge's color.
+    # Only the dark theme's translucent border lets it show. Take the mean
+    # brightness of each outermost edge, on its middle half, clear of the
+    # rounded corners: brightness runs up from the bottom and saturation right
+    # from white.
+    pixels = iio.imread(selection.screenshot(), extension=".png")[:, :, :3]
+    height, width = pixels.shape[:2]
+    top = pixels[0, width // 4 : -width // 4].mean()
+    bottom = pixels[-1, width // 4 : -width // 4].mean()
+    left = pixels[height // 4 : -height // 4, 0].mean()
+    right = pixels[height // 4 : -height // 4, -1].mean()
+    assert top > bottom + 40, (top, bottom)
+    assert left > right + 40, (left, right)
 
     # The thumbs show their colors, and share the selection thumb's outline.
     hue_thumb = hue.locator("xpath=parent::*")
@@ -212,53 +245,3 @@ def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(
     choose_format(page, picker, "HEX")
     expect(output.first).to_have_value("#030405")
     expect(output.nth(1)).to_have_value("78")
-
-
-def test_hue_survives_greyscale_and_the_far_right(leika_server, leika_page):
-    """Hue is picker state: a grey has none to recover, and hue 360 is the
-    red of hue 0, so a slider reading its position off the RGB was dead on
-    greys and jumped to the far left at the far right."""
-    color = leika_server.gui.add_color("Accent", initial_value=(38, 38, 38))
-    picker = open_picker(leika_page, "Accent")
-    hue = picker.get_by_role("slider", name="Hue")
-
-    expect(hue).to_have_attribute("aria-valuenow", "0")
-    hue.focus()
-    for _ in range(5):
-        hue.press("ArrowRight")
-    expect(hue).to_have_attribute("aria-valuenow", "5")
-    assert color.value == (38, 38, 38)
-    # Saturating keeps the hue chosen on the grey.
-    click_selection_corner(picker.locator("[data-leika-color-selection]"))
-    wait_until(lambda: color.value[0] > color.value[2])
-    expect(hue).to_have_attribute("aria-valuenow", "5")
-
-    hue.press("End")
-    expect(hue).to_have_attribute("aria-valuenow", "360")
-    slider = picker.locator('[data-leika-color-slider="hue"]')
-    track = box(slider.locator('[data-slot="slider-track"]'))
-    assert box(slider.locator('[data-slot="slider-thumb"]'))["x"] > track["x"] + track["width"] / 2
-    wait_until(lambda: color.value[0] > 200 and color.value[1] < 40)
-
-
-def test_the_selection_gradient_does_not_wrap_at_its_edges(leika_server, leika_page):
-    """The block's gradients are sized to one box and painted into a larger
-    one; with CSS's default `repeat`, each edge showed the opposite edge's
-    color. Only the dark theme's translucent border lets it show."""
-    leika_server.gui.configure_theme(theme="dark")
-    leika_server.gui.add_color("Accent", initial_value=(20, 90, 210))
-    expect(leika_page.locator("html")).to_have_class(re.compile(r"\bdark\b"))
-    selection = open_picker(leika_page, "Accent").locator("[data-leika-color-selection]")
-    expect(selection).to_be_visible()
-
-    # Mean brightness of each outermost edge, on its middle half, clear of
-    # the rounded corners.
-    pixels = iio.imread(selection.screenshot(), extension=".png")[:, :, :3]
-    height, width = pixels.shape[:2]
-    top = pixels[0, width // 4 : -width // 4].mean()
-    bottom = pixels[-1, width // 4 : -width // 4].mean()
-    left = pixels[height // 4 : -height // 4, 0].mean()
-    right = pixels[height // 4 : -height // 4, -1].mean()
-    # Brightness runs up from the bottom and saturation right from white.
-    assert top > bottom + 40, (top, bottom)
-    assert left > right + 40, (left, right)

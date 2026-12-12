@@ -4,6 +4,8 @@ read from its effect on the live document."""
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
@@ -13,6 +15,7 @@ from .utils import READY, box, open_leika, wait_for_scheme
 TRIGGER = "[data-leika-settings-trigger]"
 PANE = "[data-leika-settings-pane]"
 POPOVER = "[data-leika-settings-popover]"
+BADGE = "[data-leika-connection-trigger]"
 
 
 def open_settings(page: Page) -> Locator:
@@ -48,11 +51,13 @@ def css_variable(page: Page, name: str) -> str:
     )
 
 
-def test_settings_open_in_a_popout_off_the_gear(leika_server, leika_page):
+def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
+    leika_server, gui, leika_page
+):
     """The popout neither moves nor folds the panel under it, and lines up
     with the panel's rows."""
-    with leika_server.gui.add_folder("Controls"):
-        leika_server.gui.add_checkbox("Enabled", initial_value=True)
+    with gui.add_folder("Controls"):
+        gui.add_checkbox("Enabled", initial_value=True)
     checkbox = leika_page.get_by_role("checkbox", name="Enabled", exact=True)
     expect(checkbox).to_be_visible()
     # Let the folder's opening animation finish before taking the baseline.
@@ -81,12 +86,9 @@ def test_settings_open_in_a_popout_off_the_gear(leika_server, leika_page):
     expect(popover).to_have_attribute("data-slot", "popover-content")
     assert pane.evaluate("""pane => pane.closest('[data-testid="control-panel"]') === null""")
     expect(popover).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
-
     close_settings(leika_page)
     assert leika_page.locator(PANE).count() == 0
 
-
-def test_the_gear_goes_with_the_connection(leika_server, leika_page):
     trigger = leika_page.locator(TRIGGER)
     open_settings(leika_page)
     leika_server.stop()
@@ -97,22 +99,21 @@ def test_the_gear_goes_with_the_connection(leika_server, leika_page):
     expect(leika_page.locator(f"{PANE}:visible")).to_have_count(0)
 
 
-def test_the_gear_reaches_the_docked_and_mobile_chromes(leika_server, page):
-    """Docked right, the gear follows the badge; on the phone it sits beside
-    the sheet's fold button, and opening it does not fold the sheet."""
-    leika_server.gui.configure_theme(control_layout="right")
-    leika_server.gui.add_checkbox("Enabled", initial_value=True)
+def test_the_gear_and_badge_reach_the_docked_and_mobile_chromes(leika_server, gui, page):
+    """Docked right, the gear follows the badge; on the phone both sit beside
+    the sheet's fold button, and opening either does not fold the sheet."""
+    gui.configure_theme(control_layout="right")
+    gui.add_checkbox("Enabled", initial_value=True)
     open_leika(page, leika_server.url)
     expect(page.get_by_test_id("control-panel")).to_have_attribute("data-leika-placement", "right")
     expect(page.locator(TRIGGER)).to_be_visible()
     # One read for both edges: the header re-renders as the connection settles.
     cluster = page.evaluate(
-        """trigger => ({
-            gearLeft: document.querySelector(trigger).getBoundingClientRect().left,
-            pillRight: document.querySelector("[data-leika-connection-trigger]")
-                .getBoundingClientRect().right,
+        """([gear, badge]) => ({
+            gearLeft: document.querySelector(gear).getBoundingClientRect().left,
+            pillRight: document.querySelector(badge).getBoundingClientRect().right,
         })""",
-        TRIGGER,
+        [TRIGGER, BADGE],
     )
     assert cluster["pillRight"] <= cluster["gearLeft"] + 0.5, cluster
     open_settings(page)
@@ -121,23 +122,44 @@ def test_the_gear_reaches_the_docked_and_mobile_chromes(leika_server, page):
     page.set_viewport_size({"width": 420, "height": 700})
     handle = page.locator("[data-leika-bottom-panel-handle]")
     expect(handle).to_have_attribute("aria-expanded", "true")
-    expect(page.locator(TRIGGER)).to_have_count(1)
-    assert handle.locator(TRIGGER).count() == 0
+    for trigger in (TRIGGER, BADGE):
+        expect(page.locator(trigger)).to_have_count(1)
+        assert handle.locator(trigger).count() == 0
     open_settings(page)
     expect(handle).to_have_attribute("aria-expanded", "true")
     expect(page.get_by_role("checkbox", name="Enabled")).to_be_visible()
+    close_settings(page)
+    page.locator(BADGE).click()
+    latency = page.locator("[data-leika-connection-popover] [data-leika-connection-row]")
+    expect(latency.filter(has_text=re.compile("^Latency"))).to_contain_text("ms", timeout=10_000)
+    expect(handle).to_have_attribute("aria-expanded", "true")
 
 
-def test_pane_titles_pin_above_the_content_or_reveal_over_the_bar(leika_server, leika_page):
-    """On by default, each pane header is a row above its content. Off, it
-    overlays its content and shows only while the pointer is on its strip or
-    keyboard focus is inside it."""
+def test_image_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page):
+    """Fit applies to panes that did not ask for one. Titles, on by default,
+    are a row above each pane's content; off, they overlay it and show only
+    while the pointer is on their strip or keyboard focus is inside them."""
     row = leika_server.panes.add_row()
     row.add_image(np.zeros((24, 32, 3), dtype=np.uint8), pane_id="left", title="Left")
-    row.add_image(np.full((24, 32, 3), 255, dtype=np.uint8), pane_id="right", title="Right")
+    pinned = row.add_image(
+        np.full((24, 32, 3), 255, dtype=np.uint8), pane_id="right", title="Right", fit="fill"
+    )
+    free_image = leika_page.locator('[data-viewport-pane-content="left"] img')
+    pinned_image = leika_page.locator('[data-viewport-pane-content="right"] img')
+    # The default is Fit, CSS `contain`; Python's "fill" is CSS `cover`.
+    expect(free_image).to_have_css("object-fit", "contain")
+    expect(pinned_image).to_have_css("object-fit", "cover")
+    choose(leika_page, open_settings(leika_page), "image-fit", "Stretch")
+    close_settings(leika_page)
+    expect(free_image).to_have_css("object-fit", "fill")
+    expect(pinned_image).to_have_css("object-fit", "cover")
+    pinned.fit = None
+    expect(pinned_image).to_have_css("object-fit", "fill")
+    stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v3')")
+    assert '"imageFit":"stretch"' in stored
+
     hovered = leika_page.locator('[data-viewport-pane-title="left"]')
     other = leika_page.locator('[data-viewport-pane-title="right"]')
-    expect(hovered).to_have_count(1)
     pane = box(leika_page.locator('[data-viewport-pane="left"]'))
     bar_point = (pane["x"] + 40, pane["y"] + 8)
     body_point = (pane["x"] + pane["width"] / 2, pane["y"] + pane["height"] / 2)
@@ -155,9 +177,8 @@ def test_pane_titles_pin_above_the_content_or_reveal_over_the_bar(leika_server, 
     expect(other).to_have_css("opacity", "1")
     bar = box(hovered)
     assert abs(content_top() - (bar["y"] + bar["height"])) < 1
-    expect(open_settings(leika_page).get_by_role("switch", name="Pane titles")).to_have_attribute(
-        "aria-checked", "true"
-    )
+    titles_switch = open_settings(leika_page).get_by_role("switch", name="Pane titles")
+    expect(titles_switch).to_have_attribute("aria-checked", "true")
     close_settings(leika_page)
 
     toggle_titles()
@@ -179,11 +200,11 @@ def test_pane_titles_pin_above_the_content_or_reveal_over_the_bar(leika_server, 
     expect(other).to_have_css("opacity", "1")
 
 
-def test_accent_color_repaints_the_controls_that_use_it(leika_server, leika_page):
+def test_accent_color_repaints_the_controls_that_use_it(gui, leika_page):
     """Controls follow the accent through `--primary` and their foreground
     follows its luminance. The reset restores the theme's accent, and stays
     inside a panel at its 220px minimum."""
-    leika_server.gui.add_checkbox("Enabled", initial_value=True)
+    gui.add_checkbox("Enabled", initial_value=True)
     checkbox = leika_page.get_by_role("checkbox", name="Enabled")
     expect(checkbox).to_be_visible()
     stock_fill = checkbox.evaluate("e => getComputedStyle(e).backgroundColor")
@@ -216,27 +237,6 @@ def test_accent_color_repaints_the_controls_that_use_it(leika_server, leika_page
     reset.click()
     expect(swatch).to_contain_text("Default")
     expect(checkbox).to_have_css("background-color", stock_fill)
-
-
-def test_image_fit_applies_to_panes_that_did_not_ask_for_one(leika_server, leika_page):
-    row = leika_server.panes.add_row()
-    row.add_image(np.zeros((24, 32, 3), dtype=np.uint8), pane_id="free", title="Free")
-    pinned_handle = row.add_image(
-        np.full((24, 32, 3), 255, dtype=np.uint8), pane_id="pinned", title="Pinned", fit="fill"
-    )
-    free = leika_page.locator('[data-viewport-pane-content="free"] img')
-    pinned = leika_page.locator('[data-viewport-pane-content="pinned"] img')
-    # The default is Fit, CSS `contain`; Python's "fill" is CSS `cover`.
-    expect(free).to_have_css("object-fit", "contain")
-    expect(pinned).to_have_css("object-fit", "cover")
-
-    choose(leika_page, open_settings(leika_page), "image-fit", "Stretch")
-    expect(free).to_have_css("object-fit", "fill")
-    expect(pinned).to_have_css("object-fit", "cover")
-    pinned_handle.fit = None
-    expect(pinned).to_have_css("object-fit", "fill")
-    stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v3')")
-    assert '"imageFit":"stretch"' in stored
 
 
 def test_pane_style_switches_persists_and_shortens_the_page_tabs(leika_server, page):
@@ -310,16 +310,23 @@ def test_the_scheme_follows_the_browser_until_the_viewer_chooses(leika_server, p
 
 
 @pytest.mark.parametrize("theme", [None, "auto", "light", "dark"])
-def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, page, theme):
+def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, gui, page, theme):
     """Every `configure_theme` call applies, even after the viewer changed
-    the scheme. An explicit theme overrides the OS, and the viewer's Auto
-    hands the scheme back to the OS live."""
+    the scheme. An explicit theme overrides the OS, a stored choice and a
+    stale `?darkMode` bookmark, and the viewer's Auto hands the scheme back to
+    the OS live."""
     prefers = "dark" if theme == "light" else "light"
     expected = theme if theme in ("light", "dark") else prefers
     label = (theme or "auto").title()
-    leika_server.gui.configure_theme(theme=theme)
+    gui.configure_theme(theme=theme)
     page.emulate_media(color_scheme=prefers)
-    open_leika(page, leika_server.url)
+    query = ""
+    if theme == "light":
+        page.add_init_script(
+            "localStorage.setItem('leika.settings.v3', JSON.stringify({darkMode: true}))"
+        )
+        query = "?darkMode"
+    open_leika(page, leika_server.url + query)
     pane = open_settings(page)
     selection = pane.get_by_role("combobox", name="Theme", exact=True)
     expect(selection).to_contain_text(label)
@@ -329,7 +336,7 @@ def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, pa
     for _ in range(2):
         choose(page, pane, "theme", alternate)
         wait_for_scheme(page, alternate.lower())
-        leika_server.gui.configure_theme(theme=theme)
+        gui.configure_theme(theme=theme)
         expect(selection).to_contain_text(label)
         wait_for_scheme(page, expected)
 
@@ -338,18 +345,3 @@ def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, pa
     flipped = "dark" if prefers == "light" else "light"
     page.emulate_media(color_scheme=flipped)
     wait_for_scheme(page, flipped)
-
-
-def test_api_selection_beats_a_stored_choice_and_a_query_parameter(leika_server, page):
-    """Neither a stored choice nor a stale `?darkMode` bookmark pins the scheme."""
-    page.add_init_script(
-        "localStorage.setItem('leika.settings.v3', JSON.stringify({darkMode: true}))"
-    )
-    leika_server.gui.configure_theme(theme="light")
-    page.emulate_media(color_scheme="dark")
-    open_leika(page, f"{leika_server.url}?darkMode")
-    wait_for_scheme(page, "light")
-    pane = open_settings(page)
-    expect(pane.get_by_role("combobox", name="Theme", exact=True)).to_contain_text("Light")
-    choose(page, pane, "theme", "Dark")
-    wait_for_scheme(page, "dark")

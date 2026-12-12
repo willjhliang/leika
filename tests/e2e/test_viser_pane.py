@@ -27,6 +27,16 @@ def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
     expect(iframe).to_have_count(1)
     # The origin gains a trailing slash, and the light theme adds no darkMode.
     expect(iframe).to_have_attribute("src", f"{leika_server.url}/")
+    # Leika refuses to be framed, so the iframe holds an error document to
+    # mark without a renderer; hiding the pane keeps that document.
+    frame = navigation.value.frame
+    frame.wait_for_load_state()
+    frame.evaluate("window.sceneMarker = document")
+    handle.visible = False
+    expect(iframe).not_to_be_visible()
+    handle.visible = True
+    expect(iframe).to_be_visible()
+    assert frame.evaluate("window.sceneMarker === document")
     handle.update(f"{leika_server.url}/other")
     expect(iframe).to_have_attribute("src", f"{leika_server.url}/other")
     # A server target is proxied through Leika's own origin.
@@ -62,21 +72,6 @@ def test_password_protects_native_viser_embedding(page):
             assert all(socket.startswith(server.url.replace("http:", "ws:")) for socket in sockets)
     finally:
         scene.stop()
-
-
-def test_hidden_viser_keeps_the_iframe_document(leika_page, leika_server):
-    # A same-origin missing asset gives a document to mark without a renderer.
-    pane = leika_server.panes.add_viser(leika_server.url + "/missing-scene", pane_id="persistent")
-    iframe = leika_page.locator("iframe")
-    expect(iframe).to_have_count(1)
-    frame = leika_page.frames[1]
-    frame.wait_for_load_state()
-    frame.evaluate("window.sceneMarker = document")
-    pane.visible = False
-    expect(iframe).not_to_be_visible()
-    pane.visible = True
-    expect(iframe).to_be_visible()
-    assert frame.evaluate("window.sceneMarker === document")
 
 
 def test_eight_live_scenes_update_from_leika_and_reconnect(page):

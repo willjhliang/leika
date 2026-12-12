@@ -87,16 +87,25 @@ def click_handle(page: Page) -> None:
     handle(page).click(position={"x": 120, "y": 20})
 
 
-def test_the_panel_docks_left_by_default(leika_server, page):
-    """A Rex sidebar: full height on the left, on the window chrome, with the
-    canvas beside it."""
-    open_app(page, leika_server, None)
+@pytest.mark.parametrize("side", [None, "left", "right"])
+def test_the_panel_docks_left_by_default_or_where_the_theme_puts_it(side, leika_server, page):
+    """A Rex sidebar: full height, on the window chrome, with the canvas
+    beside it. Toasts, anchored bottom-left, clear a panel docked there."""
+    open_app(page, leika_server, side)
     docked = box(panel(page))
-    assert (docked["x"], docked["y"]) == (0.0, 0.0)
+    assert docked["x"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX if side == "right" else 0.0)
+    assert docked["y"] == 0.0
     assert docked["width"] == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
     assert docked["height"] == pytest.approx(VIEWPORT_H, abs=0.5)
-    assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
+    canvas = box(page.locator("[data-viewport-workspace]"))
+    assert canvas["x"] == pytest.approx(0.0 if side == "right" else CONTROL_WIDTH_PX, abs=0.5)
+    assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX, abs=0.5)
     assert_docked_paint(page)
+    if side == "left":
+        leika_server.gui.add_notification("Export finished", auto_close_seconds=None)
+        toast = page.locator('[data-slot="toast"]')
+        expect(toast).to_be_visible()
+        assert box(toast)["x"] >= docked["x"] + docked["width"] - 1.0
 
 
 def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(leika_server, page):
@@ -111,6 +120,10 @@ def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(leika_server
     assert paint["shadow"] != "none", paint
     assert paint["radius"] != "0px", paint
     assert paint["panelSurface"] == paint["card"], paint
+    # A theme change moves the panel until the viewer moves it.
+    for layout in ("left", "floating"):
+        leika_server.gui.configure_theme(control_layout=layout, theme="dark")
+        expect(panel(page)).to_have_attribute("data-leika-placement", layout)
 
     # Carried toward an edge, a rounded slot shows where it will dock.
     page.mouse.move(*center(handle(page)))
@@ -145,6 +158,10 @@ def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(leika_server
     canvas = box(page.locator("[data-viewport-workspace]"))
     assert canvas["x"] == pytest.approx(0.0, abs=0.5)
     assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX, abs=0.5)
+    # Once the viewer has placed it, the viewer's arrangement wins.
+    leika_server.gui.configure_theme(control_layout="left", theme="dark")
+    page.wait_for_timeout(400)
+    expect(panel(page)).to_have_attribute("data-leika-placement", "right")
 
 
 def test_the_side_edges_resize_the_width(leika_server, page):
@@ -192,8 +209,18 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
     expect(body).to_be_visible()
 
 
+# Each header popup is opened from every placement that tests it.
+HEADER_POPUPS = {
+    "floating": ("settings",),
+    "left": ("connection",),
+    "right": ("settings", "connection"),
+}
+
+
 @pytest.mark.parametrize("placement", ["floating", "left", "right"])
-def test_a_collapsed_panel_autohides_until_its_badge_is_hovered(placement, leika_server, page):
+def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
+    placement, leika_server, page
+):
     open_app(page, leika_server, placement)
     click_handle(page)
     card = panel(page)
@@ -238,45 +265,31 @@ def test_a_collapsed_panel_autohides_until_its_badge_is_hovered(placement, leika
     page.wait_for_timeout(1_100)
     expect(card).not_to_have_css("background-color", CLEAR)
 
-
-@pytest.mark.parametrize(
-    ("placement", "popup"),
-    [
-        ("floating", "settings"),
-        ("left", "connection"),
-        ("right", "settings"),
-        ("right", "connection"),
-    ],
-)
-def test_header_popups_open_from_a_collapsed_panel_and_keep_it_visible(
-    placement, popup, leika_server, page
-):
-    open_app(page, leika_server, placement)
+    # A header popup opens from the collapsed panel and keeps it visible.
     click_handle(page)
-    card = panel(page)
-    badge = card.locator("[data-leika-connection-trigger]")
-    trigger = card.locator(f"[data-leika-{popup}-trigger]")
-    content = page.locator(f"[data-leika-{popup}-popover]")
-    for dismissal in ("pointer", "keyboard"):
-        badge.hover()
-        trigger.click()
-        expect(content).to_be_visible()
-        # The press was the button's, not the header's.
-        expect(card).to_have_attribute("data-leika-collapsed", "true")
-        content.hover()
-        page.wait_for_timeout(1_100)
-        expect(card).not_to_have_css("background-color", CLEAR)
-        page.mouse.move(*CANVAS)
-        if dismissal == "pointer":
-            page.mouse.click(*CANVAS)
-            expect(content).to_have_count(0)
-            expect(card).to_have_css("background-color", CLEAR)
-        else:
-            page.keyboard.press("Escape")
-            expect(content).to_have_count(0)
-            expect(trigger).to_be_focused()
+    for popup in HEADER_POPUPS[placement]:
+        trigger = card.locator(f"[data-leika-{popup}-trigger]")
+        content = page.locator(f"[data-leika-{popup}-popover]")
+        for dismissal in ("pointer", "keyboard"):
+            badge.hover()
+            trigger.click()
+            expect(content).to_be_visible()
+            # The press was the button's, not the header's.
+            expect(card).to_have_attribute("data-leika-collapsed", "true")
+            content.hover()
+            page.wait_for_timeout(1_100)
             expect(card).not_to_have_css("background-color", CLEAR)
-        expect(card).to_have_attribute("data-leika-collapsed", "true")
+            page.mouse.move(*CANVAS)
+            if dismissal == "pointer":
+                page.mouse.click(*CANVAS)
+                expect(content).to_have_count(0)
+                expect(card).to_have_css("background-color", CLEAR)
+            else:
+                page.keyboard.press("Escape")
+                expect(content).to_have_count(0)
+                expect(trigger).to_be_focused()
+                expect(card).not_to_have_css("background-color", CLEAR)
+            expect(card).to_have_attribute("data-leika-collapsed", "true")
 
 
 def test_a_collapsed_docked_panel_gives_back_the_canvas_beside_the_page_tabs(leika_server, page):
@@ -310,53 +323,18 @@ def test_a_collapsed_docked_panel_gives_back_the_canvas_beside_the_page_tabs(lei
     assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
 
 
-def test_the_arrangement_survives_a_reload(leika_server, page):
-    open_app(page, leika_server)
-    drag(page, center(handle(page)), CANVAS, LEFT_EDGE)
-    grip = center(page.get_by_test_id("control-panel-resize-right"))
-    drag(page, grip, (grip[0] + 60.0, grip[1]))
-    width = box(panel(page))["width"]
-    click_handle(page)
-    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-
-    page.reload()
-    expect(panel(page)).to_have_attribute("data-leika-placement", "left")
-    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-    click_handle(page)
-    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
-    assert box(panel(page))["width"] == pytest.approx(width, abs=1.0)
-
-
-@pytest.mark.parametrize("side", ["left", "right"])
-def test_the_theme_sets_where_the_panel_starts(side, leika_server, page):
-    open_app(page, leika_server, side)
-    docked = box(panel(page))
-    assert docked["width"] == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
-    assert docked["x"] == pytest.approx(0.0 if side == "left" else VIEWPORT_W - CONTROL_WIDTH_PX)
-    canvas = box(page.locator("[data-viewport-workspace]"))
-    assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX, abs=0.5)
-
-
-def test_a_theme_change_moves_the_panel_until_the_viewer_moves_it(leika_server, page):
-    open_app(page, leika_server)
-    leika_server.gui.configure_theme(control_layout="left", theme="dark")
-    expect(panel(page)).to_have_attribute("data-leika-placement", "left")
-
-    # Once the viewer has placed it, the viewer's arrangement wins.
-    drag(page, center(handle(page)), CANVAS)
-    expect(panel(page)).to_have_attribute("data-leika-placement", "floating")
-    leika_server.gui.configure_theme(control_layout="right", theme="dark")
-    page.wait_for_timeout(400)
-    expect(panel(page)).to_have_attribute("data-leika-placement", "floating")
-
-
-def test_one_collapsed_state_and_one_workspace_across_layouts(leika_server, page):
+def test_the_arrangement_survives_a_reload_and_one_collapsed_state_spans_layouts(
+    leika_server, page
+):
     """The phone's sheet folds with the desktop panel, and neither moving the
     panel nor switching to the phone layout remounts the workspace."""
     open_app(page, leika_server)
     page.locator("[data-viewport-workspace]").evaluate("el => { window.__workspace = el; }")
     drag(page, center(handle(page)), CANVAS, LEFT_EDGE)
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
+    grip = center(page.get_by_test_id("control-panel-resize-right"))
+    drag(page, grip, (grip[0] + 60.0, grip[1]))
+    width = box(panel(page))["width"]
     click_handle(page)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
 
@@ -365,9 +343,17 @@ def test_one_collapsed_state_and_one_workspace_across_layouts(leika_server, page
     expect(sheet).to_have_attribute("aria-expanded", "false")
     sheet.click()
     expect(sheet).to_have_attribute("aria-expanded", "true")
-
     page.set_viewport_size({"width": int(VIEWPORT_W), "height": int(VIEWPORT_H)})
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
     assert page.evaluate(
         "() => window.__workspace === document.querySelector('[data-viewport-workspace]')"
     )
+
+    click_handle(page)
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    page.reload()
+    expect(panel(page)).to_have_attribute("data-leika-placement", "left")
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    click_handle(page)
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+    assert box(panel(page))["width"] == pytest.approx(width, abs=1.0)

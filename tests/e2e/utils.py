@@ -8,6 +8,7 @@ from playwright.sync_api import Locator, Page
 
 CLIP = Path(__file__).parent / "assets" / "video.mp4"
 READY = '[data-viewport-workspace][aria-busy="false"]'
+VIDEOS = "[...document.querySelectorAll('video')]"
 
 
 def find_free_port() -> int:
@@ -37,6 +38,29 @@ def wait_for_scheme(page: Page, scheme: str) -> None:
         arg=scheme == "dark",
         timeout=10_000,
     )
+
+
+def record_frames(page: Page, sample: str, arg: object = None) -> None:
+    """Collect the JS function `sample(arg)`'s result on every animation frame,
+    until `recorded_frames` returns them."""
+    page.evaluate(
+        f"""arg => {{
+          const sample = {sample};
+          const frames = (window.__leikaFrames = []);
+          const tick = () => {{
+            if (window.__leikaFrames !== frames) return;
+            frames.push(sample(arg));
+            requestAnimationFrame(tick);
+          }};
+          requestAnimationFrame(tick);
+        }}""",
+        arg,
+    )
+    page.wait_for_function("() => window.__leikaFrames.length > 0")
+
+
+def recorded_frames(page: Page) -> list:
+    return page.evaluate("() => [window.__leikaFrames, (window.__leikaFrames = null)][0]")
 
 
 def find_gui_row(page: Page, label: str) -> Locator:

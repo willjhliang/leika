@@ -1,13 +1,12 @@
-"""Lists marked as a checklist or radio choice, from the click to what Python
-reads. ``Checklist.test.ts`` pins what is drawn for a value and ``test_gui.py``
-what the handle makes of one; these cover the pair travelling between them."""
+"""Lists marked as a checklist or radio choice, from what is drawn and clicked
+to what Python reads; ``test_gui.py`` pins what the handle makes of a value."""
 
 from __future__ import annotations
 
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, center, drag, wait_until
+from .utils import box, center, drag, find_gui_row, record_frames, recorded_frames, wait_until
 
 
 def entries(page: Page) -> Locator:
@@ -45,11 +44,12 @@ def assert_radio_shape(radio: Locator) -> None:
     assert shape == {"width": "16px", "height": "16px", "dotWidth": "8px", "dotHeight": "8px"}
 
 
-def test_a_tick_is_reported_with_the_words_it_is_against(leika_server, leika_page):
-    items = leika_server.gui.add_list(
-        "Preflight", ["Fuel", ("Doors", True), "Lights"], mark="check"
-    )
-    boxes = marks(leika_page)
+def test_a_tick_is_reported_with_the_words_it_is_against(gui, leika_page):
+    """An empty checklist, with no item to copy the shape from, still reads
+    the browser's entries as pairs."""
+    items = gui.add_list("Preflight", ["Fuel", ("Doors", True), "Lights"], mark="check")
+    empty = gui.add_list("Tasks", mark="check")
+    boxes = find_gui_row(leika_page, "Preflight").locator("[data-leika-list-mark]")
     expect(boxes).to_have_count(3)
     expect(boxes.nth(0)).not_to_be_checked()
     expect(boxes.nth(1)).to_be_checked()
@@ -65,118 +65,17 @@ def test_a_tick_is_reported_with_the_words_it_is_against(leika_server, leika_pag
     expect(boxes.nth(2)).to_be_checked()
     expect(boxes.nth(0)).not_to_be_checked()
 
-
-def test_selecting_one_radio_clears_the_previous_selection(leika_server, leika_page):
-    choices = leika_server.gui.add_list(
-        "Density", ["Default", ("Comfortable", True), "Compact"], mark="radio"
-    )
-    radios = marks(leika_page)
-    expect(radios).to_have_count(3)
-    expect(radios.nth(1)).to_be_checked()
-
-    radios.nth(0).click()
-    wait_until(
-        lambda: choices.value == (("Default", True), ("Comfortable", False), ("Compact", False))
-    )
-    expect(radios.nth(0)).to_be_checked()
-    expect(radios.nth(1)).not_to_be_checked()
-    assert_radio_shape(radios.nth(0))
-    # Pressing the selected radio cannot empty the selection.
-    radios.nth(0).click()
-    assert choices.marked == ("Default",)
-
-    # Python can still choose another item, or none.
-    choices.value = ["Default", "Comfortable", ("Compact", True)]
-    expect(radios.nth(2)).to_be_checked()
-    expect(radios.nth(0)).not_to_be_checked()
-    assert choices.marked == ("Compact",)
-    choices.value = ["Default", "Comfortable", "Compact"]
-    expect(radios.nth(2)).not_to_be_checked()
-    assert choices.marked == ()
+    tasks = find_gui_row(leika_page, "Tasks")
+    tasks.locator("[data-leika-list-add]").click()
+    wait_until(lambda: empty.value == (("", False),))
+    assert all(isinstance(item, tuple) for item in empty.value)
+    tasks.locator("[data-leika-list-entry]").first.fill("Write the draft")
+    tasks.locator("[data-leika-list-mark]").first.click()
+    wait_until(lambda: empty.marked == ("Write the draft",))
 
 
-@pytest.mark.parametrize("mark", ["check", "radio"])
-def test_a_mark_travels_with_its_entry(mark, leika_server, leika_page):
-    """A row carries an answer, so a reorder moves the pair; ticks left at
-    their row numbers would answer a different question."""
-    items = leika_server.gui.add_list(
-        "Tasks", [("Write", True), ("Review", False), ("Ship", False)], mark=mark
-    )
-    expect(marks(leika_page)).to_have_count(3)
-    drag_entry(leika_page, 1, 3)
-    wait_until(lambda: items.value == (("Review", False), ("Ship", False), ("Write", True)))
-    expect(marks(leika_page).nth(2)).to_be_checked()
-    # Retyping keeps the mark; removing takes it along; a new entry is unmarked.
-    entries(leika_page).nth(2).fill("Written")
-    wait_until(lambda: items.value[2] == ("Written", True))
-    leika_page.locator("[data-leika-list-item]").nth(2).hover()
-    leika_page.get_by_label("Remove entry 3").click()
-    wait_until(lambda: items.value == (("Review", False), ("Ship", False)))
-    assert items.marked == ()
-    leika_page.locator("[data-leika-list-add]").click()
-    wait_until(lambda: items.value[-1] == ("", False))
-
-
-def test_an_empty_checklist_is_filled_a_pair_at_a_time(leika_server, leika_page):
-    """With no item to copy the shape from, the browser's entries must still
-    be read as pairs."""
-    items = leika_server.gui.add_list("Tasks", mark="check")
-    leika_page.locator("[data-leika-list-add]").click()
-    wait_until(lambda: items.value == (("", False),))
-    assert all(isinstance(item, tuple) for item in items.value)
-    entries(leika_page).first.fill("Write the draft")
-    marks(leika_page).first.click()
-    wait_until(lambda: items.marked == ("Write the draft",))
-
-
-def test_no_box_is_caught_half_filled_when_an_entry_lands(leika_server, leika_page):
-    """Rows are keyed by place, so a reorder rewrites what each holds; a box
-    easing between colours would show one item's tick on another. The two
-    "Write" entries rule out keying rows by their words instead."""
-    items = leika_server.gui.add_list(
-        "Tasks", [("Write", True), ("Write", False), ("Ship", False)], mark="check"
-    )
-    rows = leika_page.locator("[data-leika-list-item]")
-    expect(rows).to_have_count(3)
-    rows.first.hover()
-    grip_x, grip_y = center(leika_page.get_by_label("Reorder entry 1"))
-    last = box(rows.nth(2))
-    leika_page.mouse.move(grip_x, grip_y)
-    leika_page.mouse.down()
-    leika_page.mouse.move(grip_x, last["y"] + last["height"] / 2, steps=8)
-    # Watching starts before the drop, whose next frames are the ones in question.
-    leika_page.evaluate(
-        """() => {
-            window.__leikaHalfFilled = 0;
-            window.__leikaWatching = true;
-            const midway = (paint) => {
-              const alpha = paint.match(/\\/\\s*([0-9.]+)\\s*\\)/);
-              return alpha !== null && Number(alpha[1]) > 0.01 && Number(alpha[1]) < 0.99;
-            };
-            const tick = () => {
-              for (const box of document.querySelectorAll("[data-leika-list-mark]")) {
-                if (midway(getComputedStyle(box).backgroundColor)) window.__leikaHalfFilled += 1;
-              }
-              if (window.__leikaWatching) requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-        }"""
-    )
-    leika_page.mouse.up()
-    wait_until(lambda: items.value == (("Write", False), ("Ship", False), ("Write", True)))
-    leika_page.wait_for_timeout(600)
-    half_filled = leika_page.evaluate(
-        "() => { window.__leikaWatching = false; return window.__leikaHalfFilled; }"
-    )
-    assert half_filled == 0, f"{half_filled} frames of a half-filled box"
-    expect(marks(leika_page).nth(2)).to_be_checked()
-    expect(marks(leika_page).nth(0)).not_to_be_checked()
-
-
-def test_editing_arrows_keep_the_caret_and_radio_arrows_select(leika_server, leika_page):
-    choices = leika_server.gui.add_list(
-        "Density", [("Default", True), "Comfortable", "Compact"], mark="radio"
-    )
+def test_a_radio_list_selects_one_and_keeps_editing_keys_for_its_fields(gui, leika_page):
+    choices = gui.add_list("Density", [("Default", True), "Comfortable", "Compact"], mark="radio")
     radios = marks(leika_page)
     editor = entries(leika_page).nth(1)
     expect(radios).to_have_count(3)
@@ -204,16 +103,32 @@ def test_editing_arrows_keep_the_caret_and_radio_arrows_select(leika_server, lei
     expect(radios.nth(1)).to_be_focused()
     expect(radios.nth(1)).to_be_checked()
 
-
-def test_same_turn_drag_release_commits_the_latest_pointer_position(leika_server, leika_page):
-    """The whole gesture is dispatched in one turn, before React can render a
-    move, so the release must read the event's pointer rather than a closure
-    from the last render."""
-    choices = leika_server.gui.add_list(
-        "Density", [("Default", True), "Comfortable", "Compact"], mark="radio"
+    # Selecting one clears the previous selection.
+    radios.nth(0).click()
+    wait_until(
+        lambda: choices.value == (("Default", True), ("Comfortable", False), ("Compact", False))
     )
+    expect(radios.nth(0)).to_be_checked()
+    expect(radios.nth(1)).not_to_be_checked()
+    assert_radio_shape(radios.nth(0))
+    # Pressing the selected radio cannot empty the selection.
+    radios.nth(0).click()
+    assert choices.marked == ("Default",)
+
+    # Python can still choose another item, or none.
+    choices.value = ["Default", "Comfortable", ("Compact", True)]
+    expect(radios.nth(2)).to_be_checked()
+    expect(radios.nth(0)).not_to_be_checked()
+    assert choices.marked == ("Compact",)
+    choices.value = ["Default", "Comfortable", "Compact"]
+    expect(radios.nth(2)).not_to_be_checked()
+    assert choices.marked == ()
+
+    # A whole gesture dispatched in one turn, before React can render a move:
+    # the release must read the event's pointer, not a closure from the last render.
+    choices.value = [("Default", True), "Comfortable", "Compact"]
+    expect(radios.nth(0)).to_be_checked()
     rows = leika_page.locator("[data-leika-list-item]")
-    expect(rows).to_have_count(3)
     grip = leika_page.get_by_label("Reorder entry 1")
     x, start_y = center(grip)
     grip.evaluate(
@@ -234,14 +149,69 @@ def test_same_turn_drag_release_commits_the_latest_pointer_position(leika_server
 
 
 @pytest.mark.parametrize("mark", ["check", "radio"])
-def test_a_frozen_list_is_answered_by_clicking_its_words(mark, leika_server, leika_page):
+def test_a_mark_travels_with_its_entry(mark, gui, leika_page):
+    """A row carries an answer, so a reorder moves the pair; ticks left at
+    their row numbers would answer a different question."""
+    items = gui.add_list("Tasks", [("Write", True), ("Review", False), ("Ship", False)], mark=mark)
+    expect(marks(leika_page)).to_have_count(3)
+    drag_entry(leika_page, 1, 3)
+    wait_until(lambda: items.value == (("Review", False), ("Ship", False), ("Write", True)))
+    expect(marks(leika_page).nth(2)).to_be_checked()
+    # Retyping keeps the mark; removing takes it along; a new entry is unmarked.
+    entries(leika_page).nth(2).fill("Written")
+    wait_until(lambda: items.value[2] == ("Written", True))
+    leika_page.locator("[data-leika-list-item]").nth(2).hover()
+    leika_page.get_by_label("Remove entry 3").click()
+    wait_until(lambda: items.value == (("Review", False), ("Ship", False)))
+    assert items.marked == ()
+    leika_page.locator("[data-leika-list-add]").click()
+    wait_until(lambda: items.value[-1] == ("", False))
+
+
+def test_no_box_is_caught_half_filled_when_an_entry_lands(gui, leika_page):
+    """Rows are keyed by place, so a reorder rewrites what each holds; a box
+    easing between colours would show one item's tick on another. The two
+    "Write" entries rule out keying rows by their words instead."""
+    items = gui.add_list(
+        "Tasks", [("Write", True), ("Write", False), ("Ship", False)], mark="check"
+    )
+    rows = leika_page.locator("[data-leika-list-item]")
+    expect(rows).to_have_count(3)
+    rows.first.hover()
+    grip_x, grip_y = center(leika_page.get_by_label("Reorder entry 1"))
+    last = box(rows.nth(2))
+    leika_page.mouse.move(grip_x, grip_y)
+    leika_page.mouse.down()
+    leika_page.mouse.move(grip_x, last["y"] + last["height"] / 2, steps=8)
+    # Watching starts before the drop, whose next frames are the ones in question.
+    record_frames(
+        leika_page,
+        """() => [...document.querySelectorAll("[data-leika-list-mark]")]
+          .map(box => getComputedStyle(box).backgroundColor)""",
+    )
+    leika_page.mouse.up()
+    wait_until(lambda: items.value == (("Write", False), ("Ship", False), ("Write", True)))
+    leika_page.wait_for_timeout(600)
+    # Translucent paints carry their alpha after a slash.
+    alphas = [
+        float(paint.split("/")[1].strip(" )"))
+        for frame in recorded_frames(leika_page)
+        for paint in frame
+        if "/" in paint
+    ]
+    half_filled = [alpha for alpha in alphas if 0.01 < alpha < 0.99]
+    assert half_filled == [], f"{len(half_filled)} half-filled box paints"
+    expect(marks(leika_page).nth(2)).to_be_checked()
+    expect(marks(leika_page).nth(0)).not_to_be_checked()
+
+
+@pytest.mark.parametrize("mark", ["check", "radio"])
+def test_a_frozen_list_is_answered_by_clicking_its_words(mark, gui, leika_page):
     """Frozen fixes the words, number and order: the entries are plain labels,
     which are a larger target than the mark itself, and no list controls are
     drawn. Two lists on one page answer independently."""
-    items = leika_server.gui.add_list(
-        "Preflight", ["Fuel", "Doors", "Lights"], frozen=True, mark=mark
-    )
-    leika_server.gui.add_list(None, [("Only choice", True)], frozen=True, mark=mark)
+    items = gui.add_list("Preflight", ["Fuel", "Doors", "Lights"], frozen=True, mark=mark)
+    gui.add_list(None, [("Only choice", True)], frozen=True, mark=mark)
     expect(marks(leika_page)).to_have_count(4)
     expect(leika_page.locator("input[data-leika-list-entry]")).to_have_count(0)
     expect(leika_page.locator("label[data-leika-list-entry]")).to_have_count(4)
