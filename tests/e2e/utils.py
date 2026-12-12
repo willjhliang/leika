@@ -9,6 +9,9 @@ from playwright.sync_api import Locator, Page
 CLIP = Path(__file__).parent / "assets" / "video.mp4"
 READY = '[data-viewport-workspace][aria-busy="false"]'
 VIDEOS = "[...document.querySelectorAll('video')]"
+# Leika's mark, which leads the panel header, shows the connection in its
+# look and title, and opens the connection popout.
+MARK = "[data-leika-connection-trigger]"
 
 
 def find_free_port() -> int:
@@ -76,6 +79,20 @@ def box(locator: Locator) -> dict[str, float]:
     value = locator.bounding_box()
     assert value is not None, locator
     return value
+
+
+def mark_look(mark: Locator) -> str:
+    """How Leika's mark draws its bloom: "turning", "pulsing" (the turn under
+    reduced motion), "grayed" or "normal"."""
+    return mark.locator("img").evaluate(
+        """img => {
+            const style = getComputedStyle(img);
+            if (style.animationName.includes("turn")) return "turning";
+            if (style.animationName.includes("pulse")) return "pulsing";
+            if (style.animationName !== "none") return style.animationName;
+            return style.filter.includes("grayscale") ? "grayed" : "normal";
+        }"""
+    )
 
 
 def assert_dialog_on_top(dialog: Locator) -> None:

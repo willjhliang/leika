@@ -120,8 +120,8 @@ Items marked breaking need call sites updated.
   its width from a side edge, by dragging or with the arrow keys. A header click
   collapses it. Docked, it collapses into its edge, as dragging its inner edge
   well past its narrowest also does, and a button on that edge brings it back.
-  Floating, it collapses to its header, which fades to the connection status a
-  second after the pointer leaves unless one of its menus is open. The phone's
+  Floating, it collapses to its header, which fades to Leika's mark a second
+  after the pointer leaves unless one of its menus is open. The phone's
   bottom sheet shares the same collapsed state and, on a page without controls,
   shows only its header. Each browser remembers the arrangement per server and
   `workspace_id`, and `control_layout` places the panel until the viewer moves
@@ -142,11 +142,13 @@ Items marked breaking need call sites updated.
   Settings gain a Style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines, which also squares folder
   outlines and shrinks the header controls. The control panel has equal
-  margins on every side, and its header leads with Leika's mark, a link to
-  the documentation, and the page menu. The page menu and folder titles are
-  pills, the connection status is its dot alone while connected, and icon
-  buttons everywhere are circles, bare until a round tint on hover. Folders
-  outline their contents like a pane. The other controls keep their look, on
+  margins on every side, and its header leads with Leika's mark and the page
+  menu. The mark shows the connection, and opens its details: it stands still
+  while connected with the page ready, turns while it connects or a page
+  replays (pulsing instead under reduced motion), and grays without a
+  connection. The page menu and folder titles are pills, and icon buttons
+  everywhere are circles, bare until a round tint on hover. Folders outline
+  their contents like a pane. The other controls keep their look, on
   the colour of the surface they sit on, and open dropdown menus widen to fit
   their longest option. Pane boundaries snap to a grid that aligns equal
   splits of two to six panes, and only the resize cursor marks the gap

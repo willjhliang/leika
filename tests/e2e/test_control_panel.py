@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import Point, box, center, drag, open_leika, wait_until
+from .utils import MARK, Point, box, center, drag, open_leika, wait_until
 
 # Conftest's viewport, and the panel's own width (ControlPanel/controlWidth.ts).
 VIEWPORT_W = 960.0
@@ -94,7 +94,7 @@ def expand_docked(page: Page, edge: Point) -> None:
 def click_handle(page: Page) -> None:
     """One click on the header, clear of the previous click's double-click window."""
     if panel(page).get_attribute("data-leika-collapsed") == "true":
-        panel(page).locator("[data-leika-connection-trigger]").hover()
+        panel(page).locator(MARK).hover()
     page.wait_for_timeout(450)
     panel(page).locator("[data-leika-panel-drag-space]").click()
 
@@ -346,10 +346,9 @@ def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server,
     open_app(page, leika_server, "left")
     header = panel(page).locator("[data-leika-panel-header]")
     stops = [
-        "[data-leika-logo]",
+        MARK,
         "[data-leika-page-menu]",
         "[data-leika-panel-drag-space]",
-        "[data-leika-connection-trigger]",
         "[data-leika-command-palette-trigger]",
         "[data-leika-settings-trigger]",
     ]
@@ -360,7 +359,7 @@ def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server,
         expect(control).to_be_focused()
         expect(control).not_to_have_css("box-shadow", "none")
 
-    for _ in range(3):
+    for _ in range(2):
         page.keyboard.press("Shift+Tab")
     expect(header.locator("[data-leika-panel-drag-space]")).to_be_focused()
     page.keyboard.press("Enter")
@@ -446,19 +445,19 @@ FOLDED_AT = (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0)
 # Each header popup's trigger and popup: settings, connection and page menu.
 HEADER_POPUPS = (
     ("[data-leika-settings-trigger]", "[data-leika-settings-popover]"),
-    ("[data-leika-connection-trigger]", "[data-leika-connection-popover]"),
+    (MARK, "[data-leika-connection-popover]"),
     ("[data-leika-page-menu]", '[data-slot="select-content"]'),
 )
 
 
-def test_a_collapsed_floating_panel_autohides_until_its_status_or_a_header_popup_needs_it(
+def test_a_collapsed_floating_panel_autohides_until_its_mark_or_a_header_popup_needs_it(
     leika_server, page
 ):
     leika_server.pages.add("Analysis", page_id="analysis")
     open_app(page, leika_server)
     click_handle(page)
     card = panel(page)
-    status = card.locator("[data-leika-connection-trigger]")
+    mark = card.locator(MARK)
     gear = card.locator("[data-leika-settings-trigger]").locator("..")
     original = box(card)
     assert (original["x"], original["y"]) == pytest.approx(FOLDED_AT, abs=0.5)
@@ -474,29 +473,29 @@ def test_a_collapsed_floating_panel_autohides_until_its_status_or_a_header_popup
     expect(card).to_have_css("background-color", CLEAR)
     expect(card).to_have_css("box-shadow", "none")
     expect(gear).to_have_css("opacity", "0")
-    expect(status).to_have_css("opacity", "0.6")
+    expect(mark).to_have_css("opacity", "0.6")
     assert box(card) == pytest.approx(original, abs=0.5)
 
-    # Only the status intercepts the pointer; the invisible header is click-through.
+    # Only the mark intercepts the pointer; the invisible header is click-through.
     assert page.evaluate(
         """([x, y]) => document.elementFromPoint(x, y)
             .closest('[data-testid="control-panel"]') === null""",
-        [original["x"] + 24, original["y"] + original["height"] / 2],
+        list(center(gear)),
     )
-    status.hover()
+    mark.hover()
     expect(card).not_to_have_css("background-color", CLEAR)
     expect(gear).to_have_css("opacity", "1")
-    expect(status).to_have_css("opacity", "1")
+    expect(mark).to_have_css("opacity", "1")
 
     # Returning during the grace period cancels the pending hide.
     page.mouse.move(*CANVAS)
     page.wait_for_timeout(250)
-    status.hover()
+    mark.hover()
     page.wait_for_timeout(1_100)
     expect(card).not_to_have_css("background-color", CLEAR)
     page.mouse.move(*CANVAS)
     expect(card).to_have_css("background-color", CLEAR)
-    status.hover()
+    mark.hover()
     click_handle(page)
     expect(card).not_to_have_attribute("data-leika-collapsed", "true")
     page.mouse.move(*CANVAS)
@@ -509,7 +508,7 @@ def test_a_collapsed_floating_panel_autohides_until_its_status_or_a_header_popup
         trigger = card.locator(trigger_selector)
         content = page.locator(content_selector)
         for dismissal in ("pointer", "keyboard", "trigger"):
-            status.hover()
+            mark.hover()
             trigger.click()
             expect(content).to_be_visible()
             # The press was the button's, not the header's.
@@ -554,7 +553,7 @@ def test_a_collapsed_floating_panel_keeps_its_page_menu_in_its_header(leika_serv
         list(center(selector)),
     )
 
-    panel(page).locator("[data-leika-connection-trigger]").hover()
+    panel(page).locator(MARK).hover()
     expect(selector.locator("xpath=..")).to_have_css("opacity", "1")
     selector.click()
     page.get_by_role("option", name="Analysis", exact=True).click()

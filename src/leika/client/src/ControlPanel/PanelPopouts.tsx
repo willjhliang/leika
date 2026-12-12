@@ -1,5 +1,5 @@
-// The panel header's popouts: the connection status and its measurements,
-// and the gear and this browser's display settings.
+// The panel header's popouts: Leika's mark, which shows the connection and
+// opens its measurements, and the gear and this browser's display settings.
 
 import { SettingsIcon } from "lucide-react";
 import * as React from "react";
@@ -29,8 +29,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
-import { Spinner } from "../components/ui/spinner";
-import { StatusIndicator } from "../components/ui/status";
 import { Switch } from "../components/ui/switch";
 import { useConnectionRows, connectionStats } from "../connectionStats";
 import { useColorScheme } from "../hooks/useColorScheme";
@@ -42,10 +40,11 @@ import { LEIKA_PROTOCOL } from "../WebsocketMessages";
 import { POPOUT_WIDTH_CLASS } from "./controlWidth";
 import { HEADER_CONTROL_CLASS } from "./headerControl";
 
-/** A popout off the panel header, aligned to the header's end (the panel's
- * edge) rather than to its trigger, which may resize under it. */
+/** A popout off the panel header, aligned to the header's edge on its
+ * trigger's side (the panel's edge) rather than to the trigger itself. */
 function HeaderPopout({
   name,
+  align,
   title,
   description,
   trigger,
@@ -55,6 +54,8 @@ function HeaderPopout({
 }: {
   /** Names its `data-leika-<name>-popover` attribute. */
   name: string;
+  /** The header's edge its trigger sits at. */
+  align: "start" | "end";
   title: string;
   /** For screen readers. */
   description: string;
@@ -69,7 +70,7 @@ function HeaderPopout({
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger ref={triggerRef} render={trigger} />
       <PopoverContent
-        align="end"
+        align={align}
         anchor={() =>
           triggerRef.current?.closest("[data-leika-panel-header]") ??
           triggerRef.current
@@ -119,16 +120,40 @@ function Footnote({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Each websocket state's dot and words. */
+/** Each websocket state's words. */
 const CONNECTION_STATUS = {
-  connected: { status: "online", text: "Connected" },
-  reconnecting: { status: "degraded", text: "Connecting..." },
-  inactive: { status: "offline", text: "Inactive" },
+  connected: "Connected",
+  reconnecting: "Connecting...",
+  inactive: "Inactive",
 } as const;
 
-/** The connection status, and the popout of what this browser measures of
- * its link. Measuring costs a ping a second, so it runs only while open. */
-export function ConnectionStatus() {
+/** Whether the mark turns: from when `busy` starts until the end of the
+ * iteration it ends in, half a turn (after which the bloom looks the same) or
+ * the pulse reduced motion draws instead, so it stops without a jump. Spread
+ * the rest onto the turning element. */
+function useTurn(busy: boolean) {
+  const ref = React.useRef<HTMLImageElement>(null);
+  const [turning, setTurning] = React.useState(busy);
+  if (busy && !turning) setTurning(true);
+  // A hidden mark runs no turn to finish.
+  React.useEffect(() => {
+    const running = ref.current
+      ?.getAnimations()
+      .some((animation) => animation instanceof CSSAnimation);
+    if (!busy && !running) setTurning(false);
+  }, [busy]);
+  const onAnimationIteration = () => {
+    if (!busy) setTurning(false);
+  };
+  return [turning, { ref, onAnimationIteration }] as const;
+}
+
+/** Leika's mark, the page's favicon so the bloom has one copy, shows the
+ * connection: still while connected with the selected page ready, turning
+ * while it connects or a page replays, and gray without a connection. It
+ * opens the popout of what this browser measures of its link. Measuring
+ * costs a ping a second, so it runs only while open. */
+export function LeikaMark() {
   const { useGui, useViewport, server } = useViewer();
   const websocketState = useGui((state) => state.websocketState);
   const connectionError = useGui((state) => state.connectionError);
@@ -136,50 +161,47 @@ export function ConnectionStatus() {
   const refreshing =
     useViewport((state) => !isViewportPageReady(state)) &&
     websocketState === "connected";
-  const { status, text } = CONNECTION_STATUS[websocketState];
-  // Connected, the status is its dot, or a spinner while a page replays,
-  // which leaves the header's room to the page menu and keeps it still; any
-  // other state spells itself out.
-  const quiet = websocketState === "connected";
+  const text = CONNECTION_STATUS[websocketState];
+  const status = refreshing ? "Loading page" : text;
+  const [turning, turn] = useTurn(
+    refreshing || websocketState === "reconnecting",
+  );
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => (open ? connectionStats.watch() : undefined), [open]);
   const rows = useConnectionRows(websocketState === "connected" ? null : text);
+  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
 
   return (
     <>
       <HeaderPopout
         name="connection"
+        align="start"
         title="Connection"
         description="What this browser is measuring on its link to the server."
         open={open}
         onOpenChange={setOpen}
         trigger={
-          <Button
-            variant="ghost"
-            className={cn(
-              HEADER_CONTROL_CLASS,
-              quiet
-                ? "size-(--leika-header-control) px-0"
-                : "gap-2 pr-3 pl-2.5 font-normal",
-            )}
+          <HeaderIconButton
             // The header drags and folds the panel from `pointerdown`.
             onPointerDown={(event) => event.stopPropagation()}
-            aria-label={`${refreshing ? "Loading page" : text}; connection details`}
-            title={quiet ? (refreshing ? "Loading page" : text) : undefined}
+            aria-label={`${status}; connection details`}
+            title={status}
             data-leika-connection-trigger
-            data-leika-page-refreshing={refreshing ? "true" : undefined}
           >
-            <span aria-hidden="true" className="flex shrink-0">
-              {refreshing ? (
-                <Spinner className="size-3" />
-              ) : (
-                <StatusIndicator status={status} />
+            {/* Reduced motion pulses rather than turns. */}
+            <img
+              src={icon?.href}
+              alt=""
+              draggable={false}
+              {...turn}
+              className={cn(
+                "size-[calc(var(--leika-header-control)*0.64)] transition-[filter,opacity] duration-200",
+                turning &&
+                  "motion-safe:animate-mark-turn motion-reduce:animate-pulse",
+                websocketState === "inactive" && "opacity-50 grayscale",
               )}
-            </span>
-            <span hidden={quiet} data-leika-connection-label>
-              {refreshing ? "Loading" : text}
-            </span>
-          </Button>
+            />
+          </HeaderIconButton>
         }
       >
         <div className="flex flex-col gap-2">
@@ -413,6 +435,7 @@ export function SettingsButton() {
     >
       <HeaderPopout
         name="settings"
+        align="end"
         title="Settings"
         description="Display preferences for this browser."
         open={open}

@@ -106,10 +106,8 @@ npm exec -- shadcn add <component>
 The `shadcn` package stays pinned because `index.css` imports its Tailwind
 support stylesheet. When its version or the preset changes, regenerate and trim
 the components and update the package, theme tokens, licenses and provenance
-together. `components/ui/status.tsx` comes from the separate shadcn.io
-collection, which has no `shadcn add` path, so refreshing it means copying it
-again. Record any further vendored component in
-`src/leika/_licenses/shadcn-io-PROVENANCE.md`; `scripts/check_dist.py` requires
+together. Record a component vendored from anywhere else with its license
+and provenance in `src/leika/_licenses/`; `scripts/check_dist.py` requires
 every notice in that directory in the wheel.
 
 The docs site carries shadcn's neutral palette and the client's Geist type over

@@ -22,11 +22,7 @@ import {
   selectedPageGuiRoot,
   useSelectedPageCommands,
 } from "./GuiState";
-import {
-  ConnectionStatus,
-  HeaderIconButton,
-  SettingsButton,
-} from "./PanelPopouts";
+import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
 /** Every page's generated GUI, with only the selected page's shown. The
  * others stay mounted, so a page switch keeps folders, tabs and half-typed
@@ -43,35 +39,6 @@ export function ControlPanelContents() {
         </div>
       ))}
     </div>
-  );
-}
-
-/** Where Leika's mark leads. */
-const DOCS_URL = "https://willjhliang.github.io/leika/";
-
-/** Leika's bloom, from the page's favicon so the mark has one copy: a round
- * button that opens the documentation. */
-function LeikaMark() {
-  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (icon === null) return null;
-  return (
-    <HeaderIconButton
-      aria-label="Leika documentation"
-      title="Leika documentation"
-      nativeButton={false}
-      role="link"
-      render={<a href={DOCS_URL} target="_blank" rel="noreferrer" />}
-      // The header drags and folds the panel from `pointerdown`.
-      onPointerDown={(event) => event.stopPropagation()}
-      data-leika-logo
-    >
-      <img
-        src={icon.href}
-        alt=""
-        draggable={false}
-        className="size-[calc(var(--leika-header-control)*0.64)]"
-      />
-    </HeaderIconButton>
   );
 }
 
@@ -145,9 +112,9 @@ function PageMenu() {
 }
 
 /** The header row of both panel chromes, after Rex's title bar: Leika's
- * mark and the page menu, then the connection status and the round icon
+ * mark, which shows the connection, and the page menu, then the round icon
  * buttons at the far end, then any of the chrome's own. Popouts align to its
- * end. */
+ * edge on their trigger's side. */
 export function PanelHeader({
   fold,
   children,
@@ -193,7 +160,6 @@ export function PanelHeader({
               },
             })}
       />
-      <ConnectionStatus />
       {hasCommands && (
         <HeaderIconButton
           aria-label="Command palette"

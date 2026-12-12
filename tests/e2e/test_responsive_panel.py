@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, center, drag, find_gui_input, open_leika, wait_until
+from .utils import MARK, box, center, drag, find_gui_input, open_leika, wait_until
 
 SCROLL_METRICS = "e => ({clientHeight: e.clientHeight, scrollHeight: e.scrollHeight})"
 
@@ -147,7 +147,7 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     inset = body.evaluate(
         "e => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)"
     )
-    assert abs(box(sheet.locator("[data-leika-logo]"))["x"] - inset) <= 0.5
+    assert abs(box(sheet.locator(MARK))["x"] - inset) <= 0.5
     expect(title).to_be_visible()
 
     # A fold hides the body without unmounting it, so what was typed stays.

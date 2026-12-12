@@ -1,18 +1,147 @@
-"""The connection status and its popout; `connectionStats.test.ts` tests the
-arithmetic, and test_settings.py the status on the phone."""
+"""Leika's mark, which shows the connection, and its popout;
+`connectionStats.test.ts` tests the arithmetic, and test_settings.py the mark
+on the phone."""
 
 from __future__ import annotations
 
 import re
 
-from playwright.sync_api import Locator, expect
+import pytest
+from playwright.sync_api import Locator, Page, expect
 
 from leika import _messages
 
-TRIGGER = "[data-leika-connection-trigger]"
+from .utils import MARK, box, mark_look, record_frames, recorded_frames, wait_until
+
+# One iteration of the mark's turn: half a turn, after which the bloom looks
+# the same.
+HALF_TURN_MS = 750
+# The time, and the bloom's rotation in [0, 180) or None while it stands still.
+ANGLE = """mark => {
+    const transform = getComputedStyle(mark.querySelector("img")).transform;
+    if (transform === "none") return [performance.now(), null];
+    const matrix = new DOMMatrix(transform);
+    const degrees = (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
+    return [performance.now(), ((degrees % 180) + 180) % 180];
+}"""
 
 
-def test_the_status_measures_the_connection_only_while_open_and_reports_its_loss(
+def set_visibility(page: Page, visibility: str) -> None:
+    # Headless browsers do not reliably hide a page brought behind another.
+    page.evaluate(
+        """visibility => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                value: visibility,
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""",
+        visibility,
+    )
+
+
+def assert_status(mark: Locator, status: str, look: str) -> None:
+    expect(mark).to_have_attribute("title", status, timeout=15_000)
+    expect(mark).to_have_attribute("aria-label", f"{status}; connection details")
+    wait_until(lambda: mark_look(mark) == look, timeout=5.0)
+
+
+def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, leika_page):
+    """The mark leads the header in colour while connected with its page
+    ready, turns while a page replays or the connection retries (pulsing
+    instead under reduced motion), and grays without a connection. No state
+    moves it, a turn ends on its half turn rather than snapping back, and a
+    click or Enter opens the connection popout rather than a link."""
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    leika_server.pages.add("Analysis", page_id="analysis")
+    header = page.locator("[data-leika-panel-header]")
+    mark = header.locator(MARK)
+    assert_status(mark, "Connected", "normal")
+    assert mark.evaluate("e => e === e.parentElement.firstElementChild")
+    expect(mark).to_have_role("button")
+    bloom = page.evaluate("() => document.querySelector('link[rel=icon]').href")
+    expect(mark.locator("img")).to_have_attribute("src", bloom)
+    place = box(mark)
+
+    popover = page.locator("[data-leika-connection-popover]")
+    mark.click()
+    expect(popover.get_by_text("Connection", exact=True)).to_be_visible()
+    expect(mark).to_have_attribute("aria-expanded", "true")
+    # Under the mark, from the header's start, once it has zoomed in.
+    popover.evaluate("e => Promise.all(e.getAnimations().map((a) => a.finished))")
+    assert box(popover)["x"] == pytest.approx(box(header)["x"], abs=0.5)
+    page.keyboard.press("Escape")
+    expect(popover).to_be_hidden()
+    expect(mark).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(popover).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(popover).to_be_hidden()
+
+    def replay(name: str, look: str) -> list[list]:
+        """Switch to a page, and the mark's angle every frame until it stops."""
+        with leika_server.atomic():
+            page.locator("[data-leika-page-menu]").click()
+            page.get_by_role("option", name=name, exact=True).click()
+            assert_status(mark, "Loading page", look)
+            assert box(mark) == place
+            record_frames(page, ANGLE, mark.element_handle())
+        assert_status(mark, "Connected", "normal")
+        # A frame that samples the still mark.
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        return recorded_frames(page)
+
+    frames = replay("Analysis", "turning")
+    assert frames[0][1] is not None and frames[-1][1] is None, frames
+    for (start, angle), (end, then) in zip(frames, frames[1:]):
+        if angle is None:
+            assert then is None, frames
+            continue
+        turned = ((then or 0.0) - angle) % 180
+        expected = (end - start) * 180 / HALF_TURN_MS
+        # It stops within a frame or two of its half turn's end.
+        assert abs((turned - expected + 90) % 180 - 90) <= 25, (angle, then, end - start)
+
+    page.emulate_media(reduced_motion="reduce")
+    assert all(angle is None for _, angle in replay("Main", "pulsing"))
+    page.emulate_media(reduced_motion="no-preference")
+
+    leika_server.stop()
+    assert_status(mark, "Connecting...", "turning")
+    assert box(mark) == place
+    set_visibility(page, "hidden")
+    assert_status(mark, "Inactive", "grayed")
+    assert float(mark.locator("img").evaluate("e => getComputedStyle(e).opacity")) < 1
+    assert box(mark) == place
+    mark.click()
+    expect(popover).to_be_visible()
+
+
+def test_a_loading_page_shows_the_mark_connecting_not_gray(leika_page):
+    """The client connects as it starts, so its mark never draws gray before
+    the first connection."""
+    page = leika_page
+    page.add_init_script(
+        """(() => {
+            window.leikaMarkTitles = [];
+            const sample = () => {
+                const mark = document.querySelector("[data-leika-connection-trigger]");
+                const title = mark?.getAttribute("title");
+                if (title && window.leikaMarkTitles.at(-1) !== title)
+                    window.leikaMarkTitles.push(title);
+                if (title !== "Connected") requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+        })()"""
+    )
+    page.reload()
+    expect(page.locator(MARK)).to_have_attribute("title", "Connected", timeout=15_000)
+    titles = page.evaluate("() => window.leikaMarkTitles")
+    assert titles and "Inactive" not in titles, titles
+
+
+def test_the_popout_measures_the_connection_only_while_open_and_reports_its_loss(
     leika_server, leika_page
 ):
     """Pings start with the popout, which shows the round trip and what
@@ -29,14 +158,12 @@ def test_the_status_measures_the_connection_only_while_open_and_reports_its_loss
         lambda message: warnings.append(message.text) if message.type == "warning" else None,
     )
     leika_server.gui.add_slider("Weight", 0.5, min=0.0, max=1.0, step=0.1)
-    status = leika_page.locator(TRIGGER)
-    label = status.locator("[data-leika-connection-label]")
-    expect(label).to_have_text("Connected")
-    expect(status).to_have_attribute("aria-label", "Connected; connection details")
+    mark = leika_page.locator(MARK)
+    expect(mark).to_have_attribute("title", "Connected")
     leika_page.wait_for_timeout(2_500)
     assert pings == []
 
-    status.click()
+    mark.click()
     popover = leika_page.locator("[data-leika-connection-popover]")
     expect(popover.get_by_text("Connection", exact=True)).to_be_visible()
 
@@ -63,5 +190,6 @@ def test_the_status_measures_the_connection_only_while_open_and_reports_its_loss
         })"""
     )
     leika_server.stop()
-    expect(label).to_have_text("Inactive", timeout=15_000)
-    expect(status).to_have_attribute("aria-label", "Inactive; connection details")
+    expect(mark).to_have_attribute("title", "Inactive", timeout=15_000)
+    expect(mark).to_have_attribute("aria-label", "Inactive; connection details")
+    expect(row("Quality")).to_have_text(re.compile("Inactive$"))

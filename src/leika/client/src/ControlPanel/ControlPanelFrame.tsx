@@ -4,8 +4,8 @@
 // moved with the arrow keys; a header click collapses it, and a double-click
 // on a floating panel's header sends it home. Docked, it collapses into its
 // edge, as it also does when resized well past its narrowest, and a button on
-// that edge brings it back. Floating, it collapses
-// to its header, which away from the pointer fades to its connection status.
+// that edge brings it back. Floating, it collapses to its header, which away
+// from the pointer fades to Leika's mark, the connection status.
 
 import { PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import React from "react";

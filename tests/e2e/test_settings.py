@@ -10,12 +10,11 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import CLIP, READY, box, open_leika, wait_for_scheme, wait_until
+from .utils import CLIP, MARK, READY, box, open_leika, wait_for_scheme, wait_until
 
 TRIGGER = "[data-leika-settings-trigger]"
 PANE = "[data-leika-settings-pane]"
 POPOVER = "[data-leika-settings-popover]"
-STATUS = "[data-leika-connection-trigger]"
 
 
 def open_settings(page: Page) -> Locator:
@@ -102,8 +101,8 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     expect(leika_page.locator(f"{PANE}:visible")).to_have_count(0)
 
 
-def test_the_gear_and_status_reach_the_docked_and_mobile_chromes(leika_server, gui, page):
-    """Docked right, the gear follows the connection status; on the phone both sit beside
+def test_the_gear_and_mark_reach_the_docked_and_mobile_chromes(leika_server, gui, page):
+    """Docked right, the gear follows Leika's mark; on the phone both sit before
     the sheet's fold button, and opening either does not fold the sheet."""
     gui.configure_theme(control_layout="right")
     gui.add_checkbox("Enabled", initial_value=True)
@@ -112,13 +111,13 @@ def test_the_gear_and_status_reach_the_docked_and_mobile_chromes(leika_server, g
     expect(page.locator(TRIGGER)).to_be_visible()
     # One read for both edges: the header re-renders as the connection settles.
     cluster = page.evaluate(
-        """([gear, status]) => ({
+        """([gear, mark]) => ({
             gearLeft: document.querySelector(gear).getBoundingClientRect().left,
-            statusRight: document.querySelector(status).getBoundingClientRect().right,
+            markRight: document.querySelector(mark).getBoundingClientRect().right,
         })""",
-        [TRIGGER, STATUS],
+        [TRIGGER, MARK],
     )
-    assert cluster["statusRight"] <= cluster["gearLeft"] + 0.5, cluster
+    assert cluster["markRight"] <= cluster["gearLeft"] + 0.5, cluster
     open_settings(page)
     close_settings(page)
 
@@ -127,7 +126,7 @@ def test_the_gear_and_status_reach_the_docked_and_mobile_chromes(leika_server, g
     expect(handle).to_have_attribute("aria-expanded", "true")
     header = page.locator("[data-leika-bottom-panel] [data-leika-panel-header]")
     fold = box(handle)
-    for trigger in (TRIGGER, STATUS):
+    for trigger in (TRIGGER, MARK):
         expect(page.locator(trigger)).to_have_count(1)
         bounds = box(header.locator(trigger))
         assert bounds["x"] + bounds["width"] <= fold["x"] + 0.5, (trigger, bounds, fold)
@@ -137,7 +136,7 @@ def test_the_gear_and_status_reach_the_docked_and_mobile_chromes(leika_server, g
     expect(handle).to_have_attribute("aria-expanded", "true")
     expect(page.get_by_role("checkbox", name="Enabled")).to_be_visible()
     close_settings(page)
-    page.locator(STATUS).click()
+    page.locator(MARK).click()
     latency = page.locator("[data-leika-connection-popover] [data-leika-connection-row]")
     expect(latency.filter(has_text=re.compile("^Latency"))).to_contain_text("ms", timeout=10_000)
     expect(handle).to_have_attribute("aria-expanded", "true")
@@ -299,7 +298,7 @@ def test_style_switches_persists_and_shortens_the_shell_pills(leika_server, page
     header = page.get_by_test_id("control-panel-handle")
     controls = [
         page.locator("[data-leika-page-menu]"),
-        page.locator("[data-leika-connection-trigger]"),
+        page.locator(MARK),
         page.get_by_role("button", name="Settings", exact=True),
         page.locator("[data-leika-section-trigger]"),
     ]

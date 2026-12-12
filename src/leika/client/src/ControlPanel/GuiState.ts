@@ -25,7 +25,7 @@ export interface GuiState {
   /** Server-provided namespace for browser-owned workspace state. */
   workspaceId: string | null;
   websocketState: "connected" | "reconnecting" | "inactive";
-  /** A terminal connection error, shown in place of the connection status.
+  /** A terminal connection error, which the connection popout shows.
    * Routine socket losses do not set one. */
   connectionError: string | null;
   /** Each nonempty container's children in display order, page roots
@@ -157,7 +157,9 @@ export function createGuiState() {
       control_layout: "left",
       theme: null,
     },
-    websocketState: "inactive",
+    // The client connects as it starts, so the mark turns from its first
+    // frame rather than starting gray.
+    websocketState: "reconnecting",
     connectionError: null,
     ...connectionGuiState,
   });

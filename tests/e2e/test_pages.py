@@ -6,7 +6,7 @@ from playwright.sync_api import Locator, Page, expect
 
 import leika
 
-from .utils import box, find_gui_input, find_gui_row, open_leika, wait_until
+from .utils import MARK, box, find_gui_input, find_gui_row, mark_look, open_leika, wait_until
 
 
 def selector(page: Page) -> Locator:
@@ -39,17 +39,17 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     shared_title = page.locator('[data-viewport-pane-title="shared"]')
 
     # The pill takes the title's place after Leika's mark at the start of the
-    # header row, level with the connection status and the settings button; the
-    # panes keep the canvas to its top.
+    # header row, level with the settings button; the panes keep the canvas to
+    # its top.
     trigger = selector(page)
     expect(trigger).to_have_attribute("aria-label", "Page: Main")
     expect(page.locator("[data-leika-page-title]")).to_have_count(0)
     header = box(page.locator("[data-leika-panel-header]"))
-    logo = box(page.locator("[data-leika-panel-header] > [data-leika-logo]"))
+    mark = box(page.locator(f"[data-leika-panel-header] > {MARK}"))
     pill = box(trigger)
     settings = box(page.get_by_role("button", name="Settings", exact=True))
-    assert logo["x"] == pytest.approx(header["x"], abs=0.5)
-    assert pill["x"] > logo["x"] + logo["width"]
+    assert mark["x"] == pytest.approx(header["x"], abs=0.5)
+    assert pill["x"] > mark["x"] + mark["width"]
     assert pill["y"] + pill["height"] / 2 == pytest.approx(
         settings["y"] + settings["height"] / 2, abs=0.5
     )
@@ -177,8 +177,8 @@ def test_each_page_has_its_own_controls_and_commands(leika_server, page):
 
 
 def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, page):
-    """A long page name ends in an ellipsis without crowding the connection status or
-    the settings button out of the header, and a list longer than the window
+    """A long page name ends in an ellipsis without crowding Leika's mark or the
+    settings button out of the header, and a list longer than the window
     scrolls inside its menu."""
     long_name = " ".join(["A rather long page name that will not fit"] * 3)
     leika_server.pages.add(long_name, page_id="long")
@@ -192,15 +192,16 @@ def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, 
     assert text.evaluate("element => element.scrollWidth > element.clientWidth")
     header = box(page.locator("[data-leika-panel-header]"))
     pill = box(selector(page))
-    for control in (
-        page.locator("[data-leika-connection-trigger]"),
-        page.get_by_role("button", name="Settings", exact=True),
-    ):
-        expect(control).to_be_visible()
-        control_box = box(control)
-        assert control_box["x"] >= pill["x"] + pill["width"]
-        assert control_box["x"] + control_box["width"] <= header["x"] + header["width"] + 0.5
-        assert control_box["y"] < pill["y"] + pill["height"]
+    mark = page.locator(MARK)
+    expect(mark).to_be_visible()
+    assert box(mark)["x"] >= header["x"] - 0.5
+    assert box(mark)["x"] + box(mark)["width"] <= pill["x"]
+    settings = page.get_by_role("button", name="Settings", exact=True)
+    expect(settings).to_be_visible()
+    settings_box = box(settings)
+    assert settings_box["x"] >= pill["x"] + pill["width"]
+    assert settings_box["x"] + settings_box["width"] <= header["x"] + header["width"] + 0.5
+    assert settings_box["y"] < pill["y"] + pill["height"]
 
     selector(page).click()
     menu = page.locator('[data-slot="select-content"]')
@@ -214,9 +215,9 @@ def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, 
 
 
 def test_a_typical_page_name_fits_beside_every_header_control(leika_server, page):
-    """At the panel's default width, with Leika's mark, the connection dot, the
-    command palette and the settings beside it, the page menu shows a typical
-    page name whole, on the desktop panel and on the phone's sheet."""
+    """At the panel's default width, with Leika's mark, the command palette
+    and the settings beside it, the page menu shows a typical page name whole,
+    on the desktop panel and on the phone's sheet."""
     names = ("Episode", "Analysis", "Rollouts")
     for name in names:
         added = leika_server.pages.add(name, page_id=name.lower())
@@ -272,33 +273,21 @@ def assert_workspace_never_emptied(page: Page) -> None:
 
 
 def assert_page_refreshing(page: Page, refreshing: bool) -> None:
-    connection = page.locator("[data-leika-connection-trigger]")
-    label = connection.locator("[data-leika-connection-label]")
-    spinner = connection.locator('[data-slot="spinner"]')
+    mark = page.locator(MARK)
     live_status = page.locator('span[role="status"][aria-live="polite"][aria-atomic="true"]')
     workspace = page.locator("[data-viewport-workspace]")
     canvas = page.locator("[data-viewport-grid-canvas]")
-    # Connected, it is a round dot whether or not the page is loading, so the
-    # header does not shift.
-    width, height = connection.evaluate("e => [e.offsetWidth, e.offsetHeight]")
-    assert width == height
     expect(live_status).to_have_count(1)
-    status, announcement = ("Loading", "Loading page") if refreshing else ("Connected", "")
-    expect(connection).to_have_attribute(
-        "aria-label", f"{announcement or status}; connection details"
-    )
-    expect(label).to_have_text(status)
-    expect(spinner).to_have_count(1 if refreshing else 0)
-    expect(live_status).to_have_text(announcement)
+    status = "Loading page" if refreshing else "Connected"
+    expect(mark).to_have_attribute("title", status)
+    expect(mark).to_have_attribute("aria-label", f"{status}; connection details")
+    expect(live_status).to_have_text("Loading page" if refreshing else "")
     expect(workspace).to_have_attribute("aria-busy", "true" if refreshing else "false")
+    # The tests' reduced motion pulses the mark rather than turning it.
+    wait_until(lambda: mark_look(mark) == ("pulsing" if refreshing else "normal"), timeout=5.0)
     if refreshing:
-        expect(connection).to_have_attribute("data-leika-page-refreshing", "true")
-        assert spinner.evaluate("e => getComputedStyle(e).color") == label.evaluate(
-            "e => getComputedStyle(e).color"
-        )
         expect(canvas).to_have_attribute("inert", "")
     else:
-        expect(connection).not_to_have_attribute("data-leika-page-refreshing", "true")
         expect(canvas).not_to_have_attribute("inert", "")
 
 
@@ -324,10 +313,10 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
     )
     open_leika(page, leika_server.url)
     main_title = page.locator('[data-viewport-pane-title="main-image"]')
-    status = page.locator("[data-leika-connection-trigger]")
+    mark = page.locator(MARK)
     expect(main_title).to_have_text("Main image")
     assert center_pixel(page, "main-image") == old_main_pixel
-    settled_status_width = box(status)["width"]
+    settled_mark = box(mark)
 
     def switch_with_replay_paused(name: str) -> None:
         watch_pane_hosts(page)
@@ -338,7 +327,7 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
             assert center_pixel(page, "main-image") == old_main_pixel
             assert_workspace_never_emptied(page)
             assert_page_refreshing(page, True)
-            assert box(status)["width"] == settled_status_width
+            assert box(mark) == settled_mark
 
     switch_with_replay_paused("Analysis")
     expect(page.locator('[data-viewport-pane-title="analysis-image"]')).to_have_text(
@@ -360,7 +349,7 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
 
 def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, page):
     go = pytest.importorskip("plotly.graph_objects")
-    label = page.locator("[data-leika-connection-label]")
+    mark = page.locator(MARK)
 
     def declare(server: leika.Server) -> None:
         plots = server.pages.add("Plots", page_id="plots")
@@ -370,7 +359,7 @@ def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, p
     open_leika(page, leika_server.url)
     page.wait_for_function("() => window.Plotly !== undefined", timeout=15_000)
     leika_server.stop()
-    expect(label).to_have_text("Connecting...", timeout=15_000)
+    expect(mark).to_have_attribute("title", "Connecting...", timeout=15_000)
 
     # The same workspace keeps its panes, and replays the runtime once more.
     with leika.Server(
@@ -380,4 +369,4 @@ def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, p
         verbose=False,
     ) as restarted:
         declare(restarted)
-        expect(label).to_have_text("Connected", timeout=15_000)
+        expect(mark).to_have_attribute("title", "Connected", timeout=15_000)

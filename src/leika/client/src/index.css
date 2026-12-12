@@ -47,6 +47,19 @@
   --font-weight-medium: 400;
 }
 
+/* Leika's mark turns while it connects or a page replays, calm at a turn
+   every 1.5s. An iteration is half a turn, after which the bloom looks the
+   same, so a turn that stops as an iteration ends does not jump. */
+@theme {
+  --animate-mark-turn: mark-turn 750ms linear infinite;
+
+  @keyframes mark-turn {
+    to {
+      transform: rotate(180deg);
+    }
+  }
+}
+
 /* shadcn's neutral palette on Rex's surfaces: the chrome (`background`) is
    what the canvas and docked sidebar sit on; panes, menus and the floating
    panel are cards above it. `muted` keeps its step from both surfaces, so it
@@ -192,10 +205,10 @@
   }
 }
 
-/* An idle collapsed floating panel fades to its connection status and becomes
-   click-through. Focus-visible, not focus, keeps it shown: focus restored by a
-   pointer dismissal must not keep it open. Any open header popup keeps its
-   anchor. Touch layouts keep the whole header. */
+/* An idle collapsed floating panel fades to Leika's mark, which shows the
+   connection, and becomes click-through. Focus-visible, not focus, keeps it
+   shown: focus restored by a pointer dismissal must not keep it open. Any
+   open header popup keeps its anchor. Touch layouts keep the whole header. */
 .leika-control-panel[data-leika-collapsed] {
   @media (prefers-reduced-motion: no-preference) {
     transition:
