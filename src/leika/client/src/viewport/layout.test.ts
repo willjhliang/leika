@@ -434,7 +434,6 @@ describe("ViewportDivider", () => {
         divider: dividers.find((divider) => divider.path.length === depth)!,
         grid,
         compact,
-        active: false,
         geometryTransition: undefined,
         label: "Resize Before and After panes",
         onPointerDown: () => {},
@@ -442,10 +441,14 @@ describe("ViewportDivider", () => {
       }),
     );
 
-  it("draws nothing at rest between comfortable cards", () => {
+  it("leaves the cursor to mark a comfortable gap, but for keyboard focus", () => {
     const markup = render(0, false);
     expect(markup).toContain('role="separator"');
-    expect(markup).toContain("opacity-0");
+    expect(markup).toContain("col-resize");
+    expect(markup).toContain(
+      "opacity-0 group-focus-visible/divider:opacity-100",
+    );
+    expect(markup).not.toContain("group-hover");
     expect(markup).not.toContain("--leika-hairline");
   });
 

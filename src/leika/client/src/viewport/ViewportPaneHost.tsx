@@ -1,14 +1,5 @@
 import type React from "react";
-import {
-  Box,
-  ChartColumn,
-  ChartLine,
-  Film,
-  Image as ImageIcon,
-  Maximize2,
-  Minimize2,
-  SquareDashed,
-} from "lucide-react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { HoverScrollText } from "../components/HoverScrollText";
@@ -16,7 +7,7 @@ import { Spinner } from "../components/ui/spinner";
 import { cn } from "../lib/utils";
 import { useViewer } from "../ViewerContext";
 import { type GridRect, type GridSpec, cardStyle } from "./layout";
-import { displayedViewportPane, type ViewportPane } from "./ViewportState";
+import { displayedViewportPane } from "./ViewportState";
 import { PaneContent } from "./ViewportPaneContent";
 
 /** Fades for the header and for panes a zoom hides or reveals, as long as
@@ -33,32 +24,6 @@ const UNPLACED_STYLE: React.CSSProperties = {
   visibility: "hidden",
   pointerEvents: "none",
 };
-
-const KIND_ICONS = {
-  empty: SquareDashed,
-  image: ImageIcon,
-  matplotlib: ChartColumn,
-  plotly: ChartLine,
-  video: Film,
-  viser: Box,
-};
-
-/** The icon a pane's header shows for what it holds. */
-export function PaneKindIcon({
-  kind,
-  className,
-}: {
-  kind: ViewportPane["kind"];
-  className?: string;
-}) {
-  const Icon = KIND_ICONS[kind];
-  return (
-    <Icon
-      aria-hidden="true"
-      className={cn("size-3.5 shrink-0 text-muted-foreground", className)}
-    />
-  );
-}
 
 /** One pane's card: its header, content and loading overlay, placed at
  * `rect`, or kept mounted out of sight while `rect` is null. */
@@ -219,7 +184,7 @@ export function ViewportPaneHost({
             onKeyDown={(event) => onHeaderKeyDown(event, paneId)}
             className={cn(
               "flex min-w-0 flex-1 items-center rounded-md border border-transparent px-1 text-left text-sm font-medium text-foreground outline-none focus-visible:border-ring",
-              compact ? "h-5 gap-1" : "h-6 gap-1.5",
+              compact ? "h-5" : "h-6",
             )}
             style={{ cursor: "inherit" }}
             {...(zoomed
@@ -231,10 +196,6 @@ export function ViewportPaneHost({
                   "aria-roledescription": "movable split pane",
                 })}
           >
-            <PaneKindIcon
-              kind={pane.kind}
-              className={compact ? "size-3" : undefined}
-            />
             <HoverScrollText>{title}</HoverScrollText>
           </button>
           <Button

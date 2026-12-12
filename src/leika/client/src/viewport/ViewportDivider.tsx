@@ -2,15 +2,14 @@ import type React from "react";
 import { cn } from "../lib/utils";
 import { type Divider, type GridSpec, dividerStyle } from "./layout";
 
-/** The resize handle between two panes. Between comfortable cards it is the
- * chrome gap, which shows a short bar on hover, focus or drag. Compact panes
- * abut, so there it draws their seam: a hairline on the grid line, which
- * hover, focus or drag darkens. */
+/** The resize handle between two panes: the chrome gap between comfortable
+ * cards, or the hairline seam compact panes share. The pointer learns of it
+ * from the resize cursor alone; keyboard focus marks it in the ring color,
+ * as a short bar in the gap or along the seam. */
 export function ViewportDivider({
   divider,
   grid,
   compact,
-  active,
   geometryTransition,
   label,
   onPointerDown,
@@ -19,8 +18,6 @@ export function ViewportDivider({
   divider: Divider;
   grid: GridSpec;
   compact: boolean;
-  /** A drag on this divider is in progress. */
-  active: boolean;
   geometryTransition: string | undefined;
   label: string;
   onPointerDown: React.PointerEventHandler<HTMLElement>;
@@ -41,7 +38,6 @@ export function ViewportDivider({
       tabIndex={0}
       data-viewport-divider={divider.key}
       data-viewport-divider-direction={divider.direction}
-      data-active={active || undefined}
       aria-label={label}
       aria-orientation={vertical ? "vertical" : "horizontal"}
       aria-valuemin={divider.minimum}
@@ -65,8 +61,8 @@ export function ViewportDivider({
         className={cn(
           "pointer-events-none",
           compact
-            ? "absolute bg-(--leika-hairline) transition-colors duration-150 ease-out group-hover/divider:bg-foreground/20 group-focus-visible/divider:bg-ring group-data-active/divider:bg-foreground/20"
-            : "rounded-full bg-foreground/15 opacity-0 transition-opacity duration-150 ease-out group-hover/divider:opacity-100 group-focus-visible/divider:bg-ring group-focus-visible/divider:opacity-100 group-data-active/divider:opacity-100",
+            ? "absolute bg-(--leika-hairline) group-focus-visible/divider:bg-ring"
+            : "rounded-full bg-ring opacity-0 group-focus-visible/divider:opacity-100",
           !compact &&
             (vertical ? "h-8 max-h-full w-[3px]" : "h-[3px] w-8 max-w-full"),
         )}

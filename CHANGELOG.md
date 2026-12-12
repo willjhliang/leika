@@ -124,18 +124,19 @@ Items marked breaking need call sites updated.
   `remove_client_disconnect_callback()` are removed, and duplicate
   `allowed_hosts` names now collapse instead of raising.
 - Workspace: panes are cards in the style of the Rex terminal app, each with a
-  header (an icon for its content, its title and a zoom button) that appears
-  on hover, or as a row above the content with the Pane titles setting.
+  header (its title and a zoom button) that appears on hover, or as a row
+  above the content with the Pane titles setting.
   Settings gain a Pane style choice: Comfortable cards, or Compact panes
-  joined into one surface divided by hairlines. The page tabs and the control
-  panel's frame follow the same style; the controls inside keep their look,
-  and open dropdown menus widen to fit their longest option.
-  Pane boundaries snap to a grid that aligns equal splits of two to six panes.
-- Pages: a server with more than one page shows its pages as a row of tabs
-  under the control panel's header, in place of the header's page menu; a
-  collapsed panel keeps them with its header. The command palette opens from
-  a button in the panel header rather than from Settings. Palette search
-  ranks commands with cmdk's built-in matching.
+  joined into one surface divided by hairlines. The control panel's frame
+  follows the same style, with equal margins on every side: its header leads
+  with Leika's mark and the page menu, its page menu, connection status and
+  buttons take a round tint on hover, and folders outline their contents like
+  a pane. The controls inside keep their look, and open dropdown menus widen
+  to fit their longest option. Pane boundaries snap to a grid that aligns
+  equal splits of two to six panes, and only the resize cursor marks the gap
+  between two panes.
+- Command palette: it opens from a button in the panel header rather than
+  from Settings, and its search ranks commands with cmdk's built-in matching.
 - Browser storage: display settings move to a new storage key, so each
   browser's saved theme, accent, image fit and pane-title choices reset once,
   as does the colour picker's remembered output format. Pane layouts saved by

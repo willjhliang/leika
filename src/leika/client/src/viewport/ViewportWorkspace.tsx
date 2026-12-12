@@ -31,7 +31,7 @@ import {
   isViewportPageReady,
   zoomedViewportPaneId,
 } from "./ViewportState";
-import { PaneKindIcon, ViewportPaneHost } from "./ViewportPaneHost";
+import { ViewportPaneHost } from "./ViewportPaneHost";
 import { ViewportDivider } from "./ViewportDivider";
 
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
@@ -493,7 +493,6 @@ export function ViewportWorkspace() {
 
   const hint = view?.kind === "pane" ? view.hint : null;
   const dragged = view?.kind === "pane" && view.dragging ? view.paneId : null;
-  const draggedPane = dragged === null ? undefined : pane(dragged);
   return (
     <div
       ref={rootRef}
@@ -564,9 +563,6 @@ export function ViewportWorkspace() {
               divider={divider}
               grid={grid}
               compact={compact}
-              active={
-                view?.kind === "divider" && view.divider.key === divider.key
-              }
               geometryTransition={paneTransition}
               label={`Resize ${title(divider.beforePaneId)} and ${title(divider.afterPaneId)} panes`}
               onPointerDown={(event) => beginDividerDrag(event, divider)}
@@ -605,13 +601,12 @@ export function ViewportWorkspace() {
           data-viewport-drag-indicator
           data-viewport-pane-id={dragged}
           aria-hidden="true"
-          className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center gap-1.5 rounded-lg bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
+          className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center rounded-lg bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
           style={{
             ...indicatorPosition(pointerRef.current),
             cursor: "grabbing",
           }}
         >
-          <PaneKindIcon kind={draggedPane?.kind ?? "empty"} />
           <span className="truncate">{title(dragged)}</span>
         </div>
       )}
