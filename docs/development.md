@@ -1,5 +1,9 @@
 # Development
 
+This page is for contributors: setting up the environment, building the
+browser client, running the checks, the minimum supported versions, the
+client's UI stack and making a release.
+
 ## Environment
 
 Develop in one environment with Python 3.10 or newer and Node.js 24, for
@@ -17,17 +21,19 @@ lists them.
 ## Building the client
 
 The server serves `src/leika/client/build/index.html`. In a source checkout, a
-server rebuilds it before starting when it is missing or older than the client
-sources, and `make build-client` does the same explicitly. A build runs
-`npm ci` when `package-lock.json` changed since the last install, then
-`npm run build`, and records a hash of the sources in `build/.leika-sources`.
-The Hatch build hook puts the built client, without its sources, into every
-sdist and wheel, so an installed package never rebuilds.
+server rebuilds it before starting when it is missing or its sources changed
+since the last build, and `make build-client` does the same explicitly. A
+build runs `npm ci` when `package-lock.json` changed since the last install,
+then `npm run build`, and records a hash of the sources in
+`build/.leika-sources`. The Hatch build hook puts the built client, without
+its sources, into every sdist and wheel, so an installed package never
+rebuilds.
 
 Node is pinned in `src/leika/client/.nvmrc`, which CI reads through
-`setup-node`. Use that npm major version for any command that rewrites
-`package-lock.json`: npm versions disagree about which optional packages belong
-in a lockfile, and `npm ci` rejects a lockfile an older npm wrote.
+`setup-node`. Use the npm major version that ships with that Node for any
+command that rewrites `package-lock.json`: npm versions disagree about which
+optional packages belong in a lockfile, and `npm ci` rejects a lockfile an
+older npm wrote.
 
 Run `make generate` after changing message dataclasses, the package version,
 or the pinned `lucide-static` version. It regenerates the TypeScript protocol,
@@ -86,32 +92,33 @@ Controls use the shadcn/ui Base/Nova preset on Base UI. They keep its stock
 look except where they meet the shell: icon buttons are round, bare (ghost)
 buttons hover with the shell's round `--leika-tint`, and a folder's title is a
 pill above its outlined rows. The app shell around them is styled after the Rex
-terminal app: grey window chrome with the pane workspace and the floating panel
+terminal app: gray window chrome with the pane workspace and the floating panel
 as rounded cards above it, and pills and round buttons `--leika-header-control`
-tall. `src/leika/client/components.json` pins the preset, the neutral base
-color and Lucide. The look lives in the theme tokens in
-`src/leika/client/src/index.css`, where one base rule gives the shell Rex's
-type weights and tabular figures, and `--leika-pane-*` and
-`--leika-panel-radius` size its cards. The components in
-`src/leika/client/src/components/ui` are generated, then trimmed to the
-variants and props the client uses; `slotted()` in
-`src/leika/client/src/lib/utils.ts` builds their plain wrappers. Compose them directly rather than through a wrapper layer. After
-`npm ci`, add one from the client directory with the pinned CLI, which runs
-the local package rather than downloading one, and trim it the same way:
+tall. The look lives in the theme tokens in `src/leika/client/src/index.css`,
+where one base rule gives the shell Rex's type weights and tabular figures,
+and `--leika-pane-*` and `--leika-panel-radius` size its cards.
+
+`src/leika/client/components.json` pins the preset, the neutral base color and
+Lucide. The components in `src/leika/client/src/components/ui` are generated,
+then trimmed to the variants and props the client uses; `slotted()` in
+`src/leika/client/src/lib/utils.ts` builds their plain wrappers. Compose them
+directly rather than through a wrapper layer. After `npm ci`, add one from the
+client directory with the pinned CLI, which runs the local package rather than
+downloading one, and trim it the same way:
 
 ```bash
-npm exec -- shadcn add <component>
+npm exec -- shadcn add component_name
 ```
 
 The `shadcn` package stays pinned because `index.css` imports its Tailwind
 support stylesheet. When its version or the preset changes, regenerate and trim
 the components and update the package, theme tokens, licenses and provenance
-together. Record a component vendored from anywhere else with its license
-and provenance in `src/leika/_licenses/`; `scripts/check_dist.py` requires
-every notice in that directory in the wheel.
+together. Record a component vendored from anywhere else with its license and
+provenance in `src/leika/_licenses/`; `scripts/check_dist.py` requires every
+notice in that directory in the wheel.
 
-The docs site carries shadcn's neutral palette and the client's Geist type over
-to Furo: `docs/conf.py` sets the tokens as Furo's CSS variables, and
+The docs site applies shadcn's neutral palette and the client's Geist type to
+Furo: `docs/conf.py` sets the tokens as Furo's CSS variables, and
 `docs/_static/leika.css` restyles Furo's components with them.
 
 ## Releases

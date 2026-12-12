@@ -13,13 +13,17 @@ turned away instead of misreading messages.
 
 ## State
 
-Python owns what [Pages and panes](panes.md) says it declares, and the browser
-owns the rest. Selecting a page only subscribes the connection to that page's
-pane payloads and runs no Python callback. Each page's controls and commands
-live in a root container named `page:<page_id>`, so renaming a page keeps them,
-and `client.gui` adds to the default page's root. GUI state is small, so every
-browser receives every page's controls and keeps them mounted, which preserves
-folders, tabs and half-typed fields across page switches.
+Python owns the controls and, as [Pages and panes](panes.md) describes, the
+pages, the panes, their content and where each pane first appears. Each
+browser owns the rest, such as the selected page, pane arrangements, zoom and
+settings. Selecting a page only subscribes the connection to that page's pane
+payloads and runs no Python callback.
+
+Each page's controls and commands live in a root container named
+`page:<page_id>`, so renaming a page keeps them, and `client.gui` adds to the
+default page's root. GUI state is small, so every browser receives every
+page's controls and keeps them mounted, which preserves folders, tabs and
+half-typed fields across page switches.
 
 Leika trusts its own server and the program using it, so GUI elements, pages,
 panes and their content have no Leika-imposed limits. Only what a browser sends
@@ -126,19 +130,19 @@ server admits at most 128 WebSocket connections.
 
 Uploads go in acknowledged 512 KiB parts, one at a time per browser and button.
 Downloads are flow-controlled to 8 MiB queued per client, but the browser still
-assembles the whole file as a Blob, so serve very large files from a dedicated
-endpoint. Each owner of a finished file (a save, a link toast or a preview)
-revokes its own object URL. A path-backed download streams from the file opened
-when the transfer starts: replacing the path atomically leaves it intact, but
-editing the file in place can change bytes not yet read, so pass `bytes` to fix
-a snapshot.
+assembles the whole file as a Blob, so serve files too large for browser
+memory from a dedicated endpoint. Each owner of a finished file (a save, a link
+toast or a preview) revokes its own object URL. A path-backed download streams
+from the file opened when the transfer starts: replacing the path atomically
+leaves it intact, but editing the file in place can change bytes not yet read,
+so pass `bytes` to fix a snapshot.
 
 Runtime HTTP assets are at most 64 MiB each and share 128 MiB, beyond which the
 oldest are evicted and their URLs answer 404. Previews render text up to 16 MiB
 and Markdown up to 1 MiB, to bound parsing and DOM growth; a larger file can
-still be downloaded. Path-backed Markdown streams its text first,
-then publishes its images' URLs in document order as each becomes ready, at
-most 128 early per stream, and a stale stream cannot update a newer preview.
+still be downloaded. Path-backed Markdown streams its text first, then
+publishes its images' URLs in document order as each becomes ready, at most
+128 early per stream, and a stale stream cannot update a newer preview.
 Documents mount in batches of 96 blocks.
 
 The browser decodes every image itself; one it cannot decode shows its ordinary

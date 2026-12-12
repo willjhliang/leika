@@ -589,7 +589,7 @@ class GuiPlaybackCommandMessage(Message):
 @dataclasses.dataclass
 class GuiVideoControlsProps(GuiLayoutProps):
     label: str | None
-    """Row label; labelled controls use the compact layout."""
+    """Row label; labeled controls use the compact layout."""
     sync_group: str
     """Playback group driven, in each browser independently."""
     _timeline: bool = _default(False)

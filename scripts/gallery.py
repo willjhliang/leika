@@ -51,11 +51,9 @@ GROUPS = {
             'gui.add_slider("Speed", min=0.1, max=3.0, step=0.01, initial_value=1.0, marks=((0.1, "slow"), (3.0, "fast")), show_value=True)',
         ),
         Entry("Playback", "gui.add_playback(duration=10, time=2.5, fps=30)"),
-        Entry("Labelled playback", 'gui.add_playback("Playback", duration=10, time=2.5, fps=30)'),
+        Entry("Labeled playback", 'gui.add_playback("Playback", duration=10, time=2.5, fps=30)'),
         Entry("Video controls", 'gui.add_video_controls(sync_group="episode")'),
-        Entry(
-            "Labelled video controls", 'gui.add_video_controls("Playback", sync_group="episode")'
-        ),
+        Entry("Labeled video controls", 'gui.add_video_controls("Playback", sync_group="episode")'),
         Entry(
             "Multi slider",
             'gui.add_multi_slider("Plot range", min=-3.0, max=3.0, step=0.1, initial_value=(-1.5, 1.5))',
@@ -350,9 +348,10 @@ def capture_all(directory: Path) -> None:
 
 
 def card(entry: Entry) -> str:
+    # The caption names the card, so the screenshots are decorative.
     images = "".join(
         f'<img class="only-{scheme}" src="_static/gallery/{entry.slug}-{scheme}.png"'
-        f' alt="{entry.title}" loading="lazy">'
+        ' alt="" loading="lazy">'
         for scheme in ("light", "dark")
     )
     return (

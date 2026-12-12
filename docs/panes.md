@@ -1,10 +1,9 @@
 # Pages and panes
 
 A workspace is a set of pages, each with its own panes and control panel. A
-pane shows one visualization you made elsewhere; Leika carries it and gives it
-a place. Python declares the pages, the panes, their content and where each
-pane first appears. Each viewer picks a page and arranges its panes, and the
-browser remembers both.
+pane shows one visualization you made with another library. Python declares
+the pages, the panes, their content and where each pane first appears. Each
+viewer picks a page and arranges its panes, and the browser remembers both.
 
 ## Pages
 
@@ -22,14 +21,16 @@ with leika.Server(workspace_id="run", label="Live signals") as server:
     analysis.gui.add_dropdown("Metric", options=("loss", "accuracy"))
 ```
 
-With more than one page, the control panel's header shows the selected page's
-name, which opens a menu of the pages by pointer, or by arrow keys and then
-Enter. A page's controls, commands and hotkeys apply only while it is
-selected; modals, notifications and `configure_theme` are workspace-wide. Each
-viewer selects pages independently and receives pane updates only for the page
-it shows. On selection the server replays the page's latest state, and the
-previous page stays on screen, inert, until it has. Selecting a page does not
-pause your own rendering.
+The control panel's header shows the selected page's name, and with more than
+one page the name opens a menu of the pages. A page's controls, commands and
+hotkeys apply only while it is selected; modals, notifications and
+`configure_theme` are workspace-wide.
+
+Each viewer selects pages independently and receives pane updates only for the
+page it shows. On selection the server replays the page's latest state. Until
+it has, the page you switched from stays on screen, inert, except that
+switching straight back to a page shows its cached copy at once. Selecting a
+page does not pause your own rendering.
 
 Each browser saves a page's arrangement under the server URL, `workspace_id`
 and `page_id`, and finds its panes by `pane_id`, which is local to its page.
@@ -67,7 +68,7 @@ methods and `clear()` switch its renderer, and a typed handle's `update()`
 replaces content of its own kind:
 
 ```python
-pane = server.panes.add_pane(pane_id="preview", title="Preview", loading="Rendering")
+pane = server.panes.add_pane(pane_id="preview", title="Preview", loading="Rendering…")
 pane.set_image(frame, loading=False)  # Content and overlay change in one message.
 pane.set_video(video_path, sync_group="episode", fps=30)
 pane.clear()
@@ -96,19 +97,21 @@ grid.add_plotly(figure, pane_id="signal", title="Signal")
 ```
 
 These place panes only the first time; after that the viewer's saved
-arrangement wins. Each pane is a card whose title, in a pill, and round zoom
-button overlay the top of its content; an untitled pane, such as an `add_pane`
-slot, has a round grip in place of the pill. They show while the pointer is
-over the pane, while keyboard focus is anywhere in it, and always on touch
-screens; the Pane titles setting keeps them shown. The Style setting
-chooses Comfortable, separate rounded cards, or Compact, one surface divided by
+arrangement wins.
+
+A pane's title, in a pill, and a round zoom button sit over the top of its
+content; an untitled pane, such as an `add_pane` slot, has a round grip in
+place of the pill. The title and zoom button show while the pointer is over
+the pane, while keyboard focus is anywhere in it, and always on touch screens;
+the Pane titles setting keeps them shown. The Style setting chooses
+Comfortable, separate rounded cards, or Compact, one surface divided by
 hairlines with smaller titles.
 
-Drag a title onto another pane to rearrange: the center swaps the two, and an
-edge splits there; a focused title swaps with its neighbor on Shift and an
-arrow key. Drag the gap between panes to resize them, or focus it and use the
-arrow keys, with Shift for bigger steps. Boundaries snap to a grid that aligns
-equal splits of two to six panes.
+Drag a title onto the middle of another pane to swap the two, or onto one of
+its edges to move the dragged pane to that side of it; a focused title swaps
+with its neighbor on Shift and an arrow key. Drag the gap between panes to
+resize them, or focus it and use the arrow keys, with Shift for bigger steps.
+Boundaries snap to a grid that aligns equal splits of two to six panes.
 
 Zoom fills the page with one pane: click its zoom button, double-click its
 title, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its title
@@ -127,9 +130,10 @@ collections from a media server and pass their URLs.
 
 A lone video has a playback bar over the bottom of its pane, with play and
 pause, seek, speed and loop, plus previous and next frame when `fps=` gives the
-frame rate. It shows with the pane's title, and stays while its speed menu is
-open; `controls=False` hides it. The same URL keeps the playback position; a
-different one starts a new player.
+frame rate. Like the pane's title, it shows on hover, on keyboard focus and
+always on touch screens, and stays while its speed menu is open; the Pane
+titles setting does not keep it shown, and `controls=False` hides it. The same
+URL keeps the playback position; a different one starts a new player.
 
 ### Shared playback
 

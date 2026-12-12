@@ -697,7 +697,7 @@ class GuiApi:
             expand_by_default: Whether the folder starts open. Setting it later
                 opens or closes the folder in every open browser. Ignored
                 without a label or with ``popup``.
-            popup: Draw the folder as one labelled row whose children open in a
+            popup: Draw the folder as one labeled row whose children open in a
                 popout. Needs a label.
         """
         return self._add_control(
@@ -955,7 +955,7 @@ class GuiApi:
             color: ``"default"`` outlines; ``"inverse"`` fills with the
                 accent, for a panel's main action. A row takes one role, or a
                 sequence with one per button.
-            merge: Whether neighbouring buttons in a row are joined into one
+            merge: Whether neighboring buttons in a row are joined into one
                 block, sharing an edge, or parted by a gap. A row takes one
                 bool, or a sequence with one per gap.
             icon: Optional icon, for a single button.
@@ -1110,7 +1110,7 @@ class GuiApi:
             required: Whether one option must stay on. Unset, a single-choice
                 row requires one, like a radio group, and a ``multiple`` row
                 does not, like checkboxes.
-            merge: Whether neighbouring options are joined or parted; see
+            merge: Whether neighboring options are joined or parted; see
                 :meth:`add_button`.
         """
         if isinstance(text, str):
@@ -1156,7 +1156,7 @@ class GuiApi:
     ) -> GuiTextHandle:
         """Add text for the viewer to edit or read.
 
-        Prose in a panel is read-only, unlabelled Markdown::
+        Prose in a panel is read-only, unlabeled Markdown::
 
             server.gui.add_text(None, "## Notes", editable=False, markdown=True)
 
@@ -1445,7 +1445,7 @@ class GuiApi:
 
         Args:
             initial_value: Starting values, in ascending order.
-            min_range: Optional minimum distance between neighbouring values.
+            min_range: Optional minimum distance between neighboring values.
             fixed_endpoints: Whether the first and last thumbs are fixed.
             marks: Optional marks below the slider, as in :meth:`add_slider`.
         """

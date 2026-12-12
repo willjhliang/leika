@@ -3,9 +3,10 @@
 A server binds to `0.0.0.0` by default, on port `8080` or the next free one
 (`server.port`), so other machines on the network can reach it even though the
 printed URL says `localhost`. Use `Server(host="127.0.0.1")` to keep it local.
-For a server on another machine, port forwarding, as in the
-[quickstart](index.md#quickstart), is the usual path; a password, a share
-tunnel or a mesh VPN gives other controlled access.
+To reach a server on another machine, forward its port as in the
+[quickstart](index.md#quickstart). To give other machines controlled access,
+set a password, open a share tunnel or use a mesh VPN; the sections below
+cover each.
 
 ## Allowed hosts
 
@@ -34,8 +35,8 @@ To allow names for every server, list them in
 `Server()` reads this file when `allowed_hosts` is `None`, so restart servers
 after editing it; a list passed in replaces it, and `[]` ignores it. A
 malformed or unreadable file fails startup with its path and cause. A
-`403 FORBIDDEN` from a tailnet URL while localhost works usually means the
-browser's hostname is missing.
+`403 FORBIDDEN` from a tailnet URL while localhost works usually means that
+the tailnet name is missing from the allowed hosts.
 
 ## Password protection
 
@@ -62,16 +63,17 @@ server = leika.Server(host="127.0.0.1", share=True)
 tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
 and prints a public URL:
 
-```
+```text
 Leika listening at http://127.0.0.1:8080
 Leika share URL: https://drop-formal-lake-born.trycloudflare.com
 Leika password (auto-generated): mV4nP-xq2Lw9
 ```
 
-Open it from any machine and log in. The tunnel is an outbound connection to
-Cloudflare's edge, so it works from behind NATs, firewalls and VPNs, and the
-edge's TLS upgrades the websocket to `wss://`. It needs the `cloudflared`
-binary on the `PATH`: `brew install cloudflared` on macOS, or see Cloudflare's
+Open the share URL from any machine and log in. The tunnel is an outbound
+connection to Cloudflare's edge, so it works from behind NATs, firewalls and
+VPNs. Browsers reach the edge over TLS, which makes the websocket `wss://`. It
+needs the `cloudflared` binary on the `PATH`: `brew install cloudflared` on
+macOS, or see Cloudflare's
 [downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
 
 Because the URL is public, sharing always requires a password, generated and
@@ -86,9 +88,10 @@ tunnel is not a drop-in replacement.
 ## Mesh VPNs
 
 When every viewing machine is yours, a mesh VPN such as
-[Tailscale](https://tailscale.com) beats a tunnel: traffic stays end-to-end
-encrypted and nothing is published. Install Tailscale on both machines, log in
-to the same account, allow the tailnet name, and open that URL:
+[Tailscale](https://tailscale.com) is better than a share tunnel: traffic
+stays end-to-end encrypted and nothing is published. Install Tailscale on both
+machines, log in to the same account, allow the server machine's tailnet name,
+and open the server at that name:
 
 ```python
 server = leika.Server(host="0.0.0.0", allowed_hosts=["machine-name.tailnet-name.ts.net"])
@@ -117,7 +120,8 @@ separates the server from everything else on the tailnet.
 
 ## Security model
 
-What the gate guarantees, none of it depending on the code being secret:
+The host, origin and password checks, together the gate, guarantee the
+following without depending on secret code:
 
 - With a password set, every request authenticates before workspace or client
   content or a websocket is served. The only pre-auth surface is the login page
@@ -126,14 +130,14 @@ What the gate guarantees, none of it depending on the code being secret:
   is 256 random bits minted per process, so a restart signs everyone out.
 - Wrong guesses are throttled globally, ten per minute across every place a
   password is accepted, so online brute force cannot outrun even a modest
-  password. Established sessions are unaffected by a lockout.
+  password. A lockout does not affect established sessions.
 - Every HTTP and websocket request passes the Host and Origin checks above. The
   session cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` over TLS.
 - Responses forbid MIME sniffing and referrers. Protected responses, runtime
   assets included, are `no-store`. Framing is denied unless
   `Server(allow_embedding=True)`, which notebook `show()` needs and which
   relaxes no other check; proxied Viser routes allow same-origin framing only.
-- `server.panes.add_viser(viser_server)` carries a local Viser server's HTTP
+- `server.panes.add_viser(viser_server)` proxies a local Viser server's HTTP
   and websocket traffic through the same gate; bind Viser to `127.0.0.1`.
   Clients cannot request a Viser share tunnel through the proxy. Plain URL
   embeds are outside the gate.
@@ -153,5 +157,5 @@ What it cannot promise:
   mesh VPN instead.
 - The default `host="0.0.0.0"` serves plain HTTP on the local network, where a
   password travels unencrypted.
-- The printed URL and password land in terminal scrollback and logs; treat them
-  as secrets.
+- The printed URL and password appear in terminal scrollback and logs; treat
+  them as secrets.

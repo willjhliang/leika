@@ -11,8 +11,8 @@
 Leika is a lightweight canvas for interactive Python visualizations. A Python
 program lays out pages of panes (NumPy images, Matplotlib and Plotly figures,
 videos and Viser 3D scenes) beside a panel of controls, and every browser that
-opens it shows them live. Leika carries the visualizations you make; it does
-not replace libraries such as Matplotlib or Plotly.
+connects to it shows them live. Leika displays the visualizations you make; it
+does not replace libraries such as Matplotlib or Plotly.
 
 ![A Leika workspace open in the browser](https://github.com/user-attachments/assets/7ca2ffec-db3e-4341-834d-393a1e4572e7)
 
@@ -53,13 +53,13 @@ with leika.Server(workspace_id="quickstart", label="Leika quickstart") as server
 
 Run the script and open the URL it prints, `http://localhost:8080` unless that
 port is taken. For a server on another machine, forward the port
-(`ssh -L 8080:localhost:8080 <host>`) and open the same URL.
+(`ssh -L 8080:localhost:8080 your_server`) and open the same URL.
 
 Two more [examples](https://github.com/willjhliang/leika/tree/main/examples)
 run the same way. `showcase.py` replays a recorded simulation of a robot hand
 turning a cube, with a 3D scene and camera clips on one timeline, and needs
 `leika[examples]` with Viser 1.1 or newer (`pip install "viser>=1.1"`).
-`custom_playback.py` drives content that Python renders from a playback bar.
+`custom_playback.py` uses a playback bar to drive content that Python renders.
 
 ## Documentation
 
