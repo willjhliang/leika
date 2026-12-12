@@ -69,7 +69,8 @@ connection.
 A GUI input updates the browser's state before its event reaches Python. Python
 then updates the handle and broadcasts the change to the other clients but not
 back to the source, so a fast slider does not flicker through an older round
-trip.
+trip. A value Python refuses, it states again to every client, so the source
+stops showing it.
 
 Each outbound producer, the connection's own and the broadcast one, sends a
 WebSocket ping after its batch and nothing more until the pong. One batch per

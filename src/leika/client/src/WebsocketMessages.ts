@@ -151,7 +151,6 @@ export interface GuiSliderMessage {
     step: number;
     show_value: boolean;
     marks: { value: number; label: string | null }[] | null;
-    _precision: number;
   };
 }
 export interface GuiMultiSliderMessage {
@@ -171,7 +170,6 @@ export interface GuiMultiSliderMessage {
     min_range: number | null;
     fixed_endpoints: boolean;
     marks: { value: number; label: string | null }[] | null;
-    _precision: number;
   };
 }
 export interface GuiNumberMessage {
@@ -188,7 +186,6 @@ export interface GuiNumberMessage {
     step: number;
     min: number | null;
     max: number | null;
-    _precision: number;
   };
 }
 export interface GuiToggleGroupMessage {
@@ -250,7 +247,6 @@ export interface GuiVectorMessage {
     min: number[] | null;
     max: number[] | null;
     step: number;
-    _precision: number;
   };
 }
 export interface GuiTextMessage {
@@ -1117,4 +1113,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "cec99455bbdb";
+export const LEIKA_PROTOCOL = "b5bed4f3befb";

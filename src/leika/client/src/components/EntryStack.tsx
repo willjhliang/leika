@@ -1,9 +1,10 @@
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import * as React from "react";
+import { flushSync } from "react-dom";
 
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { prefersReducedMotion } from "../utils/motion";
+import { GuiButton } from "./common";
 import {
   dragLayout,
   holdEntry,
@@ -11,8 +12,9 @@ import {
   type EntryDrag,
 } from "./entryStackDrag";
 
-/** How long a row takes to travel, stepping aside or landing. */
+/** How long a row takes to travel, stepping aside or landing, and its curve. */
 const SLIDE_MS = 150;
+const SLIDE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 
 /** One row as the stack draws it, which a drag can put at odds with where its
  * entry lives. */
@@ -112,7 +114,7 @@ export function EntryStack<T>({
       ? undefined
       : rows()[place]?.animate(
           [{ transform: `translateY(${from}px)` }, { transform: "none" }],
-          { duration: SLIDE_MS, easing: "ease" },
+          { duration: SLIDE_MS, easing: SLIDE_EASING },
         );
 
   /** Hand the keyboard to the grip of the row an entry moved into -- ringed
@@ -151,7 +153,10 @@ export function EntryStack<T>({
         pointerY: event.clientY,
         grab: event.clientY - (origin + entry * stride),
       },
-      setDrag,
+      // Each move renders before the frame paints, so the entry keeps up
+      // with the pointer instead of trailing it by a frame.
+      (next) =>
+        next === null ? setDrag(null) : flushSync(() => setDrag(next)),
       (dropped, released) => {
         abortDrag.current = null;
         const { landing, lift } = dragLayout(dropped, items.length);
@@ -162,18 +167,16 @@ export function EntryStack<T>({
     );
   };
 
-  /** The same move from the keyboard. */
+  /** The same move from the keyboard, made at once: a key repeats faster
+   * than a slide would land. */
   const nudge = (event: React.KeyboardEvent, place: number) => {
     const step =
       event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
     const to = place + step;
     if (step === 0 || to < 0 || to >= items.length) return;
     event.preventDefault();
-    const { stride } = geometryOf(rows());
     reorder(place, to);
-    // The two entries swap, so each slides in from the other's row.
-    slideIn(place, step * stride);
-    land(to, -step * stride, true);
+    land(to, 0, true);
   };
 
   // The closed hand belongs to the whole document while an entry is held: a
@@ -220,7 +223,7 @@ export function EntryStack<T>({
                 transition:
                   inHand || !dragging || prefersReducedMotion()
                     ? undefined
-                    : `transform ${SLIDE_MS}ms ease`,
+                    : `transform ${SLIDE_MS}ms ${SLIDE_EASING}`,
               }}
               data-leika-list-item
               data-leika-list-carried={inHand || undefined}
@@ -233,18 +236,19 @@ export function EntryStack<T>({
                 count: items.length,
               })}
               {/* Inside the box at its end; `z-20` beats the focused box's own
-                  lift, which would take their clicks. */}
+                  lift, which would take their clicks. Parted for a finger. */}
               {!frozen && (
                 <span
                   className={cn(
-                    "absolute inset-y-0 right-1.5 z-20 flex items-center",
+                    "absolute inset-y-0 right-1.5 z-20 flex items-center pointer-coarse:gap-1",
                     !inHand && "reveal-overlay",
                   )}
                   data-leika-list-controls
                 >
                   <button
                     type="button"
-                    className={cn(CONTROL, "cursor-grab")}
+                    // `touch-none`: a finger drags the entry, not the page.
+                    className={cn(CONTROL, "cursor-grab touch-none")}
                     // "Reorder", not "Move": "Remove entry 1" contains
                     // "Move entry 1", so the names would match by substring.
                     aria-label={`Reorder entry ${place + 1}`}
@@ -279,21 +283,18 @@ export function EntryStack<T>({
         })}
       </div>
       {!frozen && (
-        <Button
+        <GuiButton
           type="button"
-          variant="outline"
           className="w-full"
           disabled={disabled}
           onClick={() =>
             update([...ids.current, minted.current++], [...items, blank()])
           }
-          data-leika-button
-          data-leika-button-color="default"
           data-leika-list-add
         >
           <PlusIcon data-icon="inline-start" />
           Add
-        </Button>
+        </GuiButton>
       )}
     </div>
   );

@@ -70,6 +70,42 @@ def test_overflowing_read_only_text_scrolls_only_while_hovered(gui, leika_page):
     expect(content).to_have_css("transform", "none")
 
 
+def test_right_to_left_text_clips_its_end_and_travels_from_its_start(gui, leika_page):
+    # "A read-only value long enough to overflow its narrow control panel row"
+    gui.add_text(
+        "Summary", "قيمة للقراءة فقط طويلة بما يكفي لتتجاوز صف لوحة التحكم الضيق", editable=False
+    )
+    surface = find_gui_row(leika_page, "Summary").locator(
+        "[data-leika-text-reading] [data-leika-hover-scroll]"
+    )
+    content = surface.locator("[data-leika-hover-scroll-content]")
+    expect(surface).to_have_attribute(OVERFLOW, "")
+    expect(content).to_have_css("direction", "rtl")
+    edges = """element => {
+      const box = element.getBoundingClientRect();
+      const frame = element.parentElement.getBoundingClientRect();
+      return [box.left - frame.left, box.right - frame.right];
+    }"""
+    # At rest the start, on the right, shows and the ellipsis takes the left.
+    assert abs(content.evaluate(edges)[1]) < 1
+
+    # The hover carries the line rightwards until its end, on the left, shows.
+    surface.hover()
+    expect(surface).to_have_attribute(ACTIVE, "")
+    leika_page.wait_for_function(
+        """element => {
+          const transform = getComputedStyle(element).transform;
+          const box = element.getBoundingClientRect();
+          const frame = element.parentElement.getBoundingClientRect();
+          return transform !== "none" && new DOMMatrixReadOnly(transform).m41 > 20
+            && box.left > frame.left - 1;
+        }""",
+        arg=content.element_handle(),
+    )
+    leika_page.mouse.move(*AWAY)
+    expect(content).to_have_css("transform", "none")
+
+
 @pytest.mark.parametrize("searchable", [False, True])
 def test_checklist_and_open_selection_option_use_the_same_hover_cycle(searchable, gui, leika_page):
     # Longer than the 32rem an open menu may widen to, so the option overflows.

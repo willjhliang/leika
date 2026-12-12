@@ -21,8 +21,8 @@ PageId = NewType("PageId", str)
 
 def _validate_page_name(value: object) -> str:
     name = validate_string(value, "page name")
-    if not name:
-        raise ValueError("page name must not be empty.")
+    if not name.strip():
+        raise ValueError("page name must not be empty or only whitespace.")
     return name
 
 
@@ -104,7 +104,8 @@ class Pages:
         """Add a page, with its own panes and GUI.
 
         Args:
-            name: Unique name listed in the control panel's page menu.
+            name: Unique name listed in the control panel's page menu, not
+                empty or only whitespace.
             page_id: Stable ID that keeps the page's browser-saved layout across
                 restarts; a UUID by default.
         """

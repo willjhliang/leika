@@ -28,6 +28,13 @@ import { HoverScrollText } from "./HoverScrollText";
 
 const FORMATS = ["hex", "rgb", "css", "hsl"] as const;
 type Format = (typeof FORMATS)[number];
+/** What each format's fields hold, which names them. */
+const CHANNELS: Record<Format, string[]> = {
+  hex: ["Hex color"],
+  rgb: ["Red", "Green", "Blue"],
+  css: ["CSS color"],
+  hsl: ["Hue", "Saturation", "Lightness"],
+};
 /** The output format every picker shows, remembered per browser. */
 const formatPreference = persisted("leika.color-format.v1", (stored) =>
   FORMATS.includes(stored as Format) ? (stored as Format) : "hex",
@@ -90,9 +97,13 @@ function OutputInput({
     <Input
       {...props}
       value={draft ?? value}
+      // A color code is not prose, nor a form's remembered entry.
+      spellCheck={false}
+      autoComplete="off"
       aria-invalid={(draft !== null && read(draft) === null) || undefined}
-      // The enclosing ButtonGroup rounds the outer corners.
-      className={cn(FOOTER, "min-w-0 px-2 py-0", className)}
+      // The enclosing ButtonGroup rounds the outer corners. Portalled out of
+      // the panel, the fields set their own tabular figures.
+      className={cn(FOOTER, "min-w-0 px-2 py-0 tabular-nums", className)}
       onFocus={() => setDraft(value)}
       onChange={(event) => {
         setDraft(event.currentTarget.value);
@@ -199,11 +210,14 @@ function ColorPicker({
     >
       <div
         ref={selectionRef}
-        role="group"
+        role="slider"
         tabIndex={disabled ? -1 : 0}
-        aria-label="Color saturation and brightness"
+        aria-label="Saturation and brightness"
+        aria-valuenow={Math.round(hsv.s)}
+        aria-valuetext={`Saturation ${Math.round(hsv.s)}%, brightness ${Math.round(hsv.v)}%`}
         aria-disabled={disabled}
-        className="relative h-40 w-full cursor-crosshair rounded-lg border border-input transition-colors outline-none focus-visible:border-ring"
+        // `touch-none`: a finger drags the selection, not the page.
+        className="relative h-40 w-full cursor-crosshair touch-none rounded-lg border border-input transition-colors outline-none focus-visible:border-ring"
         // Longhands, not the shorthand: its padding-box origin sizes the
         // gradients a pixel short of the border box they paint (and the
         // pointer measures), and `repeat` fills that pixel from the far edge.
@@ -366,7 +380,7 @@ function ColorPicker({
             <OutputInput
               key={`${format}-${index}`}
               value={field}
-              aria-label={`${format.toUpperCase()} color value ${index + 1}`}
+              aria-label={CHANNELS[format][index]}
               disabled={disabled}
               parse={(text) => parseField(index, text)}
               onColor={onValueChange}
@@ -464,8 +478,8 @@ export function ColorRow({
           <PopoverHeader className="sr-only">
             <PopoverTitle>{label}</PopoverTitle>
             <PopoverDescription>
-              Choose a color by saturation, brightness, hue
-              {alpha ? ", and opacity" : ""}.
+              Choose a color by saturation, brightness
+              {alpha ? ", hue and opacity" : " and hue"}.
             </PopoverDescription>
           </PopoverHeader>
           <ColorPicker

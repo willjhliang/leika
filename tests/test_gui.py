@@ -207,9 +207,17 @@ ADD_ERRORS = [
     (lambda gui: gui.configure_theme(dark_mode=True), TypeError, "dark_mode"),
     (lambda gui: gui.add_command("C", hotkey=RichStr("R")), TypeError, "hotkey"),
     (lambda gui: gui.add_command("C", modifier="shift"), ValueError, "modifier requires hotkey"),
-    (lambda gui: gui.add_command("C", hotkey="K", modifier="cmd/ctrl"), ValueError, "reserves"),
-    (lambda gui: gui.add_command("C", hotkey="E", modifier="cmd/ctrl"), ValueError, "reserves"),
-    (lambda gui: gui.add_command("C", hotkey="escape"), ValueError, "reserves"),
+    (
+        lambda gui: gui.add_command("C", hotkey="K", modifier="cmd/ctrl"),
+        ValueError,
+        "Leika reserves",
+    ),
+    (
+        lambda gui: gui.add_command("C", hotkey="E", modifier="cmd/ctrl"),
+        ValueError,
+        "Leika reserves",
+    ),
+    (lambda gui: gui.add_command("C", hotkey="escape"), ValueError, "Leika reserves"),
     (lambda gui: gui.add_command("C", hotkey="R", modifier="meta"), ValueError, "Unknown modifier"),
     (
         lambda gui: gui.add_notification("N", auto_close_seconds=MAX_TIMER + 0.001),
@@ -255,11 +263,11 @@ def test_invalid_controls_are_refused_before_publication(
 CREATED = [
     (lambda gui: gui.add_slider("Fixed", 1.0, min=1.0, max=1.0, step=0.1), {"step": 0.1}),
     (lambda gui: gui.add_slider("Narrow", 0, min=0, max=2, step=5), {"step": 2}),
-    (
-        lambda gui: gui.add_slider("Half", 0.0, min=0.0, max=0.5, step=1.0),
-        {"step": 0.5, "_precision": 1},
-    ),
-    (lambda gui: gui.add_number("N", 0.25), {"step": 0.01, "_precision": 2}),
+    (lambda gui: gui.add_slider("Half", 0.0, min=0.0, max=0.5, step=1.0), {"step": 0.5}),
+    # A step is inferred from the digits the browser shows, 15 significant.
+    (lambda gui: gui.add_number("N", 0.25), {"step": 0.01}),
+    (lambda gui: gui.add_number("N", 1e-8), {"step": 1e-8}),
+    (lambda gui: gui.add_number("N", 0.1 + 0.2), {"step": 0.1}),
     (lambda gui: gui.add_color("C", (0.0, 0.5, 1.0)), {"_initial_value": (0, 127, 255)}),
     (lambda gui: gui.add_vector("V", (0.0, 0.0), max=np.array([1.5, 1.0])), {"step": 0.1}),
     (
@@ -390,6 +398,8 @@ CHANGE_ERRORS = [
         "modifier requires hotkey",
     ),
     (lambda gui: gui.add_command("C"), {"modifier": "meta"}, ValueError, "Unknown modifier"),
+    (_notification, {"title": ""}, ValueError, "must not be empty"),
+    (_notification, {"title": "  "}, ValueError, "must not be empty"),
     (_notification, {"auto_close_seconds": -1}, ValueError, "within"),
     (_notification, {"auto_close_seconds": float("nan")}, ValueError, "within"),
     (_notification, {"auto_close_seconds": float("inf")}, ValueError, "within"),
@@ -458,22 +468,13 @@ NORMALIZED = [
     (
         _slider,
         {"min": 0.25, "max": 0.75, "step": 0.05},
-        {"min": 0.25, "max": 0.75, "step": 0.05, "_precision": 2},
+        {"min": 0.25, "max": 0.75, "step": 0.05},
     ),
-    # The browser rounds typed and dragged values to the step's decimals.
-    (_whole_slider, {"step": 2}, {"_precision": 0}),
     (
         lambda gui: gui.add_slider("S", 0.0, min=0.0, max=10.0, step=1.0),
         {"max": 0.5},
-        {"step": 0.5, "_precision": 1},
+        {"step": 0.5},
     ),
-    (
-        lambda gui: gui.add_multi_slider("M", (0.0, 1.0), min=0.0, max=1.0, step=0.5),
-        {"step": 0.125},
-        {"_precision": 3},
-    ),
-    (lambda gui: gui.add_number("N", 0.5), {"step": 0.001}, {"_precision": 3}),
-    (_plane, {"step": 0.05}, {"_precision": 2}),
     (
         lambda gui: gui.add_command("C"),
         {"hotkey": "K", "modifier": "shift+cmd/ctrl"},
@@ -577,15 +578,26 @@ BROWSER_IGNORED = [
 
 @pytest.mark.parametrize(("make", "value"), BROWSER_IGNORED)
 def test_browser_values_outside_the_rules_are_ignored(
-    server: leika.Server, browser: list[Any], make: Any, value: Any
+    server: leika.Server,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: list[Any],
+    make: Any,
+    value: Any,
 ) -> None:
     handle = make(server.gui)
     calls: list[Any] = []
     handle._add_callback(calls.append)
     before = (handle._impl.value, handle._impl.props, handle._impl.update_timestamp)
-    _edit(server, handle, value)
+    sent = _record(monkeypatch, server)
+    _edit(server, handle, value, client=7)
     assert (handle._impl.value, handle._impl.props, handle._impl.update_timestamp) == before
     assert calls == []
+    # Every browser, the one that sent the value included, hears the value
+    # again, so none goes on showing the refused one. Buttons show none.
+    restates = isinstance(handle, leika.GuiInputHandle) and not handle._is_button
+    assert [(m.uuid, m.excluded_self_client, m.updates) for m in sent] == (
+        [(handle.id, None, {"value": handle._impl.value})] if restates else []
+    )
 
 
 BROWSER_ACCEPTED = [

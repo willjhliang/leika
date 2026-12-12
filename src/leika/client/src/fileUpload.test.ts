@@ -88,8 +88,8 @@ describe("sendFileUpload", () => {
     {
       ending: "a connection change",
       end: ({ uploads }: ReturnType<typeof harness>) =>
-        uploads.reset("The connection changed during the upload."),
-      message: "connection changed",
+        uploads.reset("The connection dropped during the upload. Try again."),
+      message: "connection dropped",
     },
   ])("stops on $ending, reading and sending nothing more", async (row) => {
     const run = harness(CHUNK + 1);
@@ -109,7 +109,7 @@ describe("sendFileUpload", () => {
     await vi.advanceTimersByTimeAsync(100);
     const error = await result;
     expect(error).toBeInstanceOf(FileUploadError);
-    expect((error as Error).message).toContain("did not acknowledge");
+    expect((error as Error).message).toContain("stopped responding");
     expect(file.reads).toBe(0);
     expect(types().at(-1)).toBe("FileTransferAbort");
   });

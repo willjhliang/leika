@@ -4,7 +4,9 @@ import { cn } from "@/lib/utils";
 import { type HoverScrollCycle, startHoverScrollCycle } from "./hoverScroll";
 
 /** One line of text that keeps its ellipsis until hovered, then travels to its
- * hidden end, measured since fonts, styling and resizes all change it. */
+ * hidden end, measured since fonts, styling and resizes all change it. The
+ * text sets its own direction, so right-to-left text clips and travels from
+ * its start on the right. */
 export function HoverScrollText({
   className,
   children,
@@ -50,17 +52,19 @@ export function HoverScrollText({
     <span
       ref={containerRef}
       className={cn("block min-w-0", className)}
+      dir="auto"
       data-leika-hover-scroll
       onPointerEnter={(event) => {
         onPointerEnter?.(event);
         cycleRef.current?.stop();
         const container = event.currentTarget;
         const content = contentRef.current!;
+        const sign = getComputedStyle(container).direction === "rtl" ? 1 : -1;
         // The cycle's onStop clears both marks, however it ends.
         cycleRef.current = startHoverScrollCycle({
           maximum: measure(),
           setPosition: (position) => {
-            content.style.transform = `translateX(${-position}px)`;
+            content.style.transform = `translateX(${sign * position}px)`;
           },
           onStart: () =>
             container.setAttribute("data-leika-hover-scroll-active", ""),

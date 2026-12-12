@@ -229,14 +229,6 @@ def _slider_marks(marks: Any) -> tuple[GuiSliderMark, ...] | None:
     return tuple(normalized)
 
 
-def _decimal_digits(x: float) -> int:
-    """Decimal digits a number uses, up to 7: 12 -> 0, 0.007 -> 3."""
-    digits = 0
-    while x != round(x, ndigits=digits) and digits < 7:
-        digits += 1
-    return digits
-
-
 def _number(value: Any, kind: type, name: str = "value") -> Any:
     """A finite number as a control's type, which an int control keeps whole."""
     number = _finite_number(value, name)
@@ -246,16 +238,15 @@ def _number(value: Any, kind: type, name: str = "value") -> Any:
 
 
 def _stepped(props: Any, step: float, kind: type) -> Any:
-    """A numeric control's props with ``step`` and the precision it implies,
-    the decimal places the browser rounds typed and dragged values to. An int
-    control's step and bounds are whole, so no browser edit makes a fraction."""
+    """A numeric control's props with ``step``. An int control's step and
+    bounds are whole, so no browser edit makes a fraction."""
     if kind is int:
         for name, bound in (("step", step), ("min", props.min), ("max", props.max)):
             if bound is not None and not float(bound).is_integer():
                 raise ValueError(
                     f"{name} must be a whole number for a control of ints; got {bound}."
                 )
-    return dataclasses.replace(props, step=step, _precision=_decimal_digits(step))
+    return dataclasses.replace(props, step=step)
 
 
 def _slider_range(props: Any, kind: type) -> Any:
@@ -492,6 +483,10 @@ class _GuiHandle(Generic[T]):
         and return the callbacks to run after it."""
         return None
 
+    def _refuse(self, message: Any) -> None:
+        """Answer a browser message this handle will not act on, holding the
+        GUI lock."""
+
     def _create_message(self) -> Message:
         """A panel control's creation message; other handles override this."""
         impl = self._impl
@@ -626,12 +621,23 @@ class GuiInputHandle(_GuiHandle[T], Generic[T]):
         try:
             change = self._prepare({"value": self._client_value(message.updates["value"])})
         except (TypeError, ValueError, OverflowError):
+            self._refuse(message)
             return None
         if change is None:
             return None
         # The source browser already shows its own edit.
         self._commit(change, exclude_client=client_id)
         return tuple(self._impl.callbacks), GuiEvent(client, client_id, self, change.value)
+
+    @override
+    def _refuse(self, message: Any) -> None:
+        """State the value again after refusing a browser's edit, which that
+        browser already shows. Every browser hears it, so it keeps its place
+        among, and replaces, the value updates already queued for them all."""
+        if isinstance(message, GuiUpdateMessage) and "value" in message.updates:
+            if not self._is_button:
+                update = self._update_message({"value": self._impl.value}, self._impl.props)
+                self._impl.gui_api._websock_interface.queue_message(update)
 
     def _client_value(self, value: Any) -> Any:
         """A browser's value, before the validation every value goes through.
@@ -2020,7 +2026,7 @@ class CommandHandle(_HasIcon, _GuiHandle[None], CommandProps):
             raise ValueError("modifier requires hotkey to also be set.")
         if (props.hotkey, modifier) in _RESERVED_HOTKEYS:
             raise ValueError(
-                "The browser reserves Cmd/Ctrl+K and Cmd/Ctrl+Shift+P for the "
+                "Leika reserves Cmd/Ctrl+K and Cmd/Ctrl+Shift+P for the "
                 "command palette, and Cmd/Ctrl+E and Escape for pane zoom."
             )
         return dataclasses.replace(props, modifier=modifier), value
@@ -2061,6 +2067,9 @@ class NotificationHandle(_GuiHandle[None], NotificationProps):
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
+        # A non-string title is left to the wire type check.
+        if isinstance(props.title, str) and not props.title.strip():
+            raise ValueError("Notification title must not be empty or only whitespace.")
         seconds = props.auto_close_seconds
         if seconds is not None:
             if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):

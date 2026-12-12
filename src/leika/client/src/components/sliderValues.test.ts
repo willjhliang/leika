@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { markLabelMaxWidths, snapSliderValue } from "./sliderValues";
+import {
+  defaultMarks,
+  markLabelMaxWidths,
+  snapSliderValue,
+} from "./sliderValues";
 
 describe("snapSliderValue", () => {
   it.each([
@@ -10,7 +14,23 @@ describe("snapSliderValue", () => {
     ["clamps above", 2, 0.1, 1.1, 1.1],
     ["returns the minimum of a zero-width range", 0.75, 4, 4, 4],
   ])("%s", (_name, value, min, max, expected) => {
-    expect(snapSliderValue(value, min, max, 0.2, 2)).toBe(expected);
+    expect(snapSliderValue(value, min, max, 0.2)).toBe(expected);
+  });
+
+  it.each([
+    ["drops floating-point noise", 0.68, 0, 1, 0.1, 0.7],
+    ["keeps steps finer than seven decimals", 3.2e-8, 1e-8, 1e-6, 1e-8, 3e-8],
+  ])("%s", (_name, value, min, max, step, expected) => {
+    expect(snapSliderValue(value, min, max, step)).toBe(expected);
+  });
+});
+
+describe("defaultMarks", () => {
+  it("labels the ends to six significant digits", () => {
+    expect(defaultMarks(1e-8, 123456.789).map(({ label }) => label)).toEqual([
+      "1e-8",
+      "123457",
+    ]);
   });
 });
 

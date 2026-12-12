@@ -62,7 +62,6 @@ from ._gui_handles import (
     GuiVideoControlsHandle,
     NotificationHandle,
     UploadedFile,
-    _decimal_digits,
     _file_content,
     _GuiHandle,
     _GuiHandleState,
@@ -109,8 +108,16 @@ class _Upload:
 
 
 def _compute_step(x: float | None) -> float:
-    """The increment of a number's last decimal digit: 12 -> 1, 12.02 -> 0.01."""
-    return 1.0 if x is None else 10.0 ** (-_decimal_digits(x))
+    """The increment of a number's last decimal digit as the browser shows it,
+    to 15 significant digits: 12 -> 1, 12.02 -> 0.01, 1e-8 -> 1e-8, and
+    0.1 + 0.2 -> 0.1."""
+    if x is None:
+        return 1.0
+    shown, digits = float(f"{x:.15g}"), 0
+    # Short of where a step would underflow to zero.
+    while shown != round(shown, digits) and 10.0 ** -(digits + 1) > 0:
+        digits += 1
+    return 10.0**-digits
 
 
 def _promoted(value: Any, *bounds: object) -> Any:
@@ -400,6 +407,7 @@ class GuiApi:
             if not isinstance(handle, _HANDLE_MESSAGES[type(message)]):
                 return
             if not handle._accepts_input():
+                handle._refuse(message)
                 return
             if client is None:
                 # Only a shared modal's dismissal outlives its sender; a
@@ -630,7 +638,7 @@ class GuiApi:
         each has selected.
 
         Args:
-            title: Title of the notification.
+            title: Title of the notification, not empty or only whitespace.
             body: Body text.
             loading: Whether to show a loading indicator.
             with_close_button: Whether the viewer can close it.

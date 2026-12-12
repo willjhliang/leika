@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
+import leika
+
 from .utils import (
     assert_dialog_on_top,
     box,
@@ -15,8 +17,10 @@ from .utils import (
     drag,
     find_gui_input,
     find_gui_row,
+    open_leika,
     record_frames,
     recorded_frames,
+    touch_drag,
     wait_until,
 )
 
@@ -160,6 +164,49 @@ def test_button_and_upload_hints_and_a_multi_part_upload(gui, leika_page):
     wait_until(lambda: upload.value.name == "recording.bin" and upload.value.content == contents)
     expect(leika_page.get_by_role("button", name="Import recording")).to_be_enabled()
     expect(leika_page.locator("[data-leika-upload-error]")).to_have_count(0)
+    expect(leika_page.locator('[data-slot="progress"]')).to_have_count(0)
+
+
+def test_an_upload_shows_its_named_progress_only_once_it_takes_a_while(gui, leika_page):
+    """A quick upload never flashes a bar, nor moves the rows below it."""
+    upload = gui.add_upload_button("Import recording", color="inverse")
+    button = leika_page.get_by_role("button", name="Import recording")
+    expect(button).to_have_attribute("data-leika-button", "true")
+    expect(button).to_have_attribute("data-leika-button-color", "inverse")
+    progress = leika_page.get_by_role("progressbar", name="Uploading slow.bin")
+
+    # Python's lock held, the server acknowledges nothing until it is free.
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with gui._lock:
+            held.set()
+            release.wait(5.0)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(2.0)
+        record_frames(
+            leika_page,
+            """() => [
+              performance.now(),
+              document.querySelector("[data-leika-button]").disabled,
+              !!document.querySelector('[data-slot="progress"]'),
+            ]""",
+        )
+        leika_page.locator('input[type="file"]').set_input_files(
+            {"name": "slow.bin", "mimeType": "application/octet-stream", "buffer": b"abc"}
+        )
+        expect(progress).to_be_visible()
+        frames = recorded_frames(leika_page)
+    finally:
+        release.set()
+        holder.join()
+    started = next(time for time, disabled, _ in frames if disabled)
+    shown = next(time for time, _, bar in frames if bar)
+    assert shown - started >= 180, (started, shown)
+    wait_until(lambda: upload.value is not None and upload.value.name == "slow.bin")
     expect(leika_page.locator('[data-slot="progress"]')).to_have_count(0)
 
 
@@ -422,6 +469,32 @@ def test_a_multi_slider_takes_track_clicks_and_keys_and_stops_if_disabled_mid_dr
     assert handle.value == value_when_disabled
 
 
+def test_a_slider_takes_clicks_a_little_off_its_track(gui, leika_page):
+    """The 4px track takes clicks within 8px of it, short of the rows beside
+    it, with no change to layout."""
+    gui.add_checkbox("Above", True)
+    handle = gui.add_slider("Gain", min=0.0, max=1.0, step=0.1, initial_value=0.0)
+    gui.add_checkbox("Below", True)
+    row = find_gui_row(leika_page, "Gain")
+    height = box(row)["height"]
+    track = box(row.locator('[data-slot="slider-track"]'))
+    middle = track["y"] + track["height"] / 2
+    leika_page.mouse.click(track["x"] + track["width"] * 0.5, middle - 6)
+    wait_until(lambda: handle.value == 0.5)
+    leika_page.mouse.click(track["x"] + track["width"] * 0.8, middle + 6)
+    wait_until(lambda: handle.value == 0.8)
+    assert box(row)["height"] == height
+    # The rows beside it keep every point of their own.
+    x = track["x"] + track["width"] / 2
+    for name, edge in (("Above", "bottom"), ("Below", "top")):
+        bounds = box(find_gui_row(leika_page, name))
+        y = bounds["y"] + (bounds["height"] - 1 if edge == "bottom" else 1)
+        assert not leika_page.evaluate(
+            "([x, y]) => !!document.elementFromPoint(x, y).closest('[data-slot=slider]')",
+            [x, y],
+        ), name
+
+
 def test_slider_thumbs_place_when_shown_and_the_number_box_is_opt_in(gui, leika_page):
     tabs = gui.add_tab_group()
     with tabs.add_tab("Alpha"):
@@ -457,16 +530,48 @@ def test_slider_thumbs_place_when_shown_and_the_number_box_is_opt_in(gui, leika_
     expect(plain_row.get_by_label("Trail value")).to_have_value("0.5")
 
 
-def test_typed_numbers_keep_the_decimals_of_the_current_step(gui, leika_page):
-    """A step changed from Python, or clamped to a narrow range, sets the
-    decimals a typed value keeps."""
-    rate = gui.add_number("Rate", initial_value=1.0, step=1.0)
-    half = gui.add_slider("Half", 0.0, min=0.0, max=0.5, step=1.0, show_value=True)
-    rate.step = 0.25
-    find_gui_input(leika_page, "Rate").fill("2.25")
-    wait_until(lambda: rate.value == 2.25)
-    find_gui_row(leika_page, "Half").get_by_label("Half value").fill("0.5")
-    wait_until(lambda: half.value == 0.5)
+def test_a_typed_number_commits_as_typed_within_its_range(gui, leika_page):
+    """A typed number is sent as typed, whatever the step; one outside the
+    range stays a draft marked invalid, and leaving the field shows the value
+    again. Fields show 15 significant digits."""
+    rate = gui.add_number("Learning rate", initial_value=3e-4)
+    tiny = gui.add_slider("Tiny", 5e-8, min=1e-8, max=1e-6, step=1e-8, show_value=True)
+    frequency = gui.add_number("Frequency", initial_value=1.2, min=0.2, max=3.0, step=0.05)
+    offset = gui.add_vector("Offset", (0.0, 0.0), min=(-1.0, -1.0), max=(1.0, 1.0))
+    gui.add_number("Sum", initial_value=0.1 + 0.2)
+
+    find_gui_input(leika_page, "Learning rate").fill("2.5e-5")
+    wait_until(lambda: rate.value == 2.5e-5)
+    find_gui_row(leika_page, "Tiny").get_by_label("Tiny value").fill("3e-8")
+    wait_until(lambda: tiny.value == 3e-8)
+    expect(find_gui_input(leika_page, "Sum")).to_have_value("0.3")
+    # The ends of a slider's range, to 6 significant digits.
+    expect(find_gui_row(leika_page, "Tiny").locator("[data-leika-slider-mark-label]")).to_have_text(
+        ["1e-8", "0.000001"]
+    )
+
+    for field, typed, handle, kept, shown in (
+        (find_gui_input(leika_page, "Frequency"), "7", frequency, 1.2, "1.2"),
+        (find_gui_row(leika_page, "Offset").locator("input").first, "5", offset, (0.0, 0.0), "0"),
+    ):
+        field.fill(typed)
+        expect(field).to_have_attribute("aria-invalid", "true")
+        expect(field).to_have_value(typed)
+        field.blur()
+        expect(field).to_have_value(shown)
+        expect(field).not_to_have_attribute("aria-invalid", "true")
+        assert handle.value == kept
+
+
+def test_the_wheel_over_a_focused_number_field_scrolls_rather_than_steps(gui, leika_page):
+    frequency = gui.add_number("Frequency", initial_value=1.2, step=0.05)
+    field = find_gui_input(leika_page, "Frequency")
+    field.focus()
+    leika_page.mouse.move(*center(field))
+    leika_page.mouse.wheel(0, 100)
+    leika_page.wait_for_timeout(300)
+    expect(field).to_have_value("1.2")
+    assert frequency.value == 1.2
 
 
 def test_a_button_held_by_pointer_or_key_repeats_until_released(gui, leika_page):
@@ -501,6 +606,141 @@ def test_a_button_held_by_pointer_or_key_repeats_until_released(gui, leika_page)
 
     for hold in (pointer, key("Space"), key("Enter")):
         released_after(hold)
+
+
+def test_a_held_enter_presses_a_button_once(gui, leika_page):
+    """Enter repeats while held; only a hold button acts on the repeats, by
+    holding, and every button, popout triggers too, is pressed once."""
+    plain = gui.add_button("Plain")
+    jog = gui.add_button("Jog")
+    with gui.add_folder("Extras", popup=True):
+        gui.add_checkbox("Inside", True)
+    clicks: dict[str, int] = {"Plain": 0, "Jog": 0}
+    holds: list[float] = []
+    plain.on_click(lambda event: clicks.__setitem__("Plain", clicks["Plain"] + 1))
+    jog.on_click(lambda event: clicks.__setitem__("Jog", clicks["Jog"] + 1))
+    jog.on_hold(lambda event: holds.append(time.monotonic()), callback_hz=20)
+    cdp = leika_page.context.new_cdp_session(leika_page)
+    enter = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
+
+    def hold_enter(target: Locator) -> None:
+        target.focus()
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", **enter})
+        for _ in range(12):
+            leika_page.wait_for_timeout(30)
+            cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "autoRepeat": True, **enter})
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", **enter})
+        leika_page.wait_for_timeout(300)
+
+    for name in ("Plain", "Jog"):
+        hold_enter(leika_page.get_by_role("button", name=name, exact=True))
+    wait_until(lambda: clicks == {"Plain": 1, "Jog": 1})
+    assert len(holds) >= 3
+    leika_page.wait_for_timeout(200)
+    assert clicks == {"Plain": 1, "Jog": 1}
+    hold_enter(leika_page.locator("[data-leika-popup-trigger]"))
+    expect(leika_page.locator("[data-leika-popup-popover]")).to_be_visible()
+
+
+def test_controls_are_named_and_described_for_assistive_technology(gui, leika_page):
+    """Every field has a name that says what it holds, a row's hint is its
+    description, and a row whose label cannot name its control names the row."""
+    page = leika_page
+    gui.add_checkbox("Animate", True, hint="Animate the scene")
+    gui.add_number("Frequency", 1.2, hint="In hertz")
+    gui.add_vector("Position", (0.0, 0.0, 0.0), hint="World space")
+    speed = gui.add_slider(
+        "Speed",
+        1,
+        min=0,
+        max=2,
+        step=1,
+        marks=((0, "slow"), (2, "fast")),
+        show_value=True,
+        hint="Playback speed",
+    )
+    gui.add_button("Go", label="Run", hint="Starts the run")
+    gui.add_button("Unlabelled", hint="Runs alone")
+    gui.add_upload_button("Import", icon=leika.Icon.UPLOAD)
+    gui.add_button(("Start", "Stop"), label="Capture", hint="Records frames")
+    with gui.add_folder("Render options", popup=True):
+        gui.add_checkbox("Show axes", True)
+    with gui.add_form(mini=True):
+        gui.add_text("Search", "")
+    gui.add_list("To do", (("Sweep gain", True), ""), mark="check")
+    tabs = gui.add_tab_group()
+    with tabs.add_tab("Alpha"):
+        gui.add_checkbox("Inside", True)
+    gui.add_color("Tint", (20, 90, 210, 45))
+
+    expect(page.get_by_role("checkbox", name="Animate")).to_have_accessible_description(
+        "Animate the scene"
+    )
+    expect(page.get_by_role("spinbutton", name="Frequency")).to_have_accessible_description(
+        "In hertz"
+    )
+    for axis in "xyz":
+        field = page.get_by_role("spinbutton", name=f"Position {axis}", exact=True)
+        expect(field).to_have_accessible_description("World space")
+    thumb = page.get_by_role("slider", name="Speed", exact=True)
+    expect(thumb).to_have_accessible_description("Playback speed")
+    # A value at a mark reads as the mark's label, and any other as itself.
+    assert thumb.get_attribute("aria-valuetext") is None
+    speed.value = 2
+    expect(thumb).to_have_attribute("aria-valuetext", "fast")
+    # Its row label, like every other, takes the keyboard to the control.
+    find_gui_row(page, "Speed").locator("label").click()
+    expect(thumb).to_be_focused()
+    expect(page.get_by_role("button", name="Unlabelled")).to_have_accessible_description(
+        "Runs alone"
+    )
+    for row, hint in (("Run", "Starts the run"), ("Capture", "Records frames")):
+        group = page.get_by_role("group", name=row, exact=True)
+        expect(group).to_have_accessible_description(hint)
+    expect(page.get_by_role("group", name="Run", exact=True).get_by_role("button")).to_have_text(
+        "Go"
+    )
+    expect(
+        page.get_by_role("group", name="Render options", exact=True).get_by_role("button")
+    ).to_have_accessible_name("Open popup")
+    expect(page.locator("[data-leika-form-send]")).to_have_accessible_name("Send Search")
+    # A server icon is decoration beside the button's text.
+    expect(
+        page.get_by_role("button", name="Import", exact=True).locator("[data-icon]")
+    ).to_have_attribute("aria-hidden", "true")
+    # Checklist marks read their entry, as radio marks do.
+    marks = page.locator("[data-leika-list-mark]")
+    expect(marks.nth(0)).to_have_accessible_name("Sweep gain")
+    expect(marks.nth(1)).to_have_accessible_name("Option 2")
+    # The tab panel holds controls, so Tab goes from the tab to them.
+    page.get_by_role("tab", name="Alpha").focus()
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("checkbox", name="Inside")).to_be_focused()
+
+    find_gui_row(page, "Tint").locator("[data-leika-color-trigger]").click()
+    popover = page.locator("[data-leika-color-popover]:visible")
+    expect(popover).to_have_accessible_description(
+        "Choose a color by saturation, brightness, hue and opacity."
+    )
+    area = popover.get_by_role("slider", name="Saturation and brightness")
+    expect(area).to_have_attribute(
+        "aria-valuetext", re.compile(r"^Saturation \d+%, brightness \d+%$")
+    )
+    before = area.get_attribute("aria-valuetext")
+    area.focus()
+    area.press("ArrowLeft")
+    expect(area).not_to_have_attribute("aria-valuetext", before)
+    names = {
+        "HEX": ["Hex color"],
+        "RGB": ["Red", "Green", "Blue"],
+        "CSS": ["CSS color"],
+        "HSL": ["Hue", "Saturation", "Lightness"],
+    }
+    for format, channels in names.items():
+        popover.locator("[data-leika-color-format]").click()
+        page.get_by_role("option", name=format).click()
+        for channel in channels:
+            expect(popover.get_by_role("textbox", name=channel, exact=True)).to_have_count(1)
 
 
 def test_command_palette_opens_from_the_header_and_keyboard(gui, leika_page):
@@ -1098,6 +1338,81 @@ def test_a_list_shows_its_controls_to_the_row_being_worked_on(gui, leika_page):
     wait_until(lambda: entries.value == ("alpha", "gamma", ""))
 
 
+def test_a_carried_entry_keeps_up_with_the_pointer_and_keys_move_entries_at_once(gui, leika_page):
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    entries = gui.add_list("Order", ("a", "b", "c", "d"))
+    rows = page.locator("[data-leika-list-item]")
+    expect(rows).to_have_count(4)
+    rows.first.hover()
+    x, y = center(page.get_by_label("Reorder entry 1"))
+    page.evaluate(
+        "() => addEventListener('pointermove', (e) => (window.__pointerY = e.clientY), true)"
+    )
+    page.mouse.move(x, y)
+    page.mouse.down()
+    record_frames(
+        page,
+        """() => {
+          const row = document.querySelector("[data-leika-list-carried]");
+          return row && window.__pointerY !== undefined
+            ? Math.round(row.getBoundingClientRect().top - window.__pointerY)
+            : null;
+        }""",
+    )
+    for step in range(1, 9):
+        page.mouse.move(x, y + 7 * step)
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    offsets = [offset for offset in recorded_frames(page) if offset is not None]
+    # In the same frame as the pointer, the row keeps its grab offset; a frame
+    # behind, the offset alternates as frames with and without a move do.
+    assert len(offsets) > 4 and max(offsets) - min(offsets) <= 1, offsets
+    # Rows step aside on the shared curve.
+    assert "cubic-bezier(0.23, 1, 0.32, 1)" in rows.nth(1).evaluate("row => row.style.transition")
+    page.mouse.up()
+    wait_until(lambda: entries.value[0] != "a")
+    landing = page.evaluate(
+        """() => document.getAnimations()
+          .filter((a) => a.effect?.target?.matches?.("[data-leika-list-item]"))
+          .map((a) => a.effect.getTiming().easing)"""
+    )
+    # The entry lands, and the row it passed steps back, on the same curve.
+    assert landing and set(landing) == {"cubic-bezier(0.23, 1, 0.32, 1)"}, landing
+
+    # A key moves an entry at once, without a slide to watch.
+    wait_until(lambda: rows_at_rest(page))
+    before = entries.value
+    page.keyboard.press("ArrowUp")
+    wait_until(lambda: entries.value != before)
+    sliding = page.evaluate(
+        """() => document.getAnimations()
+          .filter((a) => a.effect?.target?.matches?.("[data-leika-list-item]")).length"""
+    )
+    assert sliding == 0
+
+
+def test_touch_drags_a_list_entry_beside_a_parted_remove(leika_server, page):
+    """On a touch screen the grip keeps the gesture from the browser's scroll,
+    and stands 4px from Remove, the room its entry leaves growing to match."""
+    entries = leika_server.gui.add_list("Tags", ("alpha", "beta"))
+    context = page.context.browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    try:
+        phone = open_leika(context.new_page(), leika_server.url)
+        grip = phone.get_by_role("button", name="Reorder entry 1", exact=True)
+        remove = phone.get_by_role("button", name="Remove entry 1", exact=True)
+        expect(grip).to_be_visible()
+        assert box(remove)["x"] - (box(grip)["x"] + box(grip)["width"]) >= 3.5
+        expect(phone.locator("[data-leika-list-entry]").first).to_have_css("padding-right", "44px")
+        start = center(grip)
+        touch_drag(phone, start, (start[0], start[1] + 30))
+        wait_until(lambda: entries.value == ("beta", "alpha"))
+    finally:
+        context.close()
+
+
 def test_a_frozen_list_keeps_its_length_and_order(gui, leika_page):
     """Nothing can be added, removed or moved, but the text stays editable."""
     entries = gui.add_list("Fixed", ("read", "only"), frozen=True)
@@ -1142,3 +1457,76 @@ def test_a_change_from_python_ends_a_list_drag_without_a_drop(gui, leika_page, c
     else:
         page.wait_for_timeout(250)
         assert entries.value == ("a", "b", "c")
+
+
+def test_long_and_blank_text_fits_its_row(gui, leika_page):
+    """A narrow row gives its label at most 35% of its width; a long hint wraps
+    inside its tooltip; a blank folder label is no folder; labels and tabs
+    carry no native tooltip repeating their own text; color codes are not
+    spellchecked or autofilled."""
+    path = "/mnt/datasets/allegro/episodes/2025-09-14/IMG_20250914_183022_HDR_portrait_edited.npz"
+    gui.add_checkbox("Top level", True, hint=f"Reads {path}")
+    with gui.add_folder("   "):
+        gui.add_checkbox("Ungrouped", True)
+    with gui.add_folder("Outer"):
+        gui.add_checkbox("One deep", True)
+    tabs = gui.add_tab_group()
+    with tabs.add_tab("Alpha"):
+        gui.add_checkbox("Inside", True)
+    gui.add_color("Tint", (40, 120, 200))
+
+    def label_and_row(label: str) -> tuple[float, float]:
+        row = find_gui_row(leika_page, label)
+        return box(row.locator("label").first)["width"], box(row)["width"]
+
+    expect(leika_page.get_by_role("checkbox", name="Ungrouped")).to_be_visible()
+    expect(leika_page.locator("[data-leika-section-trigger]")).to_have_text(["Outer"])
+    assert label_and_row("Top level")[0] == pytest.approx(96, abs=0.5)
+    leika_page.get_by_test_id("control-panel").evaluate("el => (el.style.width = '220px')")
+    for label in ("Top level", "One deep"):
+        wait_until(lambda label=label: label_and_row(label)[0] < 90)
+        width, row = label_and_row(label)
+        assert width == pytest.approx(0.35 * row, abs=0.5)
+
+    expect(find_gui_row(leika_page, "Top level").locator("label[title]")).to_have_count(0)
+    expect(leika_page.get_by_role("tab", name="Alpha")).not_to_have_attribute(
+        "title", re.compile("")
+    )
+
+    leika_page.get_by_role("checkbox", name="Top level").hover()
+    tooltip = leika_page.locator('[data-slot="tooltip-content"]', has_text=path)
+    expect(tooltip).to_be_visible()
+    assert tooltip.evaluate("element => element.scrollWidth <= element.clientWidth")
+    leika_page.mouse.move(800, 650)
+
+    find_gui_row(leika_page, "Tint").locator("[data-leika-color-trigger]").click()
+    fields = leika_page.locator("[data-leika-color-popover]:visible [data-leika-color-output]")
+    expect(fields.first).to_be_visible()
+    for field in fields.all():
+        expect(field).to_have_attribute("spellcheck", "false")
+        expect(field).to_have_attribute("autocomplete", "off")
+
+
+def test_an_animated_progress_bar_pulses_only_when_motion_is_welcome(gui, leika_page):
+    gui.add_progress_bar(40, animated=True)
+    progress = leika_page.locator('[data-slot="progress"]')
+    expect(progress).to_have_css("animation-name", "none")
+    leika_page.emulate_media(reduced_motion="no-preference")
+    expect(progress).to_have_css("animation-name", "pulse")
+
+
+def test_html_keeps_to_the_panel_width(gui, leika_page):
+    """A long word wraps, and a wide table scrolls sideways inside the HTML
+    rather than widening the panel."""
+    gui.add_html(
+        f"<p data-word>{'x' * 300}</p>"
+        '<table data-wide style="width: 600px"><tr><td>wide</td></tr></table>'
+    )
+    word = leika_page.locator("[data-word]")
+    html = word.locator("xpath=..")
+    expect(word).to_be_visible()
+    assert word.evaluate("element => element.scrollWidth <= element.clientWidth")
+    assert html.evaluate("element => element.scrollWidth > element.clientWidth")
+    assert box(html)["width"] <= box(html.locator("xpath=.."))["width"] + 0.5
+    panel = box(leika_page.get_by_test_id("control-panel"))
+    assert box(html)["x"] + box(html)["width"] <= panel["x"] + panel["width"]

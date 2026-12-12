@@ -37,7 +37,6 @@ export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
           <TabsTrigger
             key={tab.uuid}
             value={tab.uuid}
-            title={tab.props.label}
             // A lone tab takes the row; in a crowd none hogs the strip.
             className={cn(
               "min-w-0 flex-auto",
@@ -53,7 +52,8 @@ export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
         ))}
       </TabsList>
       {tabs.map((tab) => (
-        <TabsContent value={tab.uuid} key={tab.uuid} keepMounted>
+        // Not a Tab stop of its own: the controls inside are.
+        <TabsContent value={tab.uuid} key={tab.uuid} keepMounted tabIndex={-1}>
           <GuiContainer containerUuid={tab.uuid} />
         </TabsContent>
       ))}

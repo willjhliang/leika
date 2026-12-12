@@ -150,3 +150,24 @@ def drag(
     finally:
         # A stuck press would leak into the next gesture.
         page.mouse.up()
+
+
+def touch_drag(page: Page, start: Point, end: Point, steps: int = 8) -> None:
+    """Drag one finger from `start` to `end`, a frame per step, through CDP:
+    Playwright's touchscreen only taps."""
+    cdp = page.context.new_cdp_session(page)
+    try:
+        cdp.send(
+            "Input.dispatchTouchEvent",
+            {"type": "touchStart", "touchPoints": [dict(zip("xy", start))]},
+        )
+        for step in range(1, steps + 1):
+            point = [a + (b - a) * step / steps for a, b in zip(start, end)]
+            cdp.send(
+                "Input.dispatchTouchEvent",
+                {"type": "touchMove", "touchPoints": [dict(zip("xy", point))]},
+            )
+            page.evaluate("() => new Promise(requestAnimationFrame)")
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    finally:
+        cdp.detach()

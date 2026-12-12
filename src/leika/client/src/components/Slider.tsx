@@ -9,6 +9,7 @@ import type {
   GuiSliderMessage,
 } from "../WebsocketMessages";
 import { GuiInputRow, NumericInput } from "./common";
+import { hintIdOf } from "./hintId";
 import {
   defaultMarks,
   markLabelMaxWidths,
@@ -16,20 +17,13 @@ import {
   type SliderMark,
 } from "./sliderValues";
 
-/** A slider, or with several handles a range slider, its marks under it. */
+/** A slider, or with several handles a range slider, its marks under it. A
+ * thumb at a labelled mark reads the label as its value. */
 export default function SliderComponent(
   message: GuiSliderMessage | GuiMultiSliderMessage,
 ) {
   const { uuid, value, props } = message;
-  const {
-    label,
-    hint,
-    disabled,
-    min,
-    max,
-    step,
-    _precision: precision,
-  } = props;
+  const { label, hint, disabled, min, max, step } = props;
   const multi = message.type === "GuiMultiSliderMessage" ? message.props : null;
   const { setValue } = useGuiComponent();
   const [dragging, startDrag] = usePointerDrag();
@@ -42,15 +36,16 @@ export default function SliderComponent(
     (index: number) => (handles ? `${name} handle ${index + 1}` : name),
     [handles, name],
   );
+  const thumbValueText = (index: number) =>
+    props.marks?.find((mark) => mark.value === values[index])?.label ??
+    undefined;
 
   const update = (next: number | readonly number[]) => {
     // Disabled mid-drag, Base UI still reports the pointer.
     if (disabled) return;
     let items = [next].flat();
     if (multi) {
-      items = items.map((item) =>
-        snapSliderValue(item, min, max, step, precision),
-      );
+      items = items.map((item) => snapSliderValue(item, min, max, step));
       if (multi.fixed_endpoints) {
         items[0] = values[0];
         items[items.length - 1] = values.at(-1)!;
@@ -70,6 +65,8 @@ export default function SliderComponent(
           <Slider
             id={uuid}
             getThumbAriaLabel={thumbLabel}
+            getThumbValueText={thumbValueText}
+            thumbDescribedBy={hintIdOf(uuid, hint)}
             value={values}
             min={min}
             max={max}
@@ -93,13 +90,13 @@ export default function SliderComponent(
         {message.type === "GuiSliderMessage" && message.props.show_value ? (
           <NumericInput
             aria-label={`${name} value`}
+            aria-describedby={hintIdOf(uuid, hint)}
             className="w-16"
             value={message.value}
             onValueChange={(next) => setValue(uuid, next)}
             min={min}
             max={max}
             step={step}
-            precision={precision}
             disabled={disabled}
           />
         ) : null}

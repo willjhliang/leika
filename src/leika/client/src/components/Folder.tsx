@@ -22,7 +22,7 @@ import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
 import { useViewer } from "../ViewerContext";
 import type { GuiFolderMessage, GuiFormMessage } from "../WebsocketMessages";
-import { GuiButtonRow } from "./common";
+import { GuiButton, GuiButtonRow } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
 
 /** A boolean selector, so adding or reordering the children of a container
@@ -62,13 +62,10 @@ function GuiPopout({
       <GuiButtonRow uuid={uuid} label={label} hint={null}>
         <PopoverTrigger
           render={
-            <Button
+            <GuiButton
               id={uuid}
-              variant="outline"
               className="w-full"
               disabled={isEmpty}
-              data-leika-button
-              data-leika-button-color="default"
               {...{ [`data-leika-${kind}-trigger`]: true }}
             />
           }
@@ -103,7 +100,8 @@ export default function FolderComponent({
   const [opened, setOpened] = React.useState(expandByDefault);
   // Python changing it opens or closes the folder in every open browser.
   React.useEffect(() => setOpened(expandByDefault), [expandByDefault]);
-  if (label === null) return <GuiContainer containerUuid={uuid} unwrapped />;
+  // A blank label is no label.
+  if (!label?.trim()) return <GuiContainer containerUuid={uuid} unwrapped />;
   if (popup)
     return (
       <GuiPopout
@@ -186,18 +184,16 @@ export function FormComponent({
         {/* Set below the fields; opposite moves, so parted, with the accent
             on Submit alone. */}
         <div className="mt-2 flex w-full min-w-0 gap-1">
-          <Button
+          <GuiButton
             type="button"
-            variant="outline"
             className="min-w-fit flex-1"
-            data-leika-button
             onClick={() => send("GuiFormResetMessage")}
           >
             Reset
-          </Button>
-          <Button type="submit" className="min-w-fit flex-1" data-leika-button>
+          </GuiButton>
+          <GuiButton type="submit" color="inverse" className="min-w-fit flex-1">
             Submit
-          </Button>
+          </GuiButton>
         </div>
       </form>
     </GuiPopout>
@@ -223,6 +219,7 @@ function MiniForm({
   const takesInput =
     !("disabled" in field && field.disabled) &&
     !("editable" in field && !field.editable);
+  const send = "label" in field && field.label ? `Send ${field.label}` : "Send";
   return (
     <form className="flex min-w-0 items-center gap-1" onSubmit={onSubmit}>
       <div className="min-w-0 flex-1">
@@ -236,8 +233,8 @@ function MiniForm({
         size="icon-xs"
         className="shrink-0"
         disabled={!takesInput}
-        aria-label="Send"
-        title="Send"
+        aria-label={send}
+        title={send}
         data-leika-form-send
       >
         <SendIcon />

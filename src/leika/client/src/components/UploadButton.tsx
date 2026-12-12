@@ -1,12 +1,12 @@
 import * as React from "react";
 
-import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { useViewer } from "../ViewerContext";
 import { GuiUploadButtonMessage } from "../WebsocketMessages";
 import { FileUploadError, sendFileUpload } from "../fileUpload";
 import { randomUuid } from "../utils/randomUuid";
-import { GuiButtonRow, IconHtml } from "./common";
+import { GuiButton, GuiButtonRow, IconHtml } from "./common";
+import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 
 export default function UploadButtonComponent({
@@ -29,6 +29,18 @@ export default function UploadButtonComponent({
   // empty file is at 100% from the start and must still read as uploading.
   const upload = viewer.useGui((state) => state.uploadsInProgress[uuid]);
   React.useEffect(() => () => abortRef.current?.abort(), []);
+  // The bar shows only once an upload has taken 200ms, so a quick one never
+  // flashes it or moves the rows below.
+  const uploading = upload !== undefined;
+  const [slow, setSlow] = React.useState(false);
+  React.useEffect(() => {
+    if (!uploading) return;
+    const timer = setTimeout(() => setSlow(true), 200);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [uploading]);
 
   const start = async (file: File) => {
     abortRef.current?.abort();
@@ -58,7 +70,7 @@ export default function UploadButtonComponent({
       const failure =
         cause instanceof FileUploadError
           ? cause
-          : new FileUploadError("The file could not be uploaded.", false);
+          : new FileUploadError("Could not upload the file. Try again.", false);
       if (failure.visible && !abort.signal.aborted) setError(failure.message);
     } finally {
       if (abortRef.current === abort) abortRef.current = null;
@@ -79,23 +91,24 @@ export default function UploadButtonComponent({
         }}
       />
       <GuiButtonRow {...{ uuid, label, hint, disabled }}>
-        <Button
+        <GuiButton
           id={uuid}
-          variant={color === "inverse" ? "default" : "outline"}
+          color={color}
           className="w-full"
-          data-leika-button-color={color}
+          aria-describedby={label === null ? hintIdOf(uuid, hint) : undefined}
           onClick={() => {
             inputRef.current!.value = "";
             inputRef.current!.click();
           }}
-          disabled={disabled || upload !== undefined}
+          disabled={disabled || uploading}
         >
           {iconHtml === null ? null : <IconHtml html={iconHtml} />}
           <HoverScrollText>{text}</HoverScrollText>
-        </Button>
+        </GuiButton>
       </GuiButtonRow>
-      {upload === undefined ? null : (
+      {upload === undefined || !slow ? null : (
         <Progress
+          aria-label={`Uploading ${upload.filename}`}
           value={
             upload.totalBytes === 0
               ? 100

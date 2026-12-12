@@ -5,7 +5,7 @@ import re
 import imageio.v3 as iio
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, drag, find_gui_row, wait_until
+from .utils import box, center, drag, find_gui_row, open_leika, touch_drag, wait_until
 
 
 def trigger(page: Page, label: str) -> Locator:
@@ -296,3 +296,25 @@ def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(gui,
     choose_format(page, picker, "HEX")
     expect(output.first).to_have_value("#030405")
     expect(output.nth(1)).to_have_value("78")
+
+
+def test_a_finger_drags_the_color_area(leika_server, page):
+    """The area keeps a touch gesture from the browser's scroll."""
+    color = leika_server.gui.add_color("Tint", initial_value=(200, 40, 40))
+    context = page.context.browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    try:
+        phone = open_leika(context.new_page(), leika_server.url)
+        trigger(phone, "Tint").tap()
+        area = phone.locator("[data-leika-color-selection]:visible")
+        expect(area).to_be_visible()
+        bounds = box(area)
+        start = (bounds["x"] + bounds["width"] * 0.2, bounds["y"] + bounds["height"] * 0.2)
+        end = (bounds["x"] + bounds["width"] * 0.8, bounds["y"] + bounds["height"] * 0.7)
+        touch_drag(phone, start, end)
+        thumb = center(phone.locator("[data-leika-color-selection-thumb]:visible"))
+        assert abs(thumb[0] - end[0]) < 3 and abs(thumb[1] - end[1]) < 3, (thumb, end)
+        wait_until(lambda: color.value != (200, 40, 40))
+    finally:
+        context.close()

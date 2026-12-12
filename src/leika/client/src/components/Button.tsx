@@ -1,11 +1,11 @@
 import * as React from "react";
 
-import { Button } from "@/components/ui/button";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GUI_MESSAGE_THROTTLE_MS } from "../WebsocketUtils";
 import { GuiButtonMessage } from "../WebsocketMessages";
 import { observePreviewWarming, requestFilePreview } from "../filePreview";
-import { GuiButtonRow, IconHtml } from "./common";
+import { GuiButton, GuiButtonRow, IconHtml } from "./common";
+import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 
 export default function ButtonComponent({
@@ -69,13 +69,11 @@ export default function ButtonComponent({
 
   return (
     <GuiButtonRow {...{ uuid, label, hint, disabled }}>
-      <Button
+      <GuiButton
         id={uuid}
-        // Our "default" is the outlined button; shadcn's `default` is filled.
-        variant={color === "inverse" ? "default" : "outline"}
+        color={color}
         className="w-full"
-        data-leika-button
-        data-leika-button-color={color}
+        aria-describedby={label === null ? hintIdOf(uuid, hint) : undefined}
         onClick={() => {
           if (prefetch) {
             const { requestUuid, cachedKey } = requestFilePreview(uuid, text);
@@ -116,7 +114,7 @@ export default function ButtonComponent({
       >
         {iconHtml === null ? null : <IconHtml html={iconHtml} />}
         <HoverScrollText>{text}</HoverScrollText>
-      </Button>
+      </GuiButton>
     </GuiButtonRow>
   );
 }

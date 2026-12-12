@@ -11,6 +11,7 @@ import type {
   GuiVectorMessage,
 } from "../WebsocketMessages";
 import { GuiInputRow, NumericInput } from "./common";
+import { hintIdOf } from "./hintId";
 
 export function CheckboxComponent({
   uuid,
@@ -22,6 +23,7 @@ export function CheckboxComponent({
     <GuiInputRow {...{ uuid, label, hint, disabled }}>
       <Checkbox
         id={uuid}
+        aria-describedby={hintIdOf(uuid, hint)}
         checked={value}
         onCheckedChange={(checked) => setValue(uuid, checked)}
         disabled={disabled}
@@ -33,15 +35,15 @@ export function CheckboxComponent({
 export function NumberInputComponent({
   uuid,
   value,
-  props: { label, hint, disabled, _precision: precision, min, max, step },
+  props: { label, hint, disabled, min, max, step },
 }: GuiNumberMessage) {
   const { setValue } = useGuiComponent();
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }}>
       <NumericInput
         id={uuid}
+        aria-describedby={hintIdOf(uuid, hint)}
         value={value}
-        precision={precision}
         min={min ?? undefined}
         max={max ?? undefined}
         step={step}
@@ -52,11 +54,12 @@ export function NumberInputComponent({
   );
 }
 
-/** Two or three number fields in one row. */
+/** Two or three number fields in one row, each named by the row and its
+ * axis. */
 export function VectorComponent({
   uuid,
   value,
-  props: { hint, label, disabled, min, max, step, _precision: precision },
+  props: { hint, label, disabled, min, max, step },
 }: GuiVectorMessage) {
   const { setValue } = useGuiComponent();
   return (
@@ -66,7 +69,8 @@ export function VectorComponent({
           <NumericInput
             key={index}
             id={index === 0 ? uuid : undefined}
-            aria-label={`Component ${index + 1}`}
+            aria-label={`${label ?? "Vector"} ${"xyz"[index]}`}
+            aria-describedby={hintIdOf(uuid, hint)}
             value={component}
             onValueChange={(next) =>
               setValue(
@@ -75,7 +79,6 @@ export function VectorComponent({
               )
             }
             className="min-w-0 flex-1 text-right"
-            precision={precision}
             step={step}
             min={min?.[index]}
             max={max?.[index]}
@@ -87,8 +90,15 @@ export function VectorComponent({
   );
 }
 
+/** Python's HTML, kept to the panel's width: long words wrap, and a wide
+ * table or image scrolls sideways inside it. */
 export function HtmlComponent({ props }: GuiHtmlMessage) {
-  return <div dangerouslySetInnerHTML={{ __html: props.content }} />;
+  return (
+    <div
+      className="min-w-0 overflow-x-auto [overflow-wrap:anywhere]"
+      dangerouslySetInnerHTML={{ __html: props.content }}
+    />
+  );
 }
 
 export function DividerComponent() {
@@ -100,7 +110,7 @@ export function ProgressBarComponent({
 }: GuiProgressBarMessage) {
   return (
     <Progress
-      className={animated ? "animate-pulse" : undefined}
+      className={animated ? "motion-safe:animate-pulse" : undefined}
       value={value}
     />
   );

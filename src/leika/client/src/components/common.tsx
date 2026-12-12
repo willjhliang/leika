@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -10,7 +11,8 @@ import {
 import { cn } from "@/lib/utils";
 import { HoverScrollText } from "./HoverScrollText";
 import { guiLabelClassName, guiRowGridClassName } from "./guiLabelStyles";
-import { finiteNumberOrNull } from "./numberInputUtils";
+import { hintIdOf } from "./hintId";
+import { finiteNumberOrNull, significant } from "./numberInputUtils";
 
 /** A tooltip around `children`, or `children` alone without a hint. Kept
  * mounted while disabled, so a remount never interrupts a drag on the child. */
@@ -27,7 +29,7 @@ export function HintTooltip({
   return (
     <Tooltip disabled={disabled}>
       <TooltipTrigger render={children} />
-      <TooltipContent className="max-w-60 whitespace-normal">
+      <TooltipContent className="max-w-60 whitespace-normal [overflow-wrap:anywhere]">
         {hint}
       </TooltipContent>
     </Tooltip>
@@ -35,7 +37,9 @@ export function HintTooltip({
 }
 
 /** A GUI row: a fixed label column beside the controls, or without a label
- * the controls across the whole row. */
+ * the controls across the whole row. A label that names the control leaves
+ * it to the control to name the hint in `aria-describedby`; one that cannot,
+ * names the row, which carries the hint too. */
 export function GuiInputRow({
   uuid,
   label,
@@ -59,11 +63,27 @@ export function GuiInputRow({
    * centred against all of it. */
   alignLabelToFirstRow?: boolean;
 }) {
-  const state = { "data-disabled": disabled || undefined };
+  const hintId = hintIdOf(uuid, hint);
+  const labelId = `${uuid}-label`;
+  const state = {
+    "data-disabled": disabled || undefined,
+    ...(!associateLabel && {
+      "aria-labelledby": label == null ? undefined : labelId,
+      "aria-describedby": hintId,
+    }),
+  };
+  const description = hintId && (
+    <span id={hintId} className="sr-only">
+      {hint}
+    </span>
+  );
   if (label == null)
     return (
       <HintTooltip hint={hint} disabled={hintDisabled}>
-        <Field {...state}>{children}</Field>
+        <Field {...state}>
+          {children}
+          {description}
+        </Field>
       </HintTooltip>
     );
   return (
@@ -80,13 +100,13 @@ export function GuiInputRow({
       data-leika-gui-row
     >
       <FieldLabel
+        id={labelId}
         htmlFor={associateLabel ? uuid : undefined}
         className={cn(
           "w-full min-w-0",
           alignLabelToFirstRow && "flex min-h-6 items-center",
           guiLabelClassName,
         )}
-        title={label}
       >
         {/* `text-overflow` does nothing on the flex label itself. */}
         <HoverScrollText className="w-full">{label}</HoverScrollText>
@@ -96,14 +116,41 @@ export function GuiInputRow({
           {children}
         </FieldContent>
       </HintTooltip>
+      {description}
     </Field>
   );
 }
 
-/** Server-rendered icon markup, sized to sit inline before a control's text. */
+/** A button in one of Python's colorways: Leika's "default" is shadcn's
+ * outlined button, and "inverse" shadcn's filled `default`. */
+export function GuiButton({
+  color = "default",
+  onKeyDown,
+  ...props
+}: Omit<React.ComponentProps<typeof Button>, "variant" | "color"> & {
+  color?: "default" | "inverse";
+}) {
+  return (
+    <Button
+      variant={color === "inverse" ? "default" : "outline"}
+      data-leika-button
+      data-leika-button-color={color}
+      // A held Enter repeats its keydown, and each repeat would press again.
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        onKeyDown?.(event);
+      }}
+      {...props}
+    />
+  );
+}
+
+/** Server-rendered icon markup, sized to sit inline before a control's text,
+ * which names the control. */
 export function IconHtml({ html }: { html: string }) {
   return (
     <span
+      aria-hidden
       data-icon="inline-start"
       className="size-3.5 [&_svg]:size-full"
       dangerouslySetInnerHTML={{ __html: html }}
@@ -111,8 +158,9 @@ export function IconHtml({ html }: { html: string }) {
   );
 }
 
-/** A button-shaped control: with a label, in a row's control column; without
- * one, across the whole row, since its face already says what it is. */
+/** A button-shaped control: with a label, in a row's control column, the row
+ * named by the label; without one, across the whole row, since its face
+ * already says what it is, and the button names the hint (`hintIdOf`). */
 export function GuiButtonRow({
   uuid,
   label,
@@ -135,49 +183,66 @@ export function GuiButtonRow({
   if (hint === null) return children;
   return (
     <HintTooltip hint={hint}>
-      <span className="block w-full">{children}</span>
+      <span className="block w-full">
+        {children}
+        <span id={hintIdOf(uuid, hint)} className="sr-only">
+          {hint}
+        </span>
+      </span>
     </HintTooltip>
   );
 }
 
-/** A number field that keeps partial text such as "-" or "1e" as a draft and
- * commits only finite numbers, rounded to `precision`. */
+/** A number field that keeps partial text such as "-" or "1e" as a draft,
+ * and commits a finite number as typed while it lies within `min` and `max`.
+ * Outside them it stays a draft marked invalid, until leaving the field shows
+ * the value again. Values show 15 significant digits. */
 export function NumericInput({
   value,
   onValueChange,
-  precision,
+  min,
+  max,
   onBlur,
   ...props
-}: Omit<React.ComponentProps<typeof Input>, "value" | "onChange" | "type"> & {
+}: Omit<
+  React.ComponentProps<typeof Input>,
+  "value" | "onChange" | "type" | "min" | "max"
+> & {
   value: number;
   onValueChange: (value: number) => void;
-  precision?: number;
+  min?: number;
+  max?: number;
 }) {
-  const [draft, setDraft] = React.useState(() => String(value));
-  // A new value replaces the draft unless the draft already reads as it.
-  React.useEffect(() => {
-    setDraft((current) =>
-      Object.is(finiteNumberOrNull(current), value) ? current : String(value),
-    );
-  }, [value]);
+  const shown = String(significant(value));
+  const [draft, setDraft] = React.useState(shown);
+  // A new value replaces the draft unless the draft already reads as it, as
+  // one being typed does; set while rendering, so a value commits once.
+  const [previous, setPrevious] = React.useState(value);
+  if (!Object.is(previous, value)) {
+    setPrevious(value);
+    if (!Object.is(finiteNumberOrNull(draft), value)) setDraft(shown);
+  }
+  const inRange = (number: number) =>
+    number >= (min ?? -Infinity) && number <= (max ?? Infinity);
+  const typed = finiteNumberOrNull(draft);
 
   return (
     <Input
       {...props}
       type="number"
+      min={min}
+      max={max}
       value={draft}
+      aria-invalid={(typed !== null && !inRange(typed)) || undefined}
       onChange={(event) => {
         setDraft(event.currentTarget.value);
         const parsed = finiteNumberOrNull(event.currentTarget.value);
-        if (parsed === null) return;
-        onValueChange(
-          precision === undefined
-            ? parsed
-            : Number(parsed.toFixed(Math.max(0, precision))),
-        );
+        if (parsed !== null && inRange(parsed)) onValueChange(parsed);
       }}
+      // The wheel steps a focused number field; blurred, it scrolls the panel.
+      onWheel={(event) => event.currentTarget.blur()}
       onBlur={(event) => {
-        setDraft(String(value));
+        setDraft(shown);
         onBlur?.(event);
       }}
     />

@@ -1,13 +1,16 @@
+import { significant } from "./numberInputUtils";
+
 export type SliderMark = { value: number; label?: string | null };
 
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
 
-/** The range's own ends, for a slider whose caller named no marks. */
+/** The range's own ends, for a slider whose caller named no marks, to 6
+ * significant digits. */
 export function defaultMarks(min: number, max: number): SliderMark[] {
   return [min, max].map((value) => ({
     value,
-    label: value.toFixed(6).replace(/\.?0+$/, ""),
+    label: String(significant(value, 6)),
   }));
 }
 
@@ -53,7 +56,6 @@ export function snapSliderValue(
   min: number,
   max: number,
   step: number,
-  precision: number,
 ) {
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return min;
   const clamped = clamp(value, min, max);
@@ -62,6 +64,5 @@ export function snapSliderValue(
     Number.isFinite(step) && step > 0
       ? min + Math.round((clamped - min) / step) * step
       : clamped;
-  const digits = clamp(Math.trunc(precision), 0, 12);
-  return clamp(Number(snapped.toFixed(digits)), min, max);
+  return clamp(significant(snapped), min, max);
 }

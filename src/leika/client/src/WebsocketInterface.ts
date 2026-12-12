@@ -110,7 +110,9 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
       viewportActions.resetPanes();
     }
     mutable.current.downloads.reset();
-    mutable.current.uploads.reset("The connection changed during the upload.");
+    mutable.current.uploads.reset(
+      "The connection dropped during the upload. Try again.",
+    );
     resetFilePreviewState();
     resetMarkdownDocumentCache();
     resetNotifications();

@@ -108,6 +108,7 @@ def test_pages_scope_pane_ids_placement_updates_and_removal(server: leika.Server
     ("name", "page_id", "error", "match"),
     [
         ("", "empty-name", ValueError, "must not be empty"),
+        (" \t", "blank-name", ValueError, "must not be empty"),
         (1, "bad-name", TypeError, "page name must be a string"),
         ("bad\ud800", "bad-name", UnicodeEncodeError, "surrogates"),
         ("Bad id", "constructor", ValueError, "reserved browser"),

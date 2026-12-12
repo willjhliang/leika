@@ -90,7 +90,7 @@ export async function sendFileUpload(
     new Promise<void>((resolve, reject) => {
       if (upload.failure !== null) return reject(upload.failure);
       const timeout = setTimeout(() => {
-        const message = "The server did not acknowledge the upload.";
+        const message = "The server stopped responding. Try the upload again.";
         fail(upload, new FileUploadError(message, true));
       }, ackTimeoutMs);
       upload.waiter = (error) => {
@@ -124,7 +124,7 @@ export async function sendFileUpload(
     const error =
       cause instanceof FileUploadError
         ? cause
-        : new FileUploadError("The file could not be uploaded.", true);
+        : new FileUploadError("Could not upload the file. Try again.", true);
     if (error.notifyServer)
       sendMessage({
         type: "FileTransferAbort",

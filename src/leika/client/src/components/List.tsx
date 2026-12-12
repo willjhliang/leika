@@ -54,6 +54,7 @@ export default function ListComponent({
     const shared = {
       id: `${uuid}-${place}`,
       disabled,
+      "aria-label": text || `Option ${place + 1}`,
       className: "after:-inset-1",
       "data-leika-list-mark": true,
     };
@@ -65,11 +66,7 @@ export default function ListComponent({
           onCheckedChange={(checked) => setMark(place, checked)}
         />
       );
-    const radio = {
-      ...shared,
-      value: String(place),
-      "aria-label": text || `Option ${place + 1}`,
-    };
+    const radio = { ...shared, value: String(place) };
     if (frozen) return <RadioGroupItem {...radio} />;
     return (
       <NativeRadioGroupItem
@@ -120,7 +117,8 @@ export default function ListComponent({
           value={selected < 0 ? "" : String(selected)}
           onValueChange={(next) => setMark(Number(next), true)}
           disabled={disabled}
-          aria-label={label ?? "Radio list"}
+          // A labelled row names itself.
+          aria-label={label === null ? "Radio list" : undefined}
           className="flex w-full min-w-0 flex-col gap-0"
         >
           {items}
@@ -148,16 +146,16 @@ export default function ListComponent({
                 // otherwise it squares the ends it shares with the rows it is
                 // drawn between.
                 aloft
-                  ? "bg-(--leika-panel-surface) pr-10 transition-none"
+                  ? "bg-(--leika-panel-surface) pr-10 transition-none pointer-coarse:pr-11"
                   : cn(
                       slot > 0 && "rounded-t-none",
                       slot < count - 1 && "rounded-b-none",
                     ),
-                // Room for the grip and remove while they are out, and the
-                // border lit, and lifted over the row below, while the keys
-                // are on one of them.
+                // Room for the grip and remove while they are out (parted,
+                // so wider, for a finger), and the border lit, and lifted
+                // over the row below, while the keys are on one of them.
                 !frozen && [
-                  "revealed:pr-10",
+                  "revealed:pr-10 pointer-coarse:revealed:pr-11",
                   "group-has-[[data-leika-list-controls]_:focus-visible]/entry:border-ring",
                   "group-has-[[data-leika-list-controls]_:focus-visible]/entry:z-10",
                 ],
@@ -194,7 +192,7 @@ export default function ListComponent({
     >
       {mark === "radio" && !frozen ? (
         <fieldset className="m-0 block w-full min-w-0 border-0 p-0">
-          <legend className="sr-only">{label ?? "Radio list"}</legend>
+          {label === null && <legend className="sr-only">Radio list</legend>}
           {list}
         </fieldset>
       ) : (

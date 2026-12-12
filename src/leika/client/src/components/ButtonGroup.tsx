@@ -1,6 +1,5 @@
 import * as React from "react";
 
-import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
@@ -9,7 +8,7 @@ import type {
   GuiButtonGroupMessage,
   GuiToggleGroupMessage,
 } from "../WebsocketMessages";
-import { GuiInputRow } from "./common";
+import { GuiButton, GuiInputRow } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
 import {
   itemSetting,
@@ -41,8 +40,8 @@ function GroupRun({
 
 /** A row of buttons. Nothing is selected: the value is the option last
  * pressed, and pressing it again is another press. Each joined run is one
- * block, and the row puts the gaps between runs. Unlabelled, the group goes
- * unnamed: every button reads its own text. */
+ * block, and the row puts the gaps between runs. The row's label names the
+ * row; unlabelled, every button reads its own text. */
 export default function ButtonGroupComponent({
   uuid,
   props: { hint, label, disabled, options, color: colors, merge },
@@ -53,9 +52,7 @@ export default function ButtonGroupComponent({
     <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
       {/* Wraps rather than scrolls, so no option hides behind an edge. */}
       <div
-        role="group"
         id={uuid}
-        aria-label={label ?? undefined}
         className="flex w-full min-w-0 flex-wrap gap-1"
         data-leika-button-group
       >
@@ -74,18 +71,14 @@ export default function ButtonGroupComponent({
                         className="relative my-px h-auto bg-primary-foreground/25"
                       />
                     )}
-                  <Button
-                    // Our "default" is the outlined button; shadcn's
-                    // `default` is filled.
-                    variant={color(index) === "inverse" ? "default" : "outline"}
+                  <GuiButton
+                    color={color(index)}
                     className={cn(RUN_ITEM_CLASS, placement(place))}
                     disabled={disabled}
-                    data-leika-button
-                    data-leika-button-color={color(index)}
                     onClick={() => setValue(uuid, options[index])}
                   >
                     <HoverScrollText>{options[index]}</HoverScrollText>
-                  </Button>
+                  </GuiButton>
                 </React.Fragment>
               ))
             }
@@ -130,7 +123,6 @@ export function ToggleGroupComponent({
             options.filter((option) => next.includes(option)),
           );
         }}
-        aria-label={label ?? undefined}
         className="w-full min-w-0 flex-wrap justify-start gap-1"
       >
         {runsOf(options, merge).map((run) => (

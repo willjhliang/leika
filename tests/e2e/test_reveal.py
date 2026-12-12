@@ -145,7 +145,7 @@ def test_overlays_always_show_without_hover(leika_server, page):
         # A list entry leaves room for its shown controls, and its remove
         # takes a tap.
         entry = phone.locator("[data-leika-list-entry]").first
-        expect(entry).to_have_css("padding-right", "40px")
+        expect(entry).to_have_css("padding-right", "44px")
         phone.get_by_role("button", name="Remove entry 2", exact=True).tap()
         expect(phone.locator("[data-leika-list-item]")).to_have_count(1)
     finally:

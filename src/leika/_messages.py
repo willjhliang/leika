@@ -873,9 +873,6 @@ class GuiSliderProps(GuiBaseProps):
     show_value: bool
     """Whether to show the editable number box beside the slider."""
     marks: Optional[Tuple[GuiSliderMark, ...]]
-    _precision: int = _default(0)
-    """(Private) Decimal places the browser rounds typed and dragged values
-    to, derived from ``step``."""
 
 
 GuiSliderMessage = _component_message(GuiSliderProps, float)
@@ -891,9 +888,6 @@ class GuiMultiSliderProps(GuiBaseProps):
     fixed_endpoints: bool
     """Whether the first and last handles are fixed."""
     marks: Optional[Tuple[GuiSliderMark, ...]]
-    _precision: int = _default(0)
-    """(Private) Decimal places the browser rounds typed and dragged values
-    to, derived from ``step``."""
 
 
 GuiMultiSliderMessage = _component_message(GuiMultiSliderProps, Tuple[float, ...])
@@ -904,9 +898,6 @@ class GuiNumberProps(GuiBaseProps):
     step: float
     min: Optional[float]
     max: Optional[float]
-    _precision: int = _default(0)
-    """(Private) Decimal places the browser rounds typed and dragged values
-    to, derived from ``step``."""
 
 
 GuiNumberMessage = _component_message(GuiNumberProps, float)
@@ -957,9 +948,6 @@ class GuiVectorProps(GuiBaseProps):
     min: Optional[Tuple[float, ...]]
     max: Optional[Tuple[float, ...]]
     step: float
-    _precision: int = _default(0)
-    """(Private) Decimal places the browser rounds typed and dragged values
-    to, derived from ``step``."""
 
 
 # Two or three components.

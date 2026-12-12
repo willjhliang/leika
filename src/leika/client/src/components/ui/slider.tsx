@@ -5,7 +5,10 @@ import { cn } from "@/lib/utils";
 
 export function Slider({
   className,
+  id,
   getThumbAriaLabel,
+  getThumbValueText,
+  thumbDescribedBy,
   showIndicator = true,
   trackClassName,
   trackStyle,
@@ -15,6 +18,11 @@ export function Slider({
 }: SliderPrimitive.Root.Props & {
   /** Accessible name for each thumb's range input, by thumb index. */
   getThumbAriaLabel?: (index: number) => string;
+  /** Each thumb's value as read aloud, by thumb index; undefined reads the
+   * value itself. */
+  getThumbValueText?: (index: number) => string | undefined;
+  /** The id of what describes every thumb. */
+  thumbDescribedBy?: string;
   /** Hide the filled range, for tracks that paint their own background. */
   showIndicator?: boolean;
   trackClassName?: string;
@@ -29,6 +37,14 @@ export function Slider({
   // sight kept its thumb hidden. Mounting thumbs a commit later fixes that.
   const [controlMounted, setControlMounted] = React.useState(false);
   React.useLayoutEffect(() => setControlMounted(true), []);
+  // `id` names the first thumb's range input rather than the root, a group,
+  // so a `<label for>` focuses the thumb. Base UI ids the inputs itself.
+  const nameFirstInput = React.useCallback(
+    (input: HTMLInputElement | null) => {
+      if (input !== null && id !== undefined) input.id = id;
+    },
+    [id],
+  );
 
   return (
     <SliderPrimitive.Root
@@ -37,7 +53,8 @@ export function Slider({
       thumbAlignment="edge"
       {...props}
     >
-      <SliderPrimitive.Control className="relative flex w-full touch-none items-center select-none data-disabled:opacity-50">
+      {/* The band before it takes presses 8px either side of the track. */}
+      <SliderPrimitive.Control className="relative flex w-full touch-none items-center select-none before:absolute before:inset-x-0 before:-inset-y-2 data-disabled:opacity-50">
         <SliderPrimitive.Track
           data-slot="slider-track"
           style={trackStyle}
@@ -59,6 +76,9 @@ export function Slider({
               data-slot="slider-thumb"
               key={index}
               getAriaLabel={getThumbAriaLabel}
+              aria-valuetext={getThumbValueText?.(index)}
+              aria-describedby={thumbDescribedBy}
+              inputRef={index === 0 ? nameFirstInput : undefined}
               style={thumbStyle}
               className={cn(
                 // The focus border keys off the range input inside the thumb.

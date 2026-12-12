@@ -4,6 +4,7 @@
 export const guiLabelClassName =
   "text-muted-foreground font-normal leading-tight";
 
-/** A row: a fixed label column beside the controls, centred on the 24px row. */
+/** A row: a label column beside the controls, centred on the 24px row. The
+ * column is 6rem, or 35% of a row too narrow to leave the controls room. */
 export const guiRowGridClassName =
-  "grid min-h-6 grid-cols-[6rem_minmax(0,1fr)] items-center";
+  "grid min-h-6 grid-cols-[minmax(0,min(6rem,35%))_minmax(0,1fr)] items-center";
