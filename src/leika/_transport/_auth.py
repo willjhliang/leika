@@ -7,6 +7,7 @@ which the browser then sends with every request, the websocket included.
 
 from __future__ import annotations
 
+import base64
 import http
 import secrets
 import time
@@ -30,18 +31,6 @@ MAX_PASSWORD_FAILURES = 10
 FAILURE_WINDOW_SECONDS = 60.0
 MAX_PASSWORD_BYTES = 1024
 MAX_PASSWORD_HEADER_CHARS = 4096
-
-# The login page renders in the client's faces, but the client's inlined fonts
-# sit behind the gate: these latin subsets are served before auth.
-FONT_PATH = "/auth/font.woff2"
-WORDMARK_FONT_PATH = "/auth/wordmark.woff2"
-_FONTS = {
-    url_path: (Path(__file__).resolve().parent / name).read_bytes()
-    for url_path, name in (
-        (FONT_PATH, "geist-latin-wght-normal.woff2"),
-        (WORDMARK_FONT_PATH, "almarai-latin-400.woff2"),
-    )
-}
 
 
 class HttpPasswordGuard:
@@ -68,11 +57,7 @@ class HttpPasswordGuard:
 
     def process(self, request: Request, *, secure: bool = False) -> Response | None:
         """Check one request. ``None`` means authenticated: let it through."""
-        path = request.path.partition("?")[0]
-        if path in _FONTS:
-            # A font discloses nothing about the workspace.
-            return response(http.HTTPStatus.OK, _FONTS[path], {"Content-Type": "font/woff2"})
-        if path == AUTH_PATH:
+        if request.path.partition("?")[0] == AUTH_PATH:
             if self._throttled():
                 return _plain(http.HTTPStatus.TOO_MANY_REQUESTS)
             if not self._password_matches(request):
@@ -133,41 +118,45 @@ def _plain(status: http.HTTPStatus) -> Response:
     return response(status, body, {"Content-Type": "text/plain; charset=utf-8"})
 
 
-# Self-contained, since no client asset is reachable before login, but it
-# mirrors the client: the tokens are `index.css`'s light and `.dark` values, the
-# card, input and button transcribe the shadcn components' Tailwind recipes,
-# and a stored `darkMode` setting outranks the OS preference, as in the app.
+def _font_url(name: str) -> str:
+    """A latin subset of one of the client's faces, as a ``data:`` URL.
+
+    The client's own fonts sit behind the gate, so the login page carries
+    these inline: nothing it draws waits on, or shifts for, another request.
+    """
+    data = (Path(__file__).resolve().parent / name).read_bytes()
+    return "data:font/woff2;base64," + base64.b64encode(data).decode()
+
+
+# Self-contained, its fonts included, since no client asset is reachable
+# before login, but it mirrors the client: the tokens are `index.css`'s light
+# and `.dark` values, the card, input and button transcribe the shadcn
+# components' Tailwind recipes, and a stored `darkMode` setting outranks the OS
+# preference, as in the app.
 _LOGIN_PAGE = (
     """<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Replaced below once the scheme is known. -->
+    <meta name="theme-color" content="#f8f8f8" />
+    <!-- Nothing paints before the script after the form, so the form never
+         grows on screen: Chrome unblocks as the target arrives, not its end. -->
+    <link rel="expect" href="#unlock" blocking="render" />
     <title>leika</title>
-    <script>
-      // Before the first paint, resolved as the app resolves it.
-      (() => {
-        let dark = matchMedia("(prefers-color-scheme: dark)").matches;
-        try {
-          const stored = JSON.parse(localStorage.getItem("leika.settings.v4"));
-          if (stored && typeof stored.darkMode === "boolean") dark = stored.darkMode;
-        } catch {}
-        document.documentElement.classList.toggle("dark", dark);
-        document.documentElement.style.colorScheme = dark ? "dark" : "light";
-      })();
-    </script>
     <style>
       @font-face {
         font-family: "Geist Variable";
         font-display: swap;
         font-weight: 100 900;
-        src: url(__FONT_PATH__) format("woff2-variations");
+        src: url(__FONT_URL__) format("woff2-variations");
       }
       @font-face {
         font-family: "Almarai";
         font-display: swap;
         font-weight: 400;
-        src: url(__WORDMARK_FONT_PATH__) format("woff2");
+        src: url(__WORDMARK_FONT_URL__) format("woff2");
       }
       :root {
         --background: #f8f8f8;
@@ -176,6 +165,7 @@ _LOGIN_PAGE = (
         --primary: oklch(0.205 0 0);
         --primary-foreground: oklch(0.985 0 0);
         --muted-foreground: oklch(0.556 0 0);
+        --destructive: oklch(0.577 0.245 27.325);
         --input: oklch(0.922 0 0);
         --ring: oklch(0.708 0 0);
         --radius: 0.25rem;
@@ -187,6 +177,7 @@ _LOGIN_PAGE = (
         --primary: oklch(0.922 0 0);
         --primary-foreground: oklch(0.205 0 0);
         --muted-foreground: oklch(0.708 0 0);
+        --destructive: oklch(0.704 0.191 22.216);
         --input: oklch(1 0 0 / 15%);
         --ring: oklch(0.556 0 0);
       }
@@ -252,7 +243,9 @@ _LOGIN_PAGE = (
         border-radius: var(--radius);
         font: inherit;
         outline: none;
-        transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+        transition-property: color, background-color, border-color, transform;
+        transition-duration: 0.15s;
+        transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
       }
       input:focus-visible,
       button:focus-visible {
@@ -270,6 +263,22 @@ _LOGIN_PAGE = (
       .dark input {
         background: color-mix(in oklab, var(--input) 30%, transparent);
       }
+      input[aria-invalid="true"] {
+        border-color: var(--destructive);
+      }
+      .dark input[aria-invalid="true"] {
+        border-color: color-mix(in oklab, var(--destructive) 50%, transparent);
+      }
+      /* Mobile browsers zoom into a field set below 16px when it takes focus. */
+      @media (pointer: coarse) {
+        input {
+          font-size: 16px;
+        }
+      }
+      #error {
+        margin: 0;
+        color: var(--destructive);
+      }
       button {
         border: 1px solid transparent;
         background: var(--primary) padding-box;
@@ -283,7 +292,8 @@ _LOGIN_PAGE = (
       button:active {
         transform: translateY(1px);
       }
-      /* A wrong password shakes the button, decaying like a headshake. */
+      /* A refusal shakes the button, decaying like a headshake; under reduced
+         motion its message says so alone. */
       @keyframes shake {
         0%, 100% { transform: translateX(0); }
         20% { transform: translateX(-5px); }
@@ -291,10 +301,31 @@ _LOGIN_PAGE = (
         60% { transform: translateX(-3px); }
         80% { transform: translateX(2px); }
       }
-      button.shake {
-        animation: shake 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+      @media (prefers-reduced-motion: no-preference) {
+        button.shake {
+          animation: shake 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
       }
     </style>
+    <script>
+      // Before the first paint, resolved as the app resolves it.
+      (() => {
+        const root = document.documentElement;
+        let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        try {
+          const stored = JSON.parse(localStorage.getItem("leika.settings.v4"));
+          if (stored && typeof stored.darkMode === "boolean") dark = stored.darkMode;
+        } catch {}
+        root.classList.toggle("dark", dark);
+        root.style.colorScheme = dark ? "dark" : "light";
+        // Tints the browser's own chrome to continue the page, as the app does.
+        document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root)
+          .getPropertyValue("--background")
+          .trim();
+        // Decoded while the rest arrives, the faces are ready by the first paint.
+        document.fonts.forEach((face) => face.load());
+      })();
+    </script>
   </head>
   <body>
     <form id="form">
@@ -322,36 +353,61 @@ _LOGIN_PAGE = (
       <div id="content">
         <input
           id="password"
+          name="password"
           type="password"
+          aria-label="Password"
+          aria-describedby="error"
           placeholder="Password"
           autocomplete="current-password"
           autofocus
         />
+        <p id="error" role="alert" hidden></p>
         <button type="submit">Unlock</button>
       </div>
     </form>
-    <script>
-      document.getElementById("form").addEventListener("submit", async (event) => {
+    <script id="unlock">
+      const form = document.getElementById("form");
+      const field = document.getElementById("password");
+      const error = document.getElementById("error");
+      const button = form.querySelector("button");
+      // Any other answer, or none, means the server is out of reach.
+      const refusals = {
+        403: "Wrong password. Try again.",
+        429: "Too many attempts. Wait a minute, then try again.",
+      };
+      form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const password = document.getElementById("password").value;
-        const response = await fetch("__AUTH_PATH__", {
-          headers: { "__PASSWORD_HEADER__": encodeURIComponent(password) },
-        });
-        if (response.status === 204) {
+        // A disabled default button also keeps Enter from submitting again.
+        button.disabled = true;
+        button.textContent = "Unlocking…";
+        let status = 0;
+        try {
+          const response = await fetch("__AUTH_PATH__", {
+            headers: { "__PASSWORD_HEADER__": encodeURIComponent(field.value) },
+          });
+          status = response.status;
+        } catch {}
+        if (status === 204) {
           location.reload();
-        } else {
-          const button = document.querySelector("button");
-          // Restart the animation even when it is already mid-shake.
-          button.classList.remove("shake");
-          void button.offsetWidth;
-          button.classList.add("shake");
+          return;
         }
+        button.disabled = false;
+        button.textContent = "Unlock";
+        error.textContent =
+          refusals[status] ?? "Cannot reach the server. Check the connection and try again.";
+        error.hidden = false;
+        field.setAttribute("aria-invalid", "true");
+        field.select();
+        // Restart the animation even when it is already mid-shake.
+        button.classList.remove("shake");
+        void button.offsetWidth;
+        button.classList.add("shake");
       });
     </script>
   </body>
 </html>
-""".replace("__FONT_PATH__", FONT_PATH)
-    .replace("__WORDMARK_FONT_PATH__", WORDMARK_FONT_PATH)
+""".replace("__FONT_URL__", _font_url("geist-latin-wght-normal.woff2"))
+    .replace("__WORDMARK_FONT_URL__", _font_url("almarai-latin-400.woff2"))
     .replace("__AUTH_PATH__", AUTH_PATH)
     .replace("__PASSWORD_HEADER__", PASSWORD_HEADER)
     .encode()

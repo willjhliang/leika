@@ -8,6 +8,7 @@ import {
 } from "../ControlPanel/headerControl";
 import { HeaderIconButton } from "../ControlPanel/PanelPopouts";
 import { cn } from "../lib/utils";
+import { isMac } from "../utils/platform";
 import { useViewer } from "../ViewerContext";
 import { type GridRect, type GridSpec, cardStyle } from "./layout";
 import { displayedViewportPane, paneName } from "./ViewportState";
@@ -202,6 +203,7 @@ export function ViewportPaneHost({
             aria-label={`Zoom ${name}`}
             aria-pressed={zoomed}
             aria-keyshortcuts="Meta+E Control+E"
+            hint={`${zoomed ? "Restore layout" : "Zoom"} (${isMac ? "⌘E" : "Ctrl+E"})`}
             onClick={() => onToggleZoom(paneId)}
           >
             <ZoomIcon />

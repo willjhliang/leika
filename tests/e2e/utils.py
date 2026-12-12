@@ -10,7 +10,7 @@ CLIP = Path(__file__).parent / "assets" / "video.mp4"
 READY = '[data-viewport-workspace][aria-busy="false"]'
 VIDEOS = "[...document.querySelectorAll('video')]"
 # Leika's mark, which leads the panel header, shows the connection in its
-# look and title, and opens the connection popout.
+# look and name, and opens the connection popout.
 MARK = "[data-leika-connection-trigger]"
 # An init script: a WebSocket that never opens, so the page shows only what
 # it was served.
@@ -20,6 +20,11 @@ NO_SOCKET = """window.WebSocket = class {
     readyState = 0;
     close() {}
 };"""
+
+
+def mark_name(status: str) -> str:
+    """Leika's mark's accessible name while it shows `status`."""
+    return f"{status}; connection details"
 
 
 def find_free_port() -> int:

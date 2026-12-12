@@ -86,9 +86,9 @@ export function Root() {
     };
   }, [viewer]);
   return (
-    <ViewerContext.Provider value={viewer}>
+    <ViewerContext value={viewer}>
       <ViewerContents />
-    </ViewerContext.Provider>
+    </ViewerContext>
   );
 }
 
@@ -156,12 +156,12 @@ function ViewerContents() {
 
   return (
     <TooltipProvider delay={500}>
-      <ControlPanelContext.Provider value={controlPanel}>
+      <ControlPanelContext value={controlPanel}>
         <LeikaModal />
         <FilePreviewHost />
         <CommandPalette />
         <AppLayout />
-      </ControlPanelContext.Provider>
+      </ControlPanelContext>
     </TooltipProvider>
   );
 }
@@ -177,20 +177,20 @@ function AppLayout() {
       <div className="relative h-full flex-1 overflow-clip bg-background">
         {/* The panel sits beside the canvas rather than around it, so moving
             it, or switching to the phone's sheet, never remounts the
-            workspace. */}
+            workspace. It comes first, so Tab reaches it before any pane. */}
+        {!mobile && <ControlPanelFrame />}
         <CanvasInset mobile={mobile}>
           <ViewportWorkspace />
         </CanvasInset>
-        {!mobile && <ControlPanelFrame />}
       </div>
       {mobile && <BottomPanel />}
     </div>
   );
 }
 
-/** The workspace, clear of a docked panel, and on a phone of the folded
- * sheet; the open sheet is raised over it. It comes in as children, so
- * resizing the panel re-renders only this frame. */
+/** The workspace, the page's main landmark, clear of a docked panel, and on
+ * a phone of the folded sheet; the open sheet is raised over it. It comes in
+ * as children, so resizing the panel re-renders only this frame. */
 function CanvasInset({
   mobile,
   children,
@@ -202,9 +202,13 @@ function CanvasInset({
   const right = useDockedWidth("right", mobile);
   const bottom = mobile ? "var(--leika-panel-header)" : 0;
   return (
-    <div className="absolute top-0" style={{ left, right, bottom }}>
+    <main
+      aria-label="Workspace"
+      className="absolute top-0"
+      style={{ left, right, bottom }}
+    >
       {children}
-    </div>
+    </main>
   );
 }
 

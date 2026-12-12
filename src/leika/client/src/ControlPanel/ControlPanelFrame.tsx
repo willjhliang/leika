@@ -90,7 +90,7 @@ export function ControlPanelFrame() {
   const panel = useControlPanel();
   const layout = panel.store();
   const hasGui = useSelectedPageHasGui();
-  const cardRef = React.useRef<HTMLDivElement>(null);
+  const cardRef = React.useRef<HTMLElement>(null);
   const docked = layout.placement !== "floating";
   // Collapsed, a docked panel is out of the window; a floating one keeps its
   // header, which fades while idle.
@@ -104,10 +104,22 @@ export function ControlPanelFrame() {
     if (!stowed && focusToggle.current) foldRef.current?.focus();
     focusToggle.current = false;
   }, [stowed]);
-  const toggle = (collapsed: boolean) => {
-    focusToggle.current = docked;
-    panel.save({ collapsed });
-  };
+  const toggle = React.useCallback(
+    (collapsed: boolean) => {
+      focusToggle.current = panel.store.get().placement !== "floating";
+      panel.save({ collapsed });
+    },
+    [panel],
+  );
+  // Kept while the panel moves or resizes, so the header skips those renders.
+  const fold = React.useMemo(
+    () => ({
+      collapsed: layout.collapsed,
+      onToggle: () => toggle(!layout.collapsed),
+      ref: foldRef,
+    }),
+    [layout.collapsed, toggle],
+  );
   const [dropEdge, setDropEdge] = React.useState<Edge | null>(null);
   const lastClick = React.useRef(Number.NEGATIVE_INFINITY);
   // A floating panel keeps its header on the canvas.
@@ -148,10 +160,13 @@ export function ControlPanelFrame() {
   };
 
   const onHeaderPointerDown = (event: PointerDown) => {
-    // Events from portaled popups bubble through React to the header.
+    // Events from portaled popups bubble through React to the header, and a
+    // press on one of its controls is the control's.
+    const target = event.target as Element;
     if (
       event.button !== 0 ||
-      !event.currentTarget.contains(event.target as Node)
+      !event.currentTarget.contains(target) ||
+      target.closest("a, button")
     )
       return;
     // A handle: no text selection, and focus stays put.
@@ -189,8 +204,10 @@ export function ControlPanelFrame() {
       },
       () => {
         const now = performance.now();
+        // A docked panel's first click collapses it out of the window, so
+        // its header takes no second.
         const doubleClick =
-          !dragging && now - lastClick.current < DOUBLE_CLICK_MS;
+          !docked && !dragging && now - lastClick.current < DOUBLE_CLICK_MS;
         lastClick.current =
           dragging || doubleClick ? Number.NEGATIVE_INFINITY : now;
         if (dragging) panel.save(edge === null ? {} : { placement: edge });
@@ -286,8 +303,9 @@ export function ControlPanelFrame() {
           onClick={() => toggle(false)}
         />
       )}
-      <div
+      <aside
         ref={cardRef}
+        aria-label="Controls"
         data-testid="control-panel"
         data-leika-placement={layout.placement}
         data-leika-collapsed={layout.collapsed || undefined}
@@ -325,19 +343,13 @@ export function ControlPanelFrame() {
           className="flex h-(--leika-panel-header) cursor-grab touch-none items-center p-3 select-none active:cursor-grabbing"
           onPointerDown={onHeaderPointerDown}
         >
-          <PanelHeader
-            fold={{
-              collapsed: layout.collapsed,
-              onToggle: () => toggle(!layout.collapsed),
-              ref: foldRef,
-            }}
-          />
+          <PanelHeader fold={fold} />
         </div>
         {/* Hidden rather than unmounted, so half-typed values survive a
             collapse. */}
         <div
           hidden={!hasGui || layout.collapsed}
-          className="min-h-0 overflow-y-auto rounded-[inherit] px-3 pb-3"
+          className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] px-3 pb-3"
           data-leika-panel-body
         >
           <ControlPanelContents />
@@ -345,7 +357,8 @@ export function ControlPanelFrame() {
         {(["left", "right"] as const)
           .filter((side) => side !== layout.placement)
           .map((side) => (
-            // Keyboard focus marks it in the ring color, as a pane divider.
+            // Keyboard focus marks it in the ring color, as a pane divider. A
+            // finger gets a wider strip.
             <div
               key={side}
               role="separator"
@@ -358,8 +371,10 @@ export function ControlPanelFrame() {
               aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
               data-testid={`control-panel-resize-${side}`}
               className={cn(
-                "group/resize absolute inset-y-0 z-10 flex w-2 cursor-ew-resize touch-none items-center justify-center outline-none",
-                side === "left" ? "-left-1" : "-right-1",
+                "group/resize absolute inset-y-0 z-10 flex w-2 cursor-ew-resize touch-none items-center justify-center outline-none pointer-coarse:w-6",
+                side === "left"
+                  ? "-left-1 pointer-coarse:-left-3"
+                  : "-right-1 pointer-coarse:-right-3",
               )}
               onPointerDown={onResizePointerDown(side)}
               onKeyDown={onResizeKeyDown(side)}
@@ -370,7 +385,7 @@ export function ControlPanelFrame() {
               />
             </div>
           ))}
-      </div>
+      </aside>
     </>
   );
 }
@@ -420,7 +435,7 @@ function RevealButton({
       ref={ref}
       data-leika-panel-reveal={edge}
       aria-label="Expand controls"
-      title="Expand controls"
+      hint="Expand controls"
       autoFocus={autoFocus}
       onClick={onClick}
       className={cn(

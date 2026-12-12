@@ -135,7 +135,7 @@ def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
 
     def unsupported() -> None:
         expect(dialog).to_contain_text("no viewer for this kind of file")
-        expect(dialog).to_contain_text("4 B")
+        expect(dialog).to_contain_text("4 bytes")
 
     def sent() -> None:
         # A file a script sent has nothing to reload.

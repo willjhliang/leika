@@ -5,8 +5,9 @@ export const SHELL_FOCUS_RING =
 
 /** The shell's pills and round buttons, in the panel header and on panes:
  * bare until hovered or while their popup is open, then a round tint,
- * `--leika-header-control` tall. Borderless, so the ring marks focus. */
-export const HEADER_CONTROL_CLASS = `h-(--leika-header-control) rounded-full border-0 bg-transparent text-muted-foreground hover:bg-(--leika-tint) hover:text-foreground data-popup-open:bg-(--leika-tint) data-popup-open:text-foreground ${SHELL_FOCUS_RING}`;
+ * `--leika-header-control` tall. Borderless, so the ring marks focus. A
+ * popup is a menu or popout the control expands, not its tooltip. */
+export const HEADER_CONTROL_CLASS = `h-(--leika-header-control) rounded-full border-0 bg-transparent text-muted-foreground hover:bg-(--leika-tint) hover:text-foreground aria-expanded:aria-[haspopup]:bg-(--leika-tint) aria-expanded:aria-[haspopup]:text-foreground ${SHELL_FOCUS_RING}`;
 
 /** The card's surface, raised so it reads over pane content: a lone video's
  * bar, which tints only the button under the pointer. */

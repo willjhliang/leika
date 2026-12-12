@@ -56,11 +56,23 @@ def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_serve
         ), value
 
 
+def assert_scrolls_only_down(page: Page, body: Locator) -> None:
+    """A panel body scrolls only down: a row wider than it cannot slide the
+    controls sideways, and a scroll that reaches its end stays in it rather
+    than moving what is behind."""
+    page.mouse.move(*center(body))
+    page.mouse.wheel(400, 0)
+    page.wait_for_timeout(100)
+    scrolled = body.evaluate("e => [e.scrollLeft, getComputedStyle(e).overscrollBehaviorY]")
+    assert scrolled == [0, "contain"], scrolled
+
+
 @pytest.mark.parametrize("layout", ["floating", "left", "right"])
 def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server, gui, page):
     gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
     for index in range(60):
         gui.add_checkbox(f"Control {index + 1}", initial_value=index % 2 == 0)
+    gui.add_html('<div style="width: 900px">A row wider than the panel</div>')
     page.set_viewport_size({"width": 1440, "height": 900})
     open_leika(page, leika_server.url)
     panel = page.get_by_test_id("control-panel")
@@ -81,6 +93,7 @@ def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server,
     last.scroll_into_view_if_needed()
     expect(last).to_be_in_viewport()
     assert body.evaluate("element => element.scrollTop > 0")
+    assert_scrolls_only_down(page, body)
     # A tablet-sized window still holds the whole panel.
     page.set_viewport_size({"width": 800, "height": 700})
     assert_inside_viewport(page, panel)
@@ -128,6 +141,7 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     with gui.add_folder("Tall section"):
         for index in range(36):
             gui.add_checkbox(f"Tall control {index + 1}", initial_value=True)
+    gui.add_html('<div style="width: 900px">A row wider than the sheet</div>')
     last = page.get_by_text("Tall control 36", exact=True)
     expect(last).to_be_attached()
 
@@ -142,6 +156,12 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     handle = sheet.locator("[data-leika-bottom-panel-handle]")
     body = sheet.locator("[data-leika-panel-body]")
     title = sheet.locator("[data-leika-page-title]")
+    expect(sheet).to_have_role("complementary")
+    expect(sheet).to_have_accessible_name("Controls")
+    # Open, its fold button is bare until hovered, like the header's others.
+    expect(handle).to_have_attribute("aria-expanded", "true")
+    page.mouse.move(10, 10)
+    expect(handle).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     expect(body).to_have_attribute("id", handle.get_attribute("aria-controls") or "")
     # The header starts with Leika's mark at the body's inset.
     inset = body.evaluate(
@@ -179,6 +199,7 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     expect(last).to_be_in_viewport()
     assert body.evaluate("element => element.scrollTop > 0")
     assert abs(box(handle)["y"] - handle_y) <= 0.5
+    assert_scrolls_only_down(page, body)
     expect(page.get_by_text("First folder", exact=True)).to_be_visible()
     expect(page.get_by_text("Second folder", exact=True)).to_be_visible()
 

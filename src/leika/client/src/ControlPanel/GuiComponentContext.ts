@@ -15,7 +15,7 @@ export const GuiComponentContext =
   React.createContext<GuiComponentContext | null>(null);
 
 export function useGuiComponent(): GuiComponentContext {
-  const context = React.useContext(GuiComponentContext);
+  const context = React.use(GuiComponentContext);
   if (context === null)
     throw new Error("useGuiComponent must be used within a generated GUI");
   return context;

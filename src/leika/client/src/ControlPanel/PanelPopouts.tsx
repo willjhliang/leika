@@ -6,6 +6,7 @@ import * as React from "react";
 
 import { ColorRow } from "../components/ColorPicker";
 import { cssColor, parseColor, type Rgba } from "../components/colorUtils";
+import { HintTooltip } from "../components/common";
 import {
   guiLabelClassName,
   guiRowGridClassName,
@@ -41,12 +42,14 @@ import { POPOUT_WIDTH_CLASS } from "./controlWidth";
 import { HEADER_CONTROL_CLASS } from "./headerControl";
 
 /** A popout off the panel header, aligned to the header's edge on its
- * trigger's side (the panel's edge) rather than to the trigger itself. */
+ * trigger's side (the panel's edge) rather than to the trigger itself, so it
+ * grows from its corner on that edge, under the trigger. */
 function HeaderPopout({
   name,
   align,
   title,
   description,
+  hint,
   trigger,
   open,
   onOpenChange,
@@ -59,6 +62,10 @@ function HeaderPopout({
   title: string;
   /** For screen readers. */
   description: string;
+  /** The trigger's tooltip, as a HeaderIconButton's `hint`. Given here, the
+   * tooltip's trigger renders the popout's, so the two share one id, which
+   * each finds its trigger by. */
+  hint: string;
   /** The trigger element, with its contents. */
   trigger: React.ReactElement;
   open: boolean;
@@ -68,14 +75,21 @@ function HeaderPopout({
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger ref={triggerRef} render={trigger} />
+      <HintTooltip hint={hint}>
+        <PopoverTrigger ref={triggerRef} render={trigger} />
+      </HintTooltip>
       <PopoverContent
         align={align}
         anchor={() =>
           triggerRef.current?.closest("[data-leika-panel-header]") ??
           triggerRef.current
         }
-        className={POPOUT_WIDTH_CLASS}
+        className={cn(
+          POPOUT_WIDTH_CLASS,
+          align === "start"
+            ? "data-[side=bottom]:origin-top-left data-[side=top]:origin-bottom-left"
+            : "data-[side=bottom]:origin-top-right data-[side=top]:origin-bottom-right",
+        )}
         {...{ [`data-leika-${name}-popover`]: "" }}
       >
         <PopoverHeader>
@@ -102,7 +116,6 @@ function PanelRow({
       <Label
         htmlFor={htmlFor}
         className={cn("w-full min-w-0", guiLabelClassName)}
-        title={label}
       >
         <HoverScrollText className="w-full">{label}</HoverScrollText>
       </Label>
@@ -123,7 +136,7 @@ function Footnote({ children }: { children: React.ReactNode }) {
 /** Each websocket state's words. */
 const CONNECTION_STATUS = {
   connected: "Connected",
-  reconnecting: "Connecting...",
+  reconnecting: "Connecting…",
   inactive: "Inactive",
 } as const;
 
@@ -162,7 +175,8 @@ export function LeikaMark() {
     useViewport((state) => !isViewportPageReady(state)) &&
     websocketState === "connected";
   const text = CONNECTION_STATUS[websocketState];
-  const status = refreshing ? "Loading page" : text;
+  // A refused connection, which no retry mends, names its reason.
+  const status = refreshing ? "Loading page" : (connectionError ?? text);
   const [turning, turn] = useTurn(
     refreshing || websocketState === "reconnecting",
   );
@@ -178,14 +192,13 @@ export function LeikaMark() {
         align="start"
         title="Connection"
         description="What this browser is measuring on its link to the server."
+        hint={status}
         open={open}
         onOpenChange={setOpen}
         trigger={
           <HeaderIconButton
-            // The header drags and folds the panel from `pointerdown`.
-            onPointerDown={(event) => event.stopPropagation()}
-            aria-label={`${status}; connection details`}
-            title={status}
+            // A reason is a sentence; the name goes on past its period.
+            aria-label={`${status.replace(/\.$/, "")}; connection details`}
             data-leika-connection-trigger
           >
             {/* Reduced motion pulses rather than turns. */}
@@ -398,21 +411,26 @@ function SettingsRows() {
 }
 
 /** The shell's round icon button: in the panel header, on a pane, and on
- * the edge a docked panel collapsed into. */
+ * the edge a docked panel collapsed into. Its `hint` says what it does in the
+ * shell's tooltip. It takes only the header controls' look, so a disclosure,
+ * such as the phone sheet's fold, rests bare while expanded. */
 export function HeaderIconButton({
   className,
+  hint,
   ...props
-}: React.ComponentProps<typeof Button>) {
+}: React.ComponentProps<typeof Button> & { hint?: string }) {
   return (
-    <Button
-      variant="ghost"
-      className={cn(
-        HEADER_CONTROL_CLASS,
-        "size-(--leika-header-control) px-0 [&_svg:not([class*='size-'])]:size-[calc(var(--leika-header-control)*0.57)]",
-        className,
-      )}
-      {...props}
-    />
+    <HintTooltip hint={hint}>
+      <Button
+        variant={null}
+        className={cn(
+          HEADER_CONTROL_CLASS,
+          "size-(--leika-header-control) px-0 [&_svg:not([class*='size-'])]:size-[calc(var(--leika-header-control)*0.57)]",
+          className,
+        )}
+        {...props}
+      />
+    </HintTooltip>
   );
 }
 
@@ -427,31 +445,25 @@ export function SettingsButton() {
     if (!connected) setOpen(false);
   }, [connected]);
   return (
-    // The header drags and folds the panel from `pointerdown`. This wrapper
-    // is the header's child that the idle panel's CSS fades.
-    <span
-      className="inline-flex"
-      onPointerDown={(event) => event.stopPropagation()}
+    <HeaderPopout
+      name="settings"
+      align="end"
+      title="Settings"
+      description="Display preferences for this browser."
+      hint="Settings"
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <HeaderIconButton
+          aria-label="Settings"
+          disabled={!connected}
+          data-leika-settings-trigger
+        >
+          <SettingsIcon />
+        </HeaderIconButton>
+      }
     >
-      <HeaderPopout
-        name="settings"
-        align="end"
-        title="Settings"
-        description="Display preferences for this browser."
-        open={open}
-        onOpenChange={setOpen}
-        trigger={
-          <HeaderIconButton
-            aria-label="Settings"
-            disabled={!connected}
-            data-leika-settings-trigger
-          >
-            <SettingsIcon />
-          </HeaderIconButton>
-        }
-      >
-        <SettingsRows />
-      </HeaderPopout>
-    </span>
+      <SettingsRows />
+    </HeaderPopout>
   );
 }

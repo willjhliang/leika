@@ -43,27 +43,30 @@ describe("connection readings", () => {
     [300, "Fair"],
     [301, "Poor"],
     // An unmeasured link is not a fast one.
-    [null, "Measuring..."],
+    [null, "Measuring…"],
   ])("reads a %s ms median as %s", (ms, verdict) => {
     expect(quality(ms)).toBe(verdict);
   });
 
   it.each([
-    [formatBytes, 0, "0 B"],
-    [formatBytes, 999, "999 B"],
+    [formatBytes, 0, "0 bytes"],
+    [formatBytes, 1, "1 byte"],
+    [formatBytes, 999, "999 bytes"],
     [formatBytes, 1000, "1.00 kB"],
     [formatBytes, 15_400, "15.4 kB"],
     [formatBytes, 999_000, "999 kB"],
+    // What rounds to a thousand reads in the next unit.
+    [formatBytes, 999_600, "1.00 MB"],
     [formatBytes, 2_500_000, "2.50 MB"],
     // Rounding a localhost link to "0 ms" would read as broken.
     [formatLatency, 0.42, "0.42 ms"],
     [formatLatency, 3.14, "3.1 ms"],
     [formatLatency, 87.6, "88 ms"],
-    [formatLatency, null, "--"],
+    [formatLatency, null, "—"],
     [formatDuration, 4_000, "4s"],
     [formatDuration, 95_000, "1m 35s"],
     [formatDuration, 7_800_000, "2h 10m"],
-    [formatDuration, null, "--"],
+    [formatDuration, null, "—"],
   ] as const)("formats with %o: %s as %s", (format, input, text) => {
     expect((format as (value: number | null) => string)(input)).toBe(text);
   });
@@ -80,18 +83,18 @@ describe("connectionRows", () => {
   it("shows dashes before the first snapshot, and the status while down", () => {
     expect(rows(null, null, "Inactive")).toEqual({
       Quality: "Inactive",
-      Latency: "--",
-      Down: "--",
-      Up: "--",
-      Messages: "--",
-      Connected: "--",
+      Latency: "—",
+      Received: "—",
+      Sent: "—",
+      Messages: "—",
+      Connected: "—",
     });
   });
 
   it("reads totals from one snapshot and rates from two", () => {
     expect(rows(first, null, null)).toMatchObject({
-      Quality: "Measuring...",
-      Down: "-- (500 B total)",
+      Quality: "Measuring…",
+      Received: "— (500 bytes total)",
       Connected: "1s",
     });
     const second = counters({
@@ -105,8 +108,8 @@ describe("connectionRows", () => {
       droppedSends: 3,
     });
     expect(rows(second, first, null)).toMatchObject({
-      Down: "1.00 kB/s (2.50 kB total)",
-      Up: "100 B/s (300 B total)",
+      Received: "1.00 kB/s (2.50 kB total)",
+      Sent: "100 bytes/s (300 bytes total)",
       Messages: "4 in, 2 out",
       Connected: "3s (1 reconnect)",
       Dropped: "3 sent while down",
@@ -115,9 +118,9 @@ describe("connectionRows", () => {
 
   it("refuses a rate over no time or from counters that restarted", () => {
     const sameInstant = counters({ atMs: 1000, bytesReceived: 900 });
-    expect(rows(sameInstant, first, null).Down).toBe("-- (900 B total)");
+    expect(rows(sameInstant, first, null).Received).toBe("— (900 bytes total)");
     const restarted = counters({ atMs: 3000, bytesReceived: 20 });
-    expect(rows(restarted, first, null).Down).toBe("-- (20 B total)");
+    expect(rows(restarted, first, null).Received).toBe("— (20 bytes total)");
   });
 
   it("reports the last round trip beside the median, which sets the verdict", () => {
@@ -126,7 +129,7 @@ describe("connectionRows", () => {
       Quality: "Good",
       Latency: "400 ms (median 12 ms)",
       // No uptime while the connection is down.
-      Connected: "--",
+      Connected: "—",
     });
   });
 });

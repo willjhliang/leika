@@ -83,9 +83,9 @@ export default React.memo(function GeneratedGuiContainer({
     [updateGuiProps, messageSender],
   );
   return (
-    <GuiComponentContext.Provider value={context}>
+    <GuiComponentContext value={context}>
       <GuiContainer containerUuid={containerUuid} />
-    </GuiComponentContext.Provider>
+    </GuiComponentContext>
   );
 });
 

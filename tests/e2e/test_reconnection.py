@@ -7,7 +7,17 @@ from playwright.sync_api import expect
 
 import leika
 
-from .utils import CLIP, MARK, READY, box, find_gui_input, find_gui_row, open_leika, wait_until
+from .utils import (
+    CLIP,
+    MARK,
+    READY,
+    box,
+    find_gui_input,
+    find_gui_row,
+    mark_name,
+    open_leika,
+    wait_until,
+)
 
 # Record every socket the page opens, so a test can close one directly, and
 # hold what the page sends while `window.heldSends` is a list.
@@ -48,7 +58,9 @@ def return_to_view(page, server, background: bool) -> None:
         page.wait_for_timeout(1_200)
         assert not server.clients
     set_visibility(page, "visible")
-    expect(page.locator(MARK)).to_have_attribute("title", "Connected", timeout=15_000)
+    expect(page.locator(MARK)).to_have_attribute(
+        "aria-label", mark_name("Connected"), timeout=15_000
+    )
     expect(page.locator(READY)).to_be_visible()
 
 
@@ -74,7 +86,7 @@ def test_server_restart_reconnects_when_visible_without_window_focus(
     set_visibility(leika_page, "hidden" if background else "visible")
     leika_server.stop()
     expect(leika_page.locator(MARK)).to_have_attribute(
-        "title", "Inactive" if background else "Connecting...", timeout=15_000
+        "aria-label", mark_name("Inactive" if background else "Connecting…"), timeout=15_000
     )
     with leika.Server(host="127.0.0.1", port=leika_server.port, verbose=False) as restarted:
         restarted.gui.add_slider("Restarted gain", 0.3, min=0.0, max=1.0, step=0.1)
@@ -94,7 +106,9 @@ def test_a_replaced_socket_cannot_disturb_its_successor(leika_server, page):
             socket.close();
         }"""
     )
-    expect(page.locator(MARK)).to_have_attribute("title", "Connected", timeout=15_000)
+    expect(page.locator(MARK)).to_have_attribute(
+        "aria-label", mark_name("Connected"), timeout=15_000
+    )
     expect(page.locator(READY)).to_be_visible()
     page.evaluate(
         """() => {
@@ -106,7 +120,7 @@ def test_a_replaced_socket_cannot_disturb_its_successor(leika_server, page):
     # Past another retry tick, a duplicate timer or a stale event would have
     # replaced the new socket.
     page.wait_for_timeout(1_200)
-    expect(page.locator(MARK)).to_have_attribute("title", "Connected")
+    expect(page.locator(MARK)).to_have_attribute("aria-label", mark_name("Connected"))
     assert page.evaluate("() => window.connectionTestSockets.length") == 2
     set_slider(page, slider, "Recovered gain")
 
@@ -198,7 +212,9 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     page.evaluate(
         "() => window.connectionTestSockets.at(-1).close(1000, 'Test socket interruption')"
     )
-    expect(page.locator(MARK)).to_have_attribute("title", "Inactive", timeout=10_000)
+    expect(page.locator(MARK)).to_have_attribute(
+        "aria-label", mark_name("Inactive"), timeout=10_000
+    )
     assert video.evaluate("v => v === window.keptVideo")
     assert page.evaluate("window.keptFrame === document.querySelector('iframe')")
     removed.remove()

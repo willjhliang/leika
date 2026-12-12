@@ -14,9 +14,7 @@ from websockets.http11 import Request
 import leika._transport._auth as auth_module
 from leika._transport._auth import (
     AUTH_PATH,
-    FONT_PATH,
     PASSWORD_HEADER,
-    WORDMARK_FONT_PATH,
     HttpPasswordGuard,
 )
 from leika._transport._websocket import WebsockServer
@@ -67,11 +65,6 @@ def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
         cookie = _session(server._port)
         assert http_get(server._port, "/", cookie)[::2] == (200, INDEX)
         assert http_get(server._port, "/", {PASSWORD_HEADER: PASSWORD_ENCODED})[::2] == (200, INDEX)
-        # The login page's typefaces are the only pre-auth assets.
-        for font_path in (FONT_PATH, WORDMARK_FONT_PATH):
-            status, headers, body = http_get(server._port, font_path)
-            assert (status, headers["content-type"], body[:4]) == (200, "font/woff2", b"wOF2")
-            assert headers["cross-origin-resource-policy"] == "same-origin"
 
         # The handshake is refused before the protocol check or any accounting.
         url = f"ws://127.0.0.1:{server._port}"

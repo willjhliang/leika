@@ -6,7 +6,16 @@ from playwright.sync_api import Locator, Page, expect
 
 import leika
 
-from .utils import MARK, box, find_gui_input, find_gui_row, mark_look, open_leika, wait_until
+from .utils import (
+    MARK,
+    box,
+    find_gui_input,
+    find_gui_row,
+    mark_look,
+    mark_name,
+    open_leika,
+    wait_until,
+)
 
 
 def selector(page: Page) -> Locator:
@@ -279,8 +288,7 @@ def assert_page_refreshing(page: Page, refreshing: bool) -> None:
     canvas = page.locator("[data-viewport-grid-canvas]")
     expect(live_status).to_have_count(1)
     status = "Loading page" if refreshing else "Connected"
-    expect(mark).to_have_attribute("title", status)
-    expect(mark).to_have_attribute("aria-label", f"{status}; connection details")
+    expect(mark).to_have_attribute("aria-label", mark_name(status))
     expect(live_status).to_have_text("Loading page" if refreshing else "")
     expect(workspace).to_have_attribute("aria-busy", "true" if refreshing else "false")
     # The tests' reduced motion pulses the mark rather than turning it.
@@ -359,7 +367,7 @@ def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, p
     open_leika(page, leika_server.url)
     page.wait_for_function("() => window.Plotly !== undefined", timeout=15_000)
     leika_server.stop()
-    expect(mark).to_have_attribute("title", "Connecting...", timeout=15_000)
+    expect(mark).to_have_attribute("aria-label", mark_name("Connecting…"), timeout=15_000)
 
     # The same workspace keeps its panes, and replays the runtime once more.
     with leika.Server(
@@ -369,4 +377,4 @@ def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, p
         verbose=False,
     ) as restarted:
         declare(restarted)
-        expect(mark).to_have_attribute("title", "Connected", timeout=15_000)
+        expect(mark).to_have_attribute("aria-label", mark_name("Connected"), timeout=15_000)

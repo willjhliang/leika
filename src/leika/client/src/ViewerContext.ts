@@ -44,8 +44,8 @@ export const ViewerContext = React.createContext<ViewerContextContents | null>(
 
 /** The current viewer, failing at the component boundary if it is absent. */
 export function useViewer(): ViewerContextContents {
-  const viewer = React.useContext(ViewerContext);
+  const viewer = React.use(ViewerContext);
   if (viewer === null)
-    throw new Error("useViewer must be used within ViewerContext.Provider");
+    throw new Error("useViewer must be used within a ViewerContext");
   return viewer;
 }

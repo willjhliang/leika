@@ -124,8 +124,8 @@ The host, origin and password checks, together the gate, guarantee the
 following without depending on secret code:
 
 - With a password set, every request authenticates before workspace or client
-  content or a websocket is served. The only pre-auth surface is the login page
-  and the two fonts it uses.
+  content or a websocket is served. The only pre-auth surface is the login page,
+  which carries its fonts inline.
 - Password and session-token comparisons are constant-time. The session token
   is 256 random bits minted per process, so a restart signs everyone out.
 - Wrong guesses are throttled globally, ten per minute across every place a

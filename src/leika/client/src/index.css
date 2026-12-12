@@ -208,15 +208,17 @@
 /* An idle collapsed floating panel fades to Leika's mark, which shows the
    connection, and becomes click-through. Focus-visible, not focus, keeps it
    shown: focus restored by a pointer dismissal must not keep it open. Any
-   open header popup keeps its anchor. Touch layouts keep the whole header. */
+   open header popup keeps its anchor. Touch layouts keep the whole header.
+   It returns in 120ms, answering the pointer, and fades in 300ms, which
+   nobody waits for: a transition takes the duration of the state it enters. */
 .leika-control-panel[data-leika-collapsed] {
   @media (prefers-reduced-motion: no-preference) {
     transition:
-      background-color 200ms,
-      box-shadow 200ms;
+      background-color var(--leika-idle-fade, 120ms),
+      box-shadow var(--leika-idle-fade, 120ms);
 
     & [data-leika-panel-header] > * {
-      transition: opacity 200ms;
+      transition: opacity var(--leika-idle-fade, 120ms);
     }
   }
 
@@ -224,6 +226,7 @@
     &[data-leika-idle]:not(
         :has(:focus-visible, [data-leika-panel-header] [data-popup-open])
       ) {
+      --leika-idle-fade: 300ms;
       background-color: transparent;
       box-shadow: none;
       pointer-events: none;

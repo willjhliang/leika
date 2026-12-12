@@ -5,6 +5,9 @@ header. The viewer's arrangement is remembered;
 
 from __future__ import annotations
 
+import re
+
+import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
@@ -293,6 +296,48 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
     expect(body).to_be_visible()
 
 
+def test_a_docked_panels_header_has_no_double_click(leika_server, page):
+    """A docked panel's first click collapses it out of the window, so a
+    click on its header soon after the edge's button brought it back
+    collapses it again rather than sending a resized panel home."""
+    open_app(page, leika_server, "left")
+    grip = center(page.get_by_test_id("control-panel-resize-right"))
+    drag(page, grip, (grip[0] + 60.0, grip[1]))
+    width = box(panel(page))["width"]
+    assert width == pytest.approx(CONTROL_WIDTH_PX + 60.0, abs=0.5)
+    fold = center(panel(page).locator("[data-leika-panel-drag-space]"))
+    page.wait_for_timeout(450)
+    page.mouse.click(*fold)
+    expect(reveal_button(page)).to_be_visible()
+    page.mouse.click(*center(reveal_button(page)))
+    page.mouse.click(*fold)
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    expand_docked(page, LEFT_EDGE)
+    assert box(panel(page))["width"] == pytest.approx(width, abs=0.5)
+
+
+def test_a_coarse_pointer_gets_a_wider_resize_edge(leika_server, page):
+    """A finger gets a 24px strip on the panel's side edge, centred on it,
+    where a mouse gets 8px."""
+    open_app(page, leika_server, "left")
+    edge = page.get_by_test_id("control-panel-resize-right")
+    fine = box(edge)
+    assert fine["width"] == pytest.approx(8.0, abs=0.5)
+    tablet = page.context.browser.new_context(
+        viewport={"width": int(VIEWPORT_W), "height": int(VIEWPORT_H)}, has_touch=True
+    )
+    try:
+        touch = open_leika(tablet.new_page(), leika_server.url)
+        assert touch.evaluate("() => matchMedia('(pointer: coarse)').matches")
+        coarse = box(touch.get_by_test_id("control-panel-resize-right"))
+        assert coarse["width"] == pytest.approx(24.0, abs=0.5)
+        assert coarse["x"] + coarse["width"] / 2 == pytest.approx(
+            fine["x"] + fine["width"] / 2, abs=0.5
+        )
+    finally:
+        tablet.close()
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_back(
     side, leika_server, page
@@ -366,6 +411,99 @@ def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server,
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
     expect(reveal_button(page)).to_be_focused()
     expect(reveal_button(page)).not_to_have_css("box-shadow", "none")
+
+
+def test_the_panel_and_the_workspace_are_landmarks_with_the_panel_first(leika_server, page):
+    """The panel is the page's complementary landmark and the workspace its
+    main one. The panel comes first, so Tab reaches its header before any
+    pane, wherever it is docked."""
+    leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="image", title="Image")
+    open_app(page, leika_server, "right")
+    expect(panel(page)).to_have_role("complementary")
+    expect(panel(page)).to_have_accessible_name("Controls")
+    workspace = page.get_by_role("main", name="Workspace")
+    expect(workspace.locator("[data-viewport-workspace]")).to_have_count(1)
+    page.locator("body").focus()
+    page.keyboard.press("Tab")
+    expect(panel(page).locator(MARK)).to_be_focused()
+
+
+def test_numbers_in_the_panel_keep_their_width_as_they_change(leika_server, page):
+    """The panel sets figures tabular, so a live number does not move the
+    text around it as its digits change."""
+    for digits in ("1111111111", "0000000000"):
+        leika_server.gui.add_text(None, f"Frame **{digits}**", editable=False, markdown=True)
+    open_app(page, leika_server)
+    widths = [
+        box(panel(page).locator("strong", has_text=digits))["width"]
+        for digits in ("1111111111", "0000000000")
+    ]
+    assert widths[0] == pytest.approx(widths[1], abs=0.5), widths
+
+
+def test_the_shells_icon_buttons_say_what_they_do_in_its_tooltip(leika_server, page):
+    """The header's icon buttons, a pane's zoom and a docked panel's edge
+    button show what they do in the shell's tooltip, the zoom with its
+    shortcut, rather than in a native title; a press on any of them is the
+    button's, not the header's."""
+    leika_server.gui.add_command("Save run", lambda: None)
+    leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="image", title="Image")
+    open_app(page, leika_server, "left")
+    tooltip = page.locator('[data-slot="tooltip-content"][data-open]')
+    zoom = page.locator('[data-viewport-pane-zoom="image"]')
+    for selector, hint in (
+        (MARK, "Connected"),
+        ("[data-leika-command-palette-trigger]", "Command palette (Ctrl+K)"),
+        ("[data-leika-settings-trigger]", "Settings"),
+    ):
+        panel(page).locator(selector).hover()
+        expect(tooltip).to_have_text(hint)
+    zoom.hover()
+    expect(tooltip).to_have_text("Zoom (Ctrl+E)")
+    zoom.click()
+    expect(zoom).to_have_attribute("aria-pressed", "true")
+    page.mouse.move(*CANVAS)
+    zoom.hover()
+    expect(tooltip).to_have_text("Restore layout (Ctrl+E)")
+    titled = "[data-leika-panel-header] [title], [data-viewport-pane-zoom][title]"
+    expect(page.locator(titled)).to_have_count(0)
+
+    panel(page).locator("[data-leika-command-palette-trigger]").click()
+    expect(page.locator("[data-leika-command-palette]")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+    click_handle(page)
+    page.mouse.move(*LEFT_EDGE)
+    reveal_button(page).hover()
+    expect(tooltip).to_have_text("Expand controls")
+    expect(reveal_button(page)).not_to_have_attribute("title", re.compile(""))
+
+
+def test_a_header_popout_grows_from_its_trigger(leika_server, page):
+    """A header popout aligns to the header's edge on its trigger's side, so
+    it scales from its corner there, under the trigger: the mark's from the
+    top left, the gear's from the top right."""
+    open_app(page, leika_server, "left")
+    for trigger_selector, popout_selector in (
+        (MARK, "[data-leika-connection-popover]"),
+        ("[data-leika-settings-trigger]", "[data-leika-settings-popover]"),
+    ):
+        trigger = panel(page).locator(trigger_selector)
+        trigger.click()
+        popout = page.locator(popout_selector)
+        expect(popout).to_be_visible()
+        x, y = popout.evaluate(
+            """async popout => {
+                await Promise.all(popout.getAnimations().map((a) => a.finished));
+                const [x, y] = getComputedStyle(popout).transformOrigin.split(" ");
+                return [popout.getBoundingClientRect().left + parseFloat(x), parseFloat(y)];
+            }"""
+        )
+        under = box(trigger)
+        assert under["x"] - 0.5 <= x <= under["x"] + under["width"] + 0.5, (x, under)
+        assert y == 0.0
+        page.keyboard.press("Escape")
+        expect(popout).to_be_hidden()
 
 
 def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
@@ -458,7 +596,7 @@ def test_a_collapsed_floating_panel_autohides_until_its_mark_or_a_header_popup_n
     click_handle(page)
     card = panel(page)
     mark = card.locator(MARK)
-    gear = card.locator("[data-leika-settings-trigger]").locator("..")
+    gear = card.locator("[data-leika-settings-trigger]")
     original = box(card)
     assert (original["x"], original["y"]) == pytest.approx(FOLDED_AT, abs=0.5)
     assert original["height"] < 80.0
@@ -530,6 +668,32 @@ def test_a_collapsed_floating_panel_autohides_until_its_mark_or_a_header_popup_n
                 trigger.click()
                 expect(content).to_be_hidden()
             expect(card).to_have_attribute("data-leika-collapsed", "true")
+
+
+def test_a_collapsed_floating_panel_returns_quickly_and_fades_slowly(leika_server, page):
+    """The collapsed header answers the pointer in 120ms; its idle fade,
+    which nobody waits for, takes 300ms. Reduced motion leaves the card
+    still, and its buttons their own short fade."""
+    open_app(page, leika_server)
+    page.emulate_media(reduced_motion="no-preference")
+    click_handle(page)
+    card = panel(page)
+    gear = card.locator("[data-leika-settings-trigger]")
+
+    def durations() -> list[str]:
+        return [
+            element.evaluate("e => getComputedStyle(e).transitionDuration")
+            for element in (card, gear)
+        ]
+
+    page.mouse.move(*CANVAS)
+    expect(card).to_have_attribute("data-leika-idle", "true")
+    assert durations() == ["0.3s, 0.3s", "0.3s"]
+    card.locator(MARK).hover()
+    expect(card).not_to_have_attribute("data-leika-idle", "true")
+    assert durations() == ["0.12s, 0.12s", "0.12s"]
+    page.emulate_media(reduced_motion="reduce")
+    assert durations()[0] == "0s"
 
 
 def test_a_collapsed_floating_panel_keeps_its_page_menu_in_its_header(leika_server, page):

@@ -17,7 +17,8 @@ export default function BottomPanel() {
   const label = expanded ? "Collapse controls" : "Expand controls";
   const Chevron = expanded ? ChevronDownIcon : ChevronUpIcon;
   return (
-    <div
+    <aside
+      aria-label="Controls"
       className="fixed right-0 bottom-0 z-10 flex w-full max-w-80 flex-col rounded-t-(--leika-panel-radius) panel-surface-card text-sm text-card-foreground shadow-(--leika-shadow-floating)"
       style={{ height }}
       data-leika-bottom-panel
@@ -29,7 +30,7 @@ export default function BottomPanel() {
           {hasGui && (
             <HeaderIconButton
               aria-label={label}
-              title={label}
+              hint={label}
               aria-expanded={expanded}
               aria-controls={bodyId}
               onClick={() => panel.save({ collapsed: expanded })}
@@ -45,11 +46,11 @@ export default function BottomPanel() {
       <div
         id={bodyId}
         hidden={!hasGui || !expanded}
-        className="min-h-0 flex-1 overflow-y-auto px-3 pb-3"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3"
         data-leika-panel-body
       >
         <ControlPanelContents />
       </div>
-    </div>
+    </aside>
   );
 }

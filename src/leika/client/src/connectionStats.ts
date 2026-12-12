@@ -49,23 +49,51 @@ export function median(values: number[]): number | null {
  * is a round trip of ITU-T G.114's 150 ms one-way limit for interactive
  * traffic. */
 export function quality(medianMs: number | null): string {
-  if (medianMs === null) return "Measuring...";
+  if (medianMs === null) return "Measuring…";
   return medianMs <= 100 ? "Good" : medianMs <= 300 ? "Fair" : "Poor";
 }
 
-/** Decimal units, to three significant figures. */
+const BYTE_UNITS = [
+  "byte",
+  "kilobyte",
+  "megabyte",
+  "gigabyte",
+  "terabyte",
+] as const;
+
+/** Whole bytes, then decimal units to three significant figures, in the
+ * reader's locale. */
 export function formatBytes(bytes: number): string {
-  const units = ["B", "kB", "MB", "GB", "TB"];
   let unit = 0;
-  for (; bytes >= 1000 && unit < units.length - 1; unit += 1) bytes /= 1000;
-  const decimals = unit === 0 || bytes >= 100 ? 0 : bytes >= 10 ? 1 : 2;
-  return `${bytes.toFixed(decimals)} ${units[unit]}`;
+  // What would round to 1000 reads as 1.00 of the next unit.
+  for (; bytes >= 999.5 && unit < BYTE_UNITS.length - 1; unit += 1)
+    bytes /= 1000;
+  return new Intl.NumberFormat(
+    undefined,
+    unit === 0
+      ? // "12 bytes": English shortens a byte only to "byte".
+        {
+          style: "unit",
+          unit: "byte",
+          unitDisplay: "long",
+          maximumFractionDigits: 0,
+        }
+      : {
+          style: "unit",
+          unit: BYTE_UNITS[unit],
+          minimumSignificantDigits: 3,
+          maximumSignificantDigits: 3,
+        },
+  ).format(bytes);
 }
+
+/** What a reading without a value shows. */
+const MISSING = "—";
 
 /** Sub-millisecond round trips are real on localhost, so they keep decimals
  * rather than reading as "0 ms". */
 export function formatLatency(ms: number | null): string {
-  if (ms === null) return "--";
+  if (ms === null) return MISSING;
   return ms < 1
     ? `${ms.toFixed(2)} ms`
     : ms < 10
@@ -74,7 +102,7 @@ export function formatLatency(ms: number | null): string {
 }
 
 export function formatDuration(ms: number | null): string {
-  if (ms === null) return "--";
+  if (ms === null) return MISSING;
   const seconds = Math.floor(ms / 1000);
   const minutes = Math.floor(seconds / 60);
   if (seconds < 60) return `${seconds}s`;
@@ -94,10 +122,10 @@ export function connectionRows(
   const seconds = current && previous && (current.atMs - previous.atMs) / 1000;
   // A zero interval or a restarted counter gives no rate at all.
   const traffic = (key: "bytesReceived" | "bytesSent") => {
-    if (current === null) return { value: "--" };
+    if (current === null) return { value: MISSING };
     const delta = current[key] - (previous?.[key] ?? 0);
     const rated = seconds !== null && seconds > 0 && delta >= 0;
-    const value = rated ? `${formatBytes(delta / seconds)}/s` : "--";
+    const value = rated ? `${formatBytes(delta / seconds)}/s` : MISSING;
     return { value, detail: `(${formatBytes(current[key])} total)` };
   };
   const trips = current?.roundTripsMs ?? [];
@@ -114,13 +142,13 @@ export function connectionRows(
       value: formatLatency(trips.at(-1) ?? null),
       detail: middle === null ? undefined : `(median ${formatLatency(middle)})`,
     },
-    { label: "Down", ...traffic("bytesReceived") },
-    { label: "Up", ...traffic("bytesSent") },
+    { label: "Received", ...traffic("bytesReceived") },
+    { label: "Sent", ...traffic("bytesSent") },
     {
       label: "Messages",
       value: current
         ? `${current.messagesReceived} in, ${current.messagesSent} out`
-        : "--",
+        : MISSING,
     },
     {
       label: "Connected",

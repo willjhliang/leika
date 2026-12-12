@@ -1,5 +1,5 @@
 import { CommandIcon } from "lucide-react";
-import type React from "react";
+import React from "react";
 
 import { commandPalette } from "../commandHotkeys";
 import { HoverScrollText } from "../components/HoverScrollText";
@@ -26,14 +26,17 @@ import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
 /** Every page's generated GUI, with only the selected page's shown. The
  * others stay mounted, so a page switch keeps folders, tabs and half-typed
- * fields as they were. A reconnect's retained GUI is inert. */
-export function ControlPanelContents() {
+ * fields as they were. A reconnect's retained GUI is inert. Memoized, as is
+ * the header: the panel's frame renders on every step of a move or resize,
+ * which changes neither. */
+export const ControlPanelContents = React.memo(function ControlPanelContents() {
   const { useGui, useViewport } = useViewer();
   const pageOrder = useViewport((state) => state.pageOrder);
   const selected = useViewport(selectedPageGuiRoot);
   const retained = useGui((state) => state.replay === "retained");
   return (
-    <div data-leika-generated-gui>
+    // Tabular figures, so a live number does not move the text around it.
+    <div className="tabular-nums" data-leika-generated-gui>
       {pageOrder.map((pageId) => (
         <div
           key={pageId}
@@ -45,7 +48,7 @@ export function ControlPanelContents() {
       ))}
     </div>
   );
-}
+});
 
 /** The active page: its name while it is the only page, or a pill that opens
  * the list of pages. Choosing one replays it from the server. */
@@ -74,11 +77,8 @@ function PageMenu() {
   const activeName =
     items.find((item) => item.value === activePageId)?.label ?? "";
   return (
-    // The header drags and folds the panel from `pointerdown`.
-    <span
-      className="inline-flex min-w-0 shrink"
-      onPointerDown={(event) => event.stopPropagation()}
-    >
+    // One header item: the select keeps a hidden input beside its trigger.
+    <span className="inline-flex min-w-0 shrink">
       <Select
         items={items}
         value={activePageId}
@@ -120,7 +120,7 @@ function PageMenu() {
  * mark, which shows the connection, and the page menu, then the round icon
  * buttons at the far end, then any of the chrome's own. Popouts align to its
  * edge on their trigger's side. */
-export function PanelHeader({
+export const PanelHeader = React.memo(function PanelHeader({
   fold,
   children,
 }: {
@@ -168,9 +168,7 @@ export function PanelHeader({
       {hasCommands && (
         <HeaderIconButton
           aria-label="Command palette"
-          title={`Command palette (${isMac ? "⌘K" : "Ctrl+K"})`}
-          // The header drags and folds the panel from `pointerdown`.
-          onPointerDown={(event) => event.stopPropagation()}
+          hint={`Command palette (${isMac ? "⌘K" : "Ctrl+K"})`}
           onClick={commandPalette.open}
           data-leika-command-palette-trigger
         >
@@ -181,4 +179,4 @@ export function PanelHeader({
       {children}
     </div>
   );
-}
+});

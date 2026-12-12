@@ -9,9 +9,10 @@ import re
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
+import leika._transport._websocket
 from leika import _messages
 
-from .utils import MARK, box, mark_look, record_frames, recorded_frames, wait_until
+from .utils import MARK, box, mark_look, mark_name, record_frames, recorded_frames, wait_until
 
 # One iteration of the mark's turn: half a turn, after which the bloom looks
 # the same.
@@ -41,8 +42,7 @@ def set_visibility(page: Page, visibility: str) -> None:
 
 
 def assert_status(mark: Locator, status: str, look: str) -> None:
-    expect(mark).to_have_attribute("title", status, timeout=15_000)
-    expect(mark).to_have_attribute("aria-label", f"{status}; connection details")
+    expect(mark).to_have_attribute("aria-label", mark_name(status), timeout=15_000)
     wait_until(lambda: mark_look(mark) == look, timeout=5.0)
 
 
@@ -108,7 +108,7 @@ def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, le
     page.emulate_media(reduced_motion="no-preference")
 
     leika_server.stop()
-    assert_status(mark, "Connecting...", "turning")
+    assert_status(mark, "Connecting…", "turning")
     assert box(mark) == place
     set_visibility(page, "hidden")
     assert_status(mark, "Inactive", "grayed")
@@ -124,21 +124,23 @@ def test_a_loading_page_shows_the_mark_connecting_not_gray(leika_page):
     page = leika_page
     page.add_init_script(
         """(() => {
-            window.leikaMarkTitles = [];
+            window.leikaMarkNames = [];
             const sample = () => {
                 const mark = document.querySelector("[data-leika-connection-trigger]");
-                const title = mark?.getAttribute("title");
-                if (title && window.leikaMarkTitles.at(-1) !== title)
-                    window.leikaMarkTitles.push(title);
-                if (title !== "Connected") requestAnimationFrame(sample);
+                const name = mark?.getAttribute("aria-label");
+                if (name && window.leikaMarkNames.at(-1) !== name)
+                    window.leikaMarkNames.push(name);
+                if (!name?.startsWith("Connected;")) requestAnimationFrame(sample);
             };
             requestAnimationFrame(sample);
         })()"""
     )
     page.reload()
-    expect(page.locator(MARK)).to_have_attribute("title", "Connected", timeout=15_000)
-    titles = page.evaluate("() => window.leikaMarkTitles")
-    assert titles and "Inactive" not in titles, titles
+    expect(page.locator(MARK)).to_have_attribute(
+        "aria-label", mark_name("Connected"), timeout=15_000
+    )
+    names = page.evaluate("() => window.leikaMarkNames")
+    assert names and mark_name("Inactive") not in names, names
 
 
 def test_the_popout_measures_the_connection_only_while_open_and_reports_its_loss(
@@ -159,7 +161,7 @@ def test_the_popout_measures_the_connection_only_while_open_and_reports_its_loss
     )
     leika_server.gui.add_slider("Weight", 0.5, min=0.0, max=1.0, step=0.1)
     mark = leika_page.locator(MARK)
-    expect(mark).to_have_attribute("title", "Connected")
+    expect(mark).to_have_attribute("aria-label", mark_name("Connected"))
     leika_page.wait_for_timeout(2_500)
     assert pings == []
 
@@ -174,7 +176,9 @@ def test_the_popout_measures_the_connection_only_while_open_and_reports_its_loss
     expect(row("Quality")).to_contain_text(re.compile(r"Good|Fair|Poor"), timeout=10_000)
     expect(row("Latency")).to_contain_text("ms")
     assert pings
-    expect(row("Down")).to_contain_text(re.compile(r"\d+(\.\d+)? [kMG]?B total\)"))
+    total = re.compile(r"(\d+ bytes?|\d+(\.\d+)? [kMG]B) total\)$")
+    expect(row("Received")).to_contain_text(total)
+    expect(row("Sent")).to_contain_text(total)
     messages = re.compile(r"[1-9]\d* in, [1-9]\d* out")
     expect(row("Messages")).to_contain_text(messages, timeout=10_000)
     expect(row("Connected")).to_contain_text(re.compile(r"\d+s"))
@@ -190,6 +194,30 @@ def test_the_popout_measures_the_connection_only_while_open_and_reports_its_loss
         })"""
     )
     leika_server.stop()
-    expect(mark).to_have_attribute("title", "Inactive", timeout=15_000)
-    expect(mark).to_have_attribute("aria-label", "Inactive; connection details")
+    expect(mark).to_have_attribute("aria-label", mark_name("Inactive"), timeout=15_000)
     expect(row("Quality")).to_have_text(re.compile("Inactive$"))
+
+
+def test_a_refused_connection_names_its_reason_on_the_mark(
+    leika_server, page, monkeypatch: pytest.MonkeyPatch
+):
+    """A server that refuses this page's protocol ends the retries; the
+    mark, gray, names the reason in its tooltip and its name rather than
+    reading only "Inactive". The popout's rows read in words and dashes."""
+    monkeypatch.setattr(leika._transport._websocket, "protocol_fingerprint", lambda: "0" * 12)
+    page.goto(leika_server.url)
+    mark = page.locator(MARK)
+    reason = re.compile(r"^Connection rejected: Protocol mismatch: .* Restart the server or reload")
+    expect(mark).to_have_attribute(
+        "aria-label", re.compile(reason.pattern + "; connection details$")
+    )
+    wait_until(lambda: mark_look(mark) == "grayed", timeout=5.0)
+    mark.hover()
+    expect(page.locator('[data-slot="tooltip-content"][data-open]')).to_have_text(reason)
+    mark.click()
+    popover = page.locator("[data-leika-connection-popover]")
+    rows = popover.locator("[data-leika-connection-row]")
+    expect(rows.filter(has_text=re.compile("^Quality"))).to_have_text(re.compile("Inactive$"))
+    expect(rows.filter(has_text=re.compile("^Latency"))).to_have_text(re.compile("—$"))
+    # Labels scroll their own clipped text; no native tooltip repeats it.
+    expect(popover.locator("[title]")).to_have_count(0)
