@@ -41,23 +41,32 @@ describe("hotkeyMatches", () => {
 });
 
 describe("activatesControl", () => {
-  const element = (tagName: string, role: string | null = null) => ({
-    tagName,
-    getAttribute: () => role,
-  });
+  const element = (
+    tagName: string,
+    attributes: Record<string, string> = {},
+  ) => ({ tagName, getAttribute: (name: string) => attributes[name] ?? null });
 
   it.each([
     element("BUTTON"),
     element("A"),
     element("SUMMARY"),
-    element("SPAN", "checkbox"),
-    element("BUTTON", "switch"),
-    element("DIV", "tab"),
-    element("DIV", "option"),
-    element("DIV", "menuitem"),
+    element("SPAN", { role: "checkbox" }),
+    element("BUTTON", { role: "switch" }),
+    element("DIV", { role: "tab" }),
+    element("DIV", { role: "option" }),
+    element("DIV", { role: "menuitem" }),
+    element("INPUT", { type: "checkbox" }),
+    element("INPUT", { type: "radio" }),
+    element("INPUT", { type: "color" }),
   ])("leaves Space and Enter to a focused %o", (target) => {
     expect(activatesControl(press(" "), target)).toBe(true);
     expect(activatesControl(press("Enter"), target)).toBe(true);
+  });
+
+  it("leaves arrows to a native radio, which moves its choice", () => {
+    const radio = element("INPUT", { type: "radio" });
+    expect(activatesControl(press("ArrowDown"), radio)).toBe(true);
+    expect(activatesControl(press("ArrowDown"), element("BUTTON"))).toBe(false);
   });
 
   it("lets other keys, modified keys and other targets through", () => {
@@ -66,6 +75,9 @@ describe("activatesControl", () => {
       false,
     );
     expect(activatesControl(press(" "), element("DIV"))).toBe(false);
+    expect(
+      activatesControl(press(" "), element("INPUT", { type: "range" })),
+    ).toBe(false);
     expect(activatesControl(press(" "), null)).toBe(false);
   });
 });

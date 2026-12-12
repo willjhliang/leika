@@ -181,11 +181,17 @@ _LOGIN_PAGE = (
         --input: oklch(1 0 0 / 15%);
         --ring: oklch(0.556 0 0);
       }
+      /* The card sits where it rests centered, anchored by its top, so a
+         refusal's message grows it downward and nothing above the message
+         moves; 5.75rem is half its resting height. */
       body {
         margin: 0;
         min-height: 100vh;
+        box-sizing: border-box;
+        padding: max(1rem, calc(50vh - 5.75rem)) 0 1rem;
         display: grid;
-        place-items: center;
+        justify-items: center;
+        align-content: start;
         background: var(--background);
         color: var(--foreground);
         font-family: "Geist Variable", sans-serif;

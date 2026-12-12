@@ -476,7 +476,7 @@ function FilePreviewDialog({
               aria-label="Table of contents"
               aria-pressed={showContents}
               // Only where the list can appear (MarkdownRenderer).
-              className="hidden @min-[69.25rem]/preview:inline-flex"
+              className="hidden @contents-rail/preview:inline-flex"
               onClick={() => setContentsWanted(!showContents)}
             >
               <TableOfContentsIcon />

@@ -62,14 +62,17 @@ function ToastList() {
           )}
           {/* Paths and ids wrap anywhere rather than run out of the toast. The
               description keeps its line breaks, such as a traceback's, and
-              selects for copying, so a drag there is not a swipe. */}
+              selects for copying, so a drag there is not a swipe. Each runs
+              from its own text's start, as right-to-left text does. */}
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <ToastPrimitive.Title
               data-slot="toast-title"
+              dir="auto"
               className="text-sm font-medium wrap-anywhere [text-wrap-style:balance]"
             />
             <ToastPrimitive.Description
               data-slot="toast-description"
+              dir="auto"
               data-base-ui-swipe-ignore
               className="text-sm whitespace-pre-line text-muted-foreground wrap-anywhere select-text"
             />

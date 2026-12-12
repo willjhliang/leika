@@ -7,12 +7,21 @@ from __future__ import annotations
 import re
 
 import pytest
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, expect
 
 import leika._transport._websocket
 from leika import _messages
 
-from .utils import MARK, box, mark_look, mark_name, record_frames, recorded_frames, wait_until
+from .utils import (
+    MARK,
+    box,
+    mark_look,
+    mark_name,
+    record_frames,
+    recorded_frames,
+    set_visibility,
+    wait_until,
+)
 
 # One iteration of the mark's turn: half a turn, after which the bloom looks
 # the same.
@@ -25,20 +34,6 @@ ANGLE = """mark => {
     const degrees = (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
     return [performance.now(), ((degrees % 180) + 180) % 180];
 }"""
-
-
-def set_visibility(page: Page, visibility: str) -> None:
-    # Headless browsers do not reliably hide a page brought behind another.
-    page.evaluate(
-        """visibility => {
-            Object.defineProperty(document, "visibilityState", {
-                configurable: true,
-                value: visibility,
-            });
-            document.dispatchEvent(new Event("visibilitychange"));
-        }""",
-        visibility,
-    )
 
 
 def assert_status(mark: Locator, status: str, look: str) -> None:
@@ -186,13 +181,7 @@ def test_the_popout_measures_the_connection_only_while_open_and_reports_its_loss
     leika_page.wait_for_timeout(2_500)
     assert [text for text in warnings if "unsupported" in text] == []
 
-    # Headless browsers do not reliably hide a page brought behind another.
-    leika_page.evaluate(
-        """() => Object.defineProperty(document, "visibilityState", {
-            configurable: true,
-            value: "hidden",
-        })"""
-    )
+    set_visibility(leika_page, "hidden")
     leika_server.stop()
     expect(mark).to_have_attribute("aria-label", mark_name("Inactive"), timeout=15_000)
     expect(row("Quality")).to_have_text(re.compile("Inactive$"))

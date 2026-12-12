@@ -1,10 +1,57 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import * as React from "react";
 
 import { cn, slotted } from "@/lib/utils";
 import { POPUP_MOTION } from "@/components/ui/popup";
 
-export const TooltipProvider = TooltipPrimitive.Provider;
-export const Tooltip = TooltipPrimitive.Root;
+/** Keys that act rather than move focus. Focus that moves after one is a
+ * closing popup or dialog handing it back to its trigger, or an action
+ * placing it, and the hint it would open covers what the key just showed and
+ * takes the next Escape. */
+const ACTING_KEYS = new Set(["Escape", "Enter", " "]);
+let acted = false;
+
+/** The tooltips' provider, which also notes whether the latest key acted. */
+export function TooltipProvider(props: TooltipPrimitive.Provider.Props) {
+  React.useEffect(() => {
+    const listening = new AbortController();
+    const options = { capture: true, signal: listening.signal };
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        acted = ACTING_KEYS.has(event.key);
+      },
+      options,
+    );
+    window.addEventListener(
+      "pointerdown",
+      () => {
+        acted = false;
+      },
+      options,
+    );
+    return () => listening.abort();
+  }, []);
+  return <TooltipPrimitive.Provider {...props} />;
+}
+
+/** A tooltip that keyboard focus opens, unless Escape, Enter or Space moved
+ * that focus. */
+export function Tooltip({
+  onOpenChange,
+  ...props
+}: TooltipPrimitive.Root.Props) {
+  return (
+    <TooltipPrimitive.Root
+      onOpenChange={(open, details) => {
+        if (open && acted && details.reason === "trigger-focus")
+          return details.cancel();
+        onOpenChange?.(open, details);
+      }}
+      {...props}
+    />
+  );
+}
 export const TooltipTrigger = slotted(
   TooltipPrimitive.Trigger,
   "tooltip-trigger",

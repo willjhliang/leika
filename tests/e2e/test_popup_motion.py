@@ -3,27 +3,19 @@
 They move by transitions on Base UI's starting and ending styles rather than
 keyframes, so one closed or reversed mid-way turns back from where it is;
 under reduced motion they only fade. The conftest forces reduced motion, so
-tests about movement allow it themselves, and each stretches the durations it
+tests about movement allow it themselves, and each slows the transitions it
 watches so that a slow runner still sees the motion mid-way."""
 
 from __future__ import annotations
 
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import find_gui_row, record_frames, recorded_frames
+from .utils import find_gui_row, record_frames, recorded_frames, slow_transitions
 
 POPOVER = '[data-slot="popover-content"]'
 DIALOG = '[data-slot="dialog-content"]'
 FOLDER = '[data-leika-section] [data-slot="accordion-content"]'
 TOOLTIP = '[data-slot="tooltip-content"]'
-
-
-def stretch(page: Page, selector: str, duration: str = "3s") -> None:
-    """Slow every transition and animation on `selector` to `duration`."""
-    page.add_style_tag(
-        content=f"{selector} {{ transition-duration: {duration} !important;"
-        f" animation-duration: {duration} !important; }}"
-    )
 
 
 def opacity(locator: Locator) -> float:
@@ -66,7 +58,7 @@ def test_a_popover_closed_mid_entrance_fades_back_from_where_it_is(gui, leika_pa
     page = leika_page
     page.emulate_media(reduced_motion="no-preference")
     trigger = add_popup_folder(gui, page)
-    stretch(page, POPOVER)
+    slow_transitions(page, POPOVER)
     trigger.click()
     reached = wait_mid_way(page, POPOVER)
     frames = opacities_after(page, POPOVER, lambda: page.keyboard.press("Escape"))
@@ -78,7 +70,7 @@ def test_a_popover_closed_mid_entrance_fades_back_from_where_it_is(gui, leika_pa
 def test_a_modal_dismissed_mid_entrance_fades_back_from_where_it_is(gui, leika_page):
     page = leika_page
     page.emulate_media(reduced_motion="no-preference")
-    stretch(page, DIALOG)
+    slow_transitions(page, DIALOG)
     with gui.add_modal("Details"):
         gui.add_checkbox("Inside", initial_value=True)
     reached = wait_mid_way(page, DIALOG)
@@ -90,7 +82,7 @@ def test_a_modal_dismissed_mid_entrance_fades_back_from_where_it_is(gui, leika_p
 def test_under_reduced_motion_popups_and_dialogs_only_fade(gui, leika_page):
     page = leika_page
     trigger = add_popup_folder(gui, page)
-    stretch(page, f"{POPOVER}, {DIALOG}")
+    slow_transitions(page, f"{POPOVER}, {DIALOG}")
 
     def movement(selector: str) -> dict:
         wait_mid_way(page, selector)
@@ -121,7 +113,7 @@ def test_a_follow_up_hint_opens_and_the_last_one_closes_at_once(gui, leika_page)
     page.emulate_media(reduced_motion="no-preference")
     gui.add_checkbox("First", initial_value=True, hint="First hint")
     gui.add_checkbox("Second", initial_value=False, hint="Second hint")
-    stretch(page, TOOLTIP)
+    slow_transitions(page, TOOLTIP)
     tips = page.locator(TOOLTIP)
     page.get_by_role("checkbox", name="First").hover()
     expect(tips).to_have_text(["First hint"])
@@ -143,7 +135,7 @@ def test_a_folder_reversed_mid_way_turns_back_and_reduced_motion_snaps(gui, leik
     contents = page.locator(FOLDER)
     expect(contents).to_be_visible()
     full = contents.evaluate("el => el.getBoundingClientRect().height")
-    stretch(page, FOLDER)
+    slow_transitions(page, FOLDER)
 
     trigger.click()
     page.wait_for_function(

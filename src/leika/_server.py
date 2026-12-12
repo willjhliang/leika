@@ -342,8 +342,10 @@ class Server:
     def stop(self) -> None:
         """Stop the server, retire every GUI, and cancel callbacks not yet started.
 
-        Running callbacks finish on their own threads. Safe to call from a
-        callback, from the event loop, and more than once.
+        Running callbacks finish on their own threads. A viewer that has
+        stopped answering, behind a dropped tunnel or on a sleeping laptop, is
+        cut off after about a second. Safe to call from a callback, from the
+        event loop, and more than once.
         """
         with self._client_lock:
             self._stopped = True

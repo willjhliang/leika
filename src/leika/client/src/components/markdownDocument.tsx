@@ -18,9 +18,10 @@ const compile = createMarkdownCompiler({
   a: MarkdownLink,
   img: MarkdownImage,
   picture: MarkdownPicture,
-  // A wide table scrolls in its own wrapper rather than the whole document.
-  table: (props) => (
-    <div className="typeset-scroll">
+  // A wide table scrolls in its own wrapper rather than the whole document,
+  // and the wrapper takes the block's direction.
+  table: ({ dir, ...props }) => (
+    <div className="typeset-scroll" dir={dir}>
       <table {...props} />
     </div>
   ),
@@ -33,7 +34,9 @@ export interface RenderedDocument {
   headings: DocumentHeading[];
 }
 
-/** Apply one parse's changed blocks, keeping the elements of unchanged ones. */
+/** Apply one parse's changed blocks, keeping the elements of unchanged ones.
+ * Each block runs from its own text's start, so a right-to-left paragraph,
+ * list or table lays out from the right beside left-to-right ones. */
 export function patchDocument(
   document: RenderedDocument | null,
   patch: {
@@ -45,9 +48,13 @@ export function patchDocument(
   const blocks = document?.blocks.slice() ?? [];
   for (const { index, node, signature } of patch.blocks) {
     if (blocks[index]?.signature === signature) continue;
+    const block =
+      node.type === "element"
+        ? { ...node, properties: { ...node.properties, dir: "auto" } }
+        : node;
     blocks[index] = {
       signature,
-      element: cloneElement(compile(node), { key: index }),
+      element: cloneElement(compile(block), { key: index }),
     };
   }
   if (patch.count !== undefined) blocks.length = patch.count;

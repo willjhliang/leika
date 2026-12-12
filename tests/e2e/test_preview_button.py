@@ -692,17 +692,17 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
     assert expanded_box["y"] + expanded_box["height"] <= viewport["height"] + 1
     assert leika_page.url == address
 
+    # Off the expand control, a tooltip could only come from focus.
+    leika_page.mouse.move(1, 1)
     _close(leika_page, inner)
     expect(outer).to_be_visible()
     assert frame.evaluate("el => el.scrollTop") == pytest.approx(reading_scroll, abs=1)
-    # Escape hands focus back to the expand control. A tooltip that focus
-    # opened takes the next Escape, as any open tooltip does; at most one
-    # more closes the reader.
+    # Escape hands focus back to the expand control without opening its
+    # tooltip, so the next Escape closes the reader.
     expect(expand).to_be_focused()
-    leika_page.keyboard.press("Escape")
     expect(leika_page.locator('[data-slot="tooltip-content"]')).to_have_count(0)
-    if outer.count():
-        _close(leika_page, outer)
+    leika_page.keyboard.press("Escape")
+    expect(outer).to_have_count(0)
 
 
 def test_a_preview_in_view_is_warmed_before_its_press(gui, leika_page, tmp_path):

@@ -310,10 +310,9 @@ def capture_all(directory: Path) -> None:
                 )
                 page = context.new_page()
                 page.goto(server.url)
-                page.wait_for_selector("[data-viewport-workspace]", timeout=15_000)
-                # Leika's mark names the connection, with its page ready.
+                # The workspace stops being busy once its page has arrived.
                 page.wait_for_selector(
-                    '[data-leika-connection-trigger][title="Connected"]', timeout=15_000
+                    '[data-viewport-workspace][aria-busy="false"]', timeout=15_000
                 )
                 # Hide what would show around or behind the captured components.
                 page.add_style_tag(

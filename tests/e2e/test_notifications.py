@@ -187,3 +187,18 @@ def test_under_reduced_motion_a_toast_fades_in_and_out_in_place(gui, notify_page
     leaving = [frame for frame in recorded_frames(page) if frame is not None]
     assert len({top for top, _ in leaving}) == 1, leaving
     assert min(opacity for _, opacity in leaving) < 1, leaving
+
+
+def test_right_to_left_text_runs_from_its_own_start(gui, notify_page):
+    """Each part takes its direction from its own text, so Hebrew or Arabic
+    sits against the right edge while English beside it stays on the left."""
+    gui.add_notification("שלום עולם", body="مرحبا بالعالم", auto_close_seconds=None)
+    gui.add_notification("Export done", body="Saved", auto_close_seconds=None)
+    directions = [
+        toast.evaluate(
+            """toast => ["toast-title", "toast-description"].map((slot) =>
+                getComputedStyle(toast.querySelector(`[data-slot="${slot}"]`)).direction)"""
+        )
+        for toast in (toast_titled(notify_page, "שלום"), toast_titled(notify_page, "Export"))
+    ]
+    assert directions == [["rtl", "rtl"], ["ltr", "ltr"]]

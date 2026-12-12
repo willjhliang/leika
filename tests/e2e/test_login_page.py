@@ -13,7 +13,7 @@ from playwright.sync_api import Page, Route, expect
 import leika
 from leika._transport._auth import AUTH_PATH, MAX_PASSWORD_FAILURES, PASSWORD_HEADER
 
-from .utils import READY, find_free_port
+from .utils import READY, box, find_free_port
 
 PASSWORD = "open sesame"
 
@@ -40,9 +40,13 @@ def test_a_refusal_says_why_and_selects_the_field_for_another_try(protected, pag
     expect(field).to_have_attribute("name", "password")
     expect(field).to_be_focused()
     expect(error).to_be_hidden()
+    # The message grows the card below the field: nothing above it moves.
+    card = page.locator("form")
+    resting = box(card)["y"], box(field)["y"]
 
     submit(page, "wrong")
     expect(error).to_have_text("Wrong password. Try again.")
+    assert (box(card)["y"], box(field)["y"]) == resting
     expect(field).to_have_attribute("aria-invalid", "true")
     expect(field).to_have_attribute("aria-describedby", "error")
     expect(field).to_be_focused()
@@ -63,6 +67,7 @@ def test_a_refusal_says_why_and_selects_the_field_for_another_try(protected, pag
     protected.stop()
     submit(page, PASSWORD)
     expect(error).to_have_text("Cannot reach the server. Check the connection and try again.")
+    assert (box(card)["y"], box(field)["y"]) == resting
 
 
 def test_the_button_is_busy_while_the_password_is_checked(protected, page):

@@ -66,6 +66,13 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* A container this wide, as a file preview's popup, has room for a
+   document's contents rail beside a full reading measure, which keeps 67rem:
+   `@contents-rail:` styles the rail and the corner button that toggles it. */
+@theme {
+  --container-contents-rail: 69.25rem;
+}
+
 /* shadcn's neutral palette on Rex's surfaces: the chrome (`background`) is
    what the canvas and docked sidebar sit on; panes, menus and the floating
    panel are cards above it. `muted` keeps its step from both surfaces, so it
@@ -214,9 +221,11 @@
 /* An idle collapsed floating panel fades to Leika's mark, which shows the
    connection, and becomes click-through. Focus-visible, not focus, keeps it
    shown: focus restored by a pointer dismissal must not keep it open. Any
-   open header popup keeps its anchor. Touch layouts keep the whole header.
-   It returns in 120ms, answering the pointer, and fades in 300ms, which
-   nobody waits for: a transition takes the duration of the state it enters. */
+   open header popup, a menu or popout its control expands but not a
+   tooltip, keeps its anchor, as `HEADER_CONTROL_CLASS` tints it. Touch
+   layouts keep the whole header. It returns in 120ms, answering the pointer,
+   and fades in 300ms, which nobody waits for: a transition takes the
+   duration of the state it enters. */
 .leika-control-panel[data-leika-collapsed] {
   @media (prefers-reduced-motion: no-preference) {
     transition:
@@ -230,7 +239,10 @@
 
   @media (hover: hover) {
     &[data-leika-idle]:not(
-        :has(:focus-visible, [data-leika-panel-header] [data-popup-open])
+        :has(
+          :focus-visible,
+          [data-leika-panel-header] [aria-expanded="true"][aria-haspopup]
+        )
       ) {
       --leika-idle-fade: 300ms;
       background-color: transparent;

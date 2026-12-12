@@ -227,6 +227,14 @@ describe("figures and links", () => {
   });
 });
 
+describe("direction", () => {
+  test("each block, a table's scroll wrapper included, runs from its own text", () => {
+    const drawn = html("שלום\n\n| a |\n|---|\n| b |");
+    expect(drawn).toMatch(/^<p dir="auto">שלום<\/p>/);
+    expect(drawn).toContain('<div class="typeset-scroll" dir="auto"><table>');
+  });
+});
+
 describe("the section being read", () => {
   const layout = (
     sections: SectionLayout["sections"],

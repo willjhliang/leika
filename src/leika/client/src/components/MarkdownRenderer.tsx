@@ -125,7 +125,7 @@ function DocumentContents({ headings }: { headings: DocumentHeading[] }) {
     <nav
       ref={navRef}
       aria-label="Table of contents"
-      className="sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto overscroll-contain pt-1 no-scrollbar @min-[69.25rem]/preview:col-start-2 @min-[69.25rem]/preview:row-start-1 @min-[69.25rem]/preview:block"
+      className="sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto overscroll-contain pt-1 no-scrollbar @contents-rail:col-start-2 @contents-rail:row-start-1 @contents-rail:block"
       data-leika-document-contents
     >
       <ul className="text-sm">
@@ -158,10 +158,9 @@ function DocumentContents({ headings }: { headings: DocumentHeading[] }) {
 
 /** Draw a Markdown document, from its source or from a `document` a preview
  * already prepared. `contents` asks for the headings list beside it, which
- * appears only where there are enough headings and a preview popup has room
- * for it beside a full measure: MediaPreview's `preview` container at 69.25rem,
- * leaving the document 67rem. The preview's contents corner shows at the same
- * width. */
+ * appears only where there are enough headings and the nearest container, a
+ * preview's popup, has room for it beside a full measure (`contents-rail`).
+ * The preview's contents corner shows at the same width. */
 export function MarkdownRenderer({
   children = "",
   contents = false,
@@ -191,7 +190,7 @@ export function MarkdownRenderer({
         <div
           className={cn(
             showing &&
-              "@min-[69.25rem]/preview:grid @min-[69.25rem]/preview:grid-cols-[minmax(0,1fr)_10rem] @min-[69.25rem]/preview:gap-x-6",
+              "@contents-rail:grid @contents-rail:grid-cols-[minmax(0,1fr)_10rem] @contents-rail:gap-x-6",
           )}
         >
           {showing && <DocumentContents headings={listed} />}
@@ -199,7 +198,7 @@ export function MarkdownRenderer({
             className={cn(
               "typeset reading-measure",
               showing &&
-                "@min-[69.25rem]/preview:col-start-1 @min-[69.25rem]/preview:row-start-1 @min-[69.25rem]/preview:min-w-0",
+                "@contents-rail:col-start-1 @contents-rail:row-start-1 @contents-rail:min-w-0",
             )}
           >
             {blocks.map((block) => block.element)}

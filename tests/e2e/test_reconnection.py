@@ -16,6 +16,7 @@ from .utils import (
     find_gui_row,
     mark_name,
     open_leika,
+    set_visibility,
     wait_until,
 )
 
@@ -35,21 +36,6 @@ RECORD_SOCKETS = """(() => {
         }
     };
 })();"""
-
-
-def set_visibility(page, visibility: str) -> None:
-    # Headless browsers do not model background tabs consistently, so set the
-    # document state and dispatch its event directly.
-    page.evaluate(
-        """visibility => {
-            Object.defineProperty(document, "visibilityState", {
-                configurable: true,
-                value: visibility,
-            });
-            document.dispatchEvent(new Event("visibilitychange"));
-        }""",
-        visibility,
-    )
 
 
 def return_to_view(page, server, background: bool) -> None:

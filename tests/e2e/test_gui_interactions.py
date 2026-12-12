@@ -1623,3 +1623,19 @@ def test_html_keeps_to_the_panel_width(gui, leika_page):
     assert box(html)["width"] <= box(html.locator("xpath=.."))["width"] + 0.5
     panel = box(leika_page.get_by_test_id("control-panel"))
     assert box(html)["x"] + box(html)["width"] <= panel["x"] + panel["width"]
+
+
+def test_each_markdown_block_runs_from_its_own_start(gui, leika_page):
+    """A paragraph, heading or list in Hebrew or Arabic takes its direction
+    from its own text, beside English blocks that keep theirs."""
+    gui.add_text(
+        None,
+        "## כותרת\n\nمرحبا بالعالم\n\nAn English paragraph.\n\n- פריט ראשון\n- פריט שני",
+        editable=False,
+        markdown=True,
+        multiline=True,
+    )
+    blocks = leika_page.locator(".typeset > *")
+    expect(blocks).to_have_count(4)
+    directions = blocks.evaluate_all("els => els.map((el) => getComputedStyle(el).direction)")
+    assert directions == ["rtl", "rtl", "ltr", "rtl"]

@@ -1,4 +1,5 @@
 import { XIcon } from "lucide-react";
+import * as React from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 
 import { cn, slotted } from "@/lib/utils";
@@ -12,6 +13,7 @@ export function DialogContent({
   children,
   showCloseButton = true,
   animated = true,
+  finalFocus,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
@@ -20,11 +22,20 @@ export function DialogContent({
    * keyboard opens, skips it to answer at once. */
   animated?: boolean;
 }) {
+  // What had focus as the dialog opened, read as its backdrop mounts, before
+  // the dialog takes focus. Closing hands focus back to it, or leaves focus
+  // on the page if nothing had it: Base UI would fall back to whatever was
+  // focused last, such as a button pressed long before.
+  const opener = React.useRef<Element | null>(null);
+  const noteOpener = React.useCallback((backdrop: HTMLElement | null) => {
+    if (backdrop !== null) opener.current = document.activeElement;
+  }, []);
   return (
     <DialogPrimitive.Portal data-slot="dialog-portal">
       {/* Base UI skips a nested dialog's backdrop by default; a nested viewer
           keeps its own dim layer and outside-click target. */}
       <DialogPrimitive.Backdrop
+        ref={noteOpener}
         forceRender
         data-slot="dialog-overlay"
         className={cn(
@@ -40,6 +51,14 @@ export function DialogContent({
           animated && POPUP_MOTION,
           className,
         )}
+        finalFocus={
+          finalFocus ??
+          (() =>
+            opener.current instanceof HTMLElement &&
+            opener.current !== document.body &&
+            opener.current.isConnected &&
+            opener.current)
+        }
         {...props}
       >
         {children}
@@ -75,7 +94,7 @@ export const DialogTitle = slotted(
   // A path or id with no spaces wraps rather than widening the dialog. Balance
   // is set by its longhand, which leaves wrapping itself to the title, so one
   // that truncates still does.
-  "text-base leading-none font-medium wrap-anywhere [text-wrap-style:balance]",
+  "text-base leading-snug font-medium wrap-anywhere [text-wrap-style:balance]",
 );
 
 export const DialogDescription = slotted(

@@ -56,6 +56,29 @@ def wait_for_scheme(page: Page, scheme: str) -> None:
     )
 
 
+def set_visibility(page: Page, visibility: str) -> None:
+    """Set the document's visibility and announce it: headless browsers do not
+    reliably hide a page brought behind another."""
+    page.evaluate(
+        """visibility => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                value: visibility,
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""",
+        visibility,
+    )
+
+
+def slow_transitions(page: Page, selector: str, duration: str = "3s") -> None:
+    """Slow every transition and animation on `selector` to `duration`."""
+    page.add_style_tag(
+        content=f"{selector} {{ transition-duration: {duration} !important;"
+        f" animation-duration: {duration} !important; }}"
+    )
+
+
 def record_frames(page: Page, sample: str, arg: object = None) -> None:
     """Collect the JS function `sample(arg)`'s result on every animation frame,
     until `recorded_frames` returns them."""

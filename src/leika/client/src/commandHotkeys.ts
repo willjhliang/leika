@@ -44,36 +44,53 @@ export function hotkeyMatches(event: HotkeyEvent, definition: string): boolean {
   );
 }
 
-/** Elements, by tag or role, that a plain Space or Enter activates. Native
- * form fields are left out: hotkeys skip them for every key. */
+/** Elements, by tag, role or input type, that a plain Space or Enter
+ * activates. Text fields are left out: hotkeys skip them for every key. */
 const ACTIVATED = new Set([
   "A",
   "BUTTON",
   "SUMMARY",
   "button",
   "checkbox",
+  "color",
+  "file",
+  "image",
   "link",
   "menuitem",
   "menuitemcheckbox",
   "menuitemradio",
   "option",
   "radio",
+  "reset",
+  "submit",
   "switch",
   "tab",
 ]);
 
-/** Whether a key press is Space or Enter, unmodified, on a focused control
- * that it activates, where a hotkey must not take it from the control. */
+/** Whether an unmodified key press is one a focused control takes, where a
+ * hotkey must not take it from the control: Space or Enter on a control
+ * they activate, or an arrow on a native radio, which moves its choice.
+ * Sliders and Base UI's composites handle their own arrows before any hotkey
+ * sees them. */
 export function activatesControl(
   event: HotkeyEvent,
   target: Pick<Element, "tagName" | "getAttribute"> | null,
 ): boolean {
+  if (
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.altKey ||
+    typeof target?.getAttribute !== "function"
+  )
+    return false;
+  const type = target.tagName === "INPUT" ? target.getAttribute("type") : null;
+  if (event.key.startsWith("Arrow")) return type === "radio";
   return (
     (event.key === " " || event.key === "Enter") &&
-    !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) &&
-    typeof target?.getAttribute === "function" &&
-    (ACTIVATED.has(target.tagName) ||
-      ACTIVATED.has(target.getAttribute("role") ?? ""))
+    [target.tagName, target.getAttribute("role"), type].some((name) =>
+      ACTIVATED.has(name ?? ""),
+    )
   );
 }
 

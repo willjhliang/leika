@@ -124,10 +124,22 @@ function PanelRow({
   );
 }
 
-/** What a bug report needs, selectable to copy. */
-function Footnote({ children }: { children: React.ReactNode }) {
+/** What a bug report needs, selectable to copy: aligned with the rows
+ * above it, or centered under them as a credit line. */
+function Footnote({
+  centered = false,
+  children,
+}: {
+  centered?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="pt-0.5 text-center text-xs break-all text-muted-foreground select-text">
+    <div
+      className={cn(
+        "pt-0.5 text-xs break-all text-muted-foreground select-text",
+        centered && "text-center",
+      )}
+    >
       {children}
     </div>
   );
@@ -391,7 +403,7 @@ function SettingsRows() {
         onChange={(contentFit) => set({ contentFit })}
       />
       {/* The client's version is the server's: the server refuses any other. */}
-      <Footnote>
+      <Footnote centered>
         Leika v{LEIKA_VERSION}.{" "}
         <FooterLink href="https://github.com/willjhliang/leika">
           Source

@@ -42,6 +42,9 @@ _WEBSOCKET_LOGGER = logging.getLogger("leika.websockets")
 _WEBSOCKET_LOGGER.addFilter(lambda record: record.getMessage() != "connection rejected (200 OK)")
 
 _SERVER_STOP_TIMEOUT_SECONDS = 10.0
+# How long a closing connection waits on the browser at each step of the
+# close; one that has gone silent is then cut off.
+_CLOSE_TIMEOUT_SECONDS = 0.5
 _INCOMING_MESSAGE_LIMIT_BYTES = 4 * 1024 * 1024
 _INCOMING_MESSAGE_QUEUE_LIMIT = 4
 _MAX_ACTIVE_CONNECTIONS = 128
@@ -370,6 +373,10 @@ class WebsockServer(WebsockMessageHandler):
                     max_queue=_INCOMING_MESSAGE_QUEUE_LIMIT,
                     # Compression costs more time than it saves for these payloads.
                     compression=None,
+                    # A browser answers a close at once; one behind a dropped
+                    # tunnel or on a sleeping laptop never does, and would
+                    # hold up stopping the server.
+                    close_timeout=_CLOSE_TIMEOUT_SECONDS,
                 ) as running_server:
                     ports = {socket.getsockname()[1] for socket in running_server.sockets}
                     if len(ports) != 1:

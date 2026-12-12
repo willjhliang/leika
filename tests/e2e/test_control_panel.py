@@ -831,3 +831,26 @@ def test_the_arrangement_survives_a_reload_and_one_collapsed_state_spans_layouts
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
     expand_docked(page, LEFT_EDGE)
     assert box(panel(page))["width"] == pytest.approx(width, abs=1.0)
+
+
+def test_a_keyboard_close_of_a_header_popout_pops_no_tooltip(leika_server, page):
+    """Escape hands focus back to the popout's button without opening its
+    tooltip, which would cover the panel and take the next Escape; tabbing
+    away and back shows it."""
+    leika_server.gui.add_button("Run")
+    open_app(page, leika_server, "left")
+    tooltip = page.locator('[data-slot="tooltip-content"]')
+    settings = panel(page).locator("[data-leika-settings-trigger]")
+    settings.click()
+    popout = page.locator("[data-leika-settings-popover]")
+    expect(popout).to_be_visible()
+    page.mouse.move(*CANVAS)
+    page.keyboard.press("Escape")
+    expect(popout).to_be_hidden()
+    expect(settings).to_be_focused()
+    page.wait_for_timeout(300)
+    expect(tooltip).to_have_count(0)
+    page.keyboard.press("Tab")
+    expect(settings).not_to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(tooltip).to_have_text("Settings")

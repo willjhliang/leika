@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import errno
+import os
+import socket
 import sys
 import threading
 import time
@@ -21,7 +24,7 @@ from leika._client_handle import ClientHandle
 from leika._transport._message_buffer import AsyncMessageBuffer
 from leika._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
 
-from .serving import wait_for, websock_server, ws_connect
+from .serving import PROTOCOL, wait_for, websock_server, ws_connect
 
 
 def _local_server() -> leika.Server:
@@ -153,6 +156,26 @@ def test_stop_from_server_contexts_returns_promptly_and_finishes_teardown(
     assert not server_thread.is_alive() and server._thread_executor._shutdown
     # Disconnect teardown submitted its callbacks before the pool shut down.
     assert "cannot schedule new futures" not in capsys.readouterr().err
+
+
+def test_stop_cuts_off_a_viewer_that_went_silent() -> None:
+    """A viewer whose link went silent, as a dropped tunnel or a sleeping
+    laptop leaves it, never answers the server's close: stopping waits for it
+    only briefly, then drops it."""
+    server = _local_server()
+    with socket.create_connection(("127.0.0.1", server.port)) as silent:
+        key = base64.b64encode(os.urandom(16)).decode()
+        silent.sendall(
+            f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n".encode()
+        )
+        assert silent.recv(4096).startswith(b"HTTP/1.1 101")
+        wait_for(lambda: len(server.clients) == 1)
+        # It reads nothing more and answers nothing, as a frozen link would.
+        started = time.monotonic()
+        server.stop()
+        assert time.monotonic() - started < 2.0
 
 
 def test_client_callbacks_of_every_kind_run_in_order_despite_failures(

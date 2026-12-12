@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import assert_dialog_on_top, box, open_leika, wait_until
+from .utils import assert_dialog_on_top, box, open_leika, slow_transitions, wait_until
 
 PATH = (
     "/mnt/datasets/allegro/episodes/2025-09-14/IMG_20250914_183022_HDR_portrait_edited_edited.npz"
@@ -69,9 +69,7 @@ def test_a_dismissal_closes_at_once_with_its_controls(leika_server, leika_page):
     server, and Python removes it."""
     page = leika_page
     modal = open_modal(leika_server, page)
-    page.add_style_tag(
-        content='[data-slot="dialog-content"] { transition-duration: 1s !important; }'
-    )
+    slow_transitions(page, '[data-slot="dialog-content"]', "1s")
     expect(dialog(page)).to_have_css("opacity", "1")
     page.keyboard.press("Escape")
     expect(dialog(page)).to_have_attribute("data-ending-style", "")
@@ -84,9 +82,7 @@ def test_a_modal_python_closes_plays_its_exit_with_its_controls(leika_server, le
     page = leika_page
     page.emulate_media(reduced_motion="no-preference")
     modal = open_modal(leika_server, page)
-    page.add_style_tag(
-        content='[data-slot="dialog-content"] { transition-duration: 1s !important; }'
-    )
+    slow_transitions(page, '[data-slot="dialog-content"]', "1s")
     expect(dialog(page)).to_have_css("opacity", "1")
     modal.close()
     expect(dialog(page)).to_have_attribute("data-ending-style", "")
@@ -118,6 +114,7 @@ def test_a_long_modal_scrolls_its_controls_under_a_fixed_title(gui, leika_page):
 
 
 def test_a_long_title_wraps_clear_of_the_close_button(gui, leika_page):
+    """A wrapped title keeps air between its lines."""
     with gui.add_modal("Export failed " + PATH):
         gui.add_vector("Position", (1.0, 2.0, 3.0))
     surface = dialog(leika_page)
@@ -127,6 +124,10 @@ def test_a_long_title_wraps_clear_of_the_close_button(gui, leika_page):
     close = box(surface.locator('[data-slot="dialog-close"]'))
     assert title["x"] + title["width"] <= close["x"], (title, close)
     assert title["height"] > close["height"], title
+    spacing = surface.locator('[data-slot="dialog-title"]').evaluate(
+        "el => parseFloat(getComputedStyle(el).lineHeight) / parseFloat(getComputedStyle(el).fontSize)"
+    )
+    assert spacing == pytest.approx(1.375), spacing
 
 
 def test_a_server_modal_focuses_its_first_field_unless_the_screen_is_touch(
