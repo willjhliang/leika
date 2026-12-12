@@ -13,7 +13,8 @@ const CHOICES = {
    * Fitting crops and distorts nothing, the safe default for data. */
   contentFit: ["fit", "fill", "stretch"],
   /** Comfortable panes are separate rounded cards; compact panes share one
-   * surface divided by hairlines, with shorter headers. */
+   * surface divided by hairlines, and the shell's pills and round buttons
+   * are shorter. */
   paneStyle: ["comfortable", "compact"],
 } as const;
 type Choices = typeof CHOICES;

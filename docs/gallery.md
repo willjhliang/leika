@@ -23,8 +23,10 @@ links to its entry.
 ## The control panel
 
 The panel starts docked to the left edge, or where
-{meth}`~leika.GuiApi.configure_theme` puts it. Viewers can move, resize and
-collapse it with a click on its header, and each browser remembers that.
+{meth}`~leika.GuiApi.configure_theme` puts it. Viewers can drag it by its
+header, resize it by its side edges (or focus one and use the arrow keys, with
+Shift for bigger steps) and collapse it with a click on its header, and each
+browser remembers that.
 Docked, it collapses into its edge, as it does when resized well past its
 narrowest, and a button on that edge, shown as the pointer nears it, brings it
 back. Floating, it collapses to its header, which fades to its connection

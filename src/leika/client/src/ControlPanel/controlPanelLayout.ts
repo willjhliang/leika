@@ -18,6 +18,7 @@ import {
   MAX_CONTROL_WIDTH_PX,
   MIN_CONTROL_WIDTH_PX,
 } from "./controlWidth";
+import { useSelectedPageHasGui } from "./GuiState";
 
 export type ControlPlacement = ThemeConfigurationMessage["control_layout"];
 
@@ -145,4 +146,12 @@ export function useDockedWidth(
       ? layout.width
       : 0,
   );
+}
+
+/** The phone sheet's height: 60% of the window while it shows controls,
+ * else its header alone. */
+export function useSheetHeight(): string {
+  const expanded = !useControlPanel().store((layout) => layout.collapsed);
+  const hasGui = useSelectedPageHasGui();
+  return expanded && hasGui ? "60vh" : "var(--leika-panel-header)";
 }

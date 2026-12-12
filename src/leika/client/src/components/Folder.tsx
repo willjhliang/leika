@@ -16,8 +16,10 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 import { POPOUT_WIDTH_CLASS } from "../ControlPanel/controlWidth";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
+import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
 import { useViewer } from "../ViewerContext";
 import type { GuiFolderMessage, GuiFormMessage } from "../WebsocketMessages";
 import { GuiButtonRow } from "./common";
@@ -99,6 +101,8 @@ export default function FolderComponent({
   const { GuiContainer } = useGuiComponent();
   const isEmpty = useContainerIsEmpty(uuid);
   const [opened, setOpened] = React.useState(expandByDefault);
+  // Python changing it opens or closes the folder in every open browser.
+  React.useEffect(() => setOpened(expandByDefault), [expandByDefault]);
   if (label === null) return <GuiContainer containerUuid={uuid} unwrapped />;
   if (popup)
     return (
@@ -118,14 +122,18 @@ export default function FolderComponent({
     <Accordion
       value={opened && !isEmpty ? [uuid] : []}
       onValueChange={(next) => setOpened(next.includes(uuid))}
-      data-leika-section="folder"
+      data-leika-section
     >
       <AccordionItem value={uuid} disabled={isEmpty}>
         {/* A pill of its name and chevron, like the panel header's page
-            menu: bare until hovered. */}
+            menu: bare until hovered. It reaches into the gutter, so its name
+            lines up with the labels of the rows beside it. */}
         <AccordionTrigger
           data-leika-section-trigger
-          className="my-1 h-7 max-w-full min-w-0 flex-none items-center gap-1.5 rounded-full px-2.5 py-0 hover:bg-(--leika-tint) hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0"
+          className={cn(
+            HEADER_CONTROL_CLASS,
+            "my-1 -ml-2.5 max-w-full min-w-0 flex-none items-center gap-1.5 px-2.5 py-0 text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
+          )}
         >
           <HoverScrollText>{label}</HoverScrollText>
         </AccordionTrigger>
@@ -163,27 +171,7 @@ export function FormComponent({
     send("GuiFormSubmitMessage");
   };
 
-  if (mini)
-    return (
-      <form className="flex min-w-0 items-center gap-1" onSubmit={submit}>
-        <div className="min-w-0 flex-1">
-          <GuiContainer containerUuid={uuid} unwrapped />
-        </div>
-        {/* Sized and placed like a color row's reset: a small square acting
-            on the control beside it. */}
-        <Button
-          type="submit"
-          variant="outline"
-          size="icon-xs"
-          className="shrink-0"
-          aria-label="Send"
-          title="Send"
-          data-leika-form-send
-        >
-          <SendIcon />
-        </Button>
-      </form>
-    );
+  if (mini) return <MiniForm uuid={uuid} onSubmit={submit} />;
   return (
     <GuiPopout
       uuid={uuid}
@@ -197,7 +185,7 @@ export function FormComponent({
         <GuiContainer containerUuid={uuid} unwrapped />
         {/* Set below the fields; opposite moves, so parted, with the accent
             on Submit alone. */}
-        <div className="mt-2 flex w-full min-w-0 gap-1" data-leika-form-actions>
+        <div className="mt-2 flex w-full min-w-0 gap-1">
           <Button
             type="button"
             variant="outline"
@@ -213,5 +201,47 @@ export function FormComponent({
         </div>
       </form>
     </GuiPopout>
+  );
+}
+
+/** A mini form: its one field's row and a send button, shown with the field
+ * and enabled while the field takes input, as the server judges it. */
+function MiniForm({
+  uuid,
+  onSubmit,
+}: {
+  uuid: string;
+  onSubmit: (event: React.FormEvent) => void;
+}) {
+  const { GuiContainer } = useGuiComponent();
+  const viewer = useViewer();
+  const fieldUuid = viewer.useGui(
+    (state) => state.childrenFromContainerUuid[uuid]?.[0] ?? "",
+  );
+  const field = viewer.useGuiConfig(fieldUuid)?.props;
+  if (field === undefined || !field.visible) return null;
+  const takesInput =
+    !("disabled" in field && field.disabled) &&
+    !("editable" in field && !field.editable);
+  return (
+    <form className="flex min-w-0 items-center gap-1" onSubmit={onSubmit}>
+      <div className="min-w-0 flex-1">
+        <GuiContainer containerUuid={uuid} unwrapped />
+      </div>
+      {/* A round icon button, like a color row's reset, acting on the
+          control beside it. */}
+      <Button
+        type="submit"
+        variant="ghost"
+        size="icon-xs"
+        className="shrink-0"
+        disabled={!takesInput}
+        aria-label="Send"
+        title="Send"
+        data-leika-form-send
+      >
+        <SendIcon />
+      </Button>
+    </form>
   );
 }

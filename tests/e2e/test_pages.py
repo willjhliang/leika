@@ -10,7 +10,7 @@ from .utils import box, find_gui_input, find_gui_row, open_leika, wait_until
 
 
 def selector(page: Page) -> Locator:
-    return page.locator("[data-leika-page-selector]")
+    return page.locator("[data-leika-page-menu]")
 
 
 def choose_page(page: Page, name: str) -> None:
@@ -24,6 +24,7 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     that name is a pill opening a menu of every page. Pages may reuse pane IDs
     without sharing content, and the browser remembers which one it showed."""
     leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="shared", title="Main pane")
+    leika_server.gui.add_checkbox("Main control", initial_value=True)
     open_leika(page, leika_server.url)
     expect(selector(page)).to_have_count(0)
     title = page.get_by_test_id("control-panel").locator("[data-leika-page-title]")
@@ -34,10 +35,11 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     leika_server.pages.add("Rollouts", page_id="rollouts")
     white = np.full((8, 8, 3), 255, np.uint8)
     analysis.panes.add_image(white, pane_id="shared", title="Analysis pane")
+    analysis.gui.add_checkbox("Analysis control", initial_value=True)
     shared_title = page.locator('[data-viewport-pane-title="shared"]')
 
     # The pill takes the title's place after Leika's mark at the start of the
-    # header row, level with the status pill and the settings button; the
+    # header row, level with the connection status and the settings button; the
     # panes keep the canvas to its top.
     trigger = selector(page)
     expect(trigger).to_have_attribute("aria-label", "Page: Main")
@@ -89,7 +91,7 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     # there leaves a folded sheet folded.
     page.set_viewport_size({"width": 420, "height": 700})
     sheet = page.locator("[data-leika-bottom-panel]")
-    expect(sheet.locator("[data-leika-page-selector]")).to_have_count(1)
+    expect(sheet.locator("[data-leika-page-menu]")).to_have_count(1)
     sheet.locator("[data-leika-bottom-panel-handle]").click()
     expect(sheet.locator("[data-leika-panel-body]")).to_be_hidden()
     choose_page(page, "Results")
@@ -175,7 +177,7 @@ def test_each_page_has_its_own_controls_and_commands(leika_server, page):
 
 
 def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, page):
-    """A long page name ends in an ellipsis without crowding the status pill or
+    """A long page name ends in an ellipsis without crowding the connection status or
     the settings button out of the header, and a list longer than the window
     scrolls inside its menu."""
     long_name = " ".join(["A rather long page name that will not fit"] * 3)
@@ -209,6 +211,26 @@ def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, 
     last.scroll_into_view_if_needed()
     last.click()
     expect(selector(page)).to_have_attribute("aria-label", "Page: Page 30")
+
+
+def test_a_typical_page_name_fits_beside_every_header_control(leika_server, page):
+    """At the panel's default width, with Leika's mark, the connection dot, the
+    command palette and the settings beside it, the page menu shows a typical
+    page name whole, on the desktop panel and on the phone's sheet."""
+    names = ("Episode", "Analysis", "Rollouts")
+    for name in names:
+        added = leika_server.pages.add(name, page_id=name.lower())
+        added.gui.add_command("Refit", lambda: None)
+        added.gui.add_checkbox("Animate", initial_value=True)
+    open_leika(page, leika_server.url)
+    text = selector(page).locator("[data-leika-hover-scroll-content]")
+    for width in (1280, 420):
+        page.set_viewport_size({"width": width, "height": 800})
+        for name in names:
+            choose_page(page, name)
+            expect(page.get_by_role("button", name="Command palette", exact=True)).to_be_visible()
+            expect(text).to_have_text(name)
+            assert text.evaluate("e => e.scrollWidth <= e.clientWidth"), (width, name)
 
 
 def center_pixel(page: Page, pane_id: str) -> tuple[int, ...]:
@@ -260,7 +282,6 @@ def assert_page_refreshing(page: Page, refreshing: bool) -> None:
     # header does not shift.
     width, height = connection.evaluate("e => [e.offsetWidth, e.offsetHeight]")
     assert width == height
-    expect(page.locator("[data-viewport-page-refreshing]")).to_have_count(0)
     expect(live_status).to_have_count(1)
     status, announcement = ("Loading", "Loading page") if refreshing else ("Connected", "")
     expect(connection).to_have_attribute(
@@ -303,10 +324,10 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
     )
     open_leika(page, leika_server.url)
     main_title = page.locator('[data-viewport-pane-title="main-image"]')
-    badge = page.locator("[data-leika-connection-trigger]")
+    status = page.locator("[data-leika-connection-trigger]")
     expect(main_title).to_have_text("Main image")
     assert center_pixel(page, "main-image") == old_main_pixel
-    settled_badge_width = box(badge)["width"]
+    settled_status_width = box(status)["width"]
 
     def switch_with_replay_paused(name: str) -> None:
         watch_pane_hosts(page)
@@ -317,7 +338,7 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
             assert center_pixel(page, "main-image") == old_main_pixel
             assert_workspace_never_emptied(page)
             assert_page_refreshing(page, True)
-            assert box(badge)["width"] == settled_badge_width
+            assert box(status)["width"] == settled_status_width
 
     switch_with_replay_paused("Analysis")
     expect(page.locator('[data-viewport-pane-title="analysis-image"]')).to_have_text(

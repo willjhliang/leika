@@ -15,7 +15,7 @@ from .utils import CLIP, READY, box, open_leika, wait_for_scheme, wait_until
 TRIGGER = "[data-leika-settings-trigger]"
 PANE = "[data-leika-settings-pane]"
 POPOVER = "[data-leika-settings-popover]"
-BADGE = "[data-leika-connection-trigger]"
+STATUS = "[data-leika-connection-trigger]"
 
 
 def open_settings(page: Page) -> Locator:
@@ -61,7 +61,7 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     checkbox = leika_page.get_by_role("checkbox", name="Enabled", exact=True)
     expect(checkbox).to_be_visible()
     # Let the folder's opening animation finish before taking the baseline.
-    leika_page.locator('[data-leika-section="folder"] [data-slot="accordion-content"]').evaluate(
+    leika_page.locator('[data-leika-section] [data-slot="accordion-content"]').evaluate(
         """async element => {
             await new Promise(requestAnimationFrame);
             await new Promise(requestAnimationFrame);
@@ -79,7 +79,7 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     assert abs(box(checkbox)["y"] - before_checkbox["y"]) < 1
     popover = leika_page.locator(POPOVER)
     expect(popover.get_by_text("Settings", exact=True)).to_be_visible()
-    popout, folder = box(popover), box(leika_page.locator('[data-leika-section="folder"]'))
+    popout, folder = box(popover), box(leika_page.locator("[data-leika-section]"))
     assert abs(popout["x"] - folder["x"]) < 1.0, (popout, folder)
     assert abs(popout["x"] + popout["width"] - folder["x"] - folder["width"]) < 1.0, (
         popout,
@@ -102,8 +102,8 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     expect(leika_page.locator(f"{PANE}:visible")).to_have_count(0)
 
 
-def test_the_gear_and_badge_reach_the_docked_and_mobile_chromes(leika_server, gui, page):
-    """Docked right, the gear follows the badge; on the phone both sit beside
+def test_the_gear_and_status_reach_the_docked_and_mobile_chromes(leika_server, gui, page):
+    """Docked right, the gear follows the connection status; on the phone both sit beside
     the sheet's fold button, and opening either does not fold the sheet."""
     gui.configure_theme(control_layout="right")
     gui.add_checkbox("Enabled", initial_value=True)
@@ -112,27 +112,32 @@ def test_the_gear_and_badge_reach_the_docked_and_mobile_chromes(leika_server, gu
     expect(page.locator(TRIGGER)).to_be_visible()
     # One read for both edges: the header re-renders as the connection settles.
     cluster = page.evaluate(
-        """([gear, badge]) => ({
+        """([gear, status]) => ({
             gearLeft: document.querySelector(gear).getBoundingClientRect().left,
-            pillRight: document.querySelector(badge).getBoundingClientRect().right,
+            statusRight: document.querySelector(status).getBoundingClientRect().right,
         })""",
-        [TRIGGER, BADGE],
+        [TRIGGER, STATUS],
     )
-    assert cluster["pillRight"] <= cluster["gearLeft"] + 0.5, cluster
+    assert cluster["statusRight"] <= cluster["gearLeft"] + 0.5, cluster
     open_settings(page)
     close_settings(page)
 
     page.set_viewport_size({"width": 420, "height": 700})
     handle = page.locator("[data-leika-bottom-panel-handle]")
     expect(handle).to_have_attribute("aria-expanded", "true")
-    for trigger in (TRIGGER, BADGE):
+    header = page.locator("[data-leika-bottom-panel] [data-leika-panel-header]")
+    fold = box(handle)
+    for trigger in (TRIGGER, STATUS):
         expect(page.locator(trigger)).to_have_count(1)
-        assert handle.locator(trigger).count() == 0
+        bounds = box(header.locator(trigger))
+        assert bounds["x"] + bounds["width"] <= fold["x"] + 0.5, (trigger, bounds, fold)
+        middle = bounds["y"] + bounds["height"] / 2
+        assert middle == pytest.approx(fold["y"] + fold["height"] / 2, abs=0.5), trigger
     open_settings(page)
     expect(handle).to_have_attribute("aria-expanded", "true")
     expect(page.get_by_role("checkbox", name="Enabled")).to_be_visible()
     close_settings(page)
-    page.locator(BADGE).click()
+    page.locator(STATUS).click()
     latency = page.locator("[data-leika-connection-popover] [data-leika-connection-row]")
     expect(latency.filter(has_text=re.compile("^Latency"))).to_contain_text("ms", timeout=10_000)
     expect(handle).to_have_attribute("aria-expanded", "true")
@@ -217,10 +222,24 @@ def test_content_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_pag
     expect(other).to_have_css("opacity", "1")
 
 
+def srgb(page: Page, color: str) -> list[int]:
+    """A CSS color's sRGB bytes, however it is written."""
+    return page.evaluate(
+        """color => {
+            const context = document.createElement("canvas").getContext("2d");
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            return [...context.getImageData(0, 0, 1, 1).data];
+        }""",
+        color,
+    )
+
+
 def test_accent_color_repaints_the_controls_that_use_it(gui, leika_page):
     """Controls follow the accent through `--primary` and their foreground
-    follows its luminance. The reset restores the theme's accent, and stays
-    inside a panel at its 220px minimum."""
+    follows its luminance. Until one is chosen, the swatch shows the theme's
+    own accent in either scheme. The reset restores it, and stays inside a
+    panel at its 220px minimum."""
     gui.add_checkbox("Enabled", initial_value=True)
     checkbox = leika_page.get_by_role("checkbox", name="Enabled")
     expect(checkbox).to_be_visible()
@@ -230,6 +249,18 @@ def test_accent_color_repaints_the_controls_that_use_it(gui, leika_page):
     swatch = pane.locator("#leika-settings-accent")
     expect(swatch).to_contain_text("Default")
     expect(swatch).to_have_attribute("data-leika-color-trigger", "true")
+
+    def assert_swatch_is_the_theme_accent() -> None:
+        def color() -> str:
+            return swatch.locator("span").first.evaluate("e => getComputedStyle(e).backgroundColor")
+
+        wait_until(lambda: srgb(leika_page, color()) == srgb(leika_page, stock_fill))
+
+    for scheme in ("Dark", "Light"):
+        choose(leika_page, pane, "theme", scheme)
+        wait_for_scheme(leika_page, scheme.lower())
+        stock_fill = checkbox.evaluate("e => getComputedStyle(e).backgroundColor")
+        assert_swatch_is_the_theme_accent()
     swatch.click()
     output = leika_page.locator("[data-leika-color-popover]:visible [data-leika-color-output]")
     for hex_color, rgb, foreground in (
@@ -254,21 +285,26 @@ def test_accent_color_repaints_the_controls_that_use_it(gui, leika_page):
     reset.click()
     expect(swatch).to_contain_text("Default")
     expect(checkbox).to_have_css("background-color", stock_fill)
+    assert_swatch_is_the_theme_accent()
 
 
-def test_pane_style_switches_persists_and_shortens_the_panel_header(leika_server, page):
-    """Compact survives a reload, and shortens the panel header and the pills
-    and round buttons in it."""
+def test_pane_style_switches_persists_and_shortens_the_shell_pills(leika_server, page):
+    """Compact survives a reload, and shortens the panel header and every
+    shell pill and round button: the header's and a folder's title alike."""
     leika_server.pages.add("Analysis", page_id="analysis")
+    with leika_server.gui.add_folder("Inputs"):
+        leika_server.gui.add_checkbox("Animate", initial_value=True)
     open_leika(page, leika_server.url)
     header = page.get_by_test_id("control-panel-handle")
     controls = [
-        page.locator("[data-leika-page-selector]"),
+        page.locator("[data-leika-page-menu]"),
         page.locator("[data-leika-connection-trigger]"),
         page.get_by_role("button", name="Settings", exact=True),
+        page.locator("[data-leika-section-trigger]"),
     ]
     comfortable_header = box(header)["height"]
     comfortable = [box(control)["height"] for control in controls]
+    assert len(set(comfortable)) == 1, comfortable
 
     pane = open_settings(page)
     style = pane.locator("#leika-settings-pane-style")

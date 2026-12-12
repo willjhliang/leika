@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
-import { RAISED_CONTROL_CLASS } from "../ControlPanel/headerControl";
+import { RAISED_SURFACE_CLASS } from "../ControlPanel/headerControl";
 
 export interface PlaybackState {
   time: number;
@@ -116,7 +116,7 @@ export function PlaybackControls({
               ? "h-6"
               : "h-8"
             : cn(
-                RAISED_CONTROL_CLASS,
+                RAISED_SURFACE_CLASS,
                 "h-(--leika-header-control) flex-1 px-1 text-card-foreground",
               ),
         )}

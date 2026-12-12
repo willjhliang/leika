@@ -378,6 +378,17 @@ export const selectedPageGuiRoot = ({
 }: Pick<ViewportState, "activePageId">) =>
   activePageId === null ? null : pageGuiRoot(activePageId);
 
+/** Whether the selected page has controls: without them, either chrome of
+ * the control panel is its header alone. */
+export function useSelectedPageHasGui(): boolean {
+  const viewer = useViewer();
+  const root = viewer.useViewport(selectedPageGuiRoot);
+  return viewer.useGui(
+    (state) =>
+      root !== null && state.childrenFromContainerUuid[root] !== undefined,
+  );
+}
+
 /** The commands registered on one page's GUI root. */
 export function pageCommands(
   commands: GuiState["commands"],

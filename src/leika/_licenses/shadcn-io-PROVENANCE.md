@@ -13,9 +13,9 @@ that produced the rest of `components/ui/` (see `shadcn-ui-PROVENANCE.md`).
   authenticated registry rather than a public file, so no license header was
   present in the copied source itself.
 
-The vendored copy drops the page's `Demo` export, its `props as any` casts,
-the unused `maintenance` status and StatusLabel's default labels, and inlines
-shadcn/ui's secondary Badge.
+The vendored copy keeps only the indicator dot, `StatusIndicator`: it drops
+the page's `Status` badge, `StatusLabel`, `Demo` export, `props as any` casts
+and unused `maintenance` status.
 
 Unlike the shadcn/ui components, this file has no `shadcn add` path to
 regenerate it: refreshing it means copying from the source above again.

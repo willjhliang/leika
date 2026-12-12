@@ -1,5 +1,5 @@
-"""The connection badge and its popout; `connectionStats.test.ts` tests the
-arithmetic, and test_settings.py the badge on the phone."""
+"""The connection status and its popout; `connectionStats.test.ts` tests the
+arithmetic, and test_settings.py the status on the phone."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from leika import _messages
 TRIGGER = "[data-leika-connection-trigger]"
 
 
-def test_the_badge_measures_the_connection_only_while_open_and_reports_its_loss(
+def test_the_status_measures_the_connection_only_while_open_and_reports_its_loss(
     leika_server, leika_page
 ):
     """Pings start with the popout, which shows the round trip and what
@@ -29,14 +29,14 @@ def test_the_badge_measures_the_connection_only_while_open_and_reports_its_loss(
         lambda message: warnings.append(message.text) if message.type == "warning" else None,
     )
     leika_server.gui.add_slider("Weight", 0.5, min=0.0, max=1.0, step=0.1)
-    badge = leika_page.locator(TRIGGER)
-    label = badge.locator("[data-leika-connection-label]")
+    status = leika_page.locator(TRIGGER)
+    label = status.locator("[data-leika-connection-label]")
     expect(label).to_have_text("Connected")
-    expect(badge).to_have_attribute("aria-label", "Connected; connection details")
+    expect(status).to_have_attribute("aria-label", "Connected; connection details")
     leika_page.wait_for_timeout(2_500)
     assert pings == []
 
-    badge.click()
+    status.click()
     popover = leika_page.locator("[data-leika-connection-popover]")
     expect(popover.get_by_text("Connection", exact=True)).to_be_visible()
 
@@ -64,4 +64,4 @@ def test_the_badge_measures_the_connection_only_while_open_and_reports_its_loss(
     )
     leika_server.stop()
     expect(label).to_have_text("Inactive", timeout=15_000)
-    expect(badge).to_have_attribute("aria-label", "Inactive; connection details")
+    expect(status).to_have_attribute("aria-label", "Inactive; connection details")

@@ -170,9 +170,9 @@ _LOGIN_PAGE = (
         src: url(__WORDMARK_FONT_PATH__) format("woff2");
       }
       :root {
-        --background: oklch(1 0 0);
+        --background: #f8f8f8;
         --foreground: oklch(0.145 0 0);
-        --card: oklch(1 0 0);
+        --card: #ffffff;
         --primary: oklch(0.205 0 0);
         --primary-foreground: oklch(0.985 0 0);
         --muted-foreground: oklch(0.556 0 0);
@@ -181,9 +181,9 @@ _LOGIN_PAGE = (
         --radius: 0.25rem;
       }
       .dark {
-        --background: oklch(0.145 0 0);
+        --background: #1c1c1d;
         --foreground: oklch(0.985 0 0);
-        --card: oklch(0.205 0 0);
+        --card: #252527;
         --primary: oklch(0.922 0 0);
         --primary-foreground: oklch(0.205 0 0);
         --muted-foreground: oklch(0.708 0 0);
@@ -202,8 +202,8 @@ _LOGIN_PAGE = (
         font-weight: 300;
         line-height: 1.4285714;
       }
-      /* Card, plus the app's shadow-md: in light mode card and background
-         are the same white, and the glow draws the boundary. */
+      /* A card on the window chrome, ringed and shadowed like the app's
+         dialogs. */
       form {
         width: min(20rem, calc(100vw - 2rem));
         box-sizing: border-box;

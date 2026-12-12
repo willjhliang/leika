@@ -1,11 +1,11 @@
-// The panel header's popouts: the connection badge and its measurements, and
-// the gear and this browser's display settings.
+// The panel header's popouts: the connection status and its measurements,
+// and the gear and this browser's display settings.
 
 import { SettingsIcon } from "lucide-react";
 import * as React from "react";
 
 import { ColorRow } from "../components/ColorPicker";
-import { cssColor, parseColor } from "../components/colorUtils";
+import { cssColor, parseColor, type Rgba } from "../components/colorUtils";
 import {
   guiLabelClassName,
   guiRowGridClassName,
@@ -30,9 +30,10 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Spinner } from "../components/ui/spinner";
-import { Status, StatusIndicator, StatusLabel } from "../components/ui/status";
+import { StatusIndicator } from "../components/ui/status";
 import { Switch } from "../components/ui/switch";
 import { useConnectionRows, connectionStats } from "../connectionStats";
+import { useColorScheme } from "../hooks/useColorScheme";
 import { cn } from "../lib/utils";
 import { LEIKA_VERSION } from "../VersionInfo";
 import { useViewer } from "../ViewerContext";
@@ -118,20 +119,20 @@ function Footnote({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Each websocket state in the Status component's vocabulary. */
+/** Each websocket state's dot and words. */
 const CONNECTION_STATUS = {
   connected: { status: "online", text: "Connected" },
   reconnecting: { status: "degraded", text: "Connecting..." },
   inactive: { status: "offline", text: "Inactive" },
 } as const;
 
-/** The connection badge, and the popout of what this browser measures of its
- * link. Measuring costs a ping a second, so it runs only while open. */
-export function ConnectionBadge() {
+/** The connection status, and the popout of what this browser measures of
+ * its link. Measuring costs a ping a second, so it runs only while open. */
+export function ConnectionStatus() {
   const { useGui, useViewport, server } = useViewer();
   const websocketState = useGui((state) => state.websocketState);
   const connectionError = useGui((state) => state.connectionError);
-  // A page replay borrows the badge only while the connection is healthy.
+  // A page replay borrows the status only while the connection is healthy.
   const refreshing =
     useViewport((state) => !isViewportPageReady(state)) &&
     websocketState === "connected";
@@ -152,46 +153,33 @@ export function ConnectionBadge() {
         description="What this browser is measuring on its link to the server."
         open={open}
         onOpenChange={setOpen}
-        // The pill is the button itself, so its focus ring is its own. It
-        // darkens on hover and while open, like the icon buttons beside it.
         trigger={
-          <Status
-            status={status}
-            variant="secondary"
+          <Button
+            variant="ghost"
             className={cn(
               HEADER_CONTROL_CLASS,
-              "gap-2 text-sm font-normal",
               quiet
-                ? "w-(--leika-header-control) justify-center px-0"
-                : "pr-3 pl-2.5",
+                ? "size-(--leika-header-control) px-0"
+                : "gap-2 pr-3 pl-2.5 font-normal",
             )}
-            render={
-              <button
-                type="button"
-                // The header drags and folds the panel from `pointerdown`.
-                onPointerDown={(event) => event.stopPropagation()}
-                aria-label={`${refreshing ? "Loading page" : text}; connection details`}
-                title={quiet ? (refreshing ? "Loading page" : text) : undefined}
-                data-leika-connection-trigger
-                data-leika-page-refreshing={refreshing ? "true" : undefined}
-              />
-            }
+            // The header drags and folds the panel from `pointerdown`.
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-label={`${refreshing ? "Loading page" : text}; connection details`}
+            title={quiet ? (refreshing ? "Loading page" : text) : undefined}
+            data-leika-connection-trigger
+            data-leika-page-refreshing={refreshing ? "true" : undefined}
           >
             <span aria-hidden="true" className="flex shrink-0">
               {refreshing ? (
                 <Spinner className="size-3" />
               ) : (
-                <StatusIndicator />
+                <StatusIndicator status={status} />
               )}
             </span>
-            <StatusLabel
-              hidden={quiet}
-              className="text-current"
-              data-leika-connection-label
-            >
+            <span hidden={quiet} data-leika-connection-label>
               {refreshing ? "Loading" : text}
-            </StatusLabel>
-          </Status>
+            </span>
+          </Button>
         }
       >
         <div className="flex flex-col gap-2">
@@ -291,14 +279,35 @@ function FooterLink({ href, children }: { href: string; children: string }) {
   );
 }
 
-/** The accent the picker opens on while none is chosen: the theme's own. */
-const DEFAULT_ACCENT = "rgb(38, 38, 38)";
+/** The theme's own accent in sRGB, from the document's `--primary` while no
+ * chosen accent overrides it, so it follows the scheme. */
+function themeAccent(): Rgba {
+  const primary = getComputedStyle(document.documentElement)
+    .getPropertyValue("--primary")
+    .trim();
+  // A canvas converts any CSS color, such as the theme's `oklch()`.
+  const context = document
+    .createElement("canvas")
+    .getContext("2d", { willReadFrequently: true });
+  if (context === null) return [0, 0, 0, 255];
+  context.fillStyle = primary;
+  context.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+  return [red, green, blue, 255];
+}
 
 function SettingsRows() {
   const { useSettings } = useViewer();
   const settings = useSettings();
   const set = useSettings.set;
   const { darkMode, accentColor } = settings;
+  // Read after the document's theme and accent are applied.
+  const scheme = useColorScheme();
+  const [stockAccent, setStockAccent] = React.useState(themeAccent);
+  const stock = accentColor === null;
+  React.useEffect(() => {
+    if (stock) setStockAccent(themeAccent());
+  }, [stock, scheme]);
   return (
     <div className="flex flex-col gap-2" data-leika-settings-pane>
       <SelectRow
@@ -330,7 +339,7 @@ function SettingsRows() {
           id="leika-settings-accent"
           label="Accent color"
           alpha={false}
-          value={parseColor(accentColor ?? DEFAULT_ACCENT)!}
+          value={stock ? stockAccent : parseColor(accentColor)!}
           text={accentColor ?? "Default"}
           className="gui-row-controls"
           onReset={
@@ -366,7 +375,8 @@ function SettingsRows() {
   );
 }
 
-/** A round icon button in the panel header. */
+/** The shell's round icon button: in the panel header, on a pane, and on
+ * the edge a docked panel collapsed into. */
 export function HeaderIconButton({
   className,
   ...props

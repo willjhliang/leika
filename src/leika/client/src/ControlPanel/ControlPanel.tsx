@@ -16,14 +16,14 @@ import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import { isMac } from "../utils/platform";
 import { useViewer } from "../ViewerContext";
 import GeneratedGuiContainer from "./Generated";
-import { HEADER_CONTROL_CLASS } from "./headerControl";
+import { HEADER_CONTROL_CLASS, SHELL_FOCUS_RING } from "./headerControl";
 import {
   pageGuiRoot,
   selectedPageGuiRoot,
   useSelectedPageCommands,
 } from "./GuiState";
 import {
-  ConnectionBadge,
+  ConnectionStatus,
   HeaderIconButton,
   SettingsButton,
 } from "./PanelPopouts";
@@ -77,7 +77,7 @@ function LeikaMark() {
 
 /** The active page: its name while it is the only page, or a pill that opens
  * the list of pages. Choosing one replays it from the server. */
-function PageSelector() {
+function PageMenu() {
   const viewer = useViewer();
   const activePageId = viewer.useViewport((state) => state.activePageId);
   const pageOrder = viewer.useViewport((state) => state.pageOrder);
@@ -121,9 +121,9 @@ function PageSelector() {
           variant="ghost"
           className={cn(
             HEADER_CONTROL_CLASS,
-            "max-w-full min-w-0 gap-1.5 pr-2 pl-2.5 font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+            "max-w-full min-w-0 gap-1.5 pr-2 pl-2.5 font-medium text-foreground",
           )}
-          data-leika-page-selector
+          data-leika-page-menu
         >
           <SelectValue className="block! min-w-0">
             <HoverScrollText>{activeName}</HoverScrollText>
@@ -145,7 +145,7 @@ function PageSelector() {
 }
 
 /** The header row of both panel chromes, after Rex's title bar: Leika's
- * mark and the page selector, then the connection status and the round icon
+ * mark and the page menu, then the connection status and the round icon
  * buttons at the far end, then any of the chrome's own. Popouts align to its
  * end. */
 export function PanelHeader({
@@ -168,10 +168,13 @@ export function PanelHeader({
       data-leika-panel-header
     >
       <LeikaMark />
-      <PageSelector />
+      <PageMenu />
       {/* Title-bar surface, so dragging and folding the panel need no aim. */}
       <span
-        className="min-w-2 flex-1 self-stretch rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={cn(
+          "min-w-2 flex-1 self-stretch rounded-full",
+          SHELL_FOCUS_RING,
+        )}
         data-leika-panel-drag-space
         {...(fold === undefined
           ? { "aria-hidden": true }
@@ -190,7 +193,7 @@ export function PanelHeader({
               },
             })}
       />
-      <ConnectionBadge />
+      <ConnectionStatus />
       {hasCommands && (
         <HeaderIconButton
           aria-label="Command palette"

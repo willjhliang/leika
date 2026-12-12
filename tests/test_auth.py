@@ -82,13 +82,45 @@ def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
             assert websocket.protocol.close_code is None
 
 
+CLIENT_SOURCES = Path(auth_module.__file__).parents[1] / "client" / "src"
+
+
 def test_the_login_page_reads_the_theme_the_client_stores() -> None:
-    client = Path(auth_module.__file__).parents[1] / "client" / "src" / "ClientSettings.ts"
-    settings = client.read_text()
+    settings = (CLIENT_SOURCES / "ClientSettings.ts").read_text()
     key = re.search(r'CLIENT_SETTINGS_STORAGE_KEY = "([^"]+)"', settings)
     assert key is not None and "darkMode: [null, true, false]" in settings
     page = auth_module._LOGIN_PAGE.decode()
     assert f'localStorage.getItem("{key[1]}")' in page and "stored.darkMode" in page
+
+
+def _tokens(css: str, selector: str) -> dict[str, str]:
+    """The custom properties in `selector`'s first rule, comments dropped."""
+    rule = re.search(rf"^\s*{re.escape(selector)} \{{(.*?)\}}", css, re.MULTILINE | re.DOTALL)
+    assert rule is not None, selector
+    body = re.sub(r"/\*.*?\*/", "", rule[1], flags=re.DOTALL)
+    pairs = (declaration.split(":", 1) for declaration in body.split(";") if declaration.strip())
+    return {name.strip(): " ".join(value.split()) for name, value in pairs}
+
+
+def test_the_login_page_paints_the_apps_tokens() -> None:
+    """Every token the login page declares has the app's value, in either
+    scheme, so the page cannot drift from the theme it leads into."""
+    css = (CLIENT_SOURCES / "index.css").read_text()
+    page = auth_module._LOGIN_PAGE.decode()
+    app_light = _tokens(css, ":root")
+    login_light = _tokens(page, ":root")
+    schemes = (
+        (app_light, login_light),
+        (app_light | _tokens(css, ".dark"), login_light | _tokens(page, ".dark")),
+    )
+    for app, login in schemes:
+
+        def resolved(value: str, app: dict[str, str] = app) -> str:
+            while reference := re.fullmatch(r"var\((--[\w-]+)\)", value):
+                value = app[reference[1]]
+            return value
+
+        assert {name: resolved(app[name]) for name in login} == login
 
 
 def test_only_the_trusted_tunnel_gets_a_secure_cookie(tmp_path: Path) -> None:

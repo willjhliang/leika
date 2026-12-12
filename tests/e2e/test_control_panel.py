@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import Point, box, center, drag, open_leika
+from .utils import Point, box, center, drag, open_leika, wait_until
 
 # Conftest's viewport, and the panel's own width (ControlPanel/controlWidth.ts).
 VIEWPORT_W = 960.0
@@ -218,6 +218,51 @@ def test_the_side_edges_resize_the_width(leika_server, page):
     assert box(panel(page))["width"] == pytest.approx(300.0, abs=1.0)
 
 
+def test_the_side_edges_resize_from_the_keyboard(leika_server, page):
+    """Focused, an edge is a separator that the arrow keys move, Shift by four
+    steps, within a drag's limits. Docked, a step narrower than the narrowest
+    collapses the panel into its edge and hands focus to the edge's button."""
+    open_app(page, leika_server)
+    expect(page.get_by_role("separator", name="Resize controls")).to_have_count(2)
+    left = page.get_by_test_id("control-panel-resize-left")
+    right = page.get_by_test_id("control-panel-resize-right")
+
+    def width() -> float:
+        return box(panel(page))["width"]
+
+    before = box(panel(page))
+    left.focus()
+    page.keyboard.press("ArrowLeft")
+    wait_until(lambda: width() == before["width"] + 16)
+    page.keyboard.press("Shift+ArrowLeft")
+    wait_until(lambda: width() == before["width"] + 80)
+    expect(left).to_have_attribute("aria-valuenow", str(int(before["width"] + 80)))
+    expect(left.locator("span")).to_have_css("opacity", "1")
+    # The other edge holds still.
+    after = box(panel(page))
+    assert after["x"] + after["width"] == pytest.approx(before["x"] + before["width"], abs=0.5)
+    right.focus()
+    page.keyboard.press("Shift+ArrowLeft")
+    wait_until(lambda: width() == before["width"] + 16)
+    assert box(panel(page))["x"] == pytest.approx(after["x"], abs=0.5)
+
+    drag(page, center(handle(page)), CANVAS, LEFT_EDGE)
+    expect(panel(page)).to_have_attribute("data-leika-placement", "left")
+    right.focus()
+    page.keyboard.press("Shift+ArrowRight")
+    wait_until(lambda: width() == before["width"] + 80)
+    assert canvas_x(page) == pytest.approx(width(), abs=0.5)
+    while width() > MIN_CONTROL_WIDTH_PX:
+        page.keyboard.press("ArrowLeft")
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+    page.keyboard.press("ArrowLeft")
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    expect(reveal_button(page)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+    assert width() == pytest.approx(MIN_CONTROL_WIDTH_PX, abs=0.5)
+
+
 def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server, page):
     open_app(page, leika_server)
     home = box(panel(page))
@@ -292,17 +337,128 @@ def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_bac
     expect(panel(page)).to_be_visible()
 
 
+def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server, page):
+    """Header controls are borderless, so one ring marks keyboard focus on
+    each of them, the header's own surface and a docked panel's edge button
+    included."""
+    leika_server.pages.add("Analysis", page_id="analysis")
+    leika_server.gui.add_command("Save run", lambda: None)
+    open_app(page, leika_server, "left")
+    header = panel(page).locator("[data-leika-panel-header]")
+    stops = [
+        "[data-leika-logo]",
+        "[data-leika-page-menu]",
+        "[data-leika-panel-drag-space]",
+        "[data-leika-connection-trigger]",
+        "[data-leika-command-palette-trigger]",
+        "[data-leika-settings-trigger]",
+    ]
+    page.locator("body").focus()
+    for stop in stops:
+        page.keyboard.press("Tab")
+        control = header.locator(stop)
+        expect(control).to_be_focused()
+        expect(control).not_to_have_css("box-shadow", "none")
+
+    for _ in range(3):
+        page.keyboard.press("Shift+Tab")
+    expect(header.locator("[data-leika-panel-drag-space]")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    expect(reveal_button(page)).to_be_focused()
+    expect(reveal_button(page)).not_to_have_css("box-shadow", "none")
+
+
+def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
+    """The docked and floating panel, the phone's sheet, popovers and
+    dialogs each set `--leika-panel-surface` to their own background, and
+    the outline controls on them paint it rather than the window chrome."""
+    gui = leika_server.gui
+    gui.configure_theme(theme="light")
+    gui.add_button("Panel button")
+    gui.add_color("Tint", (200, 40, 40))
+    with gui.add_folder("Popup", popup=True):
+        gui.add_button("Popup button")
+    open_leika(page, leika_server.url)
+    expect(panel(page)).to_have_attribute("data-leika-placement", "left")
+
+    def assert_painted(control: Locator, host: str) -> None:
+        """The control's fill and the surface it names are its host's paint."""
+
+        def paint() -> dict[str, str] | None:
+            return control.evaluate(
+                """(control, host) => {
+                    host = control.closest(host);
+                    if (host === null) return null;
+                    const probe = document.createElement("div");
+                    probe.style.backgroundColor = "var(--leika-panel-surface)";
+                    control.parentElement.append(probe);
+                    const named = getComputedStyle(probe).backgroundColor;
+                    probe.remove();
+                    return {
+                        named,
+                        fill: getComputedStyle(control).backgroundColor,
+                        surface: getComputedStyle(host).backgroundColor,
+                    };
+                }""",
+                host,
+            )
+
+        def painted() -> bool:
+            colors = paint()
+            return colors is not None and colors["named"] == colors["fill"] == colors["surface"]
+
+        wait_until(painted)
+
+    panel_button = page.get_by_role("button", name="Panel button", exact=True)
+    tint = page.locator("[data-leika-color-trigger]")
+    for control in (panel_button, tint):
+        assert_painted(control, '[data-testid="control-panel"]')
+    drag(page, center(handle(page)), CANVAS)
+    expect(panel(page)).to_have_attribute("data-leika-placement", "floating")
+    for control in (panel_button, tint):
+        assert_painted(control, '[data-testid="control-panel"]')
+
+    page.locator("[data-leika-popup-trigger]").click()
+    assert_painted(
+        page.get_by_role("button", name="Popup button", exact=True),
+        '[data-slot="popover-content"]',
+    )
+    page.keyboard.press("Escape")
+
+    with gui.add_modal("Details"):
+        gui.add_button("Modal button")
+    assert_painted(
+        page.get_by_role("button", name="Modal button", exact=True),
+        '[data-slot="dialog-content"]',
+    )
+    page.keyboard.press("Escape")
+    expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
+
+    page.set_viewport_size({"width": 420, "height": 700})
+    assert_painted(panel_button, "[data-leika-bottom-panel]")
+
+
 # Where a collapsed floating panel's header sits.
 FOLDED_AT = (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0)
 
 
-def test_a_collapsed_floating_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
+# Each header popup's trigger and popup: settings, connection and page menu.
+HEADER_POPUPS = (
+    ("[data-leika-settings-trigger]", "[data-leika-settings-popover]"),
+    ("[data-leika-connection-trigger]", "[data-leika-connection-popover]"),
+    ("[data-leika-page-menu]", '[data-slot="select-content"]'),
+)
+
+
+def test_a_collapsed_floating_panel_autohides_until_its_status_or_a_header_popup_needs_it(
     leika_server, page
 ):
+    leika_server.pages.add("Analysis", page_id="analysis")
     open_app(page, leika_server)
     click_handle(page)
     card = panel(page)
-    badge = card.locator("[data-leika-connection-trigger]")
+    status = card.locator("[data-leika-connection-trigger]")
     gear = card.locator("[data-leika-settings-trigger]").locator("..")
     original = box(card)
     assert (original["x"], original["y"]) == pytest.approx(FOLDED_AT, abs=0.5)
@@ -318,42 +474,42 @@ def test_a_collapsed_floating_panel_autohides_until_its_badge_or_a_header_popup_
     expect(card).to_have_css("background-color", CLEAR)
     expect(card).to_have_css("box-shadow", "none")
     expect(gear).to_have_css("opacity", "0")
-    expect(badge).to_have_css("opacity", "0.6")
+    expect(status).to_have_css("opacity", "0.6")
     assert box(card) == pytest.approx(original, abs=0.5)
 
-    # Only the badge intercepts the pointer; the invisible header is click-through.
+    # Only the status intercepts the pointer; the invisible header is click-through.
     assert page.evaluate(
         """([x, y]) => document.elementFromPoint(x, y)
             .closest('[data-testid="control-panel"]') === null""",
         [original["x"] + 24, original["y"] + original["height"] / 2],
     )
-    badge.hover()
+    status.hover()
     expect(card).not_to_have_css("background-color", CLEAR)
     expect(gear).to_have_css("opacity", "1")
-    expect(badge).to_have_css("opacity", "1")
+    expect(status).to_have_css("opacity", "1")
 
     # Returning during the grace period cancels the pending hide.
     page.mouse.move(*CANVAS)
     page.wait_for_timeout(250)
-    badge.hover()
+    status.hover()
     page.wait_for_timeout(1_100)
     expect(card).not_to_have_css("background-color", CLEAR)
     page.mouse.move(*CANVAS)
     expect(card).to_have_css("background-color", CLEAR)
-    badge.hover()
+    status.hover()
     click_handle(page)
     expect(card).not_to_have_attribute("data-leika-collapsed", "true")
     page.mouse.move(*CANVAS)
     page.wait_for_timeout(1_100)
     expect(card).not_to_have_css("background-color", CLEAR)
 
-    # A header popup opens from the collapsed panel and keeps it visible.
+    # Every header popup opens from the collapsed panel and keeps it visible.
     click_handle(page)
-    for popup in ("settings", "connection"):
-        trigger = card.locator(f"[data-leika-{popup}-trigger]")
-        content = page.locator(f"[data-leika-{popup}-popover]")
+    for trigger_selector, content_selector in HEADER_POPUPS:
+        trigger = card.locator(trigger_selector)
+        content = page.locator(content_selector)
         for dismissal in ("pointer", "keyboard", "trigger"):
-            badge.hover()
+            status.hover()
             trigger.click()
             expect(content).to_be_visible()
             # The press was the button's, not the header's.
@@ -364,16 +520,16 @@ def test_a_collapsed_floating_panel_autohides_until_its_badge_or_a_header_popup_
             page.mouse.move(*CANVAS)
             if dismissal == "pointer":
                 page.mouse.click(*CANVAS)
-                expect(content).to_have_count(0)
+                expect(content).to_be_hidden()
                 expect(card).to_have_css("background-color", CLEAR)
             elif dismissal == "keyboard":
                 page.keyboard.press("Escape")
-                expect(content).to_have_count(0)
+                expect(content).to_be_hidden()
                 expect(trigger).to_be_focused()
                 expect(card).not_to_have_css("background-color", CLEAR)
             else:
                 trigger.click()
-                expect(content).to_have_count(0)
+                expect(content).to_be_hidden()
             expect(card).to_have_attribute("data-leika-collapsed", "true")
 
 
@@ -383,7 +539,7 @@ def test_a_collapsed_floating_panel_keeps_its_page_menu_in_its_header(leika_serv
     shown, it switches pages without expanding the panel."""
     leika_server.pages.add("Analysis", page_id="analysis")
     open_app(page, leika_server)
-    selector = panel(page).locator("[data-leika-page-selector]")
+    selector = panel(page).locator("[data-leika-page-menu]")
 
     click_handle(page)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
@@ -394,7 +550,7 @@ def test_a_collapsed_floating_panel_keeps_its_page_menu_in_its_header(leika_serv
     # The header fades its direct children; the pill sits in one.
     expect(selector.locator("xpath=..")).to_have_css("opacity", "0")
     assert page.evaluate(
-        "point => document.elementFromPoint(...point).closest('[data-leika-page-selector]') === null",
+        "point => document.elementFromPoint(...point).closest('[data-leika-page-menu]') === null",
         list(center(selector)),
     )
 

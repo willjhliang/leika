@@ -1,9 +1,10 @@
 // The desktop control panel. Docked to an edge it is part of the window
 // chrome and the canvas gives up its width; dragged out by its header it
-// floats over the canvas. Its side edges resize it, a header click collapses
-// it, and a double-click on a floating panel's header sends it home. Docked,
-// it collapses into its edge, as it also does when resized well past its
-// narrowest, and a button on that edge brings it back. Floating, it collapses
+// floats over the canvas. Its side edges resize it, dragged or focused and
+// moved with the arrow keys; a header click collapses it, and a double-click
+// on a floating panel's header sends it home. Docked, it collapses into its
+// edge, as it also does when resized well past its narrowest, and a button on
+// that edge brings it back. Floating, it collapses
 // to its header, which away from the pointer fades to its connection status.
 
 import { PanelLeftOpen, PanelRightOpen } from "lucide-react";
@@ -12,11 +13,14 @@ import React from "react";
 import { motionExceedsThreshold } from "../dragUtils";
 import { cn } from "../lib/utils";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
-import { useViewer } from "../ViewerContext";
 import { ControlPanelContents, PanelHeader } from "./ControlPanel";
-import { FLOATING_INSET_PX, useControlPanel } from "./controlPanelLayout";
+import {
+  type ControlPanelLayout,
+  FLOATING_INSET_PX,
+  useControlPanel,
+} from "./controlPanelLayout";
 import { MAX_CONTROL_WIDTH_PX, MIN_CONTROL_WIDTH_PX } from "./controlWidth";
-import { selectedPageGuiRoot } from "./GuiState";
+import { useSelectedPageHasGui } from "./GuiState";
 import { RAISED_CONTROL_CLASS } from "./headerControl";
 import { HeaderIconButton } from "./PanelPopouts";
 
@@ -35,6 +39,8 @@ const AUTOHIDE_DELAY_MS = 1_000;
 /** A docked panel resized below this width collapses into its edge, as a
  * sidebar does once dragged well past its narrowest. */
 const COLLAPSE_BELOW_PX = MIN_CONTROL_WIDTH_PX / 2;
+/** One arrow key's resize step; Shift takes four. */
+const RESIZE_STEP_PX = 16;
 /** The pointer this near a collapsed docked panel's edge shows the button
  * that brings it back. */
 const REVEAL_ZONE_PX = 48;
@@ -83,13 +89,7 @@ function useIdle(
 export function ControlPanelFrame() {
   const panel = useControlPanel();
   const layout = panel.store();
-  const { useGui, useViewport } = useViewer();
-  // Without GUI on the selected page, the panel is its header alone.
-  const root = useViewport(selectedPageGuiRoot);
-  const hasGui = useGui(
-    (state) =>
-      root !== null && state.childrenFromContainerUuid[root] !== undefined,
-  );
+  const hasGui = useSelectedPageHasGui();
   const cardRef = React.useRef<HTMLDivElement>(null);
   const docked = layout.placement !== "floating";
   // Collapsed, a docked panel is out of the window; a floating one keeps its
@@ -110,6 +110,8 @@ export function ControlPanelFrame() {
   };
   const [dropEdge, setDropEdge] = React.useState<Edge | null>(null);
   const lastClick = React.useRef(Number.NEGATIVE_INFINITY);
+  // A floating panel keeps its header on the canvas.
+  const floatingTop = `clamp(0px, ${layout.top}px, calc(100% - ${KEEP_HEADER_PX}px))`;
   // The gesture in flight, cancelled if the panel unmounts under it.
   const gesture = React.useRef<(() => void) | null>(null);
   React.useEffect(() => () => gesture.current?.(), []);
@@ -198,6 +200,28 @@ export function ControlPanelFrame() {
     );
   };
 
+  /** The layout that moves the `side` edge to give the panel `wanted`
+   * width, as far as the canvas allows. */
+  const resized = (
+    side: Edge,
+    wanted: number,
+    card: DOMRect,
+    canvas: DOMRect,
+  ): Partial<ControlPanelLayout> => {
+    const maxWidth = clamp(
+      canvas.width - KEEP_CANVAS_PX,
+      MIN_CONTROL_WIDTH_PX,
+      MAX_CONTROL_WIDTH_PX,
+    );
+    const width = clamp(wanted, MIN_CONTROL_WIDTH_PX, maxWidth);
+    // A floating panel is placed by its right edge.
+    if (side === "right" && !docked) {
+      const right = canvas.right - card.right - (width - card.width);
+      return { width, right: Math.max(0, right) };
+    }
+    return docked ? { width, collapsed: false } : { width };
+  };
+
   const onResizePointerDown = (side: Edge) => (event: PointerDown) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -209,25 +233,37 @@ export function ControlPanelFrame() {
         const delta = side === "left" ? pressedX - clientX : clientX - pressedX;
         // Docked, dragging well past the narrowest width collapses the panel,
         // keeping its width for its return; dragging back out restores it.
-        if (docked) {
-          const collapsed = before + delta < COLLAPSE_BELOW_PX;
-          if (collapsed) return panel.preview({ width: before, collapsed });
-        }
-        const maxWidth = clamp(
-          canvas.width - KEEP_CANVAS_PX,
-          MIN_CONTROL_WIDTH_PX,
-          MAX_CONTROL_WIDTH_PX,
-        );
-        const width = clamp(before + delta, MIN_CONTROL_WIDTH_PX, maxWidth);
-        // A floating panel is placed by its right edge.
-        if (side === "right" && !docked) {
-          const right = canvas.right - card.right - (width - card.width);
-          panel.preview({ width, right: Math.max(0, right) });
-        } else panel.preview(docked ? { width, collapsed: false } : { width });
+        if (docked && before + delta < COLLAPSE_BELOW_PX)
+          return panel.preview({ width: before, collapsed: true });
+        panel.preview(resized(side, before + delta, card, canvas));
       },
       () => panel.save(),
     );
   };
+
+  const onResizeKeyDown =
+    (side: Edge) => (event: React.KeyboardEvent<HTMLElement>) => {
+      const direction =
+        event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (direction === 0 || gesture.current !== null) return;
+      event.preventDefault();
+      const step = RESIZE_STEP_PX * (event.shiftKey ? 4 : 1);
+      const delta = (side === "left" ? -direction : direction) * step;
+      const { width } = panel.store.get();
+      // Docked, a step narrower than the narrowest collapses the panel into
+      // its edge, and focus moves to the button that brings it back.
+      if (docked && delta < 0 && width <= MIN_CONTROL_WIDTH_PX)
+        return toggle(true);
+      const card = cardRef.current!;
+      panel.save(
+        resized(
+          side,
+          width + delta,
+          card.getBoundingClientRect(),
+          card.parentElement!.getBoundingClientRect(),
+        ),
+      );
+    };
 
   return (
     <>
@@ -263,8 +299,8 @@ export function ControlPanelFrame() {
           // shrinks below its contents so long labels truncate.
           "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] text-sm text-foreground",
           docked
-            ? "bg-background"
-            : "rounded-(--leika-panel-radius) bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]",
+            ? "panel-surface-background"
+            : "rounded-(--leika-panel-radius) panel-surface-card shadow-(--leika-shadow-floating)",
         )}
         style={
           docked
@@ -277,15 +313,16 @@ export function ControlPanelFrame() {
             : {
                 // A shrinking window pulls a saved position into view.
                 right: `clamp(0px, ${layout.right}px, calc(100% - ${layout.width}px))`,
-                top: `clamp(0px, ${layout.top}px, calc(100% - ${KEEP_HEADER_PX}px))`,
+                top: floatingTop,
                 width: layout.width,
-                maxHeight: `calc(100% - ${2 * FLOATING_INSET_PX}px)`,
+                // Its body scrolls within the window, under a whole header.
+                maxHeight: `max(var(--leika-panel-header), calc(100% - ${floatingTop} - ${FLOATING_INSET_PX}px))`,
               }
         }
       >
         <div
           data-testid="control-panel-handle"
-          className="flex cursor-grab touch-none items-center p-3 select-none active:cursor-grabbing"
+          className="flex h-(--leika-panel-header) cursor-grab touch-none items-center p-3 select-none active:cursor-grabbing"
           onPointerDown={onHeaderPointerDown}
         >
           <PanelHeader
@@ -308,15 +345,30 @@ export function ControlPanelFrame() {
         {(["left", "right"] as const)
           .filter((side) => side !== layout.placement)
           .map((side) => (
+            // Keyboard focus marks it in the ring color, as a pane divider.
             <div
               key={side}
+              role="separator"
+              tabIndex={0}
+              aria-label="Resize controls"
+              aria-orientation="vertical"
+              aria-valuemin={MIN_CONTROL_WIDTH_PX}
+              aria-valuemax={MAX_CONTROL_WIDTH_PX}
+              aria-valuenow={layout.width}
+              aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
               data-testid={`control-panel-resize-${side}`}
               className={cn(
-                "absolute inset-y-0 z-10 w-2 cursor-ew-resize touch-none",
+                "group/resize absolute inset-y-0 z-10 flex w-2 cursor-ew-resize touch-none items-center justify-center outline-none",
                 side === "left" ? "-left-1" : "-right-1",
               )}
               onPointerDown={onResizePointerDown(side)}
-            />
+              onKeyDown={onResizeKeyDown(side)}
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none h-8 max-h-full w-[3px] rounded-full bg-ring opacity-0 group-focus-visible/resize:opacity-100"
+              />
+            </div>
           ))}
       </div>
     </>

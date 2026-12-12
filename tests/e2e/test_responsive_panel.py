@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, center, drag, open_leika, wait_until
+from .utils import box, center, drag, find_gui_input, open_leika, wait_until
 
 SCROLL_METRICS = "e => ({clientHeight: e.clientHeight, scrollHeight: e.scrollHeight})"
 
@@ -86,10 +86,43 @@ def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server,
     assert_inside_viewport(page, panel)
 
 
+def test_a_floating_panel_dragged_low_stays_in_the_window_and_the_canvas_never_scrolls(
+    leika_server, gui, page
+):
+    """Low on the canvas, a floating panel's body scrolls within the window,
+    and keyboard focus on a control low in it scrolls only that body."""
+    gui.configure_theme(control_layout="floating", theme="dark")
+    for index in range(30):
+        gui.add_checkbox(f"Control {index + 1}", initial_value=True)
+    open_leika(page, leika_server.url)
+    panel = page.get_by_test_id("control-panel")
+    handle = page.get_by_test_id("control-panel-handle")
+    start = center(handle)
+    drag(page, start, (start[0] - 200.0, start[1] + 100.0), (start[0] - 300.0, 450.0))
+    bounds = box(panel)
+    assert bounds["y"] == pytest.approx(450.0 - start[1] + 15.0, abs=2.0)
+    assert bounds["y"] + bounds["height"] <= 700 - 15 + 0.5
+
+    page.get_by_role("checkbox", name="Control 30", exact=True).focus()
+    expect(page.get_by_role("checkbox", name="Control 30", exact=True)).to_be_in_viewport()
+    scrolled = page.evaluate(
+        """() => [...document.querySelectorAll("*")]
+            .filter(e => (e.scrollTop || e.scrollLeft) && !e.matches("[data-leika-panel-body]"))
+            .map(e => e.outerHTML.slice(0, 80))"""
+    )
+    assert scrolled == []
+    assert box(panel) == pytest.approx(bounds, abs=0.5)
+
+    # Dragged down to its header, it keeps the header whole.
+    drag(page, center(handle), (center(handle)[0], 690.0))
+    assert box(panel)["height"] == pytest.approx(box(handle)["height"], abs=0.5)
+
+
 def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     page = leika_page
     with gui.add_folder("First folder"):
         gui.add_slider("Spacing", min=0.0, max=1.0, step=0.01, initial_value=0.5)
+        gui.add_text("Note", initial_value="")
     with gui.add_folder("Second folder"):
         gui.add_vector("Vector", initial_value=(1.0, 2.0, 3.0))
     with gui.add_folder("Tall section"):
@@ -107,33 +140,35 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     assert abs(bounds["y"] + bounds["height"] - 700) <= 1.0
 
     handle = sheet.locator("[data-leika-bottom-panel-handle]")
-    content = sheet.locator(
-        ':scope > [data-slot="collapsible"] > [data-slot="collapsible-content"]'
-    )
-    body = sheet.locator(':scope > [data-slot="collapsible"] [data-leika-panel-body]')
+    body = sheet.locator("[data-leika-panel-body]")
     title = sheet.locator("[data-leika-page-title]")
-    expect(handle).to_have_attribute("data-slot", "collapsible-trigger")
-    expect(handle.locator("button")).to_have_count(0)
-    expect(handle.locator("[data-leika-page-title]")).to_have_count(0)
-    expect(content).to_have_attribute("id", handle.get_attribute("aria-controls") or "")
-    # The header starts with Leika's mark at the content's inset.
+    expect(body).to_have_attribute("id", handle.get_attribute("aria-controls") or "")
+    # The header starts with Leika's mark at the body's inset.
     inset = body.evaluate(
         "e => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)"
     )
     assert abs(box(sheet.locator("[data-leika-logo]"))["x"] - inset) <= 0.5
     expect(title).to_be_visible()
 
+    # A fold hides the body without unmounting it, so what was typed stays.
+    note = find_gui_input(page, "Note")
+    note.fill("half-typed")
+    handle.click()
+    expect(handle).to_have_attribute("aria-expanded", "false")
+    expect(body).to_be_hidden()
+    handle.click()
+    expect(note).to_have_value("half-typed")
+
     # Folded and unfolded, the sheet keeps its state across a reload.
     for expanded in ("false", "true"):
         handle.click()
         expect(handle).to_have_attribute("aria-expanded", expanded)
         if expanded == "false":
-            expect(content).to_be_hidden()
+            expect(body).to_be_hidden()
         page.reload()
         expect(handle).to_have_attribute("aria-expanded", expanded)
     expect(last).to_be_attached()
     expect(body).to_be_visible()
-    expect(body.locator("[data-leika-bottom-panel-handle]")).to_have_count(0)
 
     # The body scrolls under a handle that stays put.
     metrics = body.evaluate(SCROLL_METRICS)
@@ -151,6 +186,47 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     bounds = box(sheet)
     assert bounds["x"] >= -0.5
     assert bounds["x"] + bounds["width"] <= 240.5
+
+
+def test_the_phone_sheet_clears_the_canvas_and_toasts_and_is_its_header_without_controls(
+    leika_server, gui, page
+):
+    """Folded, the sheet takes its header's height off the canvas's bottom, so
+    it covers no pane; open, it is raised over the canvas. Toasts sit above
+    it either way. A page without controls shows the header alone, with
+    nothing to fold."""
+    leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="image", title="Image")
+    gui.add_checkbox("Enabled", initial_value=True)
+    leika_server.pages.add("Notes", page_id="notes")
+    page.set_viewport_size({"width": 420, "height": 700})
+    open_leika(page, leika_server.url)
+    sheet = page.locator("[data-leika-bottom-panel]")
+    handle = sheet.locator("[data-leika-bottom-panel-handle]")
+    header = sheet.locator("[data-leika-panel-header]").locator("..")
+    workspace = page.locator("[data-viewport-workspace]")
+    handle.click()
+    expect(handle).to_have_attribute("aria-expanded", "false")
+    folded = box(sheet)
+    assert folded["height"] == pytest.approx(box(header)["height"], abs=0.5)
+    canvas = box(workspace)
+    assert canvas["y"] + canvas["height"] == pytest.approx(folded["y"], abs=0.5)
+
+    gui.add_notification("Export finished", auto_close_seconds=None)
+    toast = page.locator('[data-slot="toast"]')
+    expect(toast).to_be_visible()
+    for expanded in ("false", "true"):
+        expect(handle).to_have_attribute("aria-expanded", expanded)
+        wait_until(lambda: box(toast)["y"] + box(toast)["height"] <= box(sheet)["y"])
+        if expanded == "false":
+            handle.click()
+            # Open, the sheet covers the canvas rather than squeezing it.
+            assert box(workspace) == pytest.approx(canvas, abs=0.5)
+
+    page.locator("[data-leika-page-menu]").click()
+    page.get_by_role("option", name="Notes", exact=True).click()
+    expect(handle).to_have_count(0)
+    expect(sheet.locator("[data-leika-panel-body]")).to_be_hidden()
+    wait_until(lambda: abs(box(sheet)["height"] - box(header)["height"]) <= 0.5)
 
 
 def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(gui, leika_page):

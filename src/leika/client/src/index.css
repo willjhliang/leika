@@ -38,8 +38,6 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
   --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 /* Both weights a step lighter than Tailwind's: Geist is variable, so these are
@@ -74,8 +72,9 @@
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
   --radius: 0.25rem;
-  /* What the control panel is painted on, for things inside it that must
-     hide what is behind them. The panel sets it; this is the docked default. */
+  /* What generated GUI is drawn on, for things in it that must hide what is
+     behind them. Every surface that holds GUI sets it (`panel-surface-*`);
+     elsewhere it is the window chrome. */
   --leika-panel-surface: var(--background);
   /* The shell's own radii, apart from the controls' `--radius`. The hairline
      is translucent so it reads on either surface. */
@@ -85,12 +84,16 @@
   /* The height of the shell's pills and round buttons, in the panel header
      and on panes; Compact shortens it. */
   --leika-header-control: 1.75rem;
+  /* The panel header's row: those controls inside the panel's padding. The
+     phone's canvas keeps clear of the folded sheet by it. */
+  --leika-panel-header: calc(var(--leika-header-control) + 1.5rem);
   --leika-hairline: oklch(0 0 0 / 7%);
   /* The round tint a bare pill or icon button takes on hover or while
      open, translucent like the hairline. */
   --leika-tint: oklch(0 0 0 / 6%);
-  /* Raised: active tabs, selected entries. Floating: whatever hovers over
-     the canvas, such as menus, popovers and a dragged pane. */
+  /* Raised: what sits just above its surface, such as comfortable panes,
+     the pills on them and a selected command's keycaps. Floating: whatever
+     hovers over the canvas, such as menus, popovers and a dragged pane. */
   --leika-shadow-raised:
     0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 6%);
   --leika-shadow-floating:
@@ -139,7 +142,8 @@
       transparent;
   }
 
-  /* The app never scrolls as a page; panels and panes scroll themselves. */
+  /* The app never scrolls as a page; panels and panes scroll themselves.
+     Clipped rather than hidden, so not even focus can scroll it. */
   html,
   body,
   #root {
@@ -148,27 +152,25 @@
 
   body,
   #root {
-    @apply overflow-hidden;
+    @apply overflow-clip;
   }
 
   body {
     @apply overscroll-y-none bg-background font-normal text-foreground;
   }
 
-  /* The Rex shell keeps Rex's radius and type while the controls keep
-     shadcn's: Geist like everything else, at Tailwind's weights, with
-     grayscale smoothing and tabular figures. */
+  /* The Rex shell keeps Rex's type while the controls keep shadcn's: Geist
+     like everything else, at Tailwind's weights, with grayscale smoothing and
+     tabular figures. */
   :is(
     [data-leika-panel-header],
-    [data-leika-bottom-panel-handle],
+    [data-leika-section-trigger],
     [data-viewport-pane-title],
     [data-viewport-pane-loading],
     [data-viewport-drag-indicator],
     [data-viewport-empty],
     [data-leika-command-palette] kbd
   ) {
-    --radius: 0.5rem;
-    --radius-md: calc(var(--radius) * 0.8);
     --font-weight-normal: 400;
     --font-weight-medium: 500;
     font-weight: var(--font-weight-normal);
@@ -192,7 +194,7 @@
 
 /* An idle collapsed floating panel fades to its connection status and becomes
    click-through. Focus-visible, not focus, keeps it shown: focus restored by a
-   pointer dismissal must not keep it open. Open header popouts keep their
+   pointer dismissal must not keep it open. Any open header popup keeps its
    anchor. Touch layouts keep the whole header. */
 .leika-control-panel[data-leika-collapsed] {
   @media (prefers-reduced-motion: no-preference) {
@@ -207,11 +209,7 @@
 
   @media (hover: hover) {
     &[data-leika-idle]:not(
-        :has(
-          :focus-visible,
-          [data-leika-settings-trigger][aria-expanded="true"],
-          [data-leika-connection-trigger][aria-expanded="true"]
-        )
+        :has(:focus-visible, [data-leika-panel-header] [data-popup-open])
       ) {
       background-color: transparent;
       box-shadow: none;
@@ -235,10 +233,6 @@
   overflow: hidden;
 }
 
-[data-leika-hover-scroll-content] {
-  flex: 1 1 auto;
-}
-
 /* An input's ellipsis must not paint over its value while it scrolls. */
 [data-leika-hover-scroll-input][data-leika-hover-scroll-active] {
   text-overflow: clip;
@@ -248,9 +242,17 @@
   > [data-leika-hover-scroll-content] {
   width: max-content;
   min-width: 100%;
-  flex: none;
   overflow: visible;
   text-overflow: clip;
+}
+
+/* A surface that holds generated GUI: the docked or floating panel, the
+   phone's sheet, a popover or a dialog. It paints the color and names it as
+   `--leika-panel-surface`, so outline controls, the gap between joined
+   toggles and a carried list row paint the surface they sit on. */
+@utility panel-surface-* {
+  background-color: --value(--color-*);
+  --leika-panel-surface: --value(--color-*);
 }
 
 /* GUI rows run their controls one step tighter than default form sizing. A
@@ -360,27 +362,6 @@
     content-visibility: visible;
     contain-intrinsic-block-size: none;
   }
-}
-
-/* typeset's weights, a step down with the body's (`--font-weight-normal` is
-   300), so headings and bold leads keep their distance from the text rather
-   than reading as slabs. Ordered, not merged: h5 and h6 take the lighter
-   weight, and a link in a heading takes the heading's. */
-.typeset :is(h1, h2, h3, h4, h5, h6, strong, b) {
-  font-weight: 500;
-}
-
-.typeset :is(a, h5, h6, summary, kbd, dt, th) {
-  font-weight: 400;
-}
-
-.typeset :is(h1, h2, h3, h4, h5, h6) a {
-  font-weight: inherit;
-}
-
-/* A heading followed by a link keeps a gap above it. */
-.typeset :is(h1, h2, h3, h4, h5, h6) {
-  scroll-margin-block-start: 1rem;
 }
 
 /* Sideways-scrolling blocks scroll by wheel and touch without a bar. */

@@ -10,6 +10,7 @@ import {
   ControlPanelContext,
   useControlPanelSession,
   useDockedWidth,
+  useSheetHeight,
 } from "./ControlPanel/controlPanelLayout";
 import { accentForeground } from "./components/colorUtils";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
@@ -90,8 +91,8 @@ export function Root() {
 }
 
 /** Put the scheme, accent and pane style on `<html>`, where `index.css` and
- * portals read them. Inline, the accent outranks both schemes' `--primary`
- * pair. */
+ * portals read them, before any component's effects read them back. Inline,
+ * the accent outranks both schemes' `--primary` pair. */
 function useDocumentTheme(
   scheme: ColorScheme,
   accent: string | null,
@@ -112,7 +113,7 @@ function useDocumentTheme(
         .getPropertyValue("--background")
         .trim();
   }, [scheme]);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const { style } = document.documentElement;
     if (accent === null) {
       style.removeProperty("--primary");
@@ -167,9 +168,11 @@ function AppLayout() {
   // Below this width the control panel becomes a bottom sheet.
   const mobile = useMediaQuery("(max-width: 36em)");
   return (
-    <div className="relative flex size-full overflow-hidden">
+    <div className="relative flex size-full overflow-clip">
       <DockedToaster mobile={mobile} />
-      <div className="relative h-full flex-1 overflow-hidden bg-background">
+      {/* Clipped, not hidden: focus in a panel that hangs below the window
+          must not scroll the canvas. */}
+      <div className="relative h-full flex-1 overflow-clip bg-background">
         {/* The panel sits beside the canvas rather than around it, so moving
             it, or switching to the phone's sheet, never remounts the
             workspace. */}
@@ -183,7 +186,8 @@ function AppLayout() {
   );
 }
 
-/** The workspace, clear of a docked panel. It comes in as children, so
+/** The workspace, clear of a docked panel, and on a phone of the folded
+ * sheet; the open sheet is raised over it. It comes in as children, so
  * resizing the panel re-renders only this frame. */
 function CanvasInset({
   mobile,
@@ -194,22 +198,26 @@ function CanvasInset({
 }) {
   const left = useDockedWidth("left", mobile);
   const right = useDockedWidth("right", mobile);
+  const bottom = mobile ? "var(--leika-panel-header)" : 0;
   return (
-    <div className="absolute inset-y-0" style={{ left, right }}>
+    <div className="absolute top-0" style={{ left, right, bottom }}>
       {children}
     </div>
   );
 }
 
-/** Toasts sit on the left, clear of a left-docked panel. */
+/** Toasts sit at the bottom left, clear of a left-docked panel, and on a
+ * phone above the sheet. */
 function DockedToaster({ mobile }: { mobile: boolean }) {
   const left = useDockedWidth("left", mobile);
+  const sheet = useSheetHeight();
   return (
     <Toaster
       limit={10}
       style={{
         left: `calc(${left}px + 1rem)`,
         right: "auto",
+        bottom: mobile ? `calc(${sheet} + 1rem)` : undefined,
         marginInline: 0,
         width: `min(24rem, calc(100vw - ${left}px - 2rem))`,
       }}
