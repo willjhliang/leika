@@ -106,7 +106,7 @@
 /* Compact panes are one surface: no gap between them, no rounding, and
    shorter pills. Set on the root, so everything that borrows the pane tokens,
    such as folder outlines and the dock preview, follows it. */
-[data-leika-pane-style="compact"] {
+[data-leika-style="compact"] {
   --leika-pane-gap: 0px;
   --leika-pane-radius: 0px;
   --leika-header-control: 1.5rem;

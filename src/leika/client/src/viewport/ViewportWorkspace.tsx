@@ -187,7 +187,7 @@ export function ViewportWorkspace() {
   // geometry they act on is not on screen.
   const zoomedPaneId = useViewport(zoomedViewportPaneId);
   const rearrangeable = interactive && zoomedPaneId === null;
-  const compact = viewer.useSettings((s) => s.paneStyle === "compact");
+  const compact = viewer.useSettings((s) => s.style === "compact");
   const rootRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const size = useWorkspaceSize(rootRef);

@@ -100,7 +100,7 @@ arrangement wins. Each pane is a card whose title, in a pill, and round zoom
 button overlay the top of its content; an untitled pane, such as an `add_pane`
 slot, has a round grip in place of the pill. They show while the pointer is
 over the pane, while keyboard focus is anywhere in it, and always on touch
-screens; the Pane titles setting keeps them shown. The Pane style setting
+screens; the Pane titles setting keeps them shown. The Style setting
 chooses Comfortable, separate rounded cards, or Compact, one surface divided by
 hairlines with smaller titles.
 

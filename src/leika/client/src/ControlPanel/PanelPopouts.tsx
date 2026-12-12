@@ -319,6 +319,13 @@ function SettingsRows() {
           set({ darkMode: theme === "auto" ? null : theme === "dark" })
         }
       />
+      <SelectRow
+        name="style"
+        label="Style"
+        options={["comfortable", "compact"]}
+        value={settings.style}
+        onChange={(style) => set({ style })}
+      />
       <PanelRow label="Pane titles" htmlFor="leika-settings-pane-titles">
         <Switch
           id="leika-settings-pane-titles"
@@ -327,13 +334,6 @@ function SettingsRows() {
           onCheckedChange={(showPaneTitles) => set({ showPaneTitles })}
         />
       </PanelRow>
-      <SelectRow
-        name="pane-style"
-        label="Pane style"
-        options={["comfortable", "compact"]}
-        value={settings.paneStyle}
-        onChange={(paneStyle) => set({ paneStyle })}
-      />
       <PanelRow label="Accent color" htmlFor="leika-settings-accent">
         <ColorRow
           id="leika-settings-accent"

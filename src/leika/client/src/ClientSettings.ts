@@ -15,14 +15,14 @@ const CHOICES = {
   /** Comfortable panes are separate rounded cards; compact panes share one
    * surface divided by hairlines, and the shell's pills and round buttons
    * are shorter. */
-  paneStyle: ["comfortable", "compact"],
+  style: ["comfortable", "compact"],
 } as const;
 type Choices = typeof CHOICES;
 
 /** How an image or video is sized in its pane, as Python's `ContentFit`
  * names it. */
 export type ContentFit = Choices["contentFit"][number];
-export type PaneStyle = Choices["paneStyle"][number];
+export type Style = Choices["style"][number];
 
 /** Display preferences stored in this browser. Python's theme and the
  * Settings popout set the same `darkMode`; the latest change wins. */

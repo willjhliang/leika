@@ -139,7 +139,7 @@ Items marked breaking need call sites updated.
   media preview's expand button show while the pointer is over their pane, row
   or preview, while keyboard focus is in it or one of its menus is open, and
   always on touch screens; the Pane titles setting keeps pane titles shown.
-  Settings gain a Pane style choice: Comfortable cards, or Compact panes
+  Settings gain a Style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines, which also squares folder
   outlines and shrinks the header controls. The control panel has equal
   margins on every side, and its header leads with Leika's mark, a link to

@@ -69,7 +69,7 @@ export function ViewportPaneHost({
     displayedViewportPane(state, pageId, paneId),
   );
   const showTitles = viewer.useSettings((state) => state.showPaneTitles);
-  const compact = viewer.useSettings((state) => state.paneStyle === "compact");
+  const compact = viewer.useSettings((state) => state.style === "compact");
   if (pane === undefined) return null;
 
   const placed = rect !== null;

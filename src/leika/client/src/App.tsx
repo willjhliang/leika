@@ -14,7 +14,7 @@ import {
 } from "./ControlPanel/controlPanelLayout";
 import { accentForeground } from "./components/colorUtils";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
-import { createClientSettings, type PaneStyle } from "./ClientSettings";
+import { createClientSettings, type Style } from "./ClientSettings";
 import { createGuiState } from "./ControlPanel/GuiState";
 import { FileDownloads } from "./fileDownload";
 import { FileUploads } from "./fileUpload";
@@ -90,13 +90,13 @@ export function Root() {
   );
 }
 
-/** Put the scheme, accent and pane style on `<html>`, where `index.css` and
+/** Put the scheme, accent and style on `<html>`, where `index.css` and
  * portals read them, before any component's effects read them back. Inline,
  * the accent outranks both schemes' `--primary` pair. */
 function useDocumentTheme(
   scheme: ColorScheme,
   accent: string | null,
-  paneStyle: PaneStyle,
+  style: Style,
 ): void {
   React.useLayoutEffect(() => {
     const root = document.documentElement;
@@ -114,20 +114,20 @@ function useDocumentTheme(
         .trim();
   }, [scheme]);
   React.useLayoutEffect(() => {
-    const { style } = document.documentElement;
+    const root = document.documentElement.style;
     if (accent === null) {
-      style.removeProperty("--primary");
-      style.removeProperty("--primary-foreground");
+      root.removeProperty("--primary");
+      root.removeProperty("--primary-foreground");
     } else {
-      style.setProperty("--primary", accent);
-      style.setProperty("--primary-foreground", accentForeground(accent));
+      root.setProperty("--primary", accent);
+      root.setProperty("--primary-foreground", accentForeground(accent));
     }
   }, [accent]);
   React.useLayoutEffect(() => {
     withoutTransitions(() => {
-      document.documentElement.dataset.leikaPaneStyle = paneStyle;
+      document.documentElement.dataset.leikaStyle = style;
     });
-  }, [paneStyle]);
+  }, [style]);
 }
 
 /** Restyle the page at once rather than animating every transition through
@@ -149,7 +149,7 @@ function ViewerContents() {
   useDocumentTheme(
     useColorScheme(),
     viewer.useSettings((state) => state.accentColor),
-    viewer.useSettings((state) => state.paneStyle),
+    viewer.useSettings((state) => state.style),
   );
 
   return (

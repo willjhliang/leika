@@ -235,11 +235,11 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
 
 @pytest.mark.parametrize("style", ["comfortable", "compact"])
 def test_a_lone_video_bar_is_raised_like_the_pane_title(leika_server, page, style):
-    """The bar is the title pill's height in either pane style, on the same
+    """The bar is the title pill's height in either style, on the same
     raised surface, and as far from the pane's bottom as the title is from
     its top."""
     page.add_init_script(
-        f"localStorage.setItem('leika.settings.v4', JSON.stringify({{paneStyle: '{style}'}}))"
+        f"localStorage.setItem('leika.settings.v4', JSON.stringify({{style: '{style}'}}))"
     )
     open_leika(page, leika_server.url)
     leika_server.panes.add_video(CLIP, pane_id="video", title="Task", autoplay=False)

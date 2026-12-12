@@ -38,7 +38,7 @@ const custom: ClientSettings = {
   showPaneTitles: true,
   accentColor: "rgb(10, 20, 30)",
   contentFit: "fill",
-  paneStyle: "compact",
+  style: "compact",
 };
 
 describe("client settings", () => {
@@ -48,7 +48,7 @@ describe("client settings", () => {
       showPaneTitles: false,
       accentColor: null,
       contentFit: "fit",
-      paneStyle: "comfortable",
+      style: "comfortable",
     });
     for (const storage of [memory(), null, refusing])
       expect(createClientSettings(storage).get()).toEqual(DEFAULTS);
@@ -64,7 +64,7 @@ describe("client settings", () => {
         showPaneTitles: 1,
         accentColor: 7,
         contentFit: "contain",
-        paneStyle: "cozy",
+        style: "cozy",
       },
       {},
     ],
@@ -92,7 +92,7 @@ describe("client settings", () => {
     const settings = createClientSettings(storage);
     settings.set({ darkMode: true, accentColor: "rgb(10, 20, 30)" });
     settings.set({ showPaneTitles: true, contentFit: "fill" });
-    settings.set({ paneStyle: "compact" });
+    settings.set({ style: "compact" });
     expect([...storage.values.keys()]).toEqual([KEY]);
     expect(createClientSettings(storage).get()).toEqual(custom);
 

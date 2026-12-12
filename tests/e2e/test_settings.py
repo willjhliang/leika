@@ -288,9 +288,10 @@ def test_accent_color_repaints_the_controls_that_use_it(gui, leika_page):
     assert_swatch_is_the_theme_accent()
 
 
-def test_pane_style_switches_persists_and_shortens_the_shell_pills(leika_server, page):
-    """Compact survives a reload, and shortens the panel header and every
-    shell pill and round button: the header's and a folder's title alike."""
+def test_style_switches_persists_and_shortens_the_shell_pills(leika_server, page):
+    """Style is the second setting. Compact survives a reload, and shortens
+    the panel header and every shell pill and round button: the header's and
+    a folder's title alike."""
     leika_server.pages.add("Analysis", page_id="analysis")
     with leika_server.gui.add_folder("Inputs"):
         leika_server.gui.add_checkbox("Animate", initial_value=True)
@@ -307,9 +308,11 @@ def test_pane_style_switches_persists_and_shortens_the_shell_pills(leika_server,
     assert len(set(comfortable)) == 1, comfortable
 
     pane = open_settings(page)
-    style = pane.locator("#leika-settings-pane-style")
+    labels = page.locator("[data-leika-settings-pane] label").all_inner_texts()
+    assert labels[:3] == ["Theme", "Style", "Pane titles"], labels
+    style = pane.locator("#leika-settings-style")
     expect(style).to_contain_text("Comfortable")
-    choose(page, pane, "pane-style", "Compact")
+    choose(page, pane, "style", "Compact")
     expect(style).to_contain_text("Compact")
     close_settings(page)
 
@@ -323,7 +326,7 @@ def test_pane_style_switches_persists_and_shortens_the_shell_pills(leika_server,
     page.reload()
     page.wait_for_selector(READY)
     assert_compact()
-    expect(open_settings(page).locator("#leika-settings-pane-style")).to_contain_text("Compact")
+    expect(open_settings(page).locator("#leika-settings-style")).to_contain_text("Compact")
 
 
 def test_the_scheme_follows_the_browser_until_the_viewer_chooses(leika_server, page):

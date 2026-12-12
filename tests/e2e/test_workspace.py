@@ -18,7 +18,7 @@ def canvas(page: Page) -> dict[str, float]:
 
 
 def pane_gap(page: Page) -> float:
-    """The chrome gap between panes in the workspace's current pane style."""
+    """The chrome gap between panes in the workspace's current style."""
     return page.locator("[data-viewport-workspace]").evaluate(
         "e => parseFloat(getComputedStyle(e).getPropertyValue('--leika-pane-gap'))"
     )
@@ -386,7 +386,7 @@ def test_compact_panes_share_one_surface(leika_server, page):
     """Compact panes tile the canvas with no gap or inset; a hairline divider
     draws each seam, and zoom fills the whole canvas."""
     page.add_init_script(
-        "localStorage.setItem('leika.settings.v4', JSON.stringify({paneStyle: 'compact'}))"
+        "localStorage.setItem('leika.settings.v4', JSON.stringify({style: 'compact'}))"
     )
     open_leika(page, leika_server.url)
     row = leika_server.panes.add_row()
@@ -394,7 +394,7 @@ def test_compact_panes_share_one_surface(leika_server, page):
     row.add_pane(pane_id="top", title="Top")
     leika_server.panes.add_column(relative_to="top").add_pane(pane_id="bottom", title="Bottom")
     expect(pane(page, "bottom")).to_be_visible()
-    expect(page.locator("html")).to_have_attribute("data-leika-pane-style", "compact")
+    expect(page.locator("html")).to_have_attribute("data-leika-style", "compact")
     assert pane_gap(page) == 0
 
     area = canvas(page)
