@@ -100,8 +100,7 @@ that aligns equal splits of two to six panes.
 The Pane style setting chooses Comfortable, separate rounded cards, or Compact,
 one surface divided by hairlines with smaller titles. A pane's title and zoom
 button overlay its content and appear while the pointer is over the pane or
-keyboard focus is in it; the Pane titles setting pins them in a row above the
-content.
+keyboard focus is in it; the Pane titles setting keeps them shown.
 
 Zoom fills the page with one pane: click its zoom button, double-click its
 title, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its title

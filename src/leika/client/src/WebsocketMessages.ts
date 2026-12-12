@@ -671,6 +671,7 @@ export interface ViewportVideoMessage {
     controls: boolean;
     sync_group: string | null;
     fps: number | null;
+    fit: "fit" | "fill" | "stretch" | null;
   };
 }
 /** A Viser pane's content.
@@ -1114,4 +1115,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "5e5ad75f5419";
+export const LEIKA_PROTOCOL = "f326477305a1";

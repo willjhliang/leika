@@ -282,6 +282,8 @@ _INVALID: dict[str, tuple[Call, Any, str]] = {
     ),
     "video": (add("video", {"a": "/a.mp4"}), TypeError, "source"),
     "video-loop": (add("video", "/a.mp4", loop=1), TypeError, "loop must"),
+    "video-fit": (add("video", "/a.mp4", fit="cover"), ValueError, "fit must"),
+    "set-video-fit": (assign("clip", "fit", "contain"), ValueError, "fit must"),
     **{f"url-{url!r}": (add("video", url), ValueError, "URLs") for url in _BAD_URLS},
     **{
         f"group-{g!r}": (add("video", "/a.mp4", sync_group=g), _BAD_GROUP_ERRORS, "sync_group")
@@ -487,12 +489,17 @@ def test_replacement_keeps_refresh_bindings_and_the_latest_metadata(
 def test_video_sources_and_group_settings(server: leika.Server, tmp_path: Path) -> None:
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"immutable media")
-    pane = server.panes.add_video(clip, sync_group="episode", fps=30)
+    pane = server.panes.add_video(clip, sync_group="episode", fps=30, fit="fill")
     assert pane._props._url.startswith("/leika-assets/")
     pane.update("/media/other.mp4")
-    assert (pane._props._url, pane.sync_group, pane.fps) == ("/media/other.mp4", "episode", 30)
-    pane.sync_group, pane.fps = None, 7.5
-    assert (pane.sync_group, pane.fps) == (None, 7.5)
+    assert (pane._props._url, pane.sync_group, pane.fps, pane.fit) == (
+        "/media/other.mp4",
+        "episode",
+        30,
+        "fill",
+    )
+    pane.sync_group, pane.fps, pane.fit = None, 7.5, None
+    assert (pane.sync_group, pane.fps, pane.fit) == (None, 7.5, None)
     pane.fps = None
     assert pane.fps is None
 

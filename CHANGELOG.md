@@ -126,7 +126,7 @@ Items marked breaking need call sites updated.
 - Workspace: panes are cards in the style of the Rex terminal app, each with
   its title in a pill, which drags the pane, and a round zoom button beside
   it, sized like the control panel header's and shown on hover or, with the
-  Pane titles setting, in a row above the content.
+  Pane titles setting, always.
   Settings gain a Pane style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines. The control panel's frame
   follows the same style, with equal margins on every side: its header leads
@@ -137,10 +137,13 @@ Items marked breaking need call sites updated.
   option. Pane boundaries snap to a grid that aligns
   equal splits of two to six panes, and only the resize cursor marks the gap
   between two panes.
+- Panes (breaking): `ImageFit` is renamed `ContentFit`, and the Image fit
+  setting is now Content fit, which video panes follow too; `add_video()`,
+  `set_video()` and `VideoPaneHandle.fit` take a `fit` as images do.
 - Command palette: it opens from a button in the panel header rather than
   from Settings, and its search ranks commands with cmdk's built-in matching.
 - Browser storage: display settings move to a new storage key, so each
-  browser's saved theme, accent, image fit and pane-title choices reset once,
+  browser's saved theme, accent, content fit and pane-title choices reset once,
   as does the colour picker's remembered output format. Pane layouts saved by
   Leika 0.3 (version 2) are no longer migrated, so such a default page starts
   once from its creation-time placement.

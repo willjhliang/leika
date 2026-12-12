@@ -1,5 +1,5 @@
 import React from "react";
-import { IMAGE_FIT_OBJECT_FIT, type ImageFit } from "../ClientSettings";
+import { type ContentFit, OBJECT_FIT } from "../ClientSettings";
 import { MediaImage } from "../components/MediaImage";
 import { useObjectUrl } from "../components/useObjectUrl";
 import { Spinner } from "../components/ui/spinner";
@@ -62,16 +62,23 @@ export function PaneContent({ pane }: { pane: ViewportPane }) {
   }
 }
 
+/** The CSS `object-fit` for a pane's image or video: the fit the app named,
+ * or else the viewer's Content fit setting. */
+function useObjectFit(fit: ContentFit | null) {
+  const preferred = useViewer().useSettings((state) => state.contentFit);
+  return OBJECT_FIT[fit ?? preferred];
+}
+
 /** A picture filling its pane. An update changes the source of one
  * persistent `img`, which keeps showing the previous frame until the next
- * has loaded. A fit the app named wins over the viewer's setting. */
+ * has loaded. */
 function PaneImage(props: {
   data: BlobPart;
   type: string;
   title: string;
-  fit: ImageFit | null;
+  fit: ContentFit | null;
 }) {
-  const preferredFit = useViewer().useSettings((state) => state.imageFit);
+  const objectFit = useObjectFit(props.fit);
   const url = useObjectUrl(props.data, props.type);
   return (
     <MediaImage
@@ -79,7 +86,7 @@ function PaneImage(props: {
       alt={props.title}
       draggable={false}
       className="block size-full bg-(--leika-media-background) select-none"
-      style={{ objectFit: IMAGE_FIT_OBJECT_FIT[props.fit ?? preferredFit] }}
+      style={{ objectFit }}
     />
   );
 }
@@ -147,6 +154,7 @@ const VideoPane = React.memo(function VideoPane({
   const ref = React.useRef<HTMLVideoElement>(null);
   const [error, setError] = React.useState(false);
   const { paneId, props: options } = pane;
+  const objectFit = useObjectFit(options.fit);
   // A player hidden behind another pane's zoom pauses like an offscreen one,
   // and catches up when the zoom ends.
   const hiddenByZoom = viewer.useViewport((state) => {
@@ -184,7 +192,8 @@ const VideoPane = React.memo(function VideoPane({
         preload="auto"
         onError={() => setError(true)}
         onLoadedData={() => setError(false)}
-        className="block size-full bg-(--leika-media-background) object-contain"
+        className="block size-full bg-(--leika-media-background)"
+        style={{ objectFit }}
       />
       {/* A group's bar is its `add_video_controls` row in the panel. */}
       {options.controls && options.sync_group === null && (

@@ -59,6 +59,6 @@ Types
 
 .. autodata:: PaneId
 
-.. autodata:: ImageFit
+.. autodata:: ContentFit
 
 .. autodata:: PaneLoading

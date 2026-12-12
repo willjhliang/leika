@@ -137,6 +137,7 @@ describe("panes", () => {
         controls: true,
         sync_group: null,
         fps: null,
+        fit: null,
       },
     });
     const layout = state().pages[MAIN].layout;

@@ -37,7 +37,7 @@ const custom: ClientSettings = {
   darkMode: true,
   showPaneTitles: true,
   accentColor: "rgb(10, 20, 30)",
-  imageFit: "fill",
+  contentFit: "fill",
   paneStyle: "compact",
 };
 
@@ -47,7 +47,7 @@ describe("client settings", () => {
       darkMode: null,
       showPaneTitles: false,
       accentColor: null,
-      imageFit: "fit",
+      contentFit: "fit",
       paneStyle: "comfortable",
     });
     for (const storage of [memory(), null, refusing])
@@ -63,7 +63,7 @@ describe("client settings", () => {
         darkMode: "yes",
         showPaneTitles: 1,
         accentColor: 7,
-        imageFit: "contain",
+        contentFit: "contain",
         paneStyle: "cozy",
       },
       {},
@@ -91,7 +91,7 @@ describe("client settings", () => {
     const storage = memory();
     const settings = createClientSettings(storage);
     settings.set({ darkMode: true, accentColor: "rgb(10, 20, 30)" });
-    settings.set({ showPaneTitles: true, imageFit: "fill" });
+    settings.set({ showPaneTitles: true, contentFit: "fill" });
     settings.set({ paneStyle: "compact" });
     expect([...storage.values.keys()]).toEqual([KEY]);
     expect(createClientSettings(storage).get()).toEqual(custom);

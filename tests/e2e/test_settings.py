@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import READY, box, open_leika, wait_for_scheme, wait_until
+from .utils import CLIP, READY, box, open_leika, wait_for_scheme, wait_until
 
 TRIGGER = "[data-leika-settings-trigger]"
 PANE = "[data-leika-settings-pane]"
@@ -138,28 +138,35 @@ def test_the_gear_and_badge_reach_the_docked_and_mobile_chromes(leika_server, gu
     expect(handle).to_have_attribute("aria-expanded", "true")
 
 
-def test_image_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page):
-    """Fit applies to panes that did not ask for one. Titles, off by default,
-    overlay each pane's content and show only while the pointer is over their
-    pane or keyboard focus is inside them; on, they are a row above it."""
+def test_content_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page):
+    """Content fit applies to image and video panes that did not ask for one.
+    Titles, off by default, overlay each pane's content and show only while the
+    pointer is over their pane or keyboard focus is inside them; on, they always
+    show, still over the content."""
     row = leika_server.panes.add_row()
     row.add_image(np.zeros((24, 32, 3), dtype=np.uint8), pane_id="left", title="Left")
     pinned = row.add_image(
         np.full((24, 32, 3), 255, dtype=np.uint8), pane_id="right", title="Right", fit="fill"
     )
+    video = row.add_video(CLIP, pane_id="video", title="Video", autoplay=False)
     free_image = leika_page.locator('[data-viewport-pane-content="left"] img')
     pinned_image = leika_page.locator('[data-viewport-pane-content="right"] img')
+    player = leika_page.locator('[data-viewport-pane-content="video"] video')
     # The default is Fit, CSS `contain`; Python's "fill" is CSS `cover`.
     expect(free_image).to_have_css("object-fit", "contain")
+    expect(player).to_have_css("object-fit", "contain")
     expect(pinned_image).to_have_css("object-fit", "cover")
-    choose(leika_page, open_settings(leika_page), "image-fit", "Stretch")
+    choose(leika_page, open_settings(leika_page), "content-fit", "Stretch")
     close_settings(leika_page)
     expect(free_image).to_have_css("object-fit", "fill")
+    expect(player).to_have_css("object-fit", "fill")
     expect(pinned_image).to_have_css("object-fit", "cover")
     pinned.fit = None
+    video.fit = "fill"
     expect(pinned_image).to_have_css("object-fit", "fill")
+    expect(player).to_have_css("object-fit", "cover")
     stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v4')")
-    assert '"imageFit":"stretch"' in stored
+    assert '"contentFit":"stretch"' in stored
 
     hovered = leika_page.locator('[data-viewport-pane-title="left"]')
     other = leika_page.locator('[data-viewport-pane-title="right"]')
@@ -198,12 +205,12 @@ def test_image_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page)
     leika_page.keyboard.press("Tab")
     expect(hovered).to_have_css("opacity", "1")
 
-    # On, every header is a row above its content.
+    # On, every title shows, and still overlays its content.
     toggle_titles()
     expect(hovered).to_have_css("opacity", "1")
     expect(other).to_have_css("opacity", "1")
-    bar = box(hovered)
-    assert abs(content_top() - (bar["y"] + bar["height"])) < 1
+    assert abs(content_top() - pane["y"]) < 1
+    assert abs(box(hovered)["y"] - pane["y"]) < 1
 
     toggle_titles()
     expect(hovered).to_have_css("opacity", "0")

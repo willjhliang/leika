@@ -6,20 +6,21 @@ import { persisted, type PersistedStorage } from "./utils/persisted";
 const CHOICES = {
   /** `null` follows the OS preference. */
   darkMode: [null, true, false],
-  /** Off, a pane's header overlays its content and shows on hover or keyboard
-   * focus; on, it is a row above the content. */
+  /** A pane's title and zoom button overlay its content and show on hover
+   * or keyboard focus; on, they always show. */
   showPaneTitles: [false, true],
-  /** How image panes size themselves when Python did not say. Fitting crops
-   * and distorts nothing, the safe default for data. */
-  imageFit: ["fit", "fill", "stretch"],
+  /** How image and video panes size their content when Python did not say.
+   * Fitting crops and distorts nothing, the safe default for data. */
+  contentFit: ["fit", "fill", "stretch"],
   /** Comfortable panes are separate rounded cards; compact panes share one
    * surface divided by hairlines, with shorter headers. */
   paneStyle: ["comfortable", "compact"],
 } as const;
 type Choices = typeof CHOICES;
 
-/** How an image is sized in its box, as Python's `ImageFit` names it. */
-export type ImageFit = Choices["imageFit"][number];
+/** How an image or video is sized in its pane, as Python's `ContentFit`
+ * names it. */
+export type ContentFit = Choices["contentFit"][number];
 export type PaneStyle = Choices["paneStyle"][number];
 
 /** Display preferences stored in this browser. Python's theme and the
@@ -33,11 +34,11 @@ export type ClientSettings = {
 
 /** The CSS keyword for each fit. The vocabularies disagree on "fill": filling
  * the box is CSS `cover`, and CSS `fill` stretches. */
-export const IMAGE_FIT_OBJECT_FIT = {
+export const OBJECT_FIT = {
   fit: "contain",
   fill: "cover",
   stretch: "fill",
-} as const satisfies Record<ImageFit, string>;
+} as const satisfies Record<ContentFit, string>;
 
 /** One key for every app: these are the browser's preferences. The payload is
  * written whole, defaults included, so a field whose meaning or default

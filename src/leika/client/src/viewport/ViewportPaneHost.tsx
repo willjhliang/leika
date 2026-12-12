@@ -76,8 +76,6 @@ export function ViewportPaneHost({
   const title = pane.props.title;
   const loading = pane.refreshPending !== undefined || pane.props.loading;
   const zoomed = zoom === "zoomed";
-  // The header control's height, with a 4px margin above and below.
-  const headerHeight = compact ? 32 : 36;
   const ZoomIcon = zoomed ? Minimize2 : Maximize2;
 
   return (
@@ -121,9 +119,6 @@ export function ViewportPaneHost({
       <div
         data-viewport-pane-content={paneId}
         className="absolute inset-0 overflow-hidden"
-        // With titles on, the header is a row above the content; off, it
-        // overlays the content.
-        style={{ top: placed && showTitles ? headerHeight : 0 }}
       >
         <div
           data-viewport-pane-renderer
@@ -155,15 +150,14 @@ export function ViewportPaneHost({
         <div
           data-viewport-pane-header={paneId}
           data-viewport-pane-title={paneId}
-          // No strip of its own: a title pill, which is the drag handle, and
-          // a round zoom button beside it, over the content or in the row
-          // above it.
+          // Over the content's top-left corner: a title pill, which is the
+          // drag handle, and a round zoom button beside it.
           className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-1 px-1 select-none",
-            // A drag hides it: the drag preview stands in for it. Hidden
-            // titles reveal while the pointer is over the pane, and on
-            // keyboard focus but not a click's, so they close once the
-            // pointer leaves.
+            "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-1 p-1 select-none",
+            // A drag hides it: the drag preview stands in for it. Otherwise
+            // it shows while the pointer is over the pane and on keyboard
+            // focus but not a click's, so it closes once the pointer leaves;
+            // the Pane titles setting keeps it shown.
             isDragging
               ? "opacity-0"
               : showTitles
@@ -171,7 +165,6 @@ export function ViewportPaneHost({
                 : "opacity-0 group-hover/pane:opacity-100 has-[:focus-visible]:opacity-100",
           )}
           style={{
-            height: headerHeight,
             transition: geometryTransition && `opacity ${FADE_MS}ms ease-out`,
           }}
         >

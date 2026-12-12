@@ -328,11 +328,11 @@ function SettingsRows() {
         />
       </PanelRow>
       <SelectRow
-        name="image-fit"
-        label="Image fit"
+        name="content-fit"
+        label="Content fit"
         options={["fit", "fill", "stretch"]}
-        value={settings.imageFit}
-        onChange={(imageFit) => set({ imageFit })}
+        value={settings.contentFit}
+        onChange={(contentFit) => set({ contentFit })}
       />
       {/* The client's version is the server's: the server refuses any other. */}
       <Footnote>

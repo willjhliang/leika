@@ -32,9 +32,10 @@ if TYPE_CHECKING:
     from ._server import Server
 
 
-ImageFit: TypeAlias = Literal["fit", "fill", "stretch"]
-"""How an image is sized in its pane: "fit" shows all of it, "fill" covers the
-pane and crops (CSS ``cover``), and "stretch" distorts it to the pane's shape."""
+ContentFit: TypeAlias = Literal["fit", "fill", "stretch"]
+"""How an image or video is sized in its pane: "fit" shows all of it, "fill"
+covers the pane and crops (CSS ``cover``), and "stretch" distorts it to the
+pane's shape."""
 Placement: TypeAlias = Literal["left", "right", "top", "bottom"]
 PaneLoading: TypeAlias = bool | str
 """A pane's loading overlay: False hides it, True shows the loading indicator,
@@ -77,10 +78,10 @@ def _loading(value: object) -> PaneLoading:
     return cast(bool, value)
 
 
-def _fit(value: object) -> ImageFit | None:
+def _fit(value: object) -> ContentFit | None:
     if value is not None and (type(value) is not str or value not in ("fit", "fill", "stretch")):
         raise ValueError("fit must be 'fit', 'fill', 'stretch', or None.")
-    return cast("ImageFit | None", value)
+    return cast("ContentFit | None", value)
 
 
 def _sync_group(value: str | None) -> str | None:
@@ -507,7 +508,7 @@ class PaneHandle:
         *,
         format: Literal["auto", "png", "jpeg"] = "auto",
         jpeg_quality: int | None = None,
-        fit: ImageFit | None = None,
+        fit: ContentFit | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
         """Show an image, replacing the pane's content. Arguments are as for
@@ -525,11 +526,12 @@ class PaneHandle:
         controls: bool = True,
         sync_group: str | None = None,
         fps: float | None = None,
+        fit: ContentFit | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
         """Show a video, replacing the pane's content. Arguments are as for
         :meth:`Panes.add_video`, but ``loading`` None keeps the current overlay."""
-        settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps)
+        settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps, fit)
         self._publish(VideoPaneHandle, source, settings, loading)
 
     def set_matplotlib(self, figure: Any, *, loading: PaneLoading | None = None) -> None:
@@ -556,7 +558,21 @@ class PaneHandle:
         self._publish(ViserPaneHandle, target, ViserPaneHandle._validate(minimize_gui), loading)
 
 
-class ImagePaneHandle(PaneHandle):
+class _FittedPaneHandle(PaneHandle):
+    """A pane whose content is sized by a :data:`ContentFit`."""
+
+    @property
+    def fit(self) -> ContentFit | None:
+        """How the content is sized in its pane; None follows the viewer's own
+        "Content fit" setting."""
+        return self._read(lambda: self._props.fit)
+
+    @fit.setter
+    def fit(self, value: ContentFit | None) -> None:
+        self._set_prop("fit", _fit(value), setting=True)
+
+
+class ImagePaneHandle(_FittedPaneHandle):
     """An image pane."""
 
     _props_type = _messages.ViewportImageProps
@@ -591,16 +607,6 @@ class ImagePaneHandle(PaneHandle):
         """Requested image encoding."""
         return self._read(lambda: self._settings["format"])
 
-    @property
-    def fit(self) -> ImageFit | None:
-        """How the image is sized in its pane; None follows the viewer's own
-        "Image fit" setting."""
-        return self._read(lambda: self._props.fit)
-
-    @fit.setter
-    def fit(self, value: ImageFit | None) -> None:
-        self._set_prop("fit", _fit(value), setting=True)
-
     def update(
         self,
         image: np.ndarray,
@@ -621,7 +627,7 @@ class ImagePaneHandle(PaneHandle):
         self._publish(ImagePaneHandle, image, None, loading, frame)
 
 
-class VideoPaneHandle(PaneHandle):
+class VideoPaneHandle(_FittedPaneHandle):
     """A browser-native video player. Media travels over HTTP, not the websocket."""
 
     _props_type = _messages.ViewportVideoProps
@@ -636,6 +642,7 @@ class VideoPaneHandle(PaneHandle):
         controls: object,
         sync_group: str | None,
         fps: float | None,
+        fit: object,
     ) -> dict[str, Any]:
         return {
             "autoplay": _bool(autoplay, "autoplay"),
@@ -644,6 +651,7 @@ class VideoPaneHandle(PaneHandle):
             "controls": _bool(controls, "controls"),
             "sync_group": _sync_group(sync_group),
             "fps": _fps(fps),
+            "fit": _fit(fit),
         }
 
     @staticmethod
@@ -890,7 +898,7 @@ class _PaneAdder:
         *,
         format: Literal["auto", "png", "jpeg"] = "auto",
         jpeg_quality: int | None = None,
-        fit: ImageFit | None = None,
+        fit: ContentFit | None = None,
         **kwargs: Unpack[PaneOptions],
     ) -> ImagePaneHandle:
         """Add an image pane.
@@ -901,7 +909,7 @@ class _PaneAdder:
             format: Transport encoding; "auto" sends RGB as JPEG and RGBA as PNG.
             jpeg_quality: JPEG quality from 0 to 100; 85 by default.
             fit: How the image is sized in its pane; None follows the viewer's own
-                "Image fit" setting.
+                "Content fit" setting.
             **kwargs: See :class:`PaneOptions`; the title is "Image" by default.
         """
         settings = ImagePaneHandle._validate(format, jpeg_quality, fit)
@@ -953,6 +961,7 @@ class _PaneAdder:
         controls: bool = True,
         sync_group: str | None = None,
         fps: float | None = None,
+        fit: ContentFit | None = None,
         **kwargs: Unpack[PaneOptions],
     ) -> VideoPaneHandle:
         """Add a browser-native video player.
@@ -973,9 +982,11 @@ class _PaneAdder:
             sync_group: Shared playback group, or None to play alone.
             fps: Source frame rate, which enables frame stepping; give every member
                 of a group the same rate.
+            fit: How the video is sized in its pane; None follows the viewer's own
+                "Content fit" setting.
             **kwargs: See :class:`PaneOptions`; the title is "Video" by default.
         """
-        settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps)
+        settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps, fit)
         return self._add(VideoPaneHandle, source, settings, **{"title": "Video", **kwargs})
 
     def add_viser(

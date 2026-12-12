@@ -1051,7 +1051,7 @@ class ViewportImageProps(ViewportEmptyProps):
     _data: bytes
     _format: Literal["jpeg", "png"]
     fit: Optional[Literal["fit", "fill", "stretch"]]
-    """How the image is sized; None follows the viewer's "Image fit" setting."""
+    """How the image is sized; None follows the viewer's "Content fit" setting."""
 
 
 class _PageScopedMessage(Message):
@@ -1136,6 +1136,8 @@ class ViewportVideoProps(ViewportEmptyProps):
     controls: bool
     sync_group: str | None
     fps: float | None
+    fit: Optional[Literal["fit", "fill", "stretch"]]
+    """How the video is sized; None follows the viewer's "Content fit" setting."""
 
 
 @dataclasses.dataclass
