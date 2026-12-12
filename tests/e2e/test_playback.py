@@ -86,13 +86,13 @@ def test_playback_rows_keep_their_layout_and_show_a_short_rate(leika_server, lei
     waits for a timeline; and the time takes the width of the duration, so the
     seek bar holds its width as the time gains digits."""
     page = leika_page
-    labelled = leika_server.gui.add_playback("Long run", duration=0, speed=25 / 30)
+    labeled = leika_server.gui.add_playback("Long run", duration=0, speed=25 / 30)
     bar = leika_server.gui.add_playback(duration=3600)
     speed = page.get_by_role("combobox", name="Long run playback speed", exact=True)
     expect(speed.locator('[data-slot="select-value"]')).to_have_text("0.833×")
     loop = page.get_by_role("button", name="Loop Long run", exact=True)
     expect(loop).to_be_disabled()
-    labelled.update(duration=10)
+    labeled.update(duration=10)
     expect(loop).to_be_enabled()
 
     seek = page.get_by_role("slider", name="Seek", exact=True)

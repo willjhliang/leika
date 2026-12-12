@@ -66,7 +66,7 @@ export function useRunPlacement(
   const firstLineEnd = (starts[1] ?? count) - 1;
   const lastLineStart = starts[starts.length - 1];
   // Important, over each control's own rounding. Opening a line, a control
-  // has no neighbour to its left to share an edge with.
+  // has no neighbor to its left to share an edge with.
   return (index) =>
     [
       index === 0 ? "rounded-tl-lg!" : "rounded-tl-none!",

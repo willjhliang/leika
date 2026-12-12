@@ -17,7 +17,7 @@ export function defaultMarks(min: number, max: number): SliderMark[] {
 /** How wide each mark's label may be, as a percentage of the track.
  *
  * A label at position p is pulled back by p% of its width, so it reaches
- * (100 - p)% of its width to the right and p% to the left. Neighbours keep
+ * (100 - p)% of its width to the right and p% to the left. Neighbors keep
  * their natural widths unless their reaches overlap; then the gap between
  * them is split in proportion to what each wanted. `positions` are 0..100 in
  * any order; `naturalWidths` are content widths in the same units. */

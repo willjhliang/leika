@@ -170,7 +170,7 @@ def test_a_mark_travels_with_its_entry(mark, gui, leika_page):
 
 def test_no_box_is_caught_half_filled_when_an_entry_lands(gui, leika_page):
     """Rows are keyed by place, so a reorder rewrites what each holds; a box
-    easing between colours would show one item's tick on another. The two
+    easing between colors would show one item's tick on another. The two
     "Write" entries rule out keying rows by their words instead."""
     items = gui.add_list(
         "Tasks", [("Write", True), ("Write", False), ("Ship", False)], mark="check"

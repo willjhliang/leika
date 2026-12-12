@@ -30,7 +30,7 @@ export function ViewportDivider({
   const [back, forward] = vertical
     ? ["ArrowLeft", "ArrowRight"]
     : ["ArrowUp", "ArrowDown"];
-  // On the grid line, the strip's centre. Where the strip starts at a
+  // On the grid line, the strip's center. Where the strip starts at a
   // crossing seam, the seam starts a pixel later so the two never overlap.
   const seam = vertical
     ? { left: "50%", width: 1, top: divider.nodeRect.y > 0 ? 1 : 0, bottom: 0 }

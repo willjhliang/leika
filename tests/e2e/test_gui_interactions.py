@@ -320,7 +320,7 @@ def test_forms_open_from_one_row_into_a_popout_or_send_from_a_mini_row(gui, leik
     assert triggers.nth(1).locator("xpath=ancestor::*[@data-leika-gui-row]").count() == 0
 
 
-def test_a_popup_opens_folder_like_contents_from_a_labelled_row(gui, leika_page):
+def test_a_popup_opens_folder_like_contents_from_a_labeled_row(gui, leika_page):
     with gui.add_folder("Render options", popup=True) as popup:
         axes = gui.add_checkbox("Show axes", initial_value=True)
         with gui.add_folder("Advanced"):
@@ -666,7 +666,7 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
         hint="Playback speed",
     )
     gui.add_button("Go", label="Run", hint="Starts the run")
-    gui.add_button("Unlabelled", hint="Runs alone")
+    gui.add_button("Unlabeled", hint="Runs alone")
     gui.add_upload_button("Import", icon=leika.Icon.UPLOAD)
     gui.add_button(("Start", "Stop"), label="Capture", hint="Records frames")
     with gui.add_folder("Render options", popup=True):
@@ -677,11 +677,23 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
     tabs = gui.add_tab_group()
     with tabs.add_tab("Alpha"):
         gui.add_checkbox("Inside", True)
-    gui.add_color("Tint", (20, 90, 210, 45))
+    gui.add_color("Tint", (20, 90, 210, 45), hint="Overlay color")
+    gui.add_dropdown("Quality", ("Draft", "Final"), hint="Trades speed for detail")
+    gui.add_dropdown("Camera", ("Front", "Side"), searchable=True, hint="Names the view")
+    gui.add_text("Title", "Untitled", hint="Shown above the plot")
+    gui.add_text("Notes", "", multiline=True, hint="Kept with the run")
 
     expect(page.get_by_role("checkbox", name="Animate")).to_have_accessible_description(
         "Animate the scene"
     )
+    for name, hint in (
+        ("Tint", "Overlay color"),
+        ("Quality", "Trades speed for detail"),
+        ("Camera", "Names the view"),
+        ("Title", "Shown above the plot"),
+        ("Notes", "Kept with the run"),
+    ):
+        expect(page.get_by_label(name, exact=True)).to_have_accessible_description(hint)
     expect(page.get_by_role("spinbutton", name="Frequency")).to_have_accessible_description(
         "In hertz"
     )
@@ -697,7 +709,7 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
     # Its row label, like every other, takes the keyboard to the control.
     find_gui_row(page, "Speed").locator("label").click()
     expect(thumb).to_be_focused()
-    expect(page.get_by_role("button", name="Unlabelled")).to_have_accessible_description(
+    expect(page.get_by_role("button", name="Unlabeled")).to_have_accessible_description(
         "Runs alone"
     )
     for row, hint in (("Run", "Starts the run"), ("Capture", "Records frames")):
@@ -829,7 +841,7 @@ def test_visibility_toggles_uniformly_across_element_kinds(gui, leika_page):
                 expect(locator).to_have_count(0)
 
 
-# Counts, per copy of a labelled image, the samples where it was not the
+# Counts, per copy of a labeled image, the samples where it was not the
 # original node and the times its source changed.
 WATCH_IMAGE_CONTINUITY = """label => new Promise(resolve => {
     const copies = () => {
@@ -1409,7 +1421,7 @@ def test_a_list_shows_its_controls_to_the_row_being_worked_on(gui, leika_page):
     look_away()
     assert showing_controls(page) == []
 
-    # A focused box lifts itself over its neighbours, and once covered its own
+    # A focused box lifts itself over its neighbors, and once covered its own
     # controls, swallowing their clicks.
     page.get_by_label("Items entry 2").click()
     page.keyboard.type("!")

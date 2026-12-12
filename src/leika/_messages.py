@@ -1000,7 +1000,8 @@ GuiListMessage = _component_message(
 class GuiDropdownProps(GuiBaseProps):
     options: Tuple[str, ...]
     searchable: bool
-    """Whether the open dropdown has a search box."""
+    """Whether the open dropdown has a search box. A list of more than 100
+    options always has one, and shows its first 100 matches."""
 
 
 GuiDropdownMessage = _component_message(GuiDropdownProps, str)

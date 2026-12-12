@@ -32,7 +32,8 @@ export interface GuiState {
   /** Each nonempty container's children in display order, page roots
    * included. A list keeps its identity until its order changes. */
   childrenFromContainerUuid: { [containerUuid: string]: string[] | undefined };
-  modals: GuiModalMessage[];
+  /** Open modals in order, and those closing until their exit ends. */
+  modals: GuiModal[];
   /** Each tab group's tabs, in order. */
   tabsFromGroupUuid: { [groupUuid: string]: GuiTab[] | undefined };
   /** The latest form submit, as its form's UUID and a rising count. A form's
@@ -57,6 +58,10 @@ export interface GuiState {
    * so it replaces the old one at once. */
   replay: "streaming" | "retained" | "complete";
 }
+
+/** A modal, `closing` once Python has removed it: it keeps its controls
+ * through its exit, and goes with them by `dropModal`. */
+export type GuiModal = GuiModalMessage & { closing?: boolean };
 
 /** One tab of a tab group: the container it shows, and its label and icon. */
 export type GuiTab = Pick<GuiTabMessage, "uuid" | "props">;
@@ -177,6 +182,8 @@ export function createGuiState() {
   const tabOwnerFromUuid = new Map<string, string>();
   // Membership in insertion order, which breaks ties between equal orders.
   const membersFromContainerUuid = new Map<string, Set<string>>();
+  // Each closing modal's removal, applied once its exit ends.
+  const modalRemovals = new Map<string, GuiRemoveMessage>();
 
   const apply = (messages: readonly GuiStateMessage[]) => {
     if (messages.length === 0) return;
@@ -200,7 +207,7 @@ export function createGuiState() {
       for (const container of [from, to])
         if (container !== undefined) reordered.add(container);
     };
-    let modals: Map<string, GuiModalMessage> | undefined;
+    let modals: Map<string, GuiModal> | undefined;
     const editModals = () =>
       (modals ??= new Map(state.modals.map((modal) => [modal.uuid, modal])));
 
@@ -251,15 +258,18 @@ export function createGuiState() {
           if ("order" in message.updates) reordered.add(current.container_uuid);
           break;
         }
-        case "GuiRemoveMessage":
-          // A modal closes through the same removal as any container.
-          if (
-            modals?.has(message.uuid) ??
-            state.modals.some((modal) => modal.uuid === message.uuid)
-          )
-            editModals().delete(message.uuid);
-          remove([...message.removed_uuids, message.uuid]);
+        case "GuiRemoveMessage": {
+          const modal = modals
+            ? modals.get(message.uuid)
+            : state.modals.find(({ uuid }) => uuid === message.uuid);
+          if (modal === undefined)
+            remove([...message.removed_uuids, message.uuid]);
+          else {
+            editModals().set(message.uuid, { ...modal, closing: true });
+            modalRemovals.set(message.uuid, message);
+          }
           break;
+        }
         case "GuiTabMessage":
         case "GuiTabUpdateMessage": {
           const tab = { uuid: message.uuid, props: message.props };
@@ -334,6 +344,7 @@ export function createGuiState() {
     store.set(connectionGuiState);
     tabOwnerFromUuid.clear();
     membersFromContainerUuid.clear();
+    modalRemovals.clear();
     configStore.clear();
   };
   /** Show the new connection's GUI in place of a retained one. */
@@ -351,6 +362,15 @@ export function createGuiState() {
     applyMessages: (messages: readonly GuiStateMessage[]) => {
       if (store.get().replay === "retained") held.push(...messages);
       else apply(messages);
+    },
+    /** Remove a modal once its exit has ended. One Python closed takes its
+     * controls with it; a dismissed one's go when Python's removal arrives. */
+    dropModal: (uuid: string) => {
+      const { modals } = store.get();
+      store.set({ modals: modals.filter((modal) => modal.uuid !== uuid) });
+      const removal = modalRemovals.get(uuid);
+      modalRemovals.delete(uuid);
+      if (removal !== undefined) apply([removal]);
     },
     /** Apply a local edit, ahead of the message that reports it to Python. */
     updateGuiProps: (uuid: string, updates: Record<string, unknown>) =>

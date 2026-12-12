@@ -132,7 +132,7 @@ export function ViewportPaneHost({
                 `opacity ${FADE_MS}ms ease-out`,
                 `visibility ${FADE_MS}ms`,
                 // The zoomed card rises at once and stays above its
-                // neighbours until it has shrunk back into its slot.
+                // neighbors until it has shrunk back into its slot.
                 zoomed ? "z-index 0s" : `z-index 0s ${FADE_MS}ms`,
               ].join(", ")
             : undefined,

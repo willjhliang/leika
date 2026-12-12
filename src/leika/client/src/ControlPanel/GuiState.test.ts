@@ -234,15 +234,38 @@ describe("createGuiState", () => {
     });
   });
 
-  it("purges a modal's nested component subtree when the modal closes", () => {
+  it("keeps a closing modal's subtree until the modal drops", () => {
+    const modal = {
+      type: "GuiModalMessage",
+      uuid: "modal",
+      order: 0,
+      title: "",
+    };
     const gui = session(
-      { type: "GuiModalMessage", uuid: "modal", order: 0, title: "" },
+      modal as GuiStateMessage,
       folder("folder", "modal"),
       folder("leaf", "folder"),
     );
     gui.actions.applyMessages([removal("modal", ["folder", "leaf"])]);
+    expect(gui.store.get().modals).toEqual([{ ...modal, closing: true }]);
+    expect(gui.children("folder")).toEqual(["leaf"]);
+    gui.actions.dropModal("modal");
     expect(gui.store.get().modals).toEqual([]);
     expect(gui.configStore.get("leaf")).toBeUndefined();
+    expect(gui.store.get().childrenFromContainerUuid).toEqual({});
+  });
+
+  it("drops a dismissed modal, and its subtree on Python's removal", () => {
+    const gui = session(
+      { type: "GuiModalMessage", uuid: "modal", order: 0, title: "" },
+      folder("folder", "modal"),
+    );
+    gui.actions.dropModal("modal");
+    expect(gui.store.get().modals).toEqual([]);
+    expect(gui.children("modal")).toEqual(["folder"]);
+    gui.actions.applyMessages([removal("modal", ["folder"])]);
+    expect(gui.store.get().modals).toEqual([]);
+    expect(gui.configStore.get("folder")).toBeUndefined();
     expect(gui.store.get().childrenFromContainerUuid).toEqual({});
   });
 

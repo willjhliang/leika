@@ -61,7 +61,7 @@ def plotly_theme_templates() -> str:
     """Light and dark templates for figures that leave theming to the viewer:
     Plotly's white and dark ones, transparent so a figure sits on whatever shows
     it, with compact margins for each side a figure leaves unset, and mode bar
-    colours set outright since Plotly derives them from the paper."""
+    colors set outright since Plotly derives them from the paper."""
     import plotly.io as pio
     from plotly.utils import PlotlyJSONEncoder
 

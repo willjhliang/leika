@@ -189,7 +189,7 @@ def test_a_lone_video_that_cannot_play_says_so_in_place_of_its_bar(leika_page, l
         "Could not play this video. Check its URL and browser codec support."
     )
     expect(leika_page.get_by_role("group", name="Broken playback")).to_have_count(0)
-    # It covers the pane, its message centred, clear of the title row.
+    # It covers the pane, its message centered, clear of the title row.
     card, text = box(pane), box(alert.locator("span"))
     assert box(alert) == card
     assert abs(text["y"] + text["height"] / 2 - card["y"] - card["height"] / 2) <= 1

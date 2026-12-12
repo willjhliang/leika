@@ -100,8 +100,8 @@ def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(gui, 
     expect(trigger(leika_page, "Disabled color")).to_be_disabled()
     expect(find_gui_row(leika_page, "Disabled color")).to_have_attribute("data-disabled", "true")
 
-    # Hue is picker state: a grey has none to recover, and hue 360 is the red
-    # of hue 0, so a slider reading its position off the RGB was dead on greys
+    # Hue is picker state: a gray has none to recover, and hue 360 is the red
+    # of hue 0, so a slider reading its position off the RGB was dead on grays
     # and jumped to the far left at the far right.
     accent_picker = open_picker(leika_page, "Accent")
     hue = accent_picker.get_by_role("slider", name="Hue")
@@ -111,7 +111,7 @@ def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(gui, 
         hue.press("ArrowRight")
     expect(hue).to_have_attribute("aria-valuenow", "5")
     assert accent.value == (38, 38, 38)
-    # Saturating keeps the hue chosen on the grey.
+    # Saturating keeps the hue chosen on the gray.
     click_selection_corner(accent_picker.locator("[data-leika-color-selection]"))
     wait_until(lambda: accent.value[0] > accent.value[2])
     expect(hue).to_have_attribute("aria-valuenow", "5")

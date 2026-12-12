@@ -70,7 +70,7 @@ def _webp_size(data: bytes) -> tuple[int, int] | None:
 
 def _jpeg_size(data: bytes) -> tuple[int, int] | None:
     """Step through the segments by their lengths to the frame header, which
-    can sit behind tens of kilobytes of EXIF or colour profile."""
+    can sit behind tens of kilobytes of EXIF or color profile."""
     at = 2
     while at + 3 < len(data):
         if data[at] != 0xFF:

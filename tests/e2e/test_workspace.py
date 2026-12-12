@@ -506,7 +506,7 @@ def test_compact_panes_share_one_surface(leika_server, page):
 
     area = canvas(page)
     left, top, bottom = (box(pane(page, name)) for name in ("left", "top", "bottom"))
-    # No outer inset, and neighbours abut.
+    # No outer inset, and neighbors abut.
     assert area == box(page.locator("[data-viewport-workspace]"))
     assert left["x"] == area["x"] and left["y"] == area["y"]
     assert top["x"] + top["width"] == area["x"] + area["width"]

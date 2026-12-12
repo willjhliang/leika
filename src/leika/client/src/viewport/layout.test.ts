@@ -356,7 +356,7 @@ describe("grid geometry", () => {
       expect(Object.values(rect).every(Number.isInteger)).toBe(true);
   });
 
-  it("insets each card by half the pane gap, and centres divider strips on their line", () => {
+  it("insets each card by half the pane gap, and centers divider strips on their line", () => {
     const { grid, panes, dividers } = measure(nested, 960, 700);
     expect(cardStyle(panes.video, grid)).toMatchObject({
       left: "calc(480px + var(--leika-pane-gap) / 2)",

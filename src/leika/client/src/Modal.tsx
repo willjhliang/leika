@@ -1,8 +1,8 @@
 import * as React from "react";
 
 import { useViewer } from "./ViewerContext";
-import { GuiModalMessage } from "./WebsocketMessages";
 import GeneratedGuiContainer from "./ControlPanel/Generated";
+import type { GuiModal } from "./ControlPanel/GuiState";
 import {
   Dialog,
   DialogContent,
@@ -18,26 +18,36 @@ export function LeikaModal() {
   return modals.map((conf) => <GeneratedModal key={conf.uuid} conf={conf} />);
 }
 
-function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
+function GeneratedModal({ conf }: { conf: GuiModal }) {
   const viewer = useViewer();
   const popupRef = React.useRef<HTMLDivElement>(null);
-  // Opened once mounted, so Base UI plays its entrance. A dismissal closes it
-  // here at once; the server hears once the exit has played, since its
-  // removal takes the modal's controls with it.
+  // Opened once mounted, so Base UI plays its entrance. A dismissal here or
+  // Python's removal closes it, and it goes once its exit has played, its
+  // controls in it all the while.
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => setOpen(true), []);
+  const shown = open && !conf.closing;
+  // Base UI ends only an exit it has begun: one Python closed before it
+  // opened goes at once.
+  const opened = React.useRef(false);
+  React.useEffect(() => {
+    if (shown) opened.current = true;
+    else if (conf.closing && !opened.current)
+      viewer.guiActions.dropModal(conf.uuid);
+  });
   return (
     <Dialog
-      open={open}
+      open={shown}
       onOpenChange={(next) => {
-        if (!next) setOpen(false);
-      }}
-      onOpenChangeComplete={(next) => {
         if (next) return;
+        setOpen(false);
         viewer.mutable.current.sendMessage({
           type: "GuiCloseModalMessage",
           uuid: conf.uuid,
         });
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) viewer.guiActions.dropModal(conf.uuid);
       }}
     >
       {/* No z-index of its own: dialogs and their nested portals stack by
@@ -56,7 +66,8 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
         <DialogHeader className="pe-6">
           <DialogTitle>{conf.title}</DialogTitle>
         </DialogHeader>
-        <div className="-mx-4 -mb-4 min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">
+        {/* Tabular figures, as in the panel. */}
+        <div className="-mx-4 -mb-4 min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 tabular-nums">
           <GeneratedGuiContainer containerUuid={conf.uuid} />
         </div>
       </DialogContent>

@@ -64,7 +64,7 @@ describe("markLabelMaxWidths", () => {
     expect(widths[2]).toBe(100);
   });
 
-  it("reads neighbours by position rather than by the order given", () => {
+  it("reads neighbors by position rather than by the order given", () => {
     const inOrder = markLabelMaxWidths([0, 50, 100], [80, 80, 80]);
     const shuffled = markLabelMaxWidths([100, 0, 50], [80, 80, 80]);
     expect(shuffled).toEqual([inOrder[2], inOrder[0], inOrder[1]]);

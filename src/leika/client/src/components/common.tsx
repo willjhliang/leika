@@ -60,7 +60,7 @@ export function GuiInputRow({
    * whose own text is their name and which a `<label for>` would click. */
   associateLabel?: boolean;
   /** Put the label beside the first row of a stacked control rather than
-   * centred against all of it. */
+   * centered against all of it. */
   alignLabelToFirstRow?: boolean;
 }) {
   const hintId = hintIdOf(uuid, hint);

@@ -101,7 +101,7 @@ function OutputInput({
       spellCheck={false}
       autoComplete="off"
       aria-invalid={(draft !== null && read(draft) === null) || undefined}
-      // The enclosing ButtonGroup rounds the outer corners. Portalled out of
+      // The enclosing ButtonGroup rounds the outer corners. Portaled out of
       // the panel, the fields set their own tabular figures.
       className={cn(FOOTER, "min-w-0 px-2 py-0 tabular-nums", className)}
       onFocus={() => setDraft(value)}
@@ -139,7 +139,7 @@ function ColorPicker({
   const rgb = value.slice(0, 3) as color.Rgb;
   const rgbText = rgb.join(", ");
   const opacity = (value[3] / 255) * 100;
-  // A grey has no hue, and hue 360 is the red of 0, so the picker keeps the
+  // A gray has no hue, and hue 360 is the red of 0, so the picker keeps the
   // HSV it last set and derives one only for a color it did not produce.
   const [draft, setDraft] = React.useState(() => color.rgbToHsv(rgb));
   const hsv = color.colorEqual(color.hsvToRgb(draft), rgb)
@@ -413,6 +413,7 @@ function ColorPicker({
  * popover aligns to the row, since the trigger shortens when the reset shows. */
 export function ColorRow({
   id,
+  describedBy,
   value,
   alpha,
   label,
@@ -423,6 +424,8 @@ export function ColorRow({
   onValueChange,
 }: {
   id: string;
+  /** The id of the trigger's description. */
+  describedBy?: string;
   value: color.Rgba;
   /** Whether the alpha channel is edited and shown. */
   alpha: boolean;
@@ -449,6 +452,7 @@ export function ColorRow({
           render={
             <Button
               id={id}
+              aria-describedby={describedBy}
               variant="outline"
               // 3px on the left matches the swatch's inset above and below.
               className="w-full min-w-0 flex-1 justify-start pl-[3px] font-normal"

@@ -117,7 +117,7 @@ export default function ListComponent({
           value={selected < 0 ? "" : String(selected)}
           onValueChange={(next) => setMark(Number(next), true)}
           disabled={disabled}
-          // A labelled row names itself.
+          // A labeled row names itself.
           aria-label={label === null ? "Radio list" : undefined}
           className="flex w-full min-w-0 flex-col gap-0"
         >
@@ -139,7 +139,7 @@ export default function ListComponent({
               value={row[0]}
               aria-label={`${label ?? "List"} entry ${place + 1}`}
               className={cn(
-                // Focused, the box draws its border over its neighbours'.
+                // Focused, the box draws its border over its neighbors'.
                 "relative h-6 w-full text-ellipsis focus-visible:z-10",
                 // Aloft it is a box of its own, filled with the panel's surface
                 // at once (an eased fill is see-through for most of a drag);

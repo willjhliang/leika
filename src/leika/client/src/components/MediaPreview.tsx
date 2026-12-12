@@ -126,7 +126,7 @@ export function MediaPreview({
                 // making it a second scroller around the reader's.
                 "max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-auto",
                 width === undefined ? "sm:max-w-4xl" : "sm:max-w-none",
-                // Centred by margins: a transform would keep the document in
+                // Centered by margins: a transform would keep the document in
                 // a raster layer.
                 height !== undefined &&
                   "top-4 right-0 left-0 mx-auto translate-x-0 translate-y-0",

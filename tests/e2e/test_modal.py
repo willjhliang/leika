@@ -1,6 +1,6 @@
-"""Modals: a dismissal closes the modal at once and then asks Python to remove
-it, so these assert on both ends of it. test_popup_motion.py covers how
-dialogs move."""
+"""Modals: a dismissal closes the modal at once and asks Python to remove it,
+so these assert on both ends of it, and a modal Python removes plays its exit
+too. test_popup_motion.py covers how dialogs move."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def test_each_dismissal_gesture_closes_and_tears_down(leika_server, leika_page):
 
 def test_a_dismissal_closes_at_once_with_its_controls(leika_server, leika_page):
     """The modal plays its exit, controls and all, without waiting on the
-    server, and Python removes it after."""
+    server, and Python removes it."""
     page = leika_page
     modal = open_modal(leika_server, page)
     page.add_style_tag(
@@ -78,6 +78,20 @@ def test_a_dismissal_closes_at_once_with_its_controls(leika_server, leika_page):
     expect(dialog(page).get_by_role("slider")).to_be_visible()
     expect(dialog(page)).to_have_count(0)
     wait_until(lambda: modal._impl.removed, timeout=5.0)
+
+
+def test_a_modal_python_closes_plays_its_exit_with_its_controls(leika_server, leika_page):
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    modal = open_modal(leika_server, page)
+    page.add_style_tag(
+        content='[data-slot="dialog-content"] { transition-duration: 1s !important; }'
+    )
+    expect(dialog(page)).to_have_css("opacity", "1")
+    modal.close()
+    expect(dialog(page)).to_have_attribute("data-ending-style", "")
+    expect(dialog(page).get_by_role("slider")).to_be_visible()
+    expect(dialog(page)).to_have_count(0)
 
 
 def test_a_long_modal_scrolls_its_controls_under_a_fixed_title(gui, leika_page):

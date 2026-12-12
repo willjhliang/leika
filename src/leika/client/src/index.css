@@ -313,9 +313,9 @@
   }
 }
 
-/* A document's top-level blocks keep to the measure, centred. Tables take
-   the whole width, since they are read by column, but stay centred at their
-   `max-content` size. Nested media centres inside its own block. */
+/* A document's top-level blocks keep to the measure, centered. Tables take
+   the whole width, since they are read by column, but stay centered at their
+   `max-content` size. Nested media centers inside its own block. */
 @utility reading-measure {
   & > * {
     margin-inline: auto;

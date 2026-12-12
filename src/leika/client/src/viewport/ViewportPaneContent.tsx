@@ -49,7 +49,7 @@ export function PaneStatus({
   );
 }
 
-/** What a pane holds, drawn to fill it and labelled `name`. Content
+/** What a pane holds, drawn to fill it and labeled `name`. Content
  * awaiting a refresh draws nothing. */
 export function PaneContent({
   pane,

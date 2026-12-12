@@ -1390,7 +1390,8 @@ class GuiApi:
             initial_value: Starting option; the first when unset.
             searchable: Whether the open dropdown has a search box, for lists
                 too long to scan. Without one, the open list keeps the selected
-                option under the cursor.
+                option under the cursor. A list of more than 100 options always
+                has one, and shows its first 100 matches.
         """
         return self._add_control(
             GuiDropdownHandle,

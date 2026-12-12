@@ -104,7 +104,7 @@ function HeaderPopout({
   );
 }
 
-/** A labelled row on the generated GUI's label column. */
+/** A labeled row on the generated GUI's label column. */
 function PanelRow({
   label,
   htmlFor,

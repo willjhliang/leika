@@ -131,7 +131,7 @@ function DocumentContents({ headings }: { headings: DocumentHeading[] }) {
       <ul className="text-sm">
         {headings.map(({ fragment, level, text }) => (
           <li key={fragment}>
-            {/* Colour, not weight, marks it: a re-wrapping entry would move
+            {/* Color, not weight, marks it: a re-wrapping entry would move
                 the list. Focus is ringed as a document link is, inset so the
                 list's scroll edges do not clip it. */}
             <a

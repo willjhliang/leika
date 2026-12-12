@@ -137,7 +137,7 @@ export function startHoverScrollCycle({
       schedule();
     } else {
       if (position > maximum) draw(maximum);
-      // The end moved back to or behind the travelling text: rest there.
+      // The end moved back to or behind the traveling text: rest there.
       if (phase === "moving" && position >= maximum) {
         rest("end", performance.now(), PAUSE_MS);
       }

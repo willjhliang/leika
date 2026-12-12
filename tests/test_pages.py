@@ -63,8 +63,8 @@ def test_default_page_keeps_the_one_page_api_bootstrap_order_and_label(
     assert messages[order[2]] == _messages.ViewportPaneSnapshotMessage("default", pane_ids=())
 
     for label, expected in (("", "Main"), ("Overview", "Overview")):
-        with leika.Server(host="127.0.0.1", port=0, label=label, verbose=False) as labelled:
-            assert labelled.pages.default.name == expected
+        with leika.Server(host="127.0.0.1", port=0, label=label, verbose=False) as labeled:
+            assert labeled.pages.default.name == expected
     # Renaming keeps the page's ID.
     page = server.pages.default
     page.name = "Renamed"

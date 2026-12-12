@@ -14,7 +14,7 @@ import { isViewportPageReady } from "./viewport/ViewportState";
 import { LEIKA_PROTOCOL, type Message } from "./WebsocketMessages";
 
 const RETRY_INTERVAL_MS = 1000;
-/** A tunnelled port can accept a connection that never opens. */
+/** A tunneled port can accept a connection that never opens. */
 const OPEN_TIMEOUT_MS = 5000;
 /** How often a watched connection is pinged and reported on. */
 const STATS_INTERVAL_MS = 1000;

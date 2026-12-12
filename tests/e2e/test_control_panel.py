@@ -317,7 +317,7 @@ def test_a_docked_panels_header_has_no_double_click(leika_server, page):
 
 
 def test_a_coarse_pointer_gets_a_wider_resize_edge(leika_server, page):
-    """A finger gets a 24px strip on the panel's side edge, centred on it,
+    """A finger gets a 24px strip on the panel's side edge, centered on it,
     where a mouse gets 8px."""
     open_app(page, leika_server, "left")
     edge = page.get_by_test_id("control-panel-resize-right")
@@ -343,7 +343,7 @@ def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_bac
     side, leika_server, page
 ):
     """Docked, a header click collapses the panel out of the window and the
-    canvas takes its width. A button centred on that edge shows while the
+    canvas takes its width. A button centered on that edge shows while the
     pointer is near it and brings the panel back at its width. From the
     keyboard, focus passes between the header and that button."""
     open_app(page, leika_server, side)
@@ -430,15 +430,33 @@ def test_the_panel_and_the_workspace_are_landmarks_with_the_panel_first(leika_se
 
 def test_numbers_in_the_panel_keep_their_width_as_they_change(leika_server, page):
     """The panel sets figures tabular, so a live number does not move the
-    text around it as its digits change."""
+    text around it as its digits change; so do the popouts and modals that
+    show controls outside it."""
+    gui = leika_server.gui
     for digits in ("1111111111", "0000000000"):
-        leika_server.gui.add_text(None, f"Frame **{digits}**", editable=False, markdown=True)
+        gui.add_text(None, f"Frame **{digits}**", editable=False, markdown=True)
+    with gui.add_folder("Options", popup=True):
+        gui.add_number("Popup gain", 1.0)
+    with gui.add_form(label="Settings"):
+        gui.add_number("Form gain", 1.0)
     open_app(page, leika_server)
     widths = [
         box(panel(page).locator("strong", has_text=digits))["width"]
         for digits in ("1111111111", "0000000000")
     ]
     assert widths[0] == pytest.approx(widths[1], abs=0.5), widths
+
+    def figures(name: str) -> str:
+        field = page.get_by_role("spinbutton", name=name)
+        return field.evaluate("el => getComputedStyle(el).fontVariantNumeric")
+
+    for kind, name in (("popup", "Popup gain"), ("form", "Form gain")):
+        panel(page).locator(f"[data-leika-{kind}-trigger]").click()
+        assert figures(name) == "tabular-nums", kind
+        page.keyboard.press("Escape")
+    with gui.add_modal("Details"):
+        gui.add_number("Modal gain", 1.0)
+    assert figures("Modal gain") == "tabular-nums"
 
 
 def test_the_shells_icon_buttons_say_what_they_do_in_its_tooltip(leika_server, page):

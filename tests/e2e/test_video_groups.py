@@ -180,8 +180,8 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     expect(compact.get_by_role("button", name="Loop Timeline", exact=True)).to_have_attribute(
         "aria-pressed", "false"
     )
-    labelled_row = compact.locator("xpath=ancestor::*[@data-leika-gui-row]")
-    assert box(labelled_row)["height"] == 24
+    labeled_row = compact.locator("xpath=ancestor::*[@data-leika-gui-row]")
+    assert box(labeled_row)["height"] == 24
     assert box(compact)["x"] == box(page.get_by_role("textbox", name="Reference"))["x"]
     assert_fits(compact)
     compact.get_by_role("slider").focus()

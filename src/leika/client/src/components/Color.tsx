@@ -3,6 +3,7 @@ import { GuiColorMessage } from "../WebsocketMessages";
 import { ColorRow } from "./ColorPicker";
 import { colorEqual, type Rgba } from "./colorUtils";
 import { GuiInputRow } from "./common";
+import { hintIdOf } from "./hintId";
 
 /** A swatch and popover editor for an RGB color, or an RGBA one with four
  * channels. The reset restores the value Python declared the row with. */
@@ -20,6 +21,7 @@ export default function ColorComponent({
     <GuiInputRow {...{ uuid, hint, label, disabled }}>
       <ColorRow
         id={uuid}
+        describedBy={hintIdOf(uuid, hint)}
         value={alpha ? (value as Rgba) : [...value, 255]}
         alpha={alpha}
         label={label ?? "Color"}

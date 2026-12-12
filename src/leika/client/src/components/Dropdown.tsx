@@ -24,6 +24,7 @@ import {
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GuiDropdownMessage } from "../WebsocketMessages";
 import { GuiInputRow } from "./common";
+import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 
 /** The most options an open dropdown draws. Each drawn option registers with
@@ -73,6 +74,7 @@ export default function DropdownComponent({
         >
           <ComboboxTrigger
             id={uuid}
+            aria-describedby={hintIdOf(uuid, hint)}
             render={
               <Button
                 variant="outline"
@@ -105,7 +107,12 @@ export default function DropdownComponent({
         </Combobox>
       ) : (
         <Select items={items} {...shared}>
-          <SelectTrigger id={uuid} className="w-full" disabled={disabled}>
+          <SelectTrigger
+            id={uuid}
+            aria-describedby={hintIdOf(uuid, hint)}
+            className="w-full"
+            disabled={disabled}
+          >
             {/* The trigger makes its value a flex box, where no ellipsis
                 works; `block!` outranks the trigger's child selector. */}
             <SelectValue className="block! min-w-0">

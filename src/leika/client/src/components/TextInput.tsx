@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GuiTextMessage } from "../WebsocketMessages";
 import { GuiInputRow } from "./common";
+import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
@@ -29,6 +30,7 @@ export default function TextInputComponent({
   if (editable) {
     const field = {
       id: uuid,
+      "aria-describedby": hintIdOf(uuid, hint),
       value,
       disabled,
       onChange: (

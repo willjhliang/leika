@@ -47,7 +47,7 @@ def assert_status(mark: Locator, status: str, look: str) -> None:
 
 
 def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, leika_page):
-    """The mark leads the header in colour while connected with its page
+    """The mark leads the header in color while connected with its page
     ready, turns while a page replays or the connection retries (pulsing
     instead under reduced motion), and grays without a connection. No state
     moves it, a turn ends on its half turn rather than snapping back, and a

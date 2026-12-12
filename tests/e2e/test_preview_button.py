@@ -588,7 +588,7 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
 
     outer = leika_page.get_by_role("dialog", name="report.md", exact=True)
     expect(outer).to_be_visible()
-    # A tall reader is centred by margins: a transform would raster the document.
+    # A tall reader is centered by margins: a transform would raster the document.
     expect(outer).to_have_css("transform", "none")
     frame = _frame(leika_page)
     image = outer.get_by_role("img", name="Validation curve", exact=True)
@@ -1297,7 +1297,7 @@ def test_a_document_lists_its_contents_where_there_is_room_and_remembers_it_per_
     dialog.get_by_role("heading", name="Setup").evaluate(_SCROLL_TO, 0)
     expect(contents.get_by_role("link", name="Setup")).to_have_attribute("aria-current", "location")
     assert _marked(page) == ["Setup"]
-    # Colour marks the section; entries have no left rule.
+    # Color marks the section; entries have no left rule.
     styles = contents.evaluate(
         """el => ({
              marked: getComputedStyle(el.querySelector('a[aria-current]')).color,

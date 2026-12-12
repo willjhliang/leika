@@ -18,7 +18,7 @@ import {
 } from "./sliderValues";
 
 /** A slider, or with several handles a range slider, its marks under it. A
- * thumb at a labelled mark reads the label as its value. */
+ * thumb at a labeled mark reads the label as its value. */
 export default function SliderComponent(
   message: GuiSliderMessage | GuiMultiSliderMessage,
 ) {
@@ -105,7 +105,7 @@ export default function SliderComponent(
   );
 }
 
-/** A tick per mark under the track, and its label, measured so neighbouring
+/** A tick per mark under the track, and its label, measured so neighboring
  * labels share the room between them. */
 function SliderAnnotations({
   marks,

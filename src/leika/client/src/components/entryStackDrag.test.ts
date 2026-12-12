@@ -7,7 +7,7 @@ import {
   type EntryDrag,
 } from "./entryStackDrag";
 
-// Three rows 24px apart, the first centred at 20, held by its middle.
+// Three rows 24px apart, the first centered at 20, held by its middle.
 const pressed: EntryDrag = {
   entry: 0,
   origin: 20,

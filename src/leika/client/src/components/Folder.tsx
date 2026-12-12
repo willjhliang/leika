@@ -76,7 +76,8 @@ function GuiPopout({
       </GuiButtonRow>
       <PopoverContent
         align="end"
-        className={POPOUT_WIDTH_CLASS}
+        // Tabular figures, as in the panel this portal leaves.
+        className={cn(POPOUT_WIDTH_CLASS, "tabular-nums")}
         {...{ [`data-leika-${kind}-popover`]: true }}
       >
         <PopoverHeader className="sr-only">

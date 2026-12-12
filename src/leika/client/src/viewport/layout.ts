@@ -555,7 +555,7 @@ export function dropTarget(
   return null;
 }
 
-/** The nearest pane centre on the `edge` side of the source's centre. */
+/** The nearest pane center on the `edge` side of the source's center. */
 export function paneToward(
   panes: Record<string, GridRect>,
   sourcePaneId: string,
@@ -629,7 +629,7 @@ const DIVIDER_HIT = "max(var(--leika-pane-gap), var(--leika-divider-hit, 8px))";
 const linePx = (line: number, cellSize: number) => Math.round(line * cellSize);
 
 /** A grid slot's whole-pixel box within the canvas, sized from its far edge
- * so rounding cannot change the gap to its neighbours. */
+ * so rounding cannot change the gap to its neighbors. */
 export function slotPx(rect: GridRect, { cellWidth, cellHeight }: GridSpec) {
   const left = linePx(rect.x, cellWidth);
   const top = linePx(rect.y, cellHeight);
@@ -655,7 +655,7 @@ export function cardStyle(rect: GridRect, grid: GridSpec): CSSProperties {
   };
 }
 
-/** A divider's hit area: the gap strip centred on its grid line, running the
+/** A divider's hit area: the gap strip centered on its grid line, running the
  * length of the cards on either side. */
 export function dividerStyle(
   divider: Divider,

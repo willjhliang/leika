@@ -394,7 +394,7 @@ export function ControlPanelFrame() {
 }
 
 /** The way back to a panel collapsed into its docked edge: a round button
- * centred on that edge. It shows while the pointer is near the edge, has
+ * centered on that edge. It shows while the pointer is near the edge, has
  * keyboard focus, or the panel has just collapsed, and always on a screen
  * without hover. */
 function RevealButton({
@@ -443,7 +443,7 @@ function RevealButton({
       onClick={onClick}
       className={cn(
         RAISED_CONTROL_CLASS,
-        // Centred by its margins: the button's press nudge owns `translate`.
+        // Centered by its margins: the button's press nudge owns `translate`.
         "absolute inset-y-0 z-10 my-auto transition-opacity duration-150",
         edge === "left" ? "left-2" : "right-2",
         near || fresh

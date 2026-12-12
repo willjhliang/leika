@@ -43,7 +43,7 @@ def _assert_worker_gone(server: WebsockServer) -> None:
 
 
 @pytest.mark.parametrize("interruption_type", [KeyboardInterrupt, SystemExit])
-def test_start_interruption_is_signalled_and_never_waits_without_a_bound(
+def test_start_interruption_is_signaled_and_never_waits_without_a_bound(
     monkeypatch: pytest.MonkeyPatch, interruption_type: type[BaseException]
 ) -> None:
     worker_started, release_worker = threading.Event(), threading.Event()

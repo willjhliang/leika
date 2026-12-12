@@ -41,7 +41,7 @@ function GroupRun({
 /** A row of buttons. Nothing is selected: the value is the option last
  * pressed, and pressing it again is another press. Each joined run is one
  * block, and the row puts the gaps between runs. The row's label names the
- * row; unlabelled, every button reads its own text. */
+ * row; unlabeled, every button reads its own text. */
 export default function ButtonGroupComponent({
   uuid,
   props: { hint, label, disabled, options, color: colors, merge },
