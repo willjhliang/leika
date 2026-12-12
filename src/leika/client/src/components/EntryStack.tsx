@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 
 import { cn } from "@/lib/utils";
 import { prefersReducedMotion } from "../utils/motion";
-import { GuiButton } from "./common";
+import { GuiButton, HintTooltip } from "./common";
 import {
   dragLayout,
   holdEntry,
@@ -12,9 +12,10 @@ import {
   type EntryDrag,
 } from "./entryStackDrag";
 
-/** How long a row takes to travel, stepping aside or landing, and its curve. */
+/** How long a row takes to travel, stepping aside or landing, on Leika's one
+ * curve. */
 const SLIDE_MS = 150;
-const SLIDE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+const SLIDE_EASING = "var(--ease-out)";
 
 /** One row as the stack draws it, which a drag can put at odds with where its
  * entry lives. */
@@ -29,6 +30,8 @@ export type EntryRow = {
   slot: number;
   /** Off the list: in hand, or still sliding to where it was dropped. */
   aloft: boolean;
+  /** Made by Add: its field takes the keyboard as it mounts. */
+  added: boolean;
   count: number;
 };
 
@@ -80,6 +83,7 @@ export function EntryStack<T>({
       (_, place) => ids.current[place] ?? minted.current++,
     );
   }
+  const added = React.useRef<number | null>(null);
   const update = (nextIds: number[], next: T[]) => {
     ids.current = nextIds;
     commit(next);
@@ -109,13 +113,19 @@ export function EntryStack<T>({
   } | null>(null);
 
   /** Slide a row in from `from` pixels away; the move itself is done. */
-  const slideIn = (place: number, from: number) =>
-    from === 0 || prefersReducedMotion()
+  const slideIn = (place: number, from: number) => {
+    const row = rows()[place];
+    return from === 0 || prefersReducedMotion() || row === undefined
       ? undefined
-      : rows()[place]?.animate(
+      : row.animate(
           [{ transform: `translateY(${from}px)` }, { transform: "none" }],
-          { duration: SLIDE_MS, easing: SLIDE_EASING },
+          // An animation's easing takes no `var()`: it is read off the row.
+          {
+            duration: SLIDE_MS,
+            easing: getComputedStyle(row).getPropertyValue("--ease-out"),
+          },
         );
+  };
 
   /** Hand the keyboard to the grip of the row an entry moved into -- ringed
    * for keys that go on working it, bare once a drag is done -- and keep the
@@ -233,6 +243,7 @@ export function EntryStack<T>({
                 id: ids.current[place],
                 slot: layout?.slotOf(place) ?? place,
                 aloft,
+                added: ids.current[place] === added.current,
                 count: items.length,
               })}
               {/* Inside the box at its end; `z-20` beats the focused box's own
@@ -245,37 +256,39 @@ export function EntryStack<T>({
                   )}
                   data-leika-list-controls
                 >
-                  <button
-                    type="button"
-                    // `touch-none`: a finger drags the entry, not the page.
-                    className={cn(CONTROL, "cursor-grab touch-none")}
-                    // "Reorder", not "Move": "Remove entry 1" contains
-                    // "Move entry 1", so the names would match by substring.
-                    aria-label={`Reorder entry ${place + 1}`}
-                    title="Drag to reorder"
-                    disabled={disabled}
-                    onPointerDown={(event) => takeHold(event, place)}
-                    onKeyDown={(event) => nudge(event, place)}
-                    data-leika-list-grip
-                  >
-                    <GripVerticalIcon className="size-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    className={CONTROL}
-                    aria-label={`Remove entry ${place + 1}`}
-                    title="Remove"
-                    disabled={disabled}
-                    onClick={() =>
-                      update(
-                        ids.current.filter((_, other) => other !== place),
-                        items.filter((_, other) => other !== place),
-                      )
-                    }
-                    data-leika-list-remove
-                  >
-                    <XIcon className="size-3.5" />
-                  </button>
+                  <HintTooltip hint="Drag to reorder">
+                    <button
+                      type="button"
+                      // `touch-none`: a finger drags the entry, not the page.
+                      className={cn(CONTROL, "cursor-grab touch-none")}
+                      // "Reorder", not "Move": "Remove entry 1" contains
+                      // "Move entry 1", so the names would match by substring.
+                      aria-label={`Reorder entry ${place + 1}`}
+                      disabled={disabled}
+                      onPointerDown={(event) => takeHold(event, place)}
+                      onKeyDown={(event) => nudge(event, place)}
+                      data-leika-list-grip
+                    >
+                      <GripVerticalIcon className="size-3.5" />
+                    </button>
+                  </HintTooltip>
+                  <HintTooltip hint="Remove">
+                    <button
+                      type="button"
+                      className={CONTROL}
+                      aria-label={`Remove entry ${place + 1}`}
+                      disabled={disabled}
+                      onClick={() =>
+                        update(
+                          ids.current.filter((_, other) => other !== place),
+                          items.filter((_, other) => other !== place),
+                        )
+                      }
+                      data-leika-list-remove
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </HintTooltip>
                 </span>
               )}
             </div>
@@ -287,9 +300,10 @@ export function EntryStack<T>({
           type="button"
           className="w-full"
           disabled={disabled}
-          onClick={() =>
-            update([...ids.current, minted.current++], [...items, blank()])
-          }
+          onClick={() => {
+            added.current = minted.current++;
+            update([...ids.current, added.current], [...items, blank()]);
+          }}
           data-leika-list-add
         >
           <PlusIcon data-icon="inline-start" />

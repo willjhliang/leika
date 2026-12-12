@@ -7,7 +7,6 @@ import { cn } from "@/lib/utils";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { GuiTextMessage } from "../WebsocketMessages";
 import { GuiInputRow } from "./common";
-import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
@@ -29,27 +28,30 @@ export default function TextInputComponent({
 
   if (editable) {
     const field = {
-      id: uuid,
-      "aria-describedby": hintIdOf(uuid, hint),
       value,
       disabled,
+      // A right-to-left value lays out, and is cut short, from its start.
+      dir: "auto",
       onChange: (
         event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
       ) => setValue(uuid, event.currentTarget.value),
     };
     return (
       <GuiInputRow {...{ uuid, hint, label, disabled }}>
-        {multiline ? (
-          // A fixed height, which scrolls: a box that grew with the typing
-          // would push the panel down a line at a time.
-          <Textarea
-            {...field}
-            rows={rows ?? 3}
-            className="field-sizing-fixed min-h-0"
-          />
-        ) : (
-          <Input {...field} />
-        )}
+        {(control) =>
+          multiline ? (
+            // A fixed height, which scrolls: a box that grew with the typing
+            // would push the panel down a line at a time.
+            <Textarea
+              {...control}
+              {...field}
+              rows={rows ?? 3}
+              className="field-sizing-fixed min-h-0"
+            />
+          ) : (
+            <Input {...control} {...field} />
+          )
+        }
       </GuiInputRow>
     );
   }

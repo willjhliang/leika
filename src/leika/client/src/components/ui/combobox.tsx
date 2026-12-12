@@ -92,8 +92,9 @@ export function ComboboxItem({
   return (
     <ComboboxPrimitive.Item
       data-slot="combobox-item"
+      // The check's gutter is reserved only on the row that shows the check.
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-[variant=destructive]:data-highlighted:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-1.5 pl-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-[variant=destructive]:data-highlighted:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:pr-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         className,
       )}
       {...props}
@@ -111,7 +112,8 @@ export function ComboboxItem({
 }
 
 /** Every label in an invisible zero-height block, so the popup keeps the
- * widest option's width while filtering. Padding: list `p-1` + item's. */
+ * widest option's width while filtering. Padding: list `p-1` + a selected
+ * item's. */
 export function ComboboxWidthSizer({ labels }: { labels: readonly string[] }) {
   return (
     <div

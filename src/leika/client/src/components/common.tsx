@@ -11,8 +11,16 @@ import {
 import { cn } from "@/lib/utils";
 import { HoverScrollText } from "./HoverScrollText";
 import { guiLabelClassName, guiRowGridClassName } from "./guiLabelStyles";
-import { hintIdOf } from "./hintId";
 import { finiteNumberOrNull, significant } from "./numberInputUtils";
+
+/** The id of a row's hint, read as the description of what the row's name
+ * lands on; undefined without one. */
+const hintIdOf = (uuid: string, hint: string | null | undefined) =>
+  hint == null ? undefined : `${uuid}-hint`;
+
+/** What a row hands the control it names: the id its label points at, and
+ * the id of the hint that describes the control. */
+export type GuiControlProps = { id: string; "aria-describedby"?: string };
 
 /** A tooltip around `children`, or `children` alone without a hint. Kept
  * mounted while disabled, so a remount never interrupts a drag on the child. */
@@ -37,9 +45,9 @@ export function HintTooltip({
 }
 
 /** A GUI row: a fixed label column beside the controls, or without a label
- * the controls across the whole row. A label that names the control leaves
- * it to the control to name the hint in `aria-describedby`; one that cannot,
- * names the row, which carries the hint too. */
+ * the controls across the whole row. A label that names the control hands
+ * `children` the control's id and hint (`GuiControlProps`) to put on it; one
+ * that cannot names the row, which carries the hint too. */
 export function GuiInputRow({
   uuid,
   label,
@@ -51,19 +59,28 @@ export function GuiInputRow({
   children,
 }: {
   uuid: string;
-  children: React.ReactNode;
   label?: string | null;
   hint?: string | null;
   hintDisabled?: boolean;
   disabled?: boolean;
-  /** Whether the label names the control through `htmlFor`. Off for buttons,
-   * whose own text is their name and which a `<label for>` would click. */
-  associateLabel?: boolean;
   /** Put the label beside the first row of a stacked control rather than
    * centered against all of it. */
   alignLabelToFirstRow?: boolean;
-}) {
+} & (
+  | {
+      /** Whether the label names the control through `htmlFor`. Off for
+       * buttons, whose own text is their name and which a `<label for>`
+       * would click. */
+      associateLabel?: true;
+      children: (control: GuiControlProps) => React.ReactNode;
+    }
+  | { associateLabel: false; children: React.ReactNode }
+)) {
   const hintId = hintIdOf(uuid, hint);
+  const controls =
+    typeof children === "function"
+      ? children({ id: uuid, "aria-describedby": hintId })
+      : children;
   const labelId = `${uuid}-label`;
   const state = {
     "data-disabled": disabled || undefined,
@@ -81,7 +98,7 @@ export function GuiInputRow({
     return (
       <HintTooltip hint={hint} disabled={hintDisabled}>
         <Field {...state}>
-          {children}
+          {controls}
           {description}
         </Field>
       </HintTooltip>
@@ -113,7 +130,7 @@ export function GuiInputRow({
       </FieldLabel>
       <HintTooltip hint={hint} disabled={hintDisabled}>
         <FieldContent className="gui-row-controls min-w-0">
-          {children}
+          {controls}
         </FieldContent>
       </HintTooltip>
       {description}
@@ -159,8 +176,9 @@ export function IconHtml({ html }: { html: string }) {
 }
 
 /** A button-shaped control: with a label, in a row's control column, the row
- * named by the label; without one, across the whole row, since its face
- * already says what it is, and the button names the hint (`hintIdOf`). */
+ * named by the label and described by the hint; without one, across the
+ * whole row, since its face already says what it is, and the button, drawn
+ * by `children` from the props it is handed, is described by the hint. */
 export function GuiButtonRow({
   uuid,
   label,
@@ -172,20 +190,22 @@ export function GuiButtonRow({
   label: string | null;
   hint: string | null;
   disabled?: boolean;
-  children: React.ReactElement;
+  children: (button: GuiControlProps) => React.ReactElement;
 }) {
   if (label !== null)
     return (
       <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
-        {children}
+        {children({ id: uuid })}
       </GuiInputRow>
     );
-  if (hint === null) return children;
+  const hintId = hintIdOf(uuid, hint);
+  const button = children({ id: uuid, "aria-describedby": hintId });
+  if (hint === null) return button;
   return (
     <HintTooltip hint={hint}>
       <span className="block w-full">
-        {children}
-        <span id={hintIdOf(uuid, hint)} className="sr-only">
+        {button}
+        <span id={hintId} className="sr-only">
           {hint}
         </span>
       </span>
@@ -193,15 +213,21 @@ export function GuiButtonRow({
   );
 }
 
-/** A number field that keeps partial text such as "-" or "1e" as a draft,
- * and commits a finite number as typed while it lies within `min` and `max`.
- * Outside them it stays a draft marked invalid, until leaving the field shows
- * the value again. Values show 15 significant digits. */
+/** How long typing pauses before a number field commits what it reads. */
+const NUMBER_TYPING_PAUSE_MS = 500;
+
+/** A number field that keeps partial text such as "-" or "1e" as a draft.
+ * Typed text commits once typing pauses, on Enter or on leaving the field,
+ * and only while it reads as a finite number within `min` and `max`, so the
+ * 1 on the way to 15 is never sent; the arrow keys commit each step at once.
+ * Out of range, the draft is marked invalid until leaving the field shows the
+ * value again. Values show 15 significant digits. */
 export function NumericInput({
   value,
   onValueChange,
   min,
   max,
+  onKeyDown,
   onBlur,
   ...props
 }: Omit<
@@ -226,6 +252,19 @@ export function NumericInput({
     number >= (min ?? -Infinity) && number <= (max ?? Infinity);
   const typed = finiteNumberOrNull(draft);
 
+  // The typing awaiting its pause, committed through the latest callback.
+  const pending = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  const change = React.useRef(onValueChange);
+  change.current = onValueChange;
+  React.useEffect(() => () => clearTimeout(pending.current), []);
+  const commit = (text: string) => {
+    clearTimeout(pending.current);
+    pending.current = undefined;
+    const number = finiteNumberOrNull(text);
+    if (number !== null && inRange(number)) change.current(number);
+  };
+  const stepping = React.useRef(false);
+
   return (
     <Input
       {...props}
@@ -234,14 +273,29 @@ export function NumericInput({
       max={max}
       value={draft}
       aria-invalid={(typed !== null && !inRange(typed)) || undefined}
+      onKeyDown={(event) => {
+        stepping.current = event.key === "ArrowUp" || event.key === "ArrowDown";
+        if (event.key === "Enter" && pending.current !== undefined)
+          commit(event.currentTarget.value);
+        onKeyDown?.(event);
+      }}
       onChange={(event) => {
-        setDraft(event.currentTarget.value);
-        const parsed = finiteNumberOrNull(event.currentTarget.value);
-        if (parsed !== null && inRange(parsed)) onValueChange(parsed);
+        const field = event.currentTarget;
+        const text = field.value;
+        setDraft(text);
+        clearTimeout(pending.current);
+        if (stepping.current) commit(text);
+        else
+          pending.current = setTimeout(
+            // Nothing, if a new value has replaced the text meanwhile.
+            () => commit(field.value === text ? text : ""),
+            NUMBER_TYPING_PAUSE_MS,
+          );
       }}
       // The wheel steps a focused number field; blurred, it scrolls the panel.
       onWheel={(event) => event.currentTarget.blur()}
       onBlur={(event) => {
+        if (pending.current !== undefined) commit(event.currentTarget.value);
         setDraft(shown);
         onBlur?.(event);
       }}

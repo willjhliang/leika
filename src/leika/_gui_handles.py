@@ -1615,8 +1615,8 @@ class GuiFolderHandle(GuiContainer, GuiFolderProps):
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
-        if props.popup and props.label is None:
-            raise ValueError("A popup folder needs a label for its row.")
+        if props.popup and (props.label is None or not props.label.strip()):
+            raise ValueError("A popup folder needs a label for its row, not only whitespace.")
         return props, value
 
 

@@ -9,7 +9,6 @@ import type {
   GuiSliderMessage,
 } from "../WebsocketMessages";
 import { GuiInputRow, NumericInput } from "./common";
-import { hintIdOf } from "./hintId";
 import {
   defaultMarks,
   markLabelMaxWidths,
@@ -57,50 +56,54 @@ export default function SliderComponent(
 
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }} hintDisabled={dragging}>
-      <div className="flex items-center gap-2">
-        <div
-          className="min-w-0 flex-1"
-          data-leika-slider={multi ? "multi" : ""}
-        >
-          <Slider
-            id={uuid}
-            getThumbAriaLabel={thumbLabel}
-            getThumbValueText={thumbValueText}
-            thumbDescribedBy={hintIdOf(uuid, hint)}
-            value={values}
-            min={min}
-            max={max}
-            step={step}
-            minStepsBetweenValues={
-              multi && step > 0
-                ? Math.max(0, Math.ceil((multi.min_range ?? step) / step))
-                : undefined
-            }
-            thumbCollisionBehavior="none"
-            disabled={disabled}
-            onPointerDown={startDrag}
-            onValueChange={update}
-          />
-          <SliderAnnotations
-            marks={props.marks ?? defaultMarks(min, max)}
-            min={min}
-            max={max}
-          />
+      {({ id, "aria-describedby": describedBy }) => (
+        <div className="flex items-center gap-2">
+          <div
+            className="min-w-0 flex-1"
+            data-leika-slider={multi ? "multi" : ""}
+          >
+            <Slider
+              id={id}
+              getThumbAriaLabel={thumbLabel}
+              getThumbValueText={thumbValueText}
+              thumbDescribedBy={describedBy}
+              value={values}
+              min={min}
+              max={max}
+              step={step}
+              // Page Up and Down, and Shift with an arrow, move ten steps.
+              largeStep={10 * step}
+              minStepsBetweenValues={
+                multi && step > 0
+                  ? Math.max(0, Math.ceil((multi.min_range ?? step) / step))
+                  : undefined
+              }
+              thumbCollisionBehavior="none"
+              disabled={disabled}
+              onPointerDown={startDrag}
+              onValueChange={update}
+            />
+            <SliderAnnotations
+              marks={props.marks ?? defaultMarks(min, max)}
+              min={min}
+              max={max}
+            />
+          </div>
+          {message.type === "GuiSliderMessage" && message.props.show_value ? (
+            <NumericInput
+              aria-label={`${name} value`}
+              aria-describedby={describedBy}
+              className="w-16"
+              value={message.value}
+              onValueChange={(next) => setValue(uuid, next)}
+              min={min}
+              max={max}
+              step={step}
+              disabled={disabled}
+            />
+          ) : null}
         </div>
-        {message.type === "GuiSliderMessage" && message.props.show_value ? (
-          <NumericInput
-            aria-label={`${name} value`}
-            aria-describedby={hintIdOf(uuid, hint)}
-            className="w-16"
-            value={message.value}
-            onValueChange={(next) => setValue(uuid, next)}
-            min={min}
-            max={max}
-            step={step}
-            disabled={disabled}
-          />
-        ) : null}
-      </div>
+      )}
     </GuiInputRow>
   );
 }

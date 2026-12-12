@@ -5,7 +5,6 @@ import { GUI_MESSAGE_THROTTLE_MS } from "../WebsocketUtils";
 import { GuiButtonMessage } from "../WebsocketMessages";
 import { observePreviewWarming, requestFilePreview } from "../filePreview";
 import { GuiButton, GuiButtonRow, IconHtml } from "./common";
-import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 
 export default function ButtonComponent({
@@ -71,55 +70,70 @@ export default function ButtonComponent({
 
   return (
     <GuiButtonRow {...{ uuid, label, hint, disabled }}>
-      <GuiButton
-        id={uuid}
-        color={color}
-        className="w-full"
-        aria-describedby={label === null ? hintIdOf(uuid, hint) : undefined}
-        onClick={() => {
-          if (prefetch) {
-            const { requestUuid, cachedKey } = requestFilePreview(uuid, text, {
-              filename,
-              mimeType,
-            });
-            messageSender(
-              {
-                type: "GuiPreviewOpenMessage",
+      {(button) => (
+        <GuiButton
+          {...button}
+          color={color}
+          className="w-full"
+          onClick={(event) => {
+            // Captured for a hold, a press released outside the button still
+            // clicks it; a key's click (detail 0) has no position.
+            const { left, right, top, bottom } =
+              event.currentTarget.getBoundingClientRect();
+            const { clientX: x, clientY: y } = event;
+            if (
+              event.detail > 0 &&
+              (x < left || x > right || y < top || y > bottom)
+            )
+              return;
+            if (prefetch) {
+              const { requestUuid, cachedKey } = requestFilePreview(
                 uuid,
-                request_uuid: requestUuid,
-                cached_key: cachedKey,
-              },
-              { coalesce: false },
-            );
-          } else {
-            // Not coalesced: two presses inside one throttle window are two.
-            messageSender(
-              { type: "GuiUpdateMessage", uuid, updates: { value: true } },
-              { coalesce: false },
-            );
-          }
-        }}
-        onPointerDown={(event) => {
-          if (event.button === 0 && startHolding())
-            event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerUp={stopHolding}
-        onPointerCancel={stopHolding}
-        onLostPointerCapture={stopHolding}
-        // A held key repeats its keydown; the first starts holding, and
-        // releasing the key, or focus leaving, stops it.
-        onKeyDown={(event) => {
-          if (isHoldKey(event) && !event.repeat) startHolding();
-        }}
-        onKeyUp={(event) => {
-          if (isHoldKey(event)) stopHolding();
-        }}
-        onBlur={stopHolding}
-        disabled={disabled}
-      >
-        {iconHtml === null ? null : <IconHtml html={iconHtml} />}
-        <HoverScrollText>{text}</HoverScrollText>
-      </GuiButton>
+                text,
+                {
+                  filename,
+                  mimeType,
+                },
+              );
+              messageSender(
+                {
+                  type: "GuiPreviewOpenMessage",
+                  uuid,
+                  request_uuid: requestUuid,
+                  cached_key: cachedKey,
+                },
+                { coalesce: false },
+              );
+            } else {
+              // Not coalesced: two presses inside one throttle window are two.
+              messageSender(
+                { type: "GuiUpdateMessage", uuid, updates: { value: true } },
+                { coalesce: false },
+              );
+            }
+          }}
+          onPointerDown={(event) => {
+            if (event.button === 0 && startHolding())
+              event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerUp={stopHolding}
+          onPointerCancel={stopHolding}
+          onLostPointerCapture={stopHolding}
+          // A held key repeats its keydown; the first starts holding, and
+          // releasing the key, or focus leaving, stops it.
+          onKeyDown={(event) => {
+            if (isHoldKey(event) && !event.repeat) startHolding();
+          }}
+          onKeyUp={(event) => {
+            if (isHoldKey(event)) stopHolding();
+          }}
+          onBlur={stopHolding}
+          disabled={disabled}
+        >
+          {iconHtml === null ? null : <IconHtml html={iconHtml} />}
+          <HoverScrollText>{text}</HoverScrollText>
+        </GuiButton>
+      )}
     </GuiButtonRow>
   );
 }

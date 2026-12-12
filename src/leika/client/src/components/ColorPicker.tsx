@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { POPOUT_WIDTH_CLASS } from "../ControlPanel/controlWidth";
 import { persisted } from "../utils/persisted";
 import * as color from "./colorUtils";
+import { HintTooltip } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
 
 const FORMATS = ["hex", "rgb", "css", "hsl"] as const;
@@ -102,8 +103,14 @@ function OutputInput({
       autoComplete="off"
       aria-invalid={(draft !== null && read(draft) === null) || undefined}
       // The enclosing ButtonGroup rounds the outer corners. Portaled out of
-      // the panel, the fields set their own tabular figures.
-      className={cn(FOOTER, "min-w-0 px-2 py-0 tabular-nums", className)}
+      // the panel, the fields set their own tabular figures. They keep the
+      // footer's size for a finger too: at 16px a phone's popover cuts every
+      // channel short, though focusing one there zooms the page.
+      className={cn(
+        FOOTER,
+        "min-w-0 px-2 py-0 tabular-nums pointer-coarse:text-xs",
+        className,
+      )}
       onFocus={() => setDraft(value)}
       onChange={(event) => {
         setDraft(event.currentTarget.value);
@@ -301,41 +308,43 @@ function ColorPicker({
             for a real click on a real color input, so the input is laid over
             the button, which then gives up focus and naming. */}
         <span className="relative inline-flex shrink-0">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            disabled={disabled}
-            aria-hidden={!eyedropper}
-            tabIndex={eyedropper ? undefined : -1}
-            aria-label={eyedropperLabel}
-            title={eyedropperLabel}
-            onClick={
-              eyedropper &&
-              (async () => {
-                try {
-                  pick((await new eyedropper().open()).sRGBHex);
-                } catch {
-                  // Closing the native eyedropper is not an error.
-                }
-              })
-            }
-            data-leika-color-eyedropper
-          >
-            <PipetteIcon />
-          </Button>
-          {eyedropper ? null : (
-            <input
-              type="color"
+          <HintTooltip hint={eyedropperLabel}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
               disabled={disabled}
-              aria-label="Pick a color with the system color picker"
-              title="Pick a color with the system color picker, which on macOS can sample the screen"
-              // WebKit gives a color input an intrinsic minimum width that only
-              // `min-w-0` and `appearance-none` give up.
-              className="absolute inset-0 size-full min-h-0 min-w-0 cursor-pointer appearance-none border-0 p-0 opacity-0"
-              value={color.hexColor(rgb)}
-              onChange={(event) => pick(event.currentTarget.value)}
-            />
+              aria-hidden={!eyedropper}
+              tabIndex={eyedropper ? undefined : -1}
+              aria-label={eyedropperLabel}
+              onClick={
+                eyedropper &&
+                (async () => {
+                  try {
+                    pick((await new eyedropper().open()).sRGBHex);
+                  } catch {
+                    // Closing the native eyedropper is not an error.
+                  }
+                })
+              }
+              data-leika-color-eyedropper
+            >
+              <PipetteIcon />
+            </Button>
+          </HintTooltip>
+          {eyedropper ? null : (
+            <HintTooltip hint="Pick a color with the system color picker, which on macOS can sample the screen">
+              <input
+                type="color"
+                disabled={disabled}
+                aria-label="Pick a color with the system color picker"
+                // WebKit gives a color input an intrinsic minimum width that
+                // only `min-w-0` and `appearance-none` give up.
+                className="absolute inset-0 size-full min-h-0 min-w-0 cursor-pointer appearance-none border-0 p-0 opacity-0"
+                value={color.hexColor(rgb)}
+                onChange={(event) => pick(event.currentTarget.value)}
+              />
+            </HintTooltip>
           )}
         </span>
 
@@ -413,7 +422,7 @@ function ColorPicker({
  * popover aligns to the row, since the trigger shortens when the reset shows. */
 export function ColorRow({
   id,
-  describedBy,
+  "aria-describedby": describedBy,
   value,
   alpha,
   label,
@@ -425,7 +434,7 @@ export function ColorRow({
 }: {
   id: string;
   /** The id of the trigger's description. */
-  describedBy?: string;
+  "aria-describedby"?: string;
   value: color.Rgba;
   /** Whether the alpha channel is edited and shown. */
   alpha: boolean;
@@ -492,19 +501,20 @@ export function ColorRow({
         </PopoverContent>
       </Popover>
       {onReset === null ? null : (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="shrink-0"
-          aria-label={`Reset ${label}`}
-          title={`Reset ${label}`}
-          disabled={disabled}
-          onClick={onReset}
-          data-leika-color-reset
-        >
-          <RotateCcwIcon />
-        </Button>
+        <HintTooltip hint={`Reset ${label}`}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="shrink-0"
+            aria-label={`Reset ${label}`}
+            disabled={disabled}
+            onClick={onReset}
+            data-leika-color-reset
+          >
+            <RotateCcwIcon />
+          </Button>
+        </HintTooltip>
       )}
     </div>
   );

@@ -138,6 +138,14 @@ def test_core_controls_render_and_update(gui, leika_page):
     two.click()
     wait_until(lambda: len(clicks) >= 2)
     assert clicks == ["Two", "Two"]
+    # Presses of two buttons inside one send interval are two presses.
+    row.evaluate(
+        """row => ["One", "Three"].forEach(text =>
+             [...row.querySelectorAll("button")].find(
+               button => button.textContent === text).click())"""
+    )
+    wait_until(lambda: len(clicks) >= 4)
+    assert clicks == ["Two", "Two", "One", "Three"]
     for option in (row.get_by_role("button", name="One", exact=True), two):
         assert option.get_attribute("aria-pressed") is None
         assert option.get_attribute("data-state") is None
@@ -214,6 +222,38 @@ def test_an_upload_shows_its_named_progress_only_once_it_takes_a_while(gui, leik
     assert shown - started >= 180, (started, shown)
     wait_until(lambda: upload.value is not None and upload.value.name == "slow.bin")
     expect(leika_page.locator('[data-slot="progress"]')).to_have_count(0)
+
+
+def test_an_upload_stopped_by_disabling_its_button_says_so_until_it_is_enabled(gui, leika_page):
+    upload = gui.add_upload_button("Import recording")
+    button = leika_page.get_by_role("button", name="Import recording")
+    error = leika_page.locator("[data-leika-upload-error]")
+    # Python's lock held, the server takes the upload only once the button is
+    # disabled.
+    held, release = threading.Event(), threading.Event()
+
+    def disable_while_held() -> None:
+        with gui._lock:
+            held.set()
+            release.wait(5.0)
+            upload.disabled = True
+
+    holder = threading.Thread(target=disable_while_held)
+    holder.start()
+    try:
+        assert held.wait(2.0)
+        leika_page.locator('input[type="file"]').set_input_files(
+            {"name": "data.bin", "mimeType": "application/octet-stream", "buffer": b"abc"}
+        )
+        expect(button).to_be_disabled()
+    finally:
+        release.set()
+        holder.join()
+    expect(error).to_have_text("The upload stopped because the button was disabled.")
+    assert upload.value.content == b""
+    upload.disabled = False
+    expect(button).to_be_enabled()
+    expect(error).to_have_count(0)
 
 
 def open_form(page: Page) -> Locator:
@@ -501,6 +541,50 @@ def test_a_slider_takes_clicks_a_little_off_its_track(gui, leika_page):
         ), name
 
 
+def test_page_keys_move_a_slider_ten_steps(gui, leika_page):
+    gain = gui.add_slider("Gain", min=0.0, max=1.0, step=0.01, initial_value=0.5)
+    span = gui.add_multi_slider("Span", min=0, max=100, step=2, initial_value=(20, 60))
+    thumb = leika_page.get_by_role("slider", name="Gain", exact=True)
+    thumb.focus()
+    for key, value in (("PageUp", 0.6), ("Shift+ArrowRight", 0.7), ("PageDown", 0.6)):
+        thumb.press(key)
+        wait_until(lambda: abs(gain.value - value) < 1e-9)
+    leika_page.get_by_role("slider", name="Span handle 1", exact=True).press("PageUp")
+    wait_until(lambda: span.value == (40, 60))
+
+
+def test_a_finger_takes_a_slider_only_by_moving_sideways(leika_server, page):
+    """On a touch screen a tap sets a slider and a sideways drag slides it,
+    but a vertical swipe across it scrolls the sheet and leaves the value."""
+    gain = leika_server.gui.add_slider("Gain", min=0.0, max=1.0, step=0.01, initial_value=0.5)
+    for index in range(30):
+        leika_server.gui.add_checkbox(f"Row {index + 1}", True)
+    context = page.context.browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    try:
+        phone = open_leika(context.new_page(), leika_server.url)
+        track = box(find_gui_row(phone, "Gain").locator('[data-slot="slider-track"]'))
+        y = track["y"] + track["height"] / 2
+
+        def at(fraction: float) -> float:
+            return track["x"] + track["width"] * fraction
+
+        phone.touchscreen.tap(at(0.2), y)
+        wait_until(lambda: gain.value < 0.3)
+        touch_drag(phone, (at(0.2), y), (at(0.8), y))
+        wait_until(lambda: gain.value > 0.7)
+        phone.wait_for_timeout(200)  # The drag's last value lands.
+        slid = gain.value
+        body = phone.locator("[data-leika-bottom-panel] [data-leika-panel-body]")
+        touch_drag(phone, (at(0.5), y), (at(0.5) + 5, y - 150))
+        wait_until(lambda: body.evaluate("element => element.scrollTop") > 0)
+        phone.wait_for_timeout(200)
+        assert gain.value == slid
+    finally:
+        context.close()
+
+
 def test_slider_thumbs_place_when_shown_and_the_number_box_is_opt_in(gui, leika_page):
     tabs = gui.add_tab_group()
     with tabs.add_tab("Alpha"):
@@ -569,6 +653,43 @@ def test_a_typed_number_commits_as_typed_within_its_range(gui, leika_page):
         assert handle.value == kept
 
 
+def test_a_number_being_typed_commits_when_the_typing_stops(gui, leika_page):
+    """Typing 15 into a field of 0 to 10 sends nothing, not even the 1 on the
+    way: typed text commits once typing pauses, on Enter, or on leaving the
+    field. The arrow keys commit each step at once."""
+    count = gui.add_number("Count", initial_value=5, min=0, max=10, step=1)
+    sent: list[float] = []
+    count.on_update(lambda event: sent.append(event.target.value))
+    with gui.add_form(mini=True) as form:
+        level = gui.add_number("Level", initial_value=1, min=0, max=10, step=1)
+    submitted: list[float] = []
+    form.on_submit(lambda _: submitted.append(level.value))
+
+    field = find_gui_input(leika_page, "Count")
+    field.fill("")
+    field.press_sequentially("15")
+    expect(field).to_have_attribute("aria-invalid", "true")
+    leika_page.wait_for_timeout(1_000)
+    assert sent == []
+    field.press("Backspace")
+    wait_until(lambda: sent == [1])
+    field.press("ArrowUp")
+    wait_until(lambda: sent == [1, 2], timeout=0.3)
+    field.press_sequentially("0")
+    field.blur()
+    expect(field).to_have_value("2")
+    field.fill("7")
+    field.blur()
+    wait_until(lambda: sent == [1, 2, 7], timeout=0.3)
+
+    # Enter commits the field before its form sends.
+    field = find_gui_input(leika_page, "Level")
+    field.fill("")
+    field.press_sequentially("8")
+    field.press("Enter")
+    wait_until(lambda: submitted == [8])
+
+
 def test_the_wheel_over_a_focused_number_field_scrolls_rather_than_steps(gui, leika_page):
     frequency = gui.add_number("Frequency", initial_value=1.2, step=0.05)
     field = find_gui_input(leika_page, "Frequency")
@@ -612,6 +733,22 @@ def test_a_button_held_by_pointer_or_key_repeats_until_released(gui, leika_page)
 
     for hold in (pointer, key("Space"), key("Enter")):
         released_after(hold)
+
+    # A press released outside the button holds until then, but does not click.
+    clicks: list[bool] = []
+    button.on_click(lambda event: clicks.append(True))
+
+    def released_outside() -> None:
+        target.hover()
+        leika_page.mouse.down()
+        leika_page.wait_for_timeout(400)
+        leika_page.mouse.move(5, 5)
+        leika_page.mouse.up()
+
+    released_after(released_outside)
+    assert clicks == []
+    target.click()
+    wait_until(lambda: clicks == [True])
 
 
 def test_a_held_enter_presses_a_button_once(gui, leika_page):
@@ -682,6 +819,12 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
     gui.add_dropdown("Camera", ("Front", "Side"), searchable=True, hint="Names the view")
     gui.add_text("Title", "Untitled", hint="Shown above the plot")
     gui.add_text("Notes", "", multiline=True, hint="Kept with the run")
+    gui.add_multi_slider("Band", (2, 8), min=0, max=10, step=1, hint="Passes these")
+    gui.add_upload_button("Load", label="Mesh", hint="An OBJ file")
+    gui.add_upload_button("Attach", hint="Any file")
+    gui.add_toggle(("Grid", "Axes"), multiple=True, label="Overlays", hint="Drawn on top")
+    gui.add_text("Status", "Ready", editable=False, hint="Updated each frame")
+    gui.add_list("Steps", ("Mix", "Bake"), hint="In order")
 
     expect(page.get_by_role("checkbox", name="Animate")).to_have_accessible_description(
         "Animate the scene"
@@ -702,6 +845,13 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
         expect(field).to_have_accessible_description("World space")
     thumb = page.get_by_role("slider", name="Speed", exact=True)
     expect(thumb).to_have_accessible_description("Playback speed")
+    expect(page.get_by_role("spinbutton", name="Speed value")).to_have_accessible_description(
+        "Playback speed"
+    )
+    band = find_gui_row(page, "Band").get_by_role("slider")
+    expect(band).to_have_count(2)
+    for index in range(2):
+        expect(band.nth(index)).to_have_accessible_description("Passes these")
     # A value at a mark reads as the mark's label, and any other as itself.
     assert thumb.get_attribute("aria-valuetext") is None
     speed.value = 2
@@ -709,10 +859,18 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
     # Its row label, like every other, takes the keyboard to the control.
     find_gui_row(page, "Speed").locator("label").click()
     expect(thumb).to_be_focused()
-    expect(page.get_by_role("button", name="Unlabeled")).to_have_accessible_description(
-        "Runs alone"
-    )
-    for row, hint in (("Run", "Starts the run"), ("Capture", "Records frames")):
+    for button, hint in (("Unlabeled", "Runs alone"), ("Attach", "Any file")):
+        expect(page.get_by_role("button", name=button, exact=True)).to_have_accessible_description(
+            hint
+        )
+    for row, hint in (
+        ("Run", "Starts the run"),
+        ("Capture", "Records frames"),
+        ("Mesh", "An OBJ file"),
+        ("Overlays", "Drawn on top"),
+        ("Status", "Updated each frame"),
+        ("Steps", "In order"),
+    ):
         group = page.get_by_role("group", name=row, exact=True)
         expect(group).to_have_accessible_description(hint)
     expect(page.get_by_role("group", name="Run", exact=True).get_by_role("button")).to_have_text(
@@ -1205,6 +1363,32 @@ def test_dropdown_menus_widen_to_their_longest_option_and_refresh_on_open(
     page.keyboard.press("Escape")
 
 
+def test_a_searchable_dropdown_searches_as_it_opens_and_enter_picks_the_first_match(
+    gui, leika_page
+):
+    """Keys typed before the opening popup's search has focus are the search's,
+    and its first match is highlighted, so Enter picks it. Typed at the closed
+    trigger, they open the search rather than choose, and highlight its first
+    match as typing in it does."""
+    camera = gui.add_dropdown("Camera", ("front", "side left", "side right"), searchable=True)
+    trigger = leika_page.get_by_role("combobox", name="Camera")
+    trigger.click()
+    leika_page.keyboard.type("side")
+    search = leika_page.get_by_role("combobox", name="Search options")
+    expect(search).to_be_focused()
+    expect(search).to_have_value("side")
+    leika_page.keyboard.press("Enter")
+    wait_until(lambda: camera.value == "side left")
+
+    expect(trigger).to_be_focused()
+    leika_page.keyboard.type("f")
+    expect(search).to_be_focused()
+    expect(search).to_have_value("f")
+    assert camera.value == "side left"
+    leika_page.keyboard.press("Enter")
+    wait_until(lambda: camera.value == "front")
+
+
 def test_a_toggle_row_holds_one_or_many(gui, leika_page):
     """A row is one choice by default, or several with `multiple`; the value
     is the tuple of what is on."""
@@ -1318,6 +1502,8 @@ def test_a_list_is_edited_added_to_removed_from_and_reordered(gui, leika_page):
     wait_until(lambda: entries.value == ("ALPHA", "beta", "gamma"))
     page.locator("[data-leika-list-add]").click()
     wait_until(lambda: entries.value == ("ALPHA", "beta", "gamma", ""))
+    # The new entry takes the keys, ready to be written.
+    expect(boxes.nth(3)).to_be_focused()
     rows.nth(1).hover()
     page.get_by_label("Remove entry 2").click()
     wait_until(lambda: entries.value == ("ALPHA", "gamma", ""))
@@ -1462,7 +1648,9 @@ def test_a_carried_entry_keeps_up_with_the_pointer_and_keys_move_entries_at_once
     # behind, the offset alternates as frames with and without a move do.
     assert len(offsets) > 4 and max(offsets) - min(offsets) <= 1, offsets
     # Rows step aside on the shared curve.
-    assert "cubic-bezier(0.23, 1, 0.32, 1)" in rows.nth(1).evaluate("row => row.style.transition")
+    curve = "cubic-bezier(0.23, 1, 0.32, 1)"
+    assert rows.nth(1).evaluate("row => row.style.transition").endswith("var(--ease-out)")
+    assert rows.nth(1).evaluate("row => getComputedStyle(row).transitionTimingFunction") == curve
     page.mouse.up()
     wait_until(lambda: entries.value[0] != "a")
     landing = page.evaluate(
@@ -1471,7 +1659,7 @@ def test_a_carried_entry_keeps_up_with_the_pointer_and_keys_move_entries_at_once
           .map((a) => a.effect.getTiming().easing)"""
     )
     # The entry lands, and the row it passed steps back, on the same curve.
-    assert landing and set(landing) == {"cubic-bezier(0.23, 1, 0.32, 1)"}, landing
+    assert landing and set(landing) == {curve}, landing
 
     # A key moves an entry at once, without a slide to watch.
     wait_until(lambda: rows_at_rest(page))
@@ -1483,6 +1671,80 @@ def test_a_carried_entry_keeps_up_with_the_pointer_and_keys_move_entries_at_once
           .filter((a) => a.effect?.target?.matches?.("[data-leika-list-item]")).length"""
     )
     assert sliding == 0
+
+
+def test_a_rows_icon_buttons_say_what_they_do_in_the_shared_tooltip(gui, leika_page):
+    """A list entry's grip and remove, a color row's reset and picker, and a
+    mini form's send show what they do in the tooltip the header's buttons
+    use, not a native title; a checklist entry's words carry no title either."""
+    page = leika_page
+    gui.add_list("Items", ("alpha", "beta"))
+    gui.add_list("To do", (("Sweep gain", True),), mark="check")
+    tint = gui.add_color("Tint", (40, 120, 200))
+    tint.value = (0, 0, 0)
+    with gui.add_form(mini=True):
+        gui.add_text("Search", "")
+    tooltip = page.locator('[data-slot="tooltip-content"][data-open]')
+
+    page.locator("[data-leika-list-item]").first.hover()
+    for control, hint in (("grip", "Drag to reorder"), ("remove", "Remove")):
+        page.locator(f"[data-leika-list-{control}]").first.hover()
+        expect(tooltip).to_have_text(hint)
+    for control, hint in (
+        ("[data-leika-color-reset]", "Reset Tint"),
+        ("[data-leika-form-send]", "Send Search"),
+    ):
+        page.locator(control).hover()
+        expect(tooltip).to_have_text(hint)
+    expect(page.get_by_test_id("control-panel").locator("[title]")).to_have_count(0)
+
+    find_gui_row(page, "Tint").locator("[data-leika-color-trigger]").click()
+    popover = page.locator("[data-leika-color-popover]:visible")
+    # The eyedropper, or the system picker laid over it where there is none.
+    popover.locator("[data-leika-color-eyedropper]").hover()
+    expect(tooltip).to_have_text(re.compile(r"^Pick a color (from the screen|with the system)"))
+    expect(popover.locator("[title]")).to_have_count(0)
+
+
+def test_a_right_to_left_value_lays_out_from_its_start(gui, leika_page):
+    """Text fields, the textarea and list entries take their direction from
+    their value, so Hebrew or Arabic starts at the right and is cut short at
+    the left, while Latin text stays left to right."""
+    page = leika_page
+    gui.add_text("Name", "שלום עולם")
+    gui.add_text("Notes", "مرحبا بالعالم", multiline=True)
+    gui.add_list("Tags", ("עברית", "latin"))
+    gui.add_text("Plain", "hello")
+    for field in (
+        find_gui_input(page, "Name"),
+        page.get_by_label("Notes", exact=True),
+        page.get_by_label("Tags entry 1"),
+    ):
+        expect(field).to_have_css("direction", "rtl")
+    for field in (find_gui_input(page, "Plain"), page.get_by_label("Tags entry 2")):
+        expect(field).to_have_css("direction", "ltr")
+
+
+def test_text_fields_set_16px_text_on_a_touch_screen(leika_server, page):
+    """Below 16px a phone zooms in on the field it focuses."""
+    gui = leika_server.gui
+    gui.add_text("Name", "Ada")
+    gui.add_text("Notes", "", multiline=True)
+    gui.add_number("Rate", 0.5)
+    gui.add_list("Tags", ("alpha",))
+    fields = ("Name", "Notes", "Rate", "Tags entry 1")
+    desktop = open_leika(page, leika_server.url)
+    for name in fields:
+        expect(desktop.get_by_label(name, exact=True)).not_to_have_css("font-size", "16px")
+    context = page.context.browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    try:
+        phone = open_leika(context.new_page(), leika_server.url)
+        for name in fields:
+            expect(phone.get_by_label(name, exact=True)).to_have_css("font-size", "16px")
+    finally:
+        context.close()
 
 
 def test_touch_drags_a_list_entry_beside_a_parted_remove(leika_server, page):

@@ -46,7 +46,7 @@ export default function ButtonGroupComponent({
   uuid,
   props: { hint, label, disabled, options, color: colors, merge },
 }: GuiButtonGroupMessage) {
-  const { setValue } = useGuiComponent();
+  const { messageSender } = useGuiComponent();
   const color = (index: number) => itemSetting(colors, index);
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }} associateLabel={false}>
@@ -75,7 +75,19 @@ export default function ButtonGroupComponent({
                     color={color(index)}
                     className={cn(RUN_ITEM_CLASS, placement(place))}
                     disabled={disabled}
-                    onClick={() => setValue(uuid, options[index])}
+                    // A press, as a button's: not coalesced, so presses
+                    // inside one send interval are each sent, and with no
+                    // local value, since the row never shows one.
+                    onClick={() =>
+                      messageSender(
+                        {
+                          type: "GuiUpdateMessage",
+                          uuid,
+                          updates: { value: options[index] },
+                        },
+                        { coalesce: false },
+                      )
+                    }
                   >
                     <HoverScrollText>{options[index]}</HoverScrollText>
                   </GuiButton>

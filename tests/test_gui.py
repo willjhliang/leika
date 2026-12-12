@@ -185,6 +185,7 @@ ADD_ERRORS = [
     ),
     (lambda gui: gui.add_text("T", "plain", image_root="not-a-path"), TypeError, "image_root"),
     (lambda gui: gui.add_folder(None, popup=True), ValueError, "needs a label"),
+    (lambda gui: gui.add_folder(" ", popup=True), ValueError, "needs a label"),
     (lambda gui: gui.add_image(PIXEL, format=RichStr("png")), ValueError, "format"),
     (lambda gui: gui.add_image(PIXEL, jpeg_quality=RichInt(80)), ValueError, "jpeg_quality"),
     (
@@ -337,6 +338,7 @@ CHANGE_ERRORS = [
     (lambda gui: gui.add_text("T", "v"), {"lable": "typo"}, TypeError, "settable property 'lable'"),
     (lambda gui: gui.add_folder("F"), {"value": 1}, TypeError, "no settable property 'value'"),
     (lambda gui: gui.add_folder("F", popup=True), {"label": None}, ValueError, "needs a label"),
+    (lambda gui: gui.add_folder("F", popup=True), {"label": ""}, ValueError, "needs a label"),
     (lambda gui: gui.add_dropdown("D", ("a", "b")), {"options": []}, ValueError, "at least one"),
     (lambda gui: gui.add_dropdown("D", ("a", "b")), {"options": ("s", "s")}, ValueError, "unique"),
     (lambda gui: gui.add_dropdown("D", ("a", "b")), {"value": "missing"}, ValueError, "one of"),
@@ -1556,10 +1558,10 @@ def test_malformed_or_unavailable_uploads_are_aborted(
         "Invalid upload metadata.",
         "Upload exceeds the 64 MiB limit.",
         "Invalid upload part.",
-        "Upload target unavailable.",
+        "The upload stopped because the button was disabled.",
         "An upload is already active for this control.",
         "An upload is already active for this control.",
-        "Upload target unavailable.",
+        "The upload stopped because the button was disabled.",
     ]
     assert server.gui._uploads == {} and upload.value.content == b""
 

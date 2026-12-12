@@ -499,11 +499,13 @@ class GuiApi:
         self, client_id: ClientId, transfer_uuid: str, upload: _Upload
     ) -> Coroutine[Any, Any, None] | None:
         """Acknowledge an upload's progress, committing its value once complete.
-        Disabling or hiding the button aborts the upload."""
+        Disabling or hiding the button aborts the upload; a hidden button
+        unmounts, so only a disabled one shows the reason."""
         handle = upload.handle
         if not handle._accepts_input():
             self._uploads.pop((client_id, transfer_uuid), None)
-            self._abort_upload(client_id, transfer_uuid, "Upload target unavailable.")
+            reason = "The upload stopped because the button was disabled."
+            self._abort_upload(client_id, transfer_uuid, reason)
             return None
         done = len(upload.content) == upload.size
         acknowledged = self._queue_to_client(

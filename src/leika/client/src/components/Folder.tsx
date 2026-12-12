@@ -22,7 +22,7 @@ import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
 import { useViewer } from "../ViewerContext";
 import type { GuiFolderMessage, GuiFormMessage } from "../WebsocketMessages";
-import { GuiButton, GuiButtonRow } from "./common";
+import { GuiButton, GuiButtonRow, HintTooltip } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
 
 /** A boolean selector, so adding or reordering the children of a container
@@ -60,19 +60,21 @@ function GuiPopout({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <GuiButtonRow uuid={uuid} label={label} hint={null}>
-        <PopoverTrigger
-          render={
-            <GuiButton
-              id={uuid}
-              className="w-full"
-              disabled={isEmpty}
-              {...{ [`data-leika-${kind}-trigger`]: true }}
-            />
-          }
-        >
-          {icon}
-          <HoverScrollText>{triggerText}</HoverScrollText>
-        </PopoverTrigger>
+        {(button) => (
+          <PopoverTrigger
+            render={
+              <GuiButton
+                {...button}
+                className="w-full"
+                disabled={isEmpty}
+                {...{ [`data-leika-${kind}-trigger`]: true }}
+              />
+            }
+          >
+            {icon}
+            <HoverScrollText>{triggerText}</HoverScrollText>
+          </PopoverTrigger>
+        )}
       </GuiButtonRow>
       <PopoverContent
         align="end"
@@ -228,18 +230,19 @@ function MiniForm({
       </div>
       {/* A round icon button, like a color row's reset, acting on the
           control beside it. */}
-      <Button
-        type="submit"
-        variant="ghost"
-        size="icon-xs"
-        className="shrink-0"
-        disabled={!takesInput}
-        aria-label={send}
-        title={send}
-        data-leika-form-send
-      >
-        <SendIcon />
-      </Button>
+      <HintTooltip hint={send}>
+        <Button
+          type="submit"
+          variant="ghost"
+          size="icon-xs"
+          className="shrink-0"
+          disabled={!takesInput}
+          aria-label={send}
+          data-leika-form-send
+        >
+          <SendIcon />
+        </Button>
+      </HintTooltip>
     </form>
   );
 }

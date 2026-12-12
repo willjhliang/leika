@@ -23,6 +23,9 @@ def test_a_long_dropdown_opens_searchable_with_its_first_matches(gui, leika_page
     find_gui_row(page, "Episode").get_by_role("combobox").click()
     popup = page.locator('[data-slot="combobox-content"][data-open]')
     expect(popup.get_by_role("option")).to_have_count(100)
+    # Only the selected option keeps room for its check, as in the plain list.
+    expect(popup.get_by_role("option").first).to_have_css("padding-right", "32px")
+    expect(popup.get_by_role("option").nth(1)).to_have_css("padding-right", "6px")
     note = popup.locator('[data-slot="combobox-limit-note"]')
     expect(note).to_have_text("Showing the first 100 matches. Type to narrow the list.")
     popup.get_by_role("combobox", name="Search options").fill("episode_0995")

@@ -101,7 +101,6 @@ export default function ListComponent({
             "min-w-0 flex-1 text-sm",
             disabled ? "opacity-50" : "cursor-pointer",
           )}
-          title={row[0]}
           data-leika-list-entry
         >
           <HoverScrollText>{row[0]}</HoverScrollText>
@@ -133,10 +132,13 @@ export default function ListComponent({
         disabled={disabled}
         frozen={frozen}
       >
-        {(row, { place, id, slot, aloft, count }) => (
+        {(row, { place, id, slot, aloft, added, count }) => (
           <>
             <Input
               value={row[0]}
+              autoFocus={added}
+              // A right-to-left entry lays out, and is cut short, from its start.
+              dir="auto"
               aria-label={`${label ?? "List"} entry ${place + 1}`}
               className={cn(
                 // Focused, the box draws its border over its neighbors'.

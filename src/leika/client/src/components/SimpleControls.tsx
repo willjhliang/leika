@@ -11,7 +11,6 @@ import type {
   GuiVectorMessage,
 } from "../WebsocketMessages";
 import { GuiInputRow, NumericInput } from "./common";
-import { hintIdOf } from "./hintId";
 
 export function CheckboxComponent({
   uuid,
@@ -21,13 +20,14 @@ export function CheckboxComponent({
   const { setValue } = useGuiComponent();
   return (
     <GuiInputRow {...{ uuid, label, hint, disabled }}>
-      <Checkbox
-        id={uuid}
-        aria-describedby={hintIdOf(uuid, hint)}
-        checked={value}
-        onCheckedChange={(checked) => setValue(uuid, checked)}
-        disabled={disabled}
-      />
+      {(control) => (
+        <Checkbox
+          {...control}
+          checked={value}
+          onCheckedChange={(checked) => setValue(uuid, checked)}
+          disabled={disabled}
+        />
+      )}
     </GuiInputRow>
   );
 }
@@ -40,16 +40,17 @@ export function NumberInputComponent({
   const { setValue } = useGuiComponent();
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }}>
-      <NumericInput
-        id={uuid}
-        aria-describedby={hintIdOf(uuid, hint)}
-        value={value}
-        min={min ?? undefined}
-        max={max ?? undefined}
-        step={step}
-        onValueChange={(next) => setValue(uuid, next)}
-        disabled={disabled}
-      />
+      {(control) => (
+        <NumericInput
+          {...control}
+          value={value}
+          min={min ?? undefined}
+          max={max ?? undefined}
+          step={step}
+          onValueChange={(next) => setValue(uuid, next)}
+          disabled={disabled}
+        />
+      )}
     </GuiInputRow>
   );
 }
@@ -64,28 +65,30 @@ export function VectorComponent({
   const { setValue } = useGuiComponent();
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }}>
-      <ButtonGroup className="w-full min-w-0">
-        {value.map((component, index) => (
-          <NumericInput
-            key={index}
-            id={index === 0 ? uuid : undefined}
-            aria-label={`${label ?? "Vector"} ${"xyz"[index]}`}
-            aria-describedby={hintIdOf(uuid, hint)}
-            value={component}
-            onValueChange={(next) =>
-              setValue(
-                uuid,
-                value.map((other, place) => (place === index ? next : other)),
-              )
-            }
-            className="min-w-0 flex-1 text-right"
-            step={step}
-            min={min?.[index]}
-            max={max?.[index]}
-            disabled={disabled}
-          />
-        ))}
-      </ButtonGroup>
+      {({ id, ...described }) => (
+        <ButtonGroup className="w-full min-w-0">
+          {value.map((component, index) => (
+            <NumericInput
+              key={index}
+              id={index === 0 ? id : undefined}
+              aria-label={`${label ?? "Vector"} ${"xyz"[index]}`}
+              {...described}
+              value={component}
+              onValueChange={(next) =>
+                setValue(
+                  uuid,
+                  value.map((other, place) => (place === index ? next : other)),
+                )
+              }
+              className="min-w-0 flex-1 text-right"
+              step={step}
+              min={min?.[index]}
+              max={max?.[index]}
+              disabled={disabled}
+            />
+          ))}
+        </ButtonGroup>
+      )}
     </GuiInputRow>
   );
 }

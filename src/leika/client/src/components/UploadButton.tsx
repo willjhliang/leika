@@ -6,7 +6,6 @@ import { GuiUploadButtonMessage } from "../WebsocketMessages";
 import { FileUploadError, sendFileUpload } from "../fileUpload";
 import { randomUuid } from "../utils/randomUuid";
 import { GuiButton, GuiButtonRow, IconHtml } from "./common";
-import { hintIdOf } from "./hintId";
 import { HoverScrollText } from "./HoverScrollText";
 
 export default function UploadButtonComponent({
@@ -25,6 +24,12 @@ export default function UploadButtonComponent({
   const inputRef = React.useRef<HTMLInputElement>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  // Enabled again, the button no longer shows why an upload stopped.
+  const [wasDisabled, setWasDisabled] = React.useState(disabled);
+  if (wasDisabled !== disabled) {
+    setWasDisabled(disabled);
+    if (!disabled) setError(null);
+  }
   // Present until the sender has released the transfer, past its ack: an
   // empty file is at 100% from the start and must still read as uploading.
   const upload = viewer.useGui((state) => state.uploadsInProgress[uuid]);
@@ -91,20 +96,21 @@ export default function UploadButtonComponent({
         }}
       />
       <GuiButtonRow {...{ uuid, label, hint, disabled }}>
-        <GuiButton
-          id={uuid}
-          color={color}
-          className="w-full"
-          aria-describedby={label === null ? hintIdOf(uuid, hint) : undefined}
-          onClick={() => {
-            inputRef.current!.value = "";
-            inputRef.current!.click();
-          }}
-          disabled={disabled || uploading}
-        >
-          {iconHtml === null ? null : <IconHtml html={iconHtml} />}
-          <HoverScrollText>{text}</HoverScrollText>
-        </GuiButton>
+        {(button) => (
+          <GuiButton
+            {...button}
+            color={color}
+            className="w-full"
+            onClick={() => {
+              inputRef.current!.value = "";
+              inputRef.current!.click();
+            }}
+            disabled={disabled || uploading}
+          >
+            {iconHtml === null ? null : <IconHtml html={iconHtml} />}
+            <HoverScrollText>{text}</HoverScrollText>
+          </GuiButton>
+        )}
       </GuiButtonRow>
       {upload === undefined || !slow ? null : (
         <Progress

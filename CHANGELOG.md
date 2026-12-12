@@ -84,7 +84,9 @@ Items marked breaking need call sites updated.
   `add_number()`, `add_vector()`, `add_slider()` and `add_multi_slider()`. A
   typed number commits exactly as typed, and only within `min` and `max`: out
   of range, the field stays marked invalid and leaving it restores the last
-  value. Fields show up to 15 significant digits and slider end labels up to
+  value. It is sent once typing pauses for 500ms, on Enter or on leaving the
+  field, never as a prefix of what is being typed; arrow keys step at once.
+  Fields show up to 15 significant digits and slider end labels up to
   6. When Python refuses a browser's value, every browser shows the one it
   keeps. A control of ints refuses a fractional value, step, min or
   max with `ValueError` instead of truncating it.
@@ -99,8 +101,8 @@ Items marked breaking need call sites updated.
   hotkeys, since one key press would have triggered both: Cmd/Ctrl+K and
   Cmd/Ctrl+Shift+P open the palette, and Cmd/Ctrl+E and Escape zoom panes.
   Page hotkeys also skip keys a popup or drag has already handled.
-- Pages and notifications (breaking): a page name, or a notification title,
-  that is empty or only whitespace raises `ValueError`.
+- Pages and notifications (breaking): a page name, a notification title or a
+  popup folder's label that is empty or only whitespace raises `ValueError`.
 - Panes (breaking): `Panes`, rows, columns and grids share one set of `add_*`
   methods, which no longer take `placement` or `relative_to`, and
   `leika.Placement` is removed. A new pane splits off the latest visible pane.
@@ -169,8 +171,10 @@ Items marked breaking need call sites updated.
   arrangement and theme, from the first frame rather than moving into place
   once the connection opens. A reconnect keeps its controls and page menu on
   screen, inert, until the server has sent them all again; the phone sheet
-  stays open while a page's controls arrive. Its icon buttons and pane zoom
-  name themselves in Leika's tooltip (zoom with its shortcut), header popouts
+  stays open while a page's controls arrive. Its icon buttons, those in
+  rows (a list entry's grip and remove, a color row's reset and picker, a
+  mini form's send) and pane zoom name themselves in Leika's tooltip (zoom
+  with its shortcut), header popouts
   grow from their trigger, and the connection popout names a refused
   connection's reason and formats byte sizes for the browser's language.
 - Motion: popups, menus, hints and dialogs open and close by one 100ms
@@ -183,7 +187,10 @@ Items marked breaking need call sites updated.
 - Touch: pane and panel drags start after 10px (4px with a mouse), the pane
   drag pill shows above the finger and over the panel, and the panel edge and
   pane dividers have 24px touch targets. A finger can drag list entries and
-  the color area, and the slider takes clicks a little off its track.
+  the color area. A slider takes a finger only once it moves sideways, so a
+  vertical swipe across one scrolls the phone sheet and a tap sets it on
+  release; it takes mouse and pen clicks a little off its track. Text fields
+  use 16px text on touch screens, so phones do not zoom in on them.
 - Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
   time and its frame steps hold their space before their content arrives, and
   numbers in the panel, its popups and modals use tabular figures, so nothing
@@ -192,8 +199,9 @@ Items marked breaking need call sites updated.
   first in Tab order; each control's hint is its description; vector fields,
   color channels, the color area, playback controls, list marks, mini-form
   buttons and untitled panes ("Image 2") have names; divider values and pane
-  announcements are in percent; and the password page announces why it
-  refused.
+  announcements are in percent; Page Up, Page Down and Shift with an arrow
+  move a slider ten steps; a list's Add focuses its new entry; and the
+  password page announces why it refused.
 - Previews: a preview's title truncates in one row with its controls, ending
   with Close; the table of contents shows only where the popup has room;
   links that leave a document open in a new tab; closing with the keyboard
@@ -202,6 +210,8 @@ Items marked breaking need call sites updated.
   what happened and what to do next.
 - Dropdowns: one with more than 100 options opens searchable and draws its
   first 100 matches, so 10,000 options open in about 0.2s rather than 2s.
+  Typing at a searchable dropdown opens its search with what was typed and
+  highlights the first match, so Enter picks it.
 - Video: a lone video's bar drops frame steps, speed, time and then loop as
   its pane narrows, its buttons and speed say what they do in Leika's
   tooltip, a video that cannot play says so in its pane, and speeds show at
@@ -351,13 +361,16 @@ Items marked breaking need call sites updated.
   Settings, in the app's current colors; it read an older storage key, so it
   followed only the OS.
 - Buttons: `on_hold` fires while Space or Enter is held on a focused button,
-  and a held Enter presses a button once. An upload shows its progress bar
-  only once it takes 200ms, and its failures end with "Try again."
+  and a held Enter presses a button once. A hold button clicks only when
+  released inside it, and two quick presses of a button group's buttons reach
+  Python as two. An upload shows its progress bar only once it takes 200ms,
+  its failures end with "Try again.", and disabling its button mid-upload
+  says the upload stopped.
 - Text: dialog and notification titles with long paths wrap inside them with
   space between their lines, a text field wider than its value ends in an
   ellipsis, right-to-left labels scroll from their start, right-to-left
-  notifications and Markdown lay out from the right, and Python's HTML stays
-  within the panel.
+  text fields, list entries, notifications and Markdown lay out from the
+  right, and Python's HTML stays within the panel.
 - The mouse wheel over a focused number field scrolls the panel instead of
   changing the number.
 - Colors: a color row's Reset restores the declared value after a hide and
