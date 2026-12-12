@@ -445,7 +445,18 @@ def test_nested_sections_expand_and_collapse(gui, leika_page):
         # The rows sit in a rounded outline, like a pane's.
         frame = contents.locator("xpath=./div/div")
         expect(frame).to_have_css("border-top-width", "1px")
-        expect(frame).to_have_css("border-top-left-radius", "10px")
+        pane_radius = frame.evaluate(
+            """frame => {
+              const pane = document.createElement("div");
+              pane.style.borderRadius = "var(--leika-pane-radius)";
+              frame.append(pane);
+              const radius = getComputedStyle(pane).borderTopLeftRadius;
+              pane.remove();
+              return radius;
+            }"""
+        )
+        assert pane_radius != "0px"
+        expect(frame).to_have_css("border-top-left-radius", pane_radius)
 
     # Enter then Space on one section, Space then Enter on another.
     for name, keys in (

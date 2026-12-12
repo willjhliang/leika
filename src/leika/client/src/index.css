@@ -16,7 +16,6 @@
   --text-sm: 0.8125rem; /* 13px */
   --leading-tight: 1;
   --color-ring: var(--ring);
-  --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
@@ -33,6 +32,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --radius-xs: calc(var(--radius) / 3);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -88,16 +88,37 @@
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --muted: #efefef;
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.55 0 0);
   --secondary: var(--muted);
   --secondary-foreground: oklch(0.205 0 0);
   --accent: var(--muted);
   --accent-foreground: var(--secondary-foreground);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --radius: 0.25rem;
+  /* Keyboard focus (`focus-ring`), at 3:1 or more on either surface. */
+  --ring: oklch(0.556 0 0);
+  /* Every corner is a squircle where the browser draws one (the base
+     layer), and a squircle reads tighter than a round corner of the same
+     radius, so this scales every radius to keep a round corner's softness.
+     Elsewhere corners are round at the radii as written. */
+  --leika-corner-scale: 1;
+  /* The controls' corners: soft, and inside a folder's outline and the
+     panel's. */
+  --radius: calc(0.375rem * var(--leika-corner-scale));
+  /* The controls' materials, after the shell's (`components/ui/surface.ts`).
+     A field, which the viewer types into or picks from, is the card's fill
+     inside a quiet edge (`field-edge`, the share of the foreground mixed
+     into its surface) that darkens under the pointer; a button shares the
+     edge. A well is the track of a segmented control, slider or progress
+     bar, and the tone of a read-only value. Raised is the card, which
+     buttons, selected segments and thumbs take. The edge outlines what is
+     off: an unchecked box, radio or switch, at 3:1 on either surface. */
+  --leika-field: var(--card);
+  --leika-field-edge: 11%;
+  --leika-field-edge-hover: 20%;
+  --leika-well: oklch(0 0 0 / 6%);
+  --leika-raised: var(--card);
+  --leika-edge: oklch(0 0 0 / 45%);
   /* What generated GUI is drawn on, for things in it that must hide what is
      behind them. Every surface that holds GUI sets it (`panel-surface-*`);
      elsewhere it is the window chrome. */
@@ -106,8 +127,8 @@
      squares panes but not the panel, whose corners menus, dialogs and toasts
      share (`FLOATING_SURFACE` in `components/ui/popup.ts`). The hairline is
      translucent so it reads on either surface. */
-  --leika-pane-radius: 10px;
-  --leika-panel-radius: 0.7rem;
+  --leika-pane-radius: calc(10px * var(--leika-corner-scale));
+  --leika-panel-radius: calc(0.7rem * var(--leika-corner-scale));
   --leika-pane-gap: 8px;
   /* The height of the shell's pills and round buttons, in the panel header
      and on panes; Compact shortens it. */
@@ -119,12 +140,17 @@
   /* The round tint a bare pill or icon button takes on hover or while
      open, translucent like the hairline. */
   --leika-tint: oklch(0 0 0 / 6%);
-  /* Raised: what sits just above its surface, such as comfortable panes,
-     the pills on them and a selected command's keycaps. Floating: whatever
-     hovers over the canvas, such as the floating panel, menus, popovers,
-     dialogs, toasts and a dragged pane. */
+  /* Lift: the soft shadow under what is pressed, as a button, which draws
+     its own edge. Raised: a hairline with that lift, for what sits just
+     above its surface, such as comfortable panes, the pills on them, a
+     selected segment and a selected command's keycaps; the dark scheme's
+     hairline and lift raise it there too. Floating: whatever hovers over the
+     canvas, such as the floating panel, menus, popovers, dialogs, toasts and
+     a dragged pane. */
+  --leika-shadow-lift:
+    0 1px 3px oklch(0 0 0 / 10%), 0 1px 1px oklch(0 0 0 / 5%);
   --leika-shadow-raised:
-    0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 6%);
+    0 0 0 1px var(--leika-hairline), var(--leika-shadow-lift);
   --leika-shadow-floating:
     0 0 0 1px var(--leika-hairline), 0 12px 32px -8px oklch(0 0 0 / 18%),
     0 2px 6px oklch(0 0 0 / 6%);
@@ -152,18 +178,42 @@
   --secondary-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: oklch(0.708 0 0);
+  /* Dark wells and fields lift off their surface, and what is raised
+     lifts further. */
+  --leika-field: oklch(1 0 0 / 4.5%);
+  --leika-field-edge: 14%;
+  --leika-field-edge-hover: 24%;
+  --leika-well: oklch(1 0 0 / 7%);
+  --leika-raised: oklch(0.4 0.002 286);
+  --leika-edge: oklch(1 0 0 / 40%);
   --leika-hairline: oklch(1 0 0 / 8%);
   --leika-tint: oklch(1 0 0 / 8%);
-  --leika-shadow-raised:
-    0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 40%);
+  --leika-shadow-lift:
+    0 1px 3px oklch(0 0 0 / 45%), 0 1px 1px oklch(0 0 0 / 25%);
   --leika-shadow-floating:
     0 0 0 1px var(--leika-hairline), 0 16px 40px -8px oklch(0 0 0 / 60%),
     0 2px 6px oklch(0 0 0 / 30%);
 }
 
+/* A squircle's 45° point meets a round corner's at about 1.8 times its
+   radius. */
+@supports (corner-shape: squircle) {
+  :root {
+    --leika-corner-scale: 1.8;
+  }
+}
+
 @layer base {
+  /* Every rounded corner is a squircle, the continuous curve of Apple's
+     shapes, so a pill is a continuous capsule; a circle keeps round corners
+     (`corner-round`). Shadows, outlines and clipping follow the shape. */
+  *,
+  ::before,
+  ::after {
+    corner-shape: squircle;
+  }
+
   * {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
@@ -190,13 +240,11 @@
 
   /* The Rex shell keeps Rex's type while the controls keep shadcn's: Geist
      like everything else, at Tailwind's weights, with grayscale smoothing and
-     tabular figures. */
+     tabular figures. A pane's title is set like a control's label. */
   :is(
     [data-leika-panel-header],
     [data-leika-section-trigger],
-    [data-viewport-pane-title],
     [data-viewport-pane-loading],
-    [data-viewport-drag-indicator],
     [data-viewport-empty],
     [data-leika-command-palette] kbd
   ) {
@@ -291,11 +339,44 @@
 
 /* A surface that holds generated GUI: the docked or floating panel, the
    phone's sheet, a popover or a dialog. It paints the color and names it as
-   `--leika-panel-surface`, so outline controls, the gap between joined
-   toggles and a carried list row paint the surface they sit on. */
+   `--leika-panel-surface`, so a carried list row, which must hide what it
+   passes over, paints the surface it sits on under its field. */
 @utility panel-surface-* {
   background-color: --value(--color-*);
   --leika-panel-surface: --value(--color-*);
+}
+
+/* A field's edge, and a button's: the foreground mixed into the surface it
+   sits on by `--leika-field-edge`. Opaque, so where joined controls overlap
+   by a pixel, their shared edge is no darker than the rest. */
+@utility field-edge {
+  border-color: color-mix(
+    in oklab,
+    var(--leika-panel-surface),
+    var(--foreground) var(--leika-field-edge)
+  );
+}
+
+@utility field-edge-hover {
+  border-color: color-mix(
+    in oklab,
+    var(--leika-panel-surface),
+    var(--foreground) var(--leika-field-edge-hover)
+  );
+}
+
+/* A circle, as a round button, a radio, a thumb or a color pointer is:
+   round corners, since a squircle at half its size is no longer a circle. */
+@utility corner-round {
+  corner-shape: round;
+}
+
+/* Leika's one keyboard focus mark, for every control and the shell's: a
+   2px ring just outside, which reads on any fill, a filled button's too,
+   and takes no room. Its color, `--ring`, keeps 3:1 on either surface. */
+@utility focus-ring {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
 }
 
 /* GUI rows run their controls one step tighter than default form sizing. A
@@ -318,10 +399,14 @@
       [data-slot="input"],
       [data-slot="button"],
       [data-slot="combobox-trigger"],
-      [data-slot="popover-trigger"],
-      [data-slot="toggle-group-item"]
+      [data-slot="popover-trigger"]
     ) {
     @apply h-6;
+  }
+
+  /* A toggle sits in its run's track, inset 2px, which is the 24px. */
+  & [data-slot="toggle-group-item"] {
+    @apply h-5;
   }
 
   /* The select trigger's `data-size` variant would win on order otherwise. */

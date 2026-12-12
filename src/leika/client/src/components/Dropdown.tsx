@@ -115,7 +115,7 @@ export default function DropdownComponent({
               }}
               render={
                 <Button
-                  variant="outline"
+                  variant="field"
                   className="w-full justify-between"
                   disabled={disabled}
                 />

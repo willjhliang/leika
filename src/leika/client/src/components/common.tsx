@@ -181,8 +181,8 @@ export function GuiInputRow({
   );
 }
 
-/** A button in one of Python's colorways: Leika's "default" is shadcn's
- * outlined button, and "inverse" shadcn's filled `default`. */
+/** A button in one of Python's colorways: "default" is raised off the
+ * panel, and "inverse" filled with the accent. */
 export function GuiButton({
   color = "default",
   onKeyDown,
@@ -192,7 +192,7 @@ export function GuiButton({
 }) {
   return (
     <Button
-      variant={color === "inverse" ? "default" : "outline"}
+      variant={color === "inverse" ? "default" : "raised"}
       data-leika-button
       data-leika-button-color={color}
       // A held Enter repeats its keydown, and each repeat would press again.

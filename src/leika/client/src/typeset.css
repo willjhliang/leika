@@ -117,7 +117,7 @@
     &:where(a:focus-visible) {
       outline: 2px solid var(--color-ring, currentColor);
       outline-offset: 2px;
-      border-radius: 0.125em;
+      border-radius: calc(0.125em * var(--leika-corner-scale, 1));
     }
     &:where(:is(h1, h2, h3, h4, h5, h6) :is(a)) {
       font-weight: inherit;
@@ -201,7 +201,10 @@
       font-weight: 400;
       border: 1px solid var(--typeset-rule);
       border-block-end-width: 2px;
-      border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
+      border-radius: min(
+        calc(var(--radius, 0.5em) * 0.6),
+        calc(0.35em * var(--leika-corner-scale, 1))
+      );
       padding: 0.0625em 0.35em;
     }
 
@@ -231,7 +234,10 @@
       );
       font-family: var(--typeset-font-mono);
       font-size: 0.85em;
-      border-radius: min(calc(var(--radius, 0.5em) * 0.6), 0.35em);
+      border-radius: min(
+        calc(var(--radius, 0.5em) * 0.6),
+        calc(0.35em * var(--leika-corner-scale, 1))
+      );
       padding: 0.125em 0.3em;
     }
     &:where(pre) {

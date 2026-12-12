@@ -663,7 +663,7 @@ export function ViewportWorkspace() {
             ref={indicatorRef}
             data-viewport-drag-indicator
             aria-hidden="true"
-            className="pointer-events-none fixed z-1000 flex h-(--leika-header-control) w-max max-w-64 items-center rounded-full bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
+            className="pointer-events-none fixed z-1000 flex h-(--leika-header-control) w-max max-w-64 items-center rounded-full bg-card px-2.5 text-sm text-foreground shadow-(--leika-shadow-floating)"
             style={{
               ...indicatorPosition(pointerRef.current, drag.pointerType),
               cursor: "grabbing",

@@ -145,7 +145,8 @@ export function PlaybackControls({
     >
       {/* Each item contributes a 6px content inset, giving a 12px visible gap.
           The 24px icon buttons already inset their 12px icons by 6px; the
-          speed trigger uses 5px padding plus its 1px transparent border. */}
+          speed trigger uses 5px padding plus its 1px transparent border, and
+          its tint is round, like theirs. */}
       <div
         className={cn(
           "flex min-w-0 items-center rounded-full",
@@ -203,7 +204,7 @@ export function PlaybackControls({
               size="xs"
               variant="ghost"
               className={cn(
-                "rounded-full px-[5px] text-xs text-muted-foreground [&>svg]:hidden",
+                "rounded-full corner-round px-[5px] text-xs text-muted-foreground [&>svg]:hidden",
                 overlay && "@max-[200px]:hidden",
               )}
               aria-label={

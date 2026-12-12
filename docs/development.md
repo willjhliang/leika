@@ -90,18 +90,36 @@ python -m pip check
 
 ## Client UI
 
-Controls use the shadcn/ui Base/Nova preset on Base UI. They keep its stock
-look except where they meet the shell: icon buttons are round, bare (ghost)
-buttons hover with the shell's round `--leika-tint`, and a folder's title is a
-pill above its outlined rows. The app shell around them is styled after the Rex
-terminal app: gray window chrome with the pane workspace and the floating panel
-as rounded cards above it, and pills and round buttons `--leika-header-control`
-tall. Menus, popovers, dialogs and toasts float as the panel does, with its
-corners and floating shadow (`FLOATING_SURFACE` in
-`src/leika/client/src/components/ui/popup.ts`); tooltips keep shadcn's. The
-look lives in the theme tokens in `src/leika/client/src/index.css`,
-where one base rule gives the shell Rex's type weights and tabular figures,
-and `--leika-pane-*` and `--leika-panel-radius` size its cards.
+The app is styled after the Rex terminal app: gray window chrome with the pane
+workspace and the floating panel as rounded cards above it, pills and round
+buttons `--leika-header-control` tall, and a folder's title a pill above its
+outlined rows. Menus, popovers, dialogs and toasts float as the panel does,
+with its corners and floating shadow (`FLOATING_SURFACE` in
+`src/leika/client/src/components/ui/popup.ts`); tooltips keep shadcn's.
+
+Controls use the shadcn/ui Base/Nova preset on Base UI, restyled in the shell's
+materials at shadcn's sizes (`src/leika/client/src/components/ui/surface.ts`).
+A field, which the viewer types into or picks from (text, number, select and
+color rows), is the card's fill inside a quiet edge (`field-edge`), opaque so
+joined fields share one; a read-only value sits in the well. A button shares
+the field's edge and lifts off its surface on a soft shadow
+(`--leika-shadow-lift`), and an inverse one is filled with the accent; icon
+buttons are round, and bare ones hover with the shell's round `--leika-tint`.
+Toggles and tabs are segmented controls, as Rex's tab bar is: a well with the
+selected segment raised, the others' labels quieter and tinted under the
+pointer. Unchecked boxes, radios and switches and slider thumbs are edged at
+3:1 against their surface. Every control, the shell's included, marks keyboard
+focus with one ring (`focus-ring`), and the panel's scrollers keep it in view
+(`scroll-py-1.5`). Corners follow `--radius`. Every rounded corner is a squircle
+(`corner-shape`, in Chromium), its radius scaled by `--leika-corner-scale` to
+keep a round corner's softness, so pills are continuous capsules; circles
+(round buttons, radios, thumbs, the color pointer) take `corner-round`.
+Browsers without `corner-shape` draw round corners at the unscaled radii. The
+look lives in the theme tokens in `src/leika/client/src/index.css`, where base
+rules give every corner its shape and the shell Rex's type weights and tabular
+figures, `--leika-pane-*` and `--leika-panel-radius` size its cards, and
+`--leika-field`, `--leika-field-edge`, `--leika-well`, `--leika-raised` and
+`--leika-edge` are the controls' materials.
 
 `src/leika/client/components.json` pins the preset, the neutral base color and
 Lucide. The components in `src/leika/client/src/components/ui` are generated,

@@ -1,7 +1,7 @@
-/** The shell's keyboard focus ring: on its controls, and on the panel
- * header's own surface, which is a button from the keyboard. */
-export const SHELL_FOCUS_RING =
-  "outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+/** The keyboard focus ring the controls wear (`focus-ring`), on the shell's
+ * controls and on the panel header's own surface, which is a button from
+ * the keyboard. */
+export const SHELL_FOCUS_RING = "outline-none focus-visible:focus-ring";
 
 /** The shell's pills and round buttons, in the panel header and on panes:
  * bare until hovered or while their popup is open, then a round tint,

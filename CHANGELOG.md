@@ -148,7 +148,8 @@ Items marked breaking need call sites updated.
   `allowed_hosts` names now collapse instead of raising.
 - Workspace: panes are cards in the style of the Rex terminal app. A pane's
   title is a pill that drags the pane, or a round grip when it has no title,
-  with a round zoom button beside it, and a lone video's playback bar is
+  with a round zoom button beside it; the title is set like a control label
+  and darkens on hover, as the button does. A lone video's playback bar is
   raised the same way at its foot. These, a list row's grip and remove, and a
   media preview's expand button show while the pointer is over their pane, row
   or preview, while keyboard focus is in it or one of its menus is open, and
@@ -162,9 +163,8 @@ Items marked breaking need call sites updated.
   replays (pulsing instead under reduced motion), and grays without a
   connection. The page menu and folder titles are pills, and icon buttons
   everywhere are circles, bare until a round tint on hover. Folders outline
-  their contents like a pane. The other controls keep their look, on
-  the color of the surface they sit on, and open dropdown menus widen to fit
-  their longest option. Pane boundaries snap to a grid that aligns equal
+  their contents like a pane, and open dropdown menus widen to fit their
+  longest option. Pane boundaries snap to a grid that aligns equal
   splits of two to six panes, and only the resize cursor marks the gap
   between two panes.
 - Panes (breaking): `ImageFit` is renamed `ContentFit`, and the Image fit
@@ -209,6 +209,20 @@ Items marked breaking need call sites updated.
   file previews) and notifications take the floating panel's rounded corners
   and shadow in both styles, and their rows and search fields round to
   match. Tooltips keep their look, and a full-window preview stays square.
+- Controls: they take the shell's materials at their existing sizes. Fields
+  are a quiet fill inside an edge that darkens on hover; buttons lift off the
+  panel, and inverse ones keep the accent fill; toggle rows and tabs are
+  segmented controls with a raised selection; read-only values sit in a
+  muted well; and slider and switch thumbs are raised.
+- Focus ring: keyboard focus is one 2px ring on every control and the shell,
+  filled buttons and the password page's Unlock included, at 3:1 or more in
+  both themes, and neither scrolling nor tooltips cover it. Unchecked
+  checkboxes, radios, switches and slider thumbs are edged at 3:1 or more,
+  unselected segment and tab labels reach 4.5:1, and dark invalid fields take
+  the full error color.
+- Corners: every rounded corner is a squircle in Chromium-based browsers, so
+  pills are continuous capsules; circles stay round, and other browsers keep
+  round corners.
 - Page size: the page loads about 117 KB (19%) less gzipped. The Markdown
   preview's worker is its own file under `assets/` beside the page, fetched
   on the first streamed preview and then kept by the browser's cache (behind

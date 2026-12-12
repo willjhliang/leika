@@ -151,6 +151,45 @@ def test_core_controls_render_and_update(gui, leika_page):
         assert option.get_attribute("data-state") is None
 
 
+def test_corners_are_squircles_and_circles_stay_round(gui, leika_page):
+    """Every rounded corner is a squircle, so a pill is a continuous capsule,
+    at radii scaled to keep a round corner's softness; a circle stays one."""
+    page = leika_page
+    gui.add_text("Name", "Leika")
+    gui.add_button("Run")
+    gui.add_slider("Gain", 0.5, min=0.0, max=1.0, step=0.1)
+    gui.add_list("Density", [("Default", True), "Compact"], mark="radio")
+    with gui.add_folder("Section"):
+        gui.add_checkbox("Enabled", initial_value=False)
+
+    def shape(locator: Locator) -> str:
+        return locator.evaluate(
+            "e => getComputedStyle(e).getPropertyValue('corner-top-left-shape')"
+        )
+
+    squircle, round_ = "superellipse(2)", "superellipse(1)"
+    expect(page.get_by_role("button", name="Run")).to_be_visible(timeout=15_000)
+    for rounded in (
+        page.locator('[data-testid="control-panel"]'),
+        page.locator("[data-leika-section-trigger]"),
+        find_gui_input(page, "Name"),
+        page.get_by_role("button", name="Run"),
+        find_gui_row(page, "Enabled").get_by_role("checkbox"),
+    ):
+        assert shape(rounded) == squircle, rounded
+    for circle in (
+        page.locator("[data-leika-settings-trigger]"),
+        page.locator('[data-slot="slider-thumb"]'),
+        page.locator('[data-slot="radio-group-item"]').first,
+    ):
+        assert shape(circle) == round_, circle
+    assert page.evaluate("CSS.supports('corner-shape', 'squircle')")
+    scale = page.evaluate(
+        "getComputedStyle(document.documentElement).getPropertyValue('--leika-corner-scale')"
+    )
+    assert float(scale) > 1, scale
+
+
 def test_button_and_upload_hints_and_a_multi_part_upload(gui, leika_page):
     gui.add_button("Hinted action", hint="Runs the action once.", color="inverse")
     gui.add_upload_button("Import image", hint="Choose a PNG image.", mime_type="image/png")

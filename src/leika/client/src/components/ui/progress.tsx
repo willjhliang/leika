@@ -15,7 +15,7 @@ export function Progress({
     >
       {children}
       <ProgressPrimitive.Track
-        className="relative flex h-1 w-full items-center overflow-x-hidden rounded-full bg-muted"
+        className="relative flex h-1 w-full items-center overflow-x-hidden rounded-full bg-(--leika-well)"
         data-slot="progress-track"
       >
         <ProgressPrimitive.Indicator

@@ -434,7 +434,7 @@ export function HeaderIconButton({
         variant={null}
         className={cn(
           HEADER_CONTROL_CLASS,
-          "size-(--leika-header-control) px-0 [&_svg:not([class*='size-'])]:size-[calc(var(--leika-header-control)*0.57)]",
+          "size-(--leika-header-control) corner-round px-0 [&_svg:not([class*='size-'])]:size-[calc(var(--leika-header-control)*0.57)]",
           className,
         )}
         {...props}

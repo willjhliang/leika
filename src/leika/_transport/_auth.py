@@ -130,8 +130,9 @@ def _font_url(name: str) -> str:
 
 # Self-contained, its fonts included, since no client asset is reachable
 # before login, but it mirrors the client: the tokens are `index.css`'s light
-# and `.dark` values, the card, input and button transcribe the shadcn
-# components' Tailwind recipes, and a stored `darkMode` setting outranks the OS
+# and `.dark` values, the input and button transcribe the field and the
+# filled button (`components/ui/surface.ts`, `button.tsx`) with the app's focus
+# ring and squircle corners, and a stored `darkMode` setting outranks the OS
 # preference, as in the app.
 _LOGIN_PAGE = (
     """<!doctype html>
@@ -164,11 +165,15 @@ _LOGIN_PAGE = (
         --card: #ffffff;
         --primary: oklch(0.205 0 0);
         --primary-foreground: oklch(0.985 0 0);
-        --muted-foreground: oklch(0.556 0 0);
+        --muted-foreground: oklch(0.55 0 0);
         --destructive: oklch(0.577 0.245 27.325);
-        --input: oklch(0.922 0 0);
-        --ring: oklch(0.708 0 0);
-        --radius: 0.25rem;
+        --ring: oklch(0.556 0 0);
+        --leika-corner-scale: 1;
+        --radius: calc(0.375rem * var(--leika-corner-scale));
+        --leika-panel-radius: calc(0.7rem * var(--leika-corner-scale));
+        --leika-field: #ffffff;
+        --leika-field-edge: 11%;
+        --leika-field-edge-hover: 20%;
       }
       .dark {
         --background: #1c1c1d;
@@ -178,8 +183,21 @@ _LOGIN_PAGE = (
         --primary-foreground: oklch(0.205 0 0);
         --muted-foreground: oklch(0.708 0 0);
         --destructive: oklch(0.704 0.191 22.216);
-        --input: oklch(1 0 0 / 15%);
-        --ring: oklch(0.556 0 0);
+        --ring: oklch(0.708 0 0);
+        --leika-field: oklch(1 0 0 / 4.5%);
+        --leika-field-edge: 14%;
+        --leika-field-edge-hover: 24%;
+      }
+      /* Squircle corners, at the scaled radii, where the browser draws them. */
+      @supports (corner-shape: squircle) {
+        :root {
+          --leika-corner-scale: 1.8;
+        }
+      }
+      *,
+      ::before,
+      ::after {
+        corner-shape: squircle;
       }
       /* The card sits where it rests centered, anchored by its top, so a
          refusal's message grows it downward and nothing above the message
@@ -208,7 +226,7 @@ _LOGIN_PAGE = (
         gap: 1rem;
         padding: 1rem;
         background: var(--card);
-        border-radius: calc(var(--radius) * 1.4);
+        border-radius: var(--leika-panel-radius);
         box-shadow:
           0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
           0 0 8px oklch(0 0 0 / 0.16);
@@ -253,27 +271,31 @@ _LOGIN_PAGE = (
         transition-duration: 0.15s;
         transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
       }
+      /* The app's one focus ring, outside the control. */
       input:focus-visible,
       button:focus-visible {
-        border-color: var(--ring);
+        outline: 2px solid var(--ring);
+        outline-offset: 1px;
       }
       input {
         width: 100%;
-        border: 1px solid var(--input);
-        background: transparent;
+        border: 1px solid
+          color-mix(in oklab, var(--card), var(--foreground) var(--leika-field-edge));
+        background: var(--leika-field) padding-box;
         color: inherit;
+      }
+      input:hover {
+        border-color: color-mix(
+          in oklab,
+          var(--card),
+          var(--foreground) var(--leika-field-edge-hover)
+        );
       }
       input::placeholder {
         color: var(--muted-foreground);
       }
-      .dark input {
-        background: color-mix(in oklab, var(--input) 30%, transparent);
-      }
       input[aria-invalid="true"] {
         border-color: var(--destructive);
-      }
-      .dark input[aria-invalid="true"] {
-        border-color: color-mix(in oklab, var(--destructive) 50%, transparent);
       }
       /* Mobile browsers zoom into a field set below 16px when it takes focus. */
       @media (pointer: coarse) {
@@ -287,13 +309,13 @@ _LOGIN_PAGE = (
       }
       button {
         border: 1px solid transparent;
-        background: var(--primary) padding-box;
+        background: var(--primary);
         color: var(--primary-foreground);
         font-weight: 400;
         user-select: none;
       }
       button:hover {
-        background: color-mix(in oklab, var(--primary) 80%, transparent) padding-box;
+        background: color-mix(in oklab, var(--primary) 80%, transparent);
       }
       button:active {
         transform: translateY(1px);

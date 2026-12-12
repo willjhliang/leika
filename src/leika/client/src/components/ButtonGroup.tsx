@@ -16,6 +16,8 @@ import {
   RUN_ITEM_CLASS,
   runsOf,
   TOGGLE_CLASSES,
+  TOGGLE_ITEM_CLASS,
+  TOGGLE_RUN_CLASS,
   useRunPlacement,
 } from "./groupRuns";
 
@@ -62,13 +64,14 @@ export default function ButtonGroupComponent({
               run.map((index, place) => (
                 <React.Fragment key={options[index]}>
                   {/* Filled buttons edge to edge would read as one bar, so a
-                      joined pair of them is divided by a hairline. */}
+                      joined pair of them is parted by a pixel of the
+                      surface, drawn over their shared edge. */}
                   {place > 0 &&
                     color(index) === "inverse" &&
                     color(run[place - 1]) === "inverse" && (
                       <Separator
                         orientation="vertical"
-                        className="relative my-px h-auto bg-primary-foreground/25"
+                        className="relative h-auto bg-(--leika-panel-surface)"
                       />
                     )}
                   <GuiButton
@@ -102,7 +105,7 @@ export default function ButtonGroupComponent({
 }
 
 /** A row of toggles: one ToggleGroup, so a single choice spans every run,
- * with each joined run drawn as one block. */
+ * with each joined run drawn as one segmented control. */
 export function ToggleGroupComponent({
   uuid,
   value,
@@ -138,32 +141,23 @@ export function ToggleGroupComponent({
         className="w-full min-w-0 flex-wrap justify-start gap-1"
       >
         {runsOf(options, merge).map((run) => (
-          <GroupRun key={options[run[0]]} count={run.length}>
-            {(placement) =>
-              run.map((index, place) => (
-                <ToggleGroupItem
-                  key={options[index]}
-                  value={options[index]}
-                  className={cn(
-                    RUN_ITEM_CLASS,
-                    "px-2",
-                    TOGGLE_CLASSES[color(index)],
-                    placement(place),
-                    // Filled toggles have no border to share, so a joined
-                    // pair is parted by a line of the panel's surface.
-                    place > 0 &&
-                      color(index) === "inverse" &&
-                      color(run[place - 1]) === "inverse" &&
-                      "border-l-(--leika-panel-surface)",
-                  )}
-                  data-leika-toggle
-                  data-leika-button-color={color(index)}
-                >
-                  <HoverScrollText>{options[index]}</HoverScrollText>
-                </ToggleGroupItem>
-              ))
-            }
-          </GroupRun>
+          <div
+            key={options[run[0]]}
+            className={TOGGLE_RUN_CLASS}
+            data-leika-group-run
+          >
+            {run.map((index) => (
+              <ToggleGroupItem
+                key={options[index]}
+                value={options[index]}
+                className={cn(TOGGLE_ITEM_CLASS, TOGGLE_CLASSES[color(index)])}
+                data-leika-toggle
+                data-leika-button-color={color(index)}
+              >
+                <HoverScrollText>{options[index]}</HoverScrollText>
+              </ToggleGroupItem>
+            ))}
+          </div>
         ))}
       </ToggleGroup>
     </GuiInputRow>

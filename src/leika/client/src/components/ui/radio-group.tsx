@@ -5,10 +5,10 @@ import { cn, slotted } from "@/lib/utils";
 
 // Filled and edged like Checkbox, to read on the chrome and on a card.
 const RADIO_ITEM_CLASS_NAME =
-  "relative flex aspect-square size-4 shrink-0 rounded-full border border-input outline-none group-has-[:focus-visible]/field-label:ring-0 group-has-[:focus-visible]/field-label:not-data-checked:border-input after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 aria-invalid:aria-checked:border-primary dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground group-has-[:focus-visible]/field-label:data-checked:border-primary dark:data-checked:bg-primary";
+  "relative flex aspect-square size-4 shrink-0 rounded-full corner-round border border-(--leika-edge) bg-(--leika-field) bg-clip-padding outline-none after:absolute after:-inset-x-3 after:-inset-y-2 aria-invalid:border-destructive aria-invalid:aria-checked:border-primary data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground";
 
 const RADIO_DOT = (
-  <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-foreground" />
+  <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full corner-round bg-primary-foreground" />
 );
 
 export const RadioGroup = slotted(
@@ -25,7 +25,7 @@ export function RadioGroupItem({
     <RadioPrimitive.Root
       data-slot="radio-group-item"
       className={cn(
-        "group/radio-group-item peer disabled:cursor-not-allowed disabled:opacity-50",
+        "group/radio-group-item peer focus-visible:focus-ring disabled:cursor-not-allowed disabled:opacity-50",
         RADIO_ITEM_CLASS_NAME,
         className,
       )}
@@ -56,7 +56,7 @@ export function NativeRadioGroupItem({
       data-disabled={disabled ? "" : undefined}
       className={cn(
         RADIO_ITEM_CLASS_NAME,
-        "has-[:focus-visible]:border-ring has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 data-disabled:cursor-not-allowed data-disabled:opacity-50",
+        "has-[:focus-visible]:focus-ring data-disabled:cursor-not-allowed data-disabled:opacity-50",
         className,
       )}
     >

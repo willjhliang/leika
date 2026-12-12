@@ -141,24 +141,25 @@ export default function ListComponent({
               dir="auto"
               aria-label={`${label ?? "List"} entry ${place + 1}`}
               className={cn(
-                // Focused, the box draws its border over its neighbors'.
+                // Focused, the box draws its ring over its neighbors.
                 "relative h-6 w-full text-ellipsis focus-visible:z-10",
-                // Aloft it is a box of its own, filled with the panel's surface
-                // at once (an eased fill is see-through for most of a drag);
-                // otherwise it squares the ends it shares with the rows it is
-                // drawn between.
+                // Aloft it is a box of its own, its field laid on the panel's
+                // surface at once, so it hides what it passes over (an eased
+                // fill is see-through for most of a drag); otherwise it
+                // squares the ends it shares with the rows it is drawn
+                // between.
                 aloft
-                  ? "bg-(--leika-panel-surface) pr-10 transition-none pointer-coarse:pr-11"
+                  ? "bg-(--leika-panel-surface) bg-linear-to-r from-(--leika-field) to-(--leika-field) pr-10 transition-none pointer-coarse:pr-11"
                   : cn(
                       slot > 0 && "rounded-t-none",
                       slot < count - 1 && "rounded-b-none",
                     ),
                 // Room for the grip and remove while they are out (parted,
-                // so wider, for a finger), and the border lit, and lifted
+                // so wider, for a finger), and the ring drawn, and lifted
                 // over the row below, while the keys are on one of them.
                 !frozen && [
                   "revealed:pr-10 pointer-coarse:revealed:pr-11",
-                  "group-has-[[data-leika-list-controls]_:focus-visible]/entry:border-ring",
+                  "group-has-[[data-leika-list-controls]_:focus-visible]/entry:focus-ring",
                   "group-has-[[data-leika-list-controls]_:focus-visible]/entry:z-10",
                 ],
                 // Clears the mark, with the panel's own gap after it.

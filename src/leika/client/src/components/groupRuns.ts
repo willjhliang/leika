@@ -1,5 +1,8 @@
 import * as React from "react";
 
+import { SEGMENT_TRACK } from "@/components/ui/surface";
+import { cn } from "@/lib/utils";
+
 /** A row's setting for its item `index`: one value answers for every item,
  * or an array holds one per item. */
 export function itemSetting<T extends string | boolean>(
@@ -24,15 +27,27 @@ export function runsOf(
   return runs;
 }
 
-/** A run's box. It draws nothing: what a run looks like is the sum of its
- * controls, each keeping its own outline round its own corners, since
+/** A run of buttons' box. It draws nothing: what a run looks like is the sum
+ * of its controls, each keeping its own outline round its own corners, since
  * clipping rounded corners out of the controls would cut their outlines off.
  * `pt-px` sets the first line back down from its `-mt-px`. */
 export const RUN_CLASS = "flex min-w-0 max-w-full flex-auto flex-wrap pt-px";
 
-/** A control in a run: its label's width, stretched along its line and able
- * to shrink, pulled up a pixel to share the edge above it. */
-export const RUN_ITEM_CLASS = "-mt-px min-w-0 max-w-full flex-auto";
+/** A button in a run: its label's width, stretched along its line and able
+ * to shrink, pulled up a pixel to share the edge above it. A focused button
+ * is raised over its neighbors, which would otherwise cover its ring. */
+export const RUN_ITEM_CLASS =
+  "-mt-px min-w-0 max-w-full flex-auto focus-visible:relative focus-visible:z-10";
+
+/** A run of toggles: one segmented control, whose track wraps its segments
+ * onto more lines as it must. Each segment takes its label's width,
+ * stretched along its line and able to shrink, padded 6px a side so three
+ * short options share a row in a panel of the default width. */
+export const TOGGLE_RUN_CLASS = cn(
+  "flex min-w-0 max-w-full flex-auto flex-wrap pointer-coarse:gap-y-1",
+  SEGMENT_TRACK,
+);
+export const TOGGLE_ITEM_CLASS = "min-w-0 max-w-full flex-auto px-1.5";
 
 /** Each control's corners and left edge in the run `run` of `count`
  * controls, as classes by index. The run reads as one rounded block, so a
@@ -79,22 +94,12 @@ export function useRunPlacement(
       .join(" ");
 }
 
-/** A toggle in each colorway, off and on. Off, it is that colorway's button
- * at rest; on, it wears the fill that button takes under the pointer, without
- * the press's nudge. The pressed fills are important: in dark mode the
- * outlined role's resting tint ties with them on specificity and won on
- * order. */
+/** A toggle in each colorway, on. Off, it sits flat in its track; on, it
+ * is raised for "default", hairline and all, or filled with the accent for
+ * "inverse", as a button of that colorway is. */
 export const TOGGLE_CLASSES: Record<"default" | "inverse", string> = {
-  default: [
-    "border border-border bg-(--leika-panel-surface) text-foreground",
-    "hover:bg-muted hover:text-foreground",
-    "aria-pressed:bg-muted! aria-pressed:text-foreground",
-    "dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
-    "dark:aria-pressed:bg-input/50!",
-  ].join(" "),
-  inverse: [
-    "border border-transparent bg-primary text-primary-foreground",
-    "hover:bg-primary/80 hover:text-primary-foreground",
-    "aria-pressed:bg-primary/80! aria-pressed:text-primary-foreground",
-  ].join(" "),
+  default:
+    "aria-pressed:bg-(--leika-raised) aria-pressed:text-foreground aria-pressed:shadow-(--leika-shadow-raised)",
+  inverse:
+    "aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/80",
 };

@@ -3,6 +3,7 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 
 import { buttonVariants } from "@/components/ui/button";
 import { FLOATING_SURFACE, POPUP_MOTION } from "@/components/ui/popup";
+import { FIELD_SURFACE, FOCUS_RING } from "@/components/ui/surface";
 import { HoverScrollText } from "@/components/HoverScrollText";
 import { cn, slotted } from "@/lib/utils";
 
@@ -31,7 +32,11 @@ export function SelectTrigger({
       className={cn(
         variant === "ghost"
           ? buttonVariants({ variant: "ghost", size })
-          : "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground data-[size=xs]:h-6 data-[size=xs]:py-0 data-[size=xs]:rounded-[min(var(--radius-md),10px)] data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+          : cn(
+              "flex w-fit items-center justify-between gap-1.5 rounded-lg py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-muted-foreground data-[size=xs]:h-6 data-[size=xs]:py-0 data-[size=default]:h-8 data-[size=sm]:h-7 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+              FIELD_SURFACE,
+              FOCUS_RING,
+            ),
         "w-fit",
         className,
       )}

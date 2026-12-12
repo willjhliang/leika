@@ -28,20 +28,27 @@ export function ComboboxTrigger({
   );
 }
 
-/** The popup's search box. The group, not the input inside it, shows focus. */
+/** The popup's search box: a well, as the command palette's is, inset from
+ * the popup's edges so its corners round concentrically within the popup's.
+ * It holds the keyboard while the popup is open, so it draws no ring. */
 export function ComboboxInput({
   className,
   disabled = false,
   ...props
 }: ComboboxPrimitive.Input.Props) {
   return (
-    <InputGroup className={cn("w-auto", className)}>
+    <InputGroup
+      className={cn(
+        "m-1 mb-0 h-8 w-auto rounded-[calc(var(--leika-panel-radius)-var(--spacing))] border-transparent bg-(--leika-well) outline-none! contain-inline-size hover:border-transparent",
+        className,
+      )}
+    >
       <ComboboxPrimitive.Input
         render={
           <Input
             data-slot="input-group-control"
             disabled={disabled}
-            className="flex-1 rounded-none border-0 bg-transparent pr-3.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+            className="flex-1 rounded-none border-0 bg-transparent pr-3.5 outline-none!"
           />
         }
         {...props}
@@ -67,7 +74,7 @@ export function ComboboxContent({
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           className={cn(
-            "group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden bg-popover text-popover-foreground *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:rounded-[calc(var(--leika-panel-radius)-var(--spacing))] *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size",
+            "group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden bg-popover text-popover-foreground",
             FLOATING_SURFACE,
             POPUP_MOTION,
             className,

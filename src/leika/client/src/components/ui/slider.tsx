@@ -114,7 +114,7 @@ export function Slider({
           data-slot="slider-track"
           style={trackStyle}
           className={cn(
-            "relative grow overflow-hidden rounded-full bg-muted select-none data-horizontal:h-1 data-horizontal:w-full",
+            "relative grow overflow-hidden rounded-full bg-(--leika-well) select-none data-horizontal:h-1 data-horizontal:w-full",
             trackClassName,
           )}
         >
@@ -136,8 +136,10 @@ export function Slider({
               inputRef={index === 0 ? nameFirstInput : undefined}
               style={thumbStyle}
               className={cn(
-                // The focus border keys off the range input inside the thumb.
-                "relative block size-3 shrink-0 rounded-full border border-input bg-white transition-colors select-none after:absolute after:-inset-2 hover:border-ring has-[:focus-visible]:border-ring has-[:focus-visible]:outline-hidden active:border-ring disabled:pointer-events-none disabled:opacity-50",
+                // Raised, and white in either scheme, so edged dark: 3:1 or
+                // more against the track and the range. The focus ring keys
+                // off the range input inside the thumb.
+                "relative block size-3 shrink-0 rounded-full corner-round border border-black/50 bg-white shadow-(--leika-shadow-raised) transition-colors select-none after:absolute after:-inset-2 hover:border-ring has-[:focus-visible]:focus-ring active:border-ring disabled:pointer-events-none disabled:opacity-50",
                 thumbClassName,
               )}
             />

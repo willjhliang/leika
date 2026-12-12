@@ -155,8 +155,8 @@ class GuiButtonOptions(GuiInputOptions, total=False):
     label: str | None
     """Row label. Without one, the button takes the panel's whole width."""
     color: ButtonColor
-    """``"default"``, outlined, or ``"inverse"``, filled with the accent for a
-    panel's main action."""
+    """``"default"``, raised off the panel, or ``"inverse"``, filled with the
+    accent for a panel's main action."""
     icon: IconName | None
     """Icon beside the text."""
 
@@ -967,9 +967,10 @@ class GuiApi:
                 per entry, whose value starts on the first.
             label: Optional row label. Without one, the button takes the
                 panel's whole width.
-            color: ``"default"`` outlines; ``"inverse"`` fills with the
-                accent, for a panel's main action. A row takes one role, or a
-                sequence with one per button.
+            color: ``"default"`` raises the button off the panel;
+                ``"inverse"`` fills it with the accent, for a panel's main
+                action. A row takes one role, or a sequence with one per
+                button.
             merge: Whether neighboring buttons in a row are joined into one
                 block, sharing an edge, or parted by a gap. A row takes one
                 bool, or a sequence with one per gap.
@@ -1117,7 +1118,9 @@ class GuiApi:
             initial_value: The option or options that start on. Unset, a
                 required row starts on its first option and others start empty.
             label: Optional row label; see :meth:`add_button`.
-            color: Colorway; see :meth:`add_button`.
+            color: How an option looks while on, as a button of that
+                colorway looks (see :meth:`add_button`); options that are off
+                sit flat in the row's track.
             multiple: Whether several options may be on at once. Without it,
                 turning one on turns the others off.
             required: Whether one option must stay on. Unset, a single-choice

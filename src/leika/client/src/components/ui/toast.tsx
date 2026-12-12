@@ -13,7 +13,7 @@ export const toast = ToastPrimitive.createToastManager<ToastData>();
 // Toasts sit at the bottom left, so they swipe away down or left. Under
 // reduced motion a toast fades in and out in place and the stack snaps.
 const TOAST_CLASS = cn(
-  "group/toast pointer-events-auto absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-full origin-bottom bg-popover text-popover-foreground will-change-transform outline-none select-none focus-visible:ring-1 focus-visible:ring-ring",
+  "group/toast pointer-events-auto absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-full origin-bottom bg-popover text-popover-foreground will-change-transform outline-none select-none focus-visible:focus-ring",
   FLOATING_SURFACE,
   "[--gap:0.75rem] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(var(--toast-offset-y)*-1+calc(var(--toast-index)*var(--gap)*-1)+var(--toast-swipe-movement-y))] [--peek:0.75rem] [--scale:calc(max(0,1-(var(--toast-index)*0.1)))] [--shrink:calc(1-var(--scale))]",
   "h-(--height) [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--peek))-(var(--shrink)*var(--height))))_scale(var(--scale))] [transition:transform_500ms_var(--ease-out),opacity_500ms,height_150ms]",

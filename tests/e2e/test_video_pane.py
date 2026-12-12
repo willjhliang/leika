@@ -265,8 +265,8 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
         )
     # Equal outer heights alone miss backgrounds painted over transparent borders.
     assert backgrounds[0] == backgrounds[1] == backgrounds[2], backgrounds
-    assert backgrounds[0]["boxHeight"] == 24
-    assert backgrounds[0]["paintedHeight"] == 22
+    # The hover tint fills the control, as the shell's round tints do.
+    assert backgrounds[0]["boxHeight"] == backgrounds[0]["paintedHeight"] == 24
     for rate in (1, 0.25):
         video.evaluate("(v, rate) => { v.playbackRate = rate; }", rate)
         expect(controls[1].locator('[data-slot="select-value"]')).to_have_text(f"{rate}×")

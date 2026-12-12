@@ -383,9 +383,9 @@ def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_bac
 
 
 def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server, page):
-    """Header controls are borderless, so one ring marks keyboard focus on
-    each of them, the header's own surface and a docked panel's edge button
-    included."""
+    """Header controls are borderless, so the controls' one ring marks
+    keyboard focus on each of them, the header's own surface and a docked
+    panel's edge button included."""
     leika_server.pages.add("Analysis", page_id="analysis")
     leika_server.gui.add_command("Save run", lambda: None)
     open_app(page, leika_server, "left")
@@ -402,7 +402,7 @@ def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server,
         page.keyboard.press("Tab")
         control = header.locator(stop)
         expect(control).to_be_focused()
-        expect(control).not_to_have_css("box-shadow", "none")
+        expect(control).to_have_css("outline-style", "solid")
 
     for _ in range(2):
         page.keyboard.press("Shift+Tab")
@@ -410,7 +410,7 @@ def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server,
     page.keyboard.press("Enter")
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
     expect(reveal_button(page)).to_be_focused()
-    expect(reveal_button(page)).not_to_have_css("box-shadow", "none")
+    expect(reveal_button(page)).to_have_css("outline-style", "solid")
 
 
 def test_the_panel_and_the_workspace_are_landmarks_with_the_panel_first(leika_server, page):
@@ -526,8 +526,9 @@ def test_a_header_popout_grows_from_its_trigger(leika_server, page):
 
 def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
     """The docked and floating panel, the phone's sheet, popovers and
-    dialogs each set `--leika-panel-surface` to their own background, and
-    the outline controls on them paint it rather than the window chrome."""
+    dialogs each set `--leika-panel-surface` to their own background, so what
+    must hide what it passes over, as a carried list row, paints it rather
+    than the window chrome."""
     gui = leika_server.gui
     gui.configure_theme(theme="light")
     gui.add_button("Panel button")
@@ -538,7 +539,7 @@ def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
 
     def assert_painted(control: Locator, host: str) -> None:
-        """The control's fill and the surface it names are its host's paint."""
+        """The surface named where the control sits is its host's paint."""
 
         def paint() -> dict[str, str] | None:
             return control.evaluate(
@@ -552,7 +553,6 @@ def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
                     probe.remove();
                     return {
                         named,
-                        fill: getComputedStyle(control).backgroundColor,
                         surface: getComputedStyle(host).backgroundColor,
                     };
                 }""",
@@ -561,7 +561,7 @@ def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
 
         def painted() -> bool:
             colors = paint()
-            return colors is not None and colors["named"] == colors["fill"] == colors["surface"]
+            return colors is not None and colors["named"] == colors["surface"]
 
         wait_until(painted)
 

@@ -160,7 +160,7 @@ export function ViewportPaneHost({
               className={cn(
                 HEADER_CONTROL_CLASS,
                 RAISED_CONTROL_CLASS,
-                "flex min-w-0 items-center px-2.5 text-left text-sm font-medium text-foreground",
+                "flex min-w-0 items-center px-2.5 text-left text-sm",
               )}
             >
               <HoverScrollText>{title}</HoverScrollText>

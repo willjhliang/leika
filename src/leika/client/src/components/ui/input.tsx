@@ -7,6 +7,7 @@ import {
   scheduleInputFocusViewportReset,
   startHoverScrollCycle,
 } from "@/components/hoverScroll";
+import { FIELD_SURFACE, FOCUS_RING } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 
 const ACTIVE = "data-leika-hover-scroll-active";
@@ -148,7 +149,9 @@ export function Input({
         // One text size at every window width: the stock `md:text-sm` keys off
         // viewport width, so a narrow desktop window made the text jump. A
         // finger's gets 16px, below which a phone zooms in on focus.
-        "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm text-ellipsis pointer-coarse:text-base transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50",
+        "h-8 w-full min-w-0 rounded-lg px-2.5 py-1 text-sm text-ellipsis pointer-coarse:text-base transition-colors file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
+        FIELD_SURFACE,
+        FOCUS_RING,
         className,
       )}
       onPointerEnter={(event) => {

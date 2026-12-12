@@ -208,19 +208,19 @@ def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(gui,
     expect(output.nth(1)).to_have_value("50")
 
     # The block's gradients are sized to one box and painted into a larger one;
-    # with CSS's default `repeat`, each edge showed the opposite edge's color.
-    # Only the dark theme's translucent border lets it show. Take the mean
-    # brightness of each outermost edge, on its middle half, clear of the
-    # rounded corners: brightness runs up from the bottom and saturation right
-    # from white.
+    # with CSS's default `repeat`, each edge showed the opposite edge's color
+    # through a translucent border. The edge is opaque on its surface, so the
+    # mean color of each outermost edge, on its middle half, clear of the
+    # rounded corners, is the same all round.
     pixels = iio.imread(selection.screenshot(), extension=".png")[:, :, :3]
     height, width = pixels.shape[:2]
-    top = pixels[0, width // 4 : -width // 4].mean()
-    bottom = pixels[-1, width // 4 : -width // 4].mean()
-    left = pixels[height // 4 : -height // 4, 0].mean()
-    right = pixels[height // 4 : -height // 4, -1].mean()
-    assert top > bottom + 40, (top, bottom)
-    assert left > right + 40, (left, right)
+    edges = [
+        pixels[0, width // 4 : -width // 4].mean(),
+        pixels[-1, width // 4 : -width // 4].mean(),
+        pixels[height // 4 : -height // 4, 0].mean(),
+        pixels[height // 4 : -height // 4, -1].mean(),
+    ]
+    assert max(edges) - min(edges) < 2, edges
 
     # The thumbs show their colors, and share the selection thumb's outline.
     hue_thumb = hue.locator("xpath=parent::*")

@@ -1,7 +1,7 @@
 import { cn, slotted } from "@/lib/utils";
 
-// Joined edges overlap by a pixel, so a focused item (raised by z-10) always
-// has an edge of its own to color.
+// Joined edges overlap by a pixel, so neighbors share one edge, and a
+// focused item is raised (z-10) to draw its ring over them.
 export const ButtonGroup = slotted(
   "div",
   "button-group",
