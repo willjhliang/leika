@@ -46,18 +46,32 @@ export function ControlPanelContents() {
   );
 }
 
-/** Leika's bloom, from the page's favicon, so the mark has one copy. */
+/** Where Leika's mark leads. */
+const DOCS_URL = "https://willjhliang.github.io/leika/";
+
+/** Leika's bloom, from the page's favicon so the mark has one copy: a round
+ * button that opens the documentation. */
 function LeikaMark() {
   const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (icon === null) return null;
   return (
-    <img
-      src={icon.href}
-      alt=""
-      draggable={false}
-      className="size-[calc(var(--leika-header-control)*0.64)] shrink-0"
+    <HeaderIconButton
+      aria-label="Leika documentation"
+      title="Leika documentation"
+      nativeButton={false}
+      role="link"
+      render={<a href={DOCS_URL} target="_blank" rel="noreferrer" />}
+      // The header drags and folds the panel from `pointerdown`.
+      onPointerDown={(event) => event.stopPropagation()}
       data-leika-logo
-    />
+    >
+      <img
+        src={icon.href}
+        alt=""
+        draggable={false}
+        className="size-[calc(var(--leika-header-control)*0.64)]"
+      />
+    </HeaderIconButton>
   );
 }
 
