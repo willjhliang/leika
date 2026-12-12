@@ -601,7 +601,7 @@ export function ViewportWorkspace() {
           data-viewport-drag-indicator
           data-viewport-pane-id={dragged}
           aria-hidden="true"
-          className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center rounded-lg bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
+          className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center rounded-full bg-card px-3 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
           style={{
             ...indicatorPosition(pointerRef.current),
             cursor: "grabbing",

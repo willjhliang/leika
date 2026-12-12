@@ -121,7 +121,12 @@ export default function FolderComponent({
       data-leika-section="folder"
     >
       <AccordionItem value={uuid} disabled={isEmpty}>
-        <AccordionTrigger data-leika-section-trigger className="min-w-0 py-2">
+        {/* A pill of its name and chevron, like the panel header's page
+            menu: bare until hovered. */}
+        <AccordionTrigger
+          data-leika-section-trigger
+          className="my-1 h-7 max-w-full min-w-0 flex-none items-center gap-1.5 rounded-full px-2.5 py-0 hover:bg-(--leika-tint) hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0"
+        >
           <HoverScrollText>{label}</HoverScrollText>
         </AccordionTrigger>
         {/* Outlined like a pane. Its padding is clearance too: the section

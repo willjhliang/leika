@@ -123,16 +123,18 @@ Items marked breaking need call sites updated.
 - Server (breaking): `remove_client_connect_callback()` and
   `remove_client_disconnect_callback()` are removed, and duplicate
   `allowed_hosts` names now collapse instead of raising.
-- Workspace: panes are cards in the style of the Rex terminal app, each with a
-  header (its title and a zoom button) that appears on hover, or as a row
-  above the content with the Pane titles setting.
+- Workspace: panes are cards in the style of the Rex terminal app, each with
+  its title in a pill, which drags the pane, and a round zoom button beside
+  it, sized like the control panel header's and shown on hover or, with the
+  Pane titles setting, in a row above the content.
   Settings gain a Pane style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines. The control panel's frame
   follows the same style, with equal margins on every side: its header leads
-  with Leika's mark and the page menu, its page menu, connection status and
-  buttons take a round tint on hover, and folders outline their contents like
-  a pane. The controls inside keep their look, and open dropdown menus widen
-  to fit their longest option. Pane boundaries snap to a grid that aligns
+  with Leika's mark and the page menu. Its page menu, connection status and
+  folder titles are pills, and icon buttons everywhere are circles, bare until
+  a round tint on hover; folders outline their contents like a pane. The other
+  controls keep their look, and open dropdown menus widen to fit their longest
+  option. Pane boundaries snap to a grid that aligns
   equal splits of two to six panes, and only the resize cursor marks the gap
   between two panes.
 - Command palette: it opens from a button in the panel header rather than

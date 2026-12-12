@@ -1,9 +1,10 @@
 import type React from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
-import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { HoverScrollText } from "../components/HoverScrollText";
 import { Spinner } from "../components/ui/spinner";
+import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
+import { HeaderIconButton } from "../ControlPanel/PanelPopouts";
 import { cn } from "../lib/utils";
 import { useViewer } from "../ViewerContext";
 import { type GridRect, type GridSpec, cardStyle } from "./layout";
@@ -24,6 +25,11 @@ const UNPLACED_STYLE: React.CSSProperties = {
   visibility: "hidden",
   pointerEvents: "none",
 };
+
+/** The title pill and zoom button: the shell's pill and round button,
+ * raised on the card's surface so they read over any content. */
+const PANE_CHIP =
+  "pointer-events-auto bg-card shadow-(--leika-shadow-raised) outline-none hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_6%)] focus-visible:ring-2 focus-visible:ring-ring/50";
 
 /** One pane's card: its header, content and loading overlay, placed at
  * `rect`, or kept mounted out of sight while `rect` is null. */
@@ -70,10 +76,9 @@ export function ViewportPaneHost({
   const title = pane.props.title;
   const loading = pane.refreshPending !== undefined || pane.props.loading;
   const zoomed = zoom === "zoomed";
-  const headerHeight = compact ? 24 : 32;
+  // The header control's height, with a 4px margin above and below.
+  const headerHeight = compact ? 32 : 36;
   const ZoomIcon = zoomed ? Minimize2 : Maximize2;
-  const fromZoomButton = (event: React.SyntheticEvent) =>
-    (event.target as Element).closest("[data-viewport-pane-zoom]") !== null;
 
   return (
     <Card
@@ -150,16 +155,11 @@ export function ViewportPaneHost({
         <div
           data-viewport-pane-header={paneId}
           data-viewport-pane-title={paneId}
-          // The whole row is the drag handle, except the zoom button.
-          onPointerDown={(event) => {
-            if (!fromZoomButton(event)) onHeaderPointerDown(event, paneId);
-          }}
-          onDoubleClick={(event) => {
-            if (!fromZoomButton(event)) onToggleZoom(paneId);
-          }}
+          // No strip of its own: a title pill, which is the drag handle, and
+          // a round zoom button beside it, over the content or in the row
+          // above it.
           className={cn(
-            "absolute inset-x-0 top-0 z-20 flex items-center gap-1 bg-card select-none",
-            compact ? "pr-0.5 pl-1" : "pr-1 pl-1.5",
+            "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-1 px-1 select-none",
             // A drag hides it: the drag preview stands in for it. Hidden
             // titles reveal while the pointer is over the pane, and on
             // keyboard focus but not a click's, so they close once the
@@ -173,20 +173,24 @@ export function ViewportPaneHost({
           style={{
             height: headerHeight,
             transition: geometryTransition && `opacity ${FADE_MS}ms ease-out`,
-            cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
-            touchAction: "none",
           }}
         >
           <button
             type="button"
             data-viewport-pane-handle={paneId}
             title={title}
+            onPointerDown={(event) => onHeaderPointerDown(event, paneId)}
+            onDoubleClick={() => onToggleZoom(paneId)}
             onKeyDown={(event) => onHeaderKeyDown(event, paneId)}
             className={cn(
-              "flex min-w-0 flex-1 items-center rounded-md border border-transparent px-1 text-left text-sm font-medium text-foreground outline-none focus-visible:border-ring",
-              compact ? "h-5" : "h-6",
+              HEADER_CONTROL_CLASS,
+              PANE_CHIP,
+              "flex min-w-0 items-center px-2.5 text-left text-sm font-medium text-foreground",
             )}
-            style={{ cursor: "inherit" }}
+            style={{
+              cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
+              touchAction: "none",
+            }}
             {...(zoomed
               ? { "aria-label": title }
               : {
@@ -198,18 +202,16 @@ export function ViewportPaneHost({
           >
             <HoverScrollText>{title}</HoverScrollText>
           </button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className={compact ? "size-5" : undefined}
+          <HeaderIconButton
+            className={cn(PANE_CHIP, "shrink-0")}
             data-viewport-pane-zoom={paneId}
             aria-label={`Zoom ${title}`}
             aria-pressed={zoomed}
             aria-keyshortcuts="Meta+E Control+E"
             onClick={() => onToggleZoom(paneId)}
           >
-            <ZoomIcon className={compact ? "size-3" : "size-3.5"} />
-          </Button>
+            <ZoomIcon />
+          </HeaderIconButton>
         </div>
       )}
     </Card>

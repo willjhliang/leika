@@ -110,7 +110,7 @@ export function PlaybackControls({
           The 24px icon buttons already inset their 12px icons by 6px; the
           speed trigger uses 5px padding plus its 1px transparent border. */}
       <div
-        className={`flex min-w-0 items-center rounded-md ${compact ? "h-6" : "h-8"} ${inPanel ? "" : "border bg-card px-1 text-card-foreground shadow-sm"}`}
+        className={`flex min-w-0 items-center rounded-full ${compact ? "h-6" : "h-8"} ${inPanel ? "" : "border bg-card px-1 text-card-foreground shadow-sm"}`}
       >
         {button(
           paused ? "Play" : "Pause",
@@ -168,7 +168,7 @@ export function PlaybackControls({
           <SelectTrigger
             size="xs"
             variant="ghost"
-            className={`px-[5px] text-muted-foreground [&>svg]:hidden ${textSize}`}
+            className={`rounded-full px-[5px] text-muted-foreground [&>svg]:hidden ${textSize}`}
             aria-label={`${label} playback speed`}
             title="Playback speed"
             disabled={!canSeek}

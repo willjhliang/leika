@@ -135,17 +135,10 @@ function PageSelector() {
  * buttons at the far end, then any of the chrome's own. Popouts align to its
  * end. */
 export function PanelHeader({ children }: { children?: React.ReactNode }) {
-  const viewer = useViewer();
-  const compact = viewer.useSettings((state) => state.paneStyle === "compact");
   const hasCommands = Object.keys(useSelectedPageCommands()).length > 0;
   return (
     <div
       className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch"
-      style={
-        {
-          "--leika-header-control": compact ? "1.5rem" : "1.75rem",
-        } as React.CSSProperties
-      }
       data-leika-panel-header
     >
       <LeikaMark />

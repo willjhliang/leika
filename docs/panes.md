@@ -90,21 +90,21 @@ grid.add_plotly(figure, pane_id="signal", title="Signal")
 ```
 
 These place panes only the first time; after that the viewer's saved
-arrangement wins. Each pane is a card whose header shows its kind, title and
-zoom button. Drag a header onto another pane to rearrange: the center swaps the
-two, and an edge splits there; a focused header swaps with its neighbor on
-Shift and an arrow key. Drag the gap between panes to resize them, or focus it
+arrangement wins. Each pane is a card with its title in a pill and a round
+zoom button at its top. Drag a title onto another pane to rearrange: the center
+swaps the two, and an edge splits there; a focused title swaps with its
+neighbor on Shift and an arrow key. Drag the gap between panes to resize them, or focus it
 and use the arrow keys, with Shift for bigger steps. Boundaries snap to a grid
 that aligns equal splits of two to six panes.
 
 The Pane style setting chooses Comfortable, separate rounded cards, or Compact,
-one surface divided by hairlines with shorter headers. A pane's header
-overlays its content and appears while the pointer is over the pane or keyboard
-focus is in it; the Pane titles setting pins every header as a row above its
+one surface divided by hairlines with smaller titles. A pane's title and zoom
+button overlay its content and appear while the pointer is over the pane or
+keyboard focus is in it; the Pane titles setting pins them in a row above the
 content.
 
 Zoom fills the page with one pane: click its zoom button, double-click its
-header, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its header
+title, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its title
 focused. Any of these, or Escape, restores the layout. Keys typed inside a
 Viser scene stay in its frame, so click outside it first. The other panes stay
 mounted while hidden, so Viser and Plotly keep their state and videos catch up

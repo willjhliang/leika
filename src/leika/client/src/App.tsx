@@ -13,7 +13,7 @@ import {
 } from "./ControlPanel/controlPanelLayout";
 import { accentForeground } from "./components/colorUtils";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
-import { createClientSettings } from "./ClientSettings";
+import { createClientSettings, type PaneStyle } from "./ClientSettings";
 import { createGuiState } from "./ControlPanel/GuiState";
 import { FileDownloads } from "./fileDownload";
 import { FileUploads } from "./fileUpload";
@@ -89,9 +89,14 @@ export function Root() {
   );
 }
 
-/** Put the scheme and accent on `<html>`, where `index.css` and portals read
- * them. Inline, the accent outranks both schemes' `--primary` pair. */
-function useDocumentTheme(scheme: ColorScheme, accent: string | null): void {
+/** Put the scheme, accent and pane style on `<html>`, where `index.css` and
+ * portals read them. Inline, the accent outranks both schemes' `--primary`
+ * pair. */
+function useDocumentTheme(
+  scheme: ColorScheme,
+  accent: string | null,
+  paneStyle: PaneStyle,
+): void {
   React.useLayoutEffect(() => {
     const root = document.documentElement;
     // Switch schemes without animating every transition through the change.
@@ -120,6 +125,9 @@ function useDocumentTheme(scheme: ColorScheme, accent: string | null): void {
       style.setProperty("--primary-foreground", accentForeground(accent));
     }
   }, [accent]);
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.leikaPaneStyle = paneStyle;
+  }, [paneStyle]);
 }
 
 function ViewerContents() {
@@ -128,6 +136,7 @@ function ViewerContents() {
   useDocumentTheme(
     useColorScheme(),
     viewer.useSettings((state) => state.accentColor),
+    viewer.useSettings((state) => state.paneStyle),
   );
 
   return (

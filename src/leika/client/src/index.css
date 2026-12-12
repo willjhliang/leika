@@ -84,7 +84,13 @@
   --leika-pane-radius: 10px;
   --leika-panel-radius: 0.7rem;
   --leika-pane-gap: 8px;
+  /* The height of the shell's pills and round buttons, in the panel header
+     and on panes; Compact shortens it. */
+  --leika-header-control: 1.75rem;
   --leika-hairline: oklch(0 0 0 / 7%);
+  /* The round tint a bare pill or icon button takes on hover or while
+     open, translucent like the hairline. */
+  --leika-tint: oklch(0 0 0 / 6%);
   /* Raised: active tabs, selected entries. Floating: whatever hovers over
      the canvas, such as menus, popovers and a dragged pane. */
   --leika-shadow-raised:
@@ -94,6 +100,10 @@
     0 2px 6px oklch(0 0 0 / 6%);
   /* How far an open dropdown may widen to fit its longest option. */
   --leika-menu-max-width: min(32rem, calc(100vw - 1rem));
+}
+
+[data-leika-pane-style="compact"] {
+  --leika-header-control: 1.5rem;
 }
 
 .dark {
@@ -110,6 +120,7 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
   --leika-hairline: oklch(1 0 0 / 8%);
+  --leika-tint: oklch(1 0 0 / 8%);
   --leika-shadow-raised:
     0 0 0 1px var(--leika-hairline), 0 1px 2px oklch(0 0 0 / 40%);
   --leika-shadow-floating:
@@ -141,9 +152,9 @@
     @apply overscroll-y-none bg-background font-normal text-foreground;
   }
 
-  /* The Rex shell keeps Rex's type and radius while the controls keep
-     shadcn's: the platform's face first (SF on Apple devices), Tailwind's
-     weights, grayscale smoothing and tabular figures. */
+  /* The Rex shell keeps Rex's radius and type while the controls keep
+     shadcn's: Geist like everything else, at Tailwind's weights, with
+     grayscale smoothing and tabular figures. */
   :is(
     [data-leika-panel-header],
     [data-leika-bottom-panel-handle],
@@ -157,8 +168,6 @@
     --radius-md: calc(var(--radius) * 0.8);
     --font-weight-normal: 400;
     --font-weight-medium: 500;
-    font-family:
-      -apple-system, BlinkMacSystemFont, "Geist Variable", sans-serif;
     font-weight: var(--font-weight-normal);
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;

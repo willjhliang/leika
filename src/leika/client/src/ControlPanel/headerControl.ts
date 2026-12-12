@@ -1,5 +1,5 @@
-/** The panel header's page menu, connection status and buttons: bare until
- * hovered or open, then a round tint, as tall as the header's
- * `--leika-header-control`. */
+/** The shell's pills and round buttons, in the panel header and on panes:
+ * bare until hovered or open, then a round tint, `--leika-header-control`
+ * tall. */
 export const HEADER_CONTROL_CLASS =
-  "h-(--leika-header-control) rounded-full border-0 bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground aria-expanded:bg-foreground/6 aria-expanded:text-foreground dark:bg-transparent dark:hover:bg-foreground/8 dark:aria-expanded:bg-foreground/8";
+  "h-(--leika-header-control) rounded-full border-0 bg-transparent text-muted-foreground hover:bg-(--leika-tint) hover:text-foreground aria-expanded:bg-(--leika-tint) aria-expanded:text-foreground";

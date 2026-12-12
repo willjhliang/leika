@@ -147,7 +147,7 @@ def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_
     row.add_pane(pane_id="second", title="Second")
     expect(pane(page, "second")).to_be_visible()
     target = box(pane(page, "second"))
-    page.mouse.move(*center(pane(page, "first", "-header")))
+    page.mouse.move(*center(pane(page, "first", "-handle")))
     page.mouse.down()
     page.mouse.move(
         target["x"] + target["width"] / 2, target["y"] + target["height"] * 0.9, steps=8
@@ -206,20 +206,20 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     # The floating control panel covers the right pane's header buttons.
     pane(page, "first", "-zoom").click()
     expect_zoomed("first", "second")
-    # Rearranging is off while zoomed: a header drag previews nothing.
-    header = box(pane(page, "first", "-header"))
-    page.mouse.move(header["x"] + 40, header["y"] + header["height"] / 2)
+    # Rearranging is off while zoomed: a title drag previews nothing.
+    grab = center(pane(page, "first", "-handle"))
+    page.mouse.move(*grab)
     page.mouse.down()
-    page.mouse.move(header["x"] + 40, header["y"] + 300, steps=8)
+    page.mouse.move(grab[0], grab[1] + 300, steps=8)
     expect(page.locator("[data-viewport-drop-hint]")).to_have_count(0)
     expect(page.locator("[data-viewport-drag-indicator]")).to_have_count(0)
     page.mouse.up()
     page.keyboard.press("Escape")
     expect_tiled()
 
-    pane(page, "second", "-header").dblclick(position={"x": 60, "y": 10})
+    pane(page, "second", "-handle").dblclick()
     expect_zoomed("second", "first")
-    pane(page, "second", "-header").dblclick(position={"x": 60, "y": 10})
+    pane(page, "second", "-handle").dblclick()
     expect_tiled()
 
     # Mod+E acts on the pane under the pointer, unless the keyboard was used
@@ -260,10 +260,25 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     expect(pane(page, "first")).to_be_visible()
     expect(page.locator("[data-viewport-pane-zoomed]")).to_have_count(0)
 
-    # The header's focus ring shows only for the keyboard.
-    header = pane(page, "first", "-header")
+    # No strip: a title pill and a round zoom button beside it, the size of
+    # the panel header's, with the pane showing past them.
+    header = pane(page, "first", "-handle")
+    for chip in (header, pane(page, "first", "-zoom")):
+        radius = chip.evaluate("e => parseFloat(getComputedStyle(e).borderTopLeftRadius)")
+        assert radius >= box(chip)["height"] / 2
+    title, zoom = box(header), box(pane(page, "first", "-zoom"))
+    gear = box(page.get_by_role("button", name="Settings", exact=True))
+    assert title["height"] == zoom["height"] == zoom["width"] == gear["height"] == 28
+    assert zoom["x"] - (title["x"] + title["width"]) == pytest.approx(4, abs=0.5)
+    strip = box(pane(page, "first", "-header"))
+    assert page.evaluate(
+        "point => document.elementFromPoint(...point).closest('[data-viewport-pane-header]')"
+        " === null",
+        [strip["x"] + strip["width"] / 2, strip["y"] + strip["height"] / 2],
+    )
+
+    # The title's focus ring shows only for the keyboard.
     zoomed = page.locator('[data-viewport-pane-zoomed="true"]')
-    grip = {"x": 60, "y": 16}
 
     def focus() -> list[object]:
         """The focused handle or zoom button's pane, and whether it has a ring."""
@@ -273,20 +288,20 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
             " document.activeElement.matches(':focus-visible')]"
         )
 
-    header.click(position=grip)
+    header.click()
     assert focus() == ["first", False]
     for toggle, zoomed_count in (
-        (lambda: header.dblclick(position=grip), 1),
-        (lambda: header.dblclick(position=grip), 0),
+        (header.dblclick, 1),
+        (header.dblclick, 0),
         (lambda: pane(page, "first", "-zoom").click(), 1),
-        (lambda: header.dblclick(position=grip), 0),
+        (header.dblclick, 0),
     ):
         toggle()
         expect(zoomed).to_have_count(zoomed_count)
         assert focus() == ["first", False]
 
     # Shift plus an arrow swaps the clicked pane and shows where focus is.
-    header.click(position=grip)
+    header.click()
     page.keyboard.press("Shift+ArrowRight")
     expect(page.locator("[data-viewport-workspace] > [aria-live]")).to_have_text(
         "Swapped First with Second."
@@ -364,7 +379,9 @@ def test_compact_panes_share_one_surface(leika_server, page):
         "e => getComputedStyle(e).boxShadow.split(/,(?![^(]*\\))/).map(s => s.trim())"
     )
     assert all(shadow.endswith("0px 0px 0px 0px") for shadow in shadows), shadows
-    assert box(pane(page, "left", "-header"))["height"] == 24
+    # Shorter pills, with the panel header's.
+    assert box(pane(page, "left", "-header"))["height"] == 32
+    assert box(pane(page, "left", "-handle"))["height"] == 24
     # Each seam is one hairline, on its grid line.
     seam = box(page.locator('[data-viewport-divider-direction="row"] > span'))
     assert seam["width"] == 1 and seam["x"] == top["x"]
