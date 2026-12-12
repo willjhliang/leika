@@ -6,8 +6,9 @@ import { persisted, type PersistedStorage } from "./utils/persisted";
 const CHOICES = {
   /** `null` follows the OS preference. */
   darkMode: [null, true, false],
-  /** Off, a pane's header overlays its content and shows on hover or focus. */
-  showPaneTitles: [true, false],
+  /** Off, a pane's header overlays its content and shows on hover or keyboard
+   * focus; on, it is a row above the content. */
+  showPaneTitles: [false, true],
   /** How image panes size themselves when Python did not say. Fitting crops
    * and distorts nothing, the safe default for data. */
   imageFit: ["fit", "fill", "stretch"],
@@ -41,7 +42,7 @@ export const IMAGE_FIT_OBJECT_FIT = {
 /** One key for every app: these are the browser's preferences. The payload is
  * written whole, defaults included, so a field whose meaning or default
  * changes bumps the version rather than reading an old default as a choice. */
-export const CLIENT_SETTINGS_STORAGE_KEY = "leika.settings.v3";
+export const CLIENT_SETTINGS_STORAGE_KEY = "leika.settings.v4";
 export const MAX_ACCENT_COLOR_CODE_UNITS = 128;
 
 /** Validate a stored payload field by field, so a partial, future or

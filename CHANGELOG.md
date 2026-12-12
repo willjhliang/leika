@@ -124,8 +124,8 @@ Items marked breaking need call sites updated.
   `remove_client_disconnect_callback()` are removed, and duplicate
   `allowed_hosts` names now collapse instead of raising.
 - Workspace: panes are cards in the style of the Rex terminal app, each with a
-  header row (an icon for its content, its title and a zoom button) that is
-  now shown by default. Settings gain a Pane style choice: Comfortable cards,
+  header (an icon for its content, its title and a zoom button) that appears
+  on hover, or as a row above the content with the Pane titles setting. Settings gain a Pane style choice: Comfortable cards,
   or Compact panes joined into one surface divided by hairlines. Controls
   follow the same style, with segmented toggle and button rows and folders as
   section headings, and open dropdown menus widen to fit their longest option.

@@ -149,7 +149,7 @@ _LOGIN_PAGE = (
       (() => {
         let dark = matchMedia("(prefers-color-scheme: dark)").matches;
         try {
-          const stored = JSON.parse(localStorage.getItem("leika.settings.v3"));
+          const stored = JSON.parse(localStorage.getItem("leika.settings.v4"));
           if (stored && typeof stored.darkMode === "boolean") dark = stored.darkMode;
         } catch {}
         document.documentElement.classList.toggle("dark", dark);

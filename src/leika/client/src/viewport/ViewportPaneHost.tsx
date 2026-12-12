@@ -1,5 +1,4 @@
 import type React from "react";
-import { useState } from "react";
 import {
   Box,
   ChartColumn,
@@ -100,7 +99,6 @@ export function ViewportPaneHost({
   );
   const showTitles = viewer.useSettings((state) => state.showPaneTitles);
   const compact = viewer.useSettings((state) => state.paneStyle === "compact");
-  const [hovered, setHovered] = useState(false);
   if (pane === undefined) return null;
 
   const placed = rect !== null;
@@ -124,7 +122,7 @@ export function ViewportPaneHost({
       // hairline, and clipping its content to its corners. Compact, part of
       // one flat surface whose seams the dividers draw.
       className={cn(
-        "isolate min-h-0 min-w-0 gap-0 overflow-hidden rounded-(--leika-pane-radius) py-0 ring-0",
+        "group/pane isolate min-h-0 min-w-0 gap-0 overflow-hidden rounded-(--leika-pane-radius) py-0 ring-0",
         placed && !compact && "shadow-(--leika-shadow-raised)",
       )}
       style={{
@@ -194,21 +192,18 @@ export function ViewportPaneHost({
           onDoubleClick={(event) => {
             if (!fromZoomButton(event)) onToggleZoom(paneId);
           }}
-          // Hover tracks the header strip, not the whole pane: with titles
-          // hidden, only a pointer over the strip reveals it.
-          onPointerEnter={() => setHovered(true)}
-          onPointerLeave={() => setHovered(false)}
           className={cn(
             "absolute inset-x-0 top-0 z-20 flex items-center gap-1 bg-card select-none",
             compact ? "pr-0.5 pl-1" : "pr-1 pl-1.5",
             // A drag hides it: the drag preview stands in for it. Hidden
-            // titles reveal on hover, and on keyboard focus but not a
-            // click's, so they close once the pointer leaves.
+            // titles reveal while the pointer is over the pane, and on
+            // keyboard focus but not a click's, so they close once the
+            // pointer leaves.
             isDragging
               ? "opacity-0"
-              : showTitles || hovered
+              : showTitles
                 ? "opacity-100"
-                : "opacity-0 has-[:focus-visible]:opacity-100",
+                : "opacity-0 group-hover/pane:opacity-100 has-[:focus-visible]:opacity-100",
           )}
           style={{
             height: headerHeight,

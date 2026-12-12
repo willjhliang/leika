@@ -97,8 +97,10 @@ and use the arrow keys, with Shift for bigger steps. Boundaries snap to a grid
 that aligns equal splits of two to six panes.
 
 The Pane style setting chooses Comfortable, separate rounded cards, or Compact,
-one surface divided by hairlines with shorter headers. With Pane titles off, a
-header overlays its content and appears on hover or focus.
+one surface divided by hairlines with shorter headers. A pane's header
+overlays its content and appears while the pointer is over the pane or keyboard
+focus is in it; the Pane titles setting pins every header as a row above its
+content.
 
 Zoom fills the page with one pane: click its zoom button, double-click its
 header, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its header

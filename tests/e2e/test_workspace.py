@@ -336,7 +336,7 @@ def test_compact_panes_share_one_surface(leika_server, page):
     """Compact panes tile the canvas with no gap or inset; a hairline divider
     draws each seam, and zoom fills the whole canvas."""
     page.add_init_script(
-        "localStorage.setItem('leika.settings.v3', JSON.stringify({paneStyle: 'compact'}))"
+        "localStorage.setItem('leika.settings.v4', JSON.stringify({paneStyle: 'compact'}))"
     )
     open_leika(page, leika_server.url)
     row = leika_server.panes.add_row()

@@ -136,9 +136,9 @@ def test_the_gear_and_badge_reach_the_docked_and_mobile_chromes(leika_server, gu
 
 
 def test_image_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page):
-    """Fit applies to panes that did not ask for one. Titles, on by default,
-    are a row above each pane's content; off, they overlay it and show only
-    while the pointer is on their strip or keyboard focus is inside them."""
+    """Fit applies to panes that did not ask for one. Titles, off by default,
+    overlay each pane's content and show only while the pointer is over their
+    pane or keyboard focus is inside them; on, they are a row above it."""
     row = leika_server.panes.add_row()
     row.add_image(np.zeros((24, 32, 3), dtype=np.uint8), pane_id="left", title="Left")
     pinned = row.add_image(
@@ -155,14 +155,18 @@ def test_image_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page)
     expect(pinned_image).to_have_css("object-fit", "cover")
     pinned.fit = None
     expect(pinned_image).to_have_css("object-fit", "fill")
-    stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v3')")
+    stored = leika_page.evaluate("() => localStorage.getItem('leika.settings.v4')")
     assert '"imageFit":"stretch"' in stored
 
     hovered = leika_page.locator('[data-viewport-pane-title="left"]')
     other = leika_page.locator('[data-viewport-pane-title="right"]')
     pane = box(leika_page.locator('[data-viewport-pane="left"]'))
-    bar_point = (pane["x"] + 40, pane["y"] + 8)
     body_point = (pane["x"] + pane["width"] / 2, pane["y"] + pane["height"] / 2)
+    other_pane = box(leika_page.locator('[data-viewport-pane="right"]'))
+    other_point = (
+        other_pane["x"] + other_pane["width"] / 2,
+        other_pane["y"] + other_pane["height"] / 2,
+    )
 
     def content_top() -> float:
         return box(leika_page.locator('[data-viewport-pane-content="left"]'))["y"]
@@ -170,33 +174,36 @@ def test_image_fit_and_pane_titles_apply_to_every_pane(leika_server, leika_page)
     def toggle_titles() -> None:
         open_settings(leika_page).get_by_role("switch", name="Pane titles").click()
         close_settings(leika_page)
-        leika_page.mouse.move(*body_point)
+        leika_page.mouse.move(*other_point)
 
-    leika_page.mouse.move(*body_point)
-    expect(hovered).to_have_css("opacity", "1")
-    expect(other).to_have_css("opacity", "1")
-    bar = box(hovered)
-    assert abs(content_top() - (bar["y"] + bar["height"])) < 1
-    titles_switch = open_settings(leika_page).get_by_role("switch", name="Pane titles")
-    expect(titles_switch).to_have_attribute("aria-checked", "true")
-    close_settings(leika_page)
-
-    toggle_titles()
+    # Off by default: headers overlay the content, and the pane under the
+    # pointer reveals its own.
+    leika_page.mouse.move(*other_point)
     expect(hovered).to_have_css("opacity", "0")
-    expect(other).to_have_css("opacity", "0")
+    expect(other).to_have_css("opacity", "1")
     assert abs(content_top() - pane["y"]) < 1
-    leika_page.mouse.move(*bar_point)
+    titles_switch = open_settings(leika_page).get_by_role("switch", name="Pane titles")
+    expect(titles_switch).to_have_attribute("aria-checked", "false")
+    close_settings(leika_page)
+    leika_page.mouse.move(*body_point)
     expect(hovered).to_have_css("opacity", "1")
     expect(other).to_have_css("opacity", "0")
     # A click's focus does not hold the header open; keyboard focus does.
     leika_page.locator('[data-viewport-pane-handle="left"]').click()
-    leika_page.mouse.move(*body_point)
+    leika_page.mouse.move(*other_point)
     expect(hovered).to_have_css("opacity", "0")
     leika_page.keyboard.press("Tab")
     expect(hovered).to_have_css("opacity", "1")
 
+    # On, every header is a row above its content.
     toggle_titles()
     expect(hovered).to_have_css("opacity", "1")
+    expect(other).to_have_css("opacity", "1")
+    bar = box(hovered)
+    assert abs(content_top() - (bar["y"] + bar["height"])) < 1
+
+    toggle_titles()
+    expect(hovered).to_have_css("opacity", "0")
     expect(other).to_have_css("opacity", "1")
 
 
@@ -326,7 +333,7 @@ def test_the_api_sets_the_scheme_until_the_viewer_chooses_again(leika_server, gu
     query = ""
     if theme == "light":
         page.add_init_script(
-            "localStorage.setItem('leika.settings.v3', JSON.stringify({darkMode: true}))"
+            "localStorage.setItem('leika.settings.v4', JSON.stringify({darkMode: true}))"
         )
         query = "?darkMode"
     open_leika(page, leika_server.url + query)

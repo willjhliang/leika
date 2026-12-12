@@ -35,17 +35,17 @@ const restored = (payload: unknown) =>
 
 const custom: ClientSettings = {
   darkMode: true,
-  showPaneTitles: false,
+  showPaneTitles: true,
   accentColor: "rgb(10, 20, 30)",
   imageFit: "fill",
   paneStyle: "compact",
 };
 
 describe("client settings", () => {
-  it("defaults to following the browser with no accent and pane headers shown", () => {
+  it("defaults to following the browser with no accent and pane headers on hover", () => {
     expect(DEFAULTS).toEqual({
       darkMode: null,
-      showPaneTitles: true,
+      showPaneTitles: false,
       accentColor: null,
       imageFit: "fit",
       paneStyle: "comfortable",
@@ -56,7 +56,7 @@ describe("client settings", () => {
 
   it.each([
     ["a whole payload", custom, custom],
-    ["one field", { showPaneTitles: false }, { showPaneTitles: false }],
+    ["one field", { showPaneTitles: true }, { showPaneTitles: true }],
     [
       "invalid fields",
       {
@@ -91,7 +91,7 @@ describe("client settings", () => {
     const storage = memory();
     const settings = createClientSettings(storage);
     settings.set({ darkMode: true, accentColor: "rgb(10, 20, 30)" });
-    settings.set({ showPaneTitles: false, imageFit: "fill" });
+    settings.set({ showPaneTitles: true, imageFit: "fill" });
     settings.set({ paneStyle: "compact" });
     expect([...storage.values.keys()]).toEqual([KEY]);
     expect(createClientSettings(storage).get()).toEqual(custom);
@@ -107,8 +107,8 @@ describe("client settings", () => {
   it("stays usable when storage is absent or refuses writes", () => {
     for (const storage of [null, refusing]) {
       const settings = createClientSettings(storage);
-      settings.set({ showPaneTitles: false });
-      expect(settings.get().showPaneTitles).toBe(false);
+      settings.set({ showPaneTitles: true });
+      expect(settings.get().showPaneTitles).toBe(true);
     }
   });
 });
