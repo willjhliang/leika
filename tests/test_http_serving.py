@@ -124,6 +124,38 @@ def test_only_the_index_routes_serve_the_client_page(tmp_path: Path) -> None:
         assert http_get(server._port, "/")[0] == 404
 
 
+def test_the_pages_own_scripts_are_served_beside_it_gzipped_and_cached_for_good(
+    tmp_path: Path,
+) -> None:
+    index = tmp_path / "index.html"
+    index.write_bytes(b"page")
+    (tmp_path / "assets").mkdir()
+    payload = b"self.onmessage = () => {};\n" * 200
+    (tmp_path / "assets/worker-Ab_1-2.js").write_bytes(payload)
+    (tmp_path / "assets/notes.txt").write_bytes(b"never served")
+    (tmp_path / "secret.js").write_bytes(b"never served")
+    with serving(index_html=index) as server:
+        path = "/assets/worker-Ab_1-2.js"
+        for encoding in ("identity", "gzip"):
+            status, headers, body = http_get(server._port, path, {"Accept-Encoding": encoding})
+            gzipped = headers.get("content-encoding") == "gzip"
+            assert (status, gzipped) == (200, encoding == "gzip")
+            assert (gzip.decompress(body) if gzipped else body) == payload
+            assert headers["content-type"] == "text/javascript; charset=utf-8"
+            assert headers["cache-control"] == "private, max-age=31536000, immutable"
+            assert headers["vary"] == "Accept-Encoding"
+        for path in (
+            "/assets/notes.txt",
+            "/assets/missing.js",
+            "/assets/../secret.js",
+            "/assets/..%2fsecret.js",
+            "/assets/worker-Ab_1-2.js/",
+            "/worker-Ab_1-2.js",
+            "/secret.js",
+        ):
+            assert http_get(server._port, path)[0] == 404
+
+
 def test_assets_are_sandboxed_immutable_snapshots_released_on_stop(tmp_path: Path) -> None:
     source = tmp_path / "active.html"
     source.write_text("<script>parent.document.body.textContent = 'owned'</script>")

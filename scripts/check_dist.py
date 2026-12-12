@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import sys
 import tarfile
 import zipfile
@@ -9,7 +10,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 5_000_000
-BUNDLE = {"leika/client/build/index.html", "leika/client/build/THIRD_PARTY_NOTICES.txt"}
+BUNDLE = {
+    "leika/client/build/index.html",
+    "leika/client/build/assets/*.js",
+    "leika/client/build/THIRD_PARTY_NOTICES.txt",
+}
+"""Patterns for the built client: its page, the scripts the page loads on demand, and
+the notices."""
+
+
+def _missing(archive: Path, names: set[str], required: set[str]) -> list[str]:
+    """The required names, as `fnmatch` patterns, that no name in the archive matches."""
+    return [
+        f"{archive.name} is missing {pattern}"
+        for pattern in sorted(required)
+        if not any(fnmatch.fnmatchcase(name, pattern) for name in names)
+    ]
 
 
 def _check_wheel(wheel: Path) -> list[str]:
@@ -18,12 +34,13 @@ def _check_wheel(wheel: Path) -> list[str]:
     version = wheel.name.split("-")[1]
     notices = {f"leika/_licenses/{path.name}" for path in (ROOT / "src/leika/_licenses").iterdir()}
     required = BUNDLE | notices | {f"leika-{version}.dist-info/licenses/LICENSE"}
-    problems = [f"{wheel.name} is missing {name}" for name in sorted(required - names)]
+    problems = _missing(wheel, names, required)
     # Only the built client belongs in the package: no client sources or node_modules.
     problems += [
         f"{wheel.name} should not contain {name}"
         for name in sorted(names)
-        if name.startswith("leika/client/") and name not in BUNDLE
+        if name.startswith("leika/client/")
+        and not any(fnmatch.fnmatchcase(name, pattern) for pattern in BUNDLE)
     ]
     return problems
 
@@ -31,8 +48,7 @@ def _check_wheel(wheel: Path) -> list[str]:
 def _check_sdist(sdist: Path) -> list[str]:
     with tarfile.open(sdist) as archive:
         names = {name.partition("/")[2] for name in archive.getnames()}
-    required = {f"src/{name}" for name in BUNDLE}
-    problems = [f"{sdist.name} is missing {name}" for name in sorted(required - names)]
+    problems = _missing(sdist, names, {f"src/{pattern}" for pattern in BUNDLE})
     problems += [
         f"{sdist.name} should not contain {name}"
         for name in sorted(names)

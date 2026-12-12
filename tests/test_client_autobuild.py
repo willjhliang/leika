@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def npm(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Record npm invocations; a build writes every output into its --outDir."""
+    """Record npm invocations; a build writes every output into its --outDir,
+    naming its worker by the call's number where Vite names it by its content."""
     calls: list[list[str]] = []
 
     def run(command: list[str], *, cwd: Path, check: bool) -> None:
@@ -37,7 +39,9 @@ def npm(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
             (cwd / "node_modules").mkdir(exist_ok=True)
         else:
             out_dir = Path(command[command.index("--outDir") + 1])
-            for name in autobuild.BUILD_OUTPUTS:
+            (out_dir / "assets").mkdir()
+            (out_dir / f"assets/worker-{len(calls)}.js").write_text("built worker")
+            for name in ("index.html", "THIRD_PARTY_NOTICES.txt"):
                 (out_dir / name).write_text(f"built {name}")
 
     monkeypatch.setattr(autobuild.subprocess, "run", run)
@@ -61,18 +65,25 @@ def test_build_installs_only_when_the_lockfile_changes(client: Path, npm: list) 
     assert not autobuild.is_current()
     autobuild.build_client()
     assert [call[0] for call in npm] == ["ci", "run", "run"]
+    # The new page's worker replaces the old one.
+    assert [path.name for path in (client / "build/assets").iterdir()] == ["worker-3.js"]
 
     (client / "package-lock.json").write_text('{"lockfileVersion": 3}')
     autobuild.build_client()
     assert [call[0] for call in npm] == ["ci", "run", "run", "ci", "run"]
 
 
-def test_missing_output_is_rebuilt(client: Path, npm: list) -> None:
+@pytest.mark.parametrize("output", ["index.html", "assets"])
+def test_missing_output_is_rebuilt(client: Path, npm: list, output: str) -> None:
     autobuild.build_client()
-    (client / "build/index.html").unlink()
+    path = client / "build" / output
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
     assert not autobuild.is_current()
     ensure_client_is_built()
-    assert (client / "build/index.html").is_file()
+    assert (client / "build" / output).exists()
 
 
 def test_failed_build_keeps_the_previous_outputs_and_stamp(

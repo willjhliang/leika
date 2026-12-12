@@ -50,9 +50,11 @@ def _session(port: int) -> dict[str, str]:
 
 
 def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/worker.js").write_bytes(b"worker")
     with _protected(tmp_path) as server:
         # Anonymous requests get the uncacheable login page on every path.
-        for path in ("/", "/index.html", "/missing"):
+        for path in ("/", "/index.html", "/assets/worker.js", "/missing"):
             status, headers, body = http_get(server._port, path)
             assert (status, b"password" in body) == (401, True)
             assert headers["cache-control"] == "no-store"
@@ -65,6 +67,8 @@ def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
         cookie = _session(server._port)
         assert http_get(server._port, "/", cookie)[::2] == (200, INDEX)
         assert http_get(server._port, "/", {PASSWORD_HEADER: PASSWORD_ENCODED})[::2] == (200, INDEX)
+        status, headers, body = http_get(server._port, "/assets/worker.js", cookie)
+        assert (status, headers["cache-control"], body) == (200, "no-store", b"worker")
 
         # The handshake is refused before the protocol check or any accounting.
         url = f"ws://127.0.0.1:{server._port}"

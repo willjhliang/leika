@@ -19,7 +19,8 @@ from pathlib import Path
 
 client_dir = Path(__file__).resolve().parent / "client"
 build_dir = client_dir / "build"
-BUILD_OUTPUTS = ("index.html", "THIRD_PARTY_NOTICES.txt")
+BUILD_OUTPUTS = ("index.html", "assets", "THIRD_PARTY_NOTICES.txt")
+"""The page, the scripts it loads on demand, named by their content, and the notices."""
 
 _source_stamp = build_dir / ".leika-sources"
 _install_stamp = client_dir / "node_modules" / ".leika-install"
@@ -54,7 +55,7 @@ def _source_hash() -> str:
 
 def is_current() -> bool:
     """Whether `build/` holds every output, built from the sources beside it."""
-    return all((build_dir / name).is_file() for name in BUILD_OUTPUTS) and (
+    return all((build_dir / name).exists() for name in BUILD_OUTPUTS) and (
         _read(_source_stamp) == _source_hash()
     )
 
@@ -94,7 +95,10 @@ def build_client() -> None:
                 [npm, "run", "build", "--", "--outDir", staging], cwd=client_dir, check=True
             )
             for name in BUILD_OUTPUTS:
-                os.replace(Path(staging, name), build_dir / name)
+                target = build_dir / name
+                if target.is_dir():
+                    shutil.rmtree(target)
+                os.replace(Path(staging, name), target)
         _source_stamp.write_text(source_hash, encoding="utf-8")
 
 

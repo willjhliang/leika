@@ -12,7 +12,7 @@ install: ## Install Leika and its development tools into the active environment
 	python -m pip install -e ".[dev]"
 	$(MAKE) build-client
 
-build-client: ## Build the single-file browser client if its sources changed
+build-client: ## Build the browser client if its sources changed
 	python src/leika/_client_autobuild.py
 
 generate: ## Regenerate the TypeScript protocol, version file and icon set

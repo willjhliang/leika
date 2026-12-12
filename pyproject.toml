@@ -78,6 +78,7 @@ path = "hatch_build.py"
 exclude = ["/src/leika/client"]
 artifacts = [
   "/src/leika/client/build/index.html",
+  "/src/leika/client/build/assets/*.js",
   "/src/leika/client/build/THIRD_PARTY_NOTICES.txt",
 ]
 

@@ -13,6 +13,11 @@ from scripts import check_dist
 NOTICES = [
     f"leika/_licenses/{path.name}" for path in (check_dist.ROOT / "src/leika/_licenses").iterdir()
 ]
+CLIENT = [
+    "leika/client/build/index.html",
+    "leika/client/build/assets/markdownPreviewWorker-Ab_1-2.js",
+    "leika/client/build/THIRD_PARTY_NOTICES.txt",
+]
 
 
 def _write_dist(dist: Path, wheel_names: list[str], sdist_names: list[str]) -> None:
@@ -30,13 +35,8 @@ def _run(dist: Path, monkeypatch: pytest.MonkeyPatch) -> int:
 
 
 def test_complete_distributions_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    wheel = [
-        *check_dist.BUNDLE,
-        *NOTICES,
-        "leika/__init__.py",
-        "leika-1.0.dist-info/licenses/LICENSE",
-    ]
-    _write_dist(tmp_path, wheel, [f"src/{name}" for name in check_dist.BUNDLE])
+    wheel = [*CLIENT, *NOTICES, "leika/__init__.py", "leika-1.0.dist-info/licenses/LICENSE"]
+    _write_dist(tmp_path, wheel, [f"src/{name}" for name in CLIENT])
     assert _run(tmp_path, monkeypatch) == 0
 
 
@@ -48,13 +48,15 @@ def test_missing_bundle_and_client_sources_fail(
     assert _run(tmp_path, monkeypatch) == 1
     output = capsys.readouterr().out
     assert "is missing leika/client/build/index.html" in output
+    assert "is missing leika/client/build/assets/*.js" in output
     assert "should not contain leika/client/src/App.tsx" in output
     assert "is missing src/leika/client/build/index.html" in output
+    assert "is missing src/leika/client/build/assets/*.js" in output
     assert "should not contain src/leika/client/node_modules/react/index.js" in output
 
 
 def test_oversized_distribution_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    wheel = [*check_dist.BUNDLE, *NOTICES, "leika-1.0.dist-info/licenses/LICENSE"]
-    _write_dist(tmp_path, wheel, [f"src/{name}" for name in check_dist.BUNDLE])
+    wheel = [*CLIENT, *NOTICES, "leika-1.0.dist-info/licenses/LICENSE"]
+    _write_dist(tmp_path, wheel, [f"src/{name}" for name in CLIENT])
     monkeypatch.setattr(check_dist, "MAX_BYTES", 10)
     assert _run(tmp_path, monkeypatch) == 1

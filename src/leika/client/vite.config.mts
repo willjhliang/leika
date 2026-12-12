@@ -10,7 +10,8 @@ import { createThirdPartyNotices } from "./vite-plugin-third-party-notices.mts";
 
 export default defineConfig(({ command }) => {
   const notices = createThirdPartyNotices();
-  // viteSingleFile also inlines every asset and dynamic import of the main build.
+  // viteSingleFile inlines every asset and dynamic import of the main build
+  // into the page; only a worker stays a file of its own.
   const buildPlugins =
     command === "build" ? [viteSingleFile(), notices.plugin] : [];
   return {
@@ -30,8 +31,9 @@ export default defineConfig(({ command }) => {
     worker: {
       format: "es",
       plugins: notices.workerPlugins,
-      // An inline worker has no URL to load split chunks from.
-      rollupOptions: { output: { inlineDynamicImports: true } },
+      // A worker loads only when the page starts one. The server serves
+      // `assets/` beside the page, cached for good by each name's content hash.
+      rollupOptions: { output: { entryFileNames: "assets/[name]-[hash].js" } },
     },
   };
 });

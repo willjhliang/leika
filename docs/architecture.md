@@ -1,10 +1,13 @@
 # Architecture
 
 This page records the design decisions behind Leika and their reasons, for
-contributors. Leika is one Python server and one generated, single-file React
-client. HTTP serves the client from memory, with a precomputed gzip copy, and
-one websocket carries typed MessagePack messages both ways; each server frame
-is a zstd-compressed batch.
+contributors. Leika is one Python server and one generated React client: a
+single-file page, and the Markdown preview's worker, which loads only when a
+streamed preview first needs it. HTTP serves both from memory with precomputed
+gzip copies: the page revalidated by its ETag, and the worker cached for good
+under a content-hashed name, so a page only ever starts the worker built with
+it. One websocket carries typed MessagePack messages both ways; each server
+frame is a zstd-compressed batch.
 
 The client offers a protocol fingerprint, a hash of the package version and the
 message schema, as its WebSocket subprotocol. The server closes a connection

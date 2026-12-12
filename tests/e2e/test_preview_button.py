@@ -18,6 +18,7 @@ from playwright.sync_api import Locator, Page, Route, expect
 import leika
 
 from .utils import (
+    READY,
     assert_dialog_on_top,
     find_free_port,
     open_leika,
@@ -207,6 +208,46 @@ def test_previews_work_on_an_http_hostname(browser_type):
                 expect(_download(dialog, filename)).to_be_visible()
                 _close(page)
             assert errors == []
+
+
+@pytest.mark.parametrize("password", [None, "open sesame"])
+def test_the_markdown_worker_is_its_own_file_kept_across_reloads(page, monkeypatch, password):
+    """The page leaves the streamed preview's worker out: the first preview
+    fetches it from beside the page, behind the password when one is set, and
+    a reloaded page takes it from the browser's cache unless a password
+    forbids storing it."""
+    from leika._transport._http import HttpRequestHandler
+
+    fetched: list[str] = []
+    respond = HttpRequestHandler.response_for
+
+    async def record(self, request):
+        if "/assets/" in request.path:
+            fetched.append(request.path)
+        return await respond(self, request)
+
+    monkeypatch.setattr(HttpRequestHandler, "response_for", record)
+    # The ending is past the first screen, which the page parses itself.
+    report = b"# Report\n\n" + b"A readable paragraph. " * 600 + b"\n\n## Streamed ending\n"
+    with leika.Server(
+        host="127.0.0.1", port=find_free_port(), password=password, verbose=False
+    ) as server:
+        server.gui.add_preview_button("Read report", report, filename="report.md")
+        page.goto(server.url)
+        if password is not None:
+            field = page.get_by_label("Password", exact=True)
+            field.fill(password)
+            field.press("Enter")
+        for load in range(2):
+            if load:
+                page.reload()
+            page.wait_for_selector(READY, timeout=15_000)
+            assert len(fetched) == load
+            dialog = _press(page, "Read report")
+            expect(dialog.get_by_role("heading", name="Streamed ending")).to_be_visible()
+            _close(page)
+    assert re.fullmatch(r"/assets/markdownPreviewWorker-[\w-]+\.js", fetched[0])
+    assert fetched == fetched[:1] * (1 if password is None else 2)
 
 
 def test_a_file_that_cannot_be_shown_closes_the_popup_with_a_notice(gui, leika_page):

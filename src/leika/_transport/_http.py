@@ -1,4 +1,4 @@
-"""HTTP routing for the client page, runtime assets and embedded Viser panes."""
+"""HTTP routing for the client page and its scripts, runtime assets and embedded Viser panes."""
 
 from __future__ import annotations
 
@@ -19,6 +19,10 @@ from ._http_security import HttpRequestPolicy, is_websocket_upgrade, response
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
 _BYTE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)")
+_CLIENT_SCRIPT = re.compile(r"/assets/[\w-]+\.js")
+"""A script of the client build that its page loads on demand, named by its content
+hash, such as the Markdown preview's worker."""
+_IMMUTABLE = "private, max-age=31536000, immutable"
 _PAGE_MESSAGES = b'<script id="leika-page-messages" type="application/json">%s</script>'
 """The client page's element for the messages it applies before its first render,
 empty in the built page."""
@@ -58,11 +62,12 @@ class HttpRequestHandler:
         self._policy = policy
         self._auth_guard = auth_guard
         self._viser_proxy = viser_proxy
-        # The client page and its gzip copy with their ETags, rebuilt whenever the
-        # file or the page messages change, so a rebuilt client is served without
+        # Each served client file and its gzip copy with their ETags, rebuilt whenever
+        # the file or the page messages change, so a rebuilt client is served without
         # restarting Python and a page's ETag covers the messages it carries.
-        self._index_identity: tuple[int, int, bytes] | None = None
-        self._index_versions: dict[bool, tuple[bytes, str]] = {}
+        self._client_files: dict[
+            Path, tuple[tuple[int, int, bytes], dict[bool, tuple[bytes, str]]]
+        ] = {}
 
     def prepare_headers(self, status: http.HTTPStatus, headers: Headers) -> None:
         if self._auth_guard is not None:
@@ -96,8 +101,11 @@ class HttpRequestHandler:
             return None
         if url_path.startswith(_HTTP_ASSET_URL_PREFIX):
             return self._asset_response(request, url_path)
-        if url_path in ("/", "/index.html") and self._index_html is not None:
-            return self._index_response(request, self._index_html)
+        if self._index_html is not None:
+            if url_path in ("/", "/index.html"):
+                return self._client_file_response(request, self._index_html)
+            if _CLIENT_SCRIPT.fullmatch(url_path):
+                return self._client_file_response(request, self._index_html.parent / url_path[1:])
         return response(http.HTTPStatus.NOT_FOUND)
 
     def _asset_response(self, request: Request, url_path: str) -> Response:
@@ -109,7 +117,7 @@ class HttpRequestHandler:
         etag = '"' + url_path.rsplit("/", 1)[-1] + '"'
         headers = {
             "Content-Type": mimetypes.guess_type(url_path)[0] or "application/octet-stream",
-            "Cache-Control": "private, max-age=31536000, immutable",
+            "Cache-Control": _IMMUTABLE,
             "Content-Security-Policy": "sandbox; frame-ancestors 'none'",
             "Accept-Ranges": "bytes",
             "ETag": etag,
@@ -129,24 +137,31 @@ class HttpRequestHandler:
         headers["Content-Length"] = str(end - start)
         return response(status, payload[start:end], headers)
 
-    def _index_response(self, request: Request, path: Path) -> Response:
+    def _client_file_response(self, request: Request, path: Path) -> Response:
+        """Serve the page, revalidated by ETag, or one of its content-hashed scripts,
+        cached for good; gzipped for a browser that accepts it."""
         use_gzip = "gzip" in ",".join(request.headers.get_all("Accept-Encoding")).lower()
-        messages = self._page_messages()
+        page = path == self._index_html
+        messages = self._page_messages() if page else b""
         try:
             metadata = path.stat()
             identity = (metadata.st_mtime_ns, metadata.st_size, messages)
-            if identity != self._index_identity:
-                page = path.read_bytes().replace(_PAGE_MESSAGES % b"", _PAGE_MESSAGES % messages, 1)
-                etag = hashlib.sha256(page).hexdigest()[:32]
-                self._index_versions = {
-                    False: (page, f'"{etag}"'),
-                    True: (gzip.compress(page, mtime=0), f'"{etag}-gzip"'),
+            cached = self._client_files.get(path)
+            if cached is None or cached[0] != identity:
+                content = path.read_bytes()
+                if page:
+                    content = content.replace(_PAGE_MESSAGES % b"", _PAGE_MESSAGES % messages, 1)
+                etag = hashlib.sha256(content).hexdigest()[:32]
+                versions = {
+                    False: (content, f'"{etag}"'),
+                    True: (gzip.compress(content, mtime=0), f'"{etag}-gzip"'),
                 }
-                self._index_identity = identity
+                cached = self._client_files[path] = identity, versions
         except OSError:
             return response(http.HTTPStatus.NOT_FOUND)
-        body, etag = self._index_versions[use_gzip]
-        headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
+        body, etag = cached[1][use_gzip]
+        cache_control = "no-cache" if page else _IMMUTABLE
+        headers = {"Cache-Control": cache_control, "ETag": etag, "Vary": "Accept-Encoding"}
         candidates = {
             candidate.strip().removeprefix("W/")
             for value in request.headers.get_all("If-None-Match")
@@ -154,7 +169,7 @@ class HttpRequestHandler:
         }
         if candidates & {"*", etag}:
             return response(http.HTTPStatus.NOT_MODIFIED, b"", headers)
-        headers["Content-Type"] = "text/html; charset=utf-8"
+        headers["Content-Type"] = f"text/{'html' if page else 'javascript'}; charset=utf-8"
         headers["Content-Length"] = str(len(body))
         if use_gzip:
             headers["Content-Encoding"] = "gzip"

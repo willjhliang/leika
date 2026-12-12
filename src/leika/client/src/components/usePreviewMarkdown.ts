@@ -2,7 +2,7 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 
 import { parseMarkdown } from "../markdown";
-import MarkdownPreviewWorker from "../markdownPreviewWorker?worker&inline";
+import MarkdownPreviewWorker from "../markdownPreviewWorker?worker";
 import {
   MARKDOWN_PATCH_BLOCKS,
   type MarkdownPatch,
