@@ -7,6 +7,7 @@ import {
   ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
+  ComboboxLimitNote,
   ComboboxList,
   ComboboxTrigger,
   ComboboxValue,
@@ -25,8 +26,14 @@ import { GuiDropdownMessage } from "../WebsocketMessages";
 import { GuiInputRow } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
 
-/** A Select that opens with the current option under the cursor, or when
- * `searchable` a Combobox whose popup filters the options. */
+/** The most options an open dropdown draws. Each drawn option registers with
+ * Base UI, so thousands take seconds to open: a longer list is searchable and
+ * draws only its first matches. */
+const OPTION_LIMIT = 100;
+
+/** A Select that opens with the current option under the cursor, or, when
+ * `searchable` or longer than `OPTION_LIMIT`, a Combobox whose popup filters
+ * the options. */
 export default function DropdownComponent({
   uuid,
   value,
@@ -54,10 +61,11 @@ export default function DropdownComponent({
   };
   return (
     <GuiInputRow {...{ uuid, hint, label, disabled }}>
-      {searchable ? (
+      {searchable || options.length > OPTION_LIMIT ? (
         // Modal like Select, so a click over an embedded iframe dismisses it.
         <Combobox
           modal
+          limit={OPTION_LIMIT}
           items={options}
           itemToStringLabel={(option: string) => option}
           itemToStringValue={(option: string) => option}
@@ -91,6 +99,7 @@ export default function DropdownComponent({
                 </ComboboxItem>
               )}
             </ComboboxList>
+            <ComboboxLimitNote limit={OPTION_LIMIT} />
             <ComboboxWidthSizer labels={options} />
           </ComboboxContent>
         </Combobox>

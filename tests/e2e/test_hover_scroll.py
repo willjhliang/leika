@@ -8,6 +8,7 @@ from .utils import find_gui_row
 ACTIVE = "data-leika-hover-scroll-active"
 OVERFLOW = "data-leika-hover-scroll-overflow"
 AWAY = (800, 650)
+OPEN_MENU = '[data-open]:is([data-slot="select-content"], [data-slot="combobox-content"])'
 
 
 @pytest.fixture()
@@ -134,15 +135,22 @@ def test_checklist_and_open_selection_option_use_the_same_hover_cycle(searchable
         )
     )
     trigger = find_gui_row(leika_page, "Choice").get_by_role("combobox")
-    trigger.click()
+
+    def open_menu() -> None:
+        trigger.click()
+        leika_page.mouse.move(*AWAY)
+        # Its entrance slides the options into place, so a hover mid-way can
+        # land beside the text.
+        expect(leika_page.locator(OPEN_MENU)).to_have_css("scale", "none")
+
+    open_menu()
     option = leika_page.get_by_role("option", name=value, exact=True)
     expect_shared_cycle(option.locator("[data-leika-hover-scroll]"))
     # Selected, the value cycles in the closed trigger and beside its checkmark.
     option.click()
     leika_page.mouse.move(*AWAY)
     expect_shared_cycle(trigger.locator("[data-leika-hover-scroll]"))
-    trigger.click()
-    leika_page.mouse.move(*AWAY)
+    open_menu()
     expect_shared_cycle(option.locator("[data-leika-hover-scroll]"))
     assert option.evaluate("element => element.scrollWidth <= element.clientWidth")
 

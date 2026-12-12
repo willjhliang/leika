@@ -96,11 +96,11 @@ export function CommandPalette() {
           aria-label="Search commands"
           aria-controls="leika-command-list"
           value={query}
-          placeholder="Search commands..."
+          placeholder="Search commands…"
           onValueChange={setQuery}
         />
         <CommandList id="leika-command-list" data-leika-command-list>
-          <CommandEmpty>No matching commands...</CommandEmpty>
+          <CommandEmpty>No commands found.</CommandEmpty>
           {/* The group insets the items from the popup's edges, and its
               heading spaces the list from the search box. */}
           <CommandGroup heading="Commands">

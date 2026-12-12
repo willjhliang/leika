@@ -132,7 +132,7 @@ export function MediaPreview({
         finalFocus={false}
         // Opaque from the first frame: animating a near-viewport surface over
         // live Plotly canvases makes them part of every opening frame.
-        presentation="viewer"
+        animated={false}
         className={cn(
           // With the default `all`, resizes half-interpolated.
           "isolate transition-none",

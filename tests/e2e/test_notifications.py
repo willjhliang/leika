@@ -7,10 +7,13 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import open_leika
+from .utils import box, open_leika, record_frames, recorded_frames
 
 DESCRIPTION = '[data-slot="toast-description"]'
 CLOSE = '[data-slot="toast-close"]'
+PATH = (
+    "/mnt/datasets/allegro/episodes/2025-09-14/IMG_20250914_183022_HDR_portrait_edited_edited.npz"
+)
 
 
 @pytest.fixture()
@@ -70,6 +73,7 @@ def test_notifications_render_their_parts_and_close_on_request(gui, notify_page)
         }"""
     )
     assert corner == {"position": "absolute", "top": "8px", "right": "8px", "overlapsText": False}
+    expect(target.locator(CLOSE)).to_have_accessible_name("Dismiss notification")
     target.locator(CLOSE).click()
     expect(target).to_have_count(0)
     expect(toasts(notify_page)).to_have_count(2)
@@ -100,3 +104,86 @@ def test_handle_drives_the_notification_through_its_lifecycle(gui, notify_page):
     handle.remove()
     expect(toast).to_have_count(0)
     expect(toast_titled(notify_page, "Brief")).to_have_count(0)
+
+
+def swipe(page: Page, toast: Locator, dx: float, dy: float) -> None:
+    """Drag from the toast's top padding, clear of its text and buttons."""
+    bounds = box(toast)
+    x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + 8
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for step in range(1, 11):
+        page.mouse.move(x + dx * step / 10, y + dy * step / 10)
+    page.mouse.up()
+
+
+def test_toasts_swipe_away_down_or_left_unless_the_server_pins_them(gui, notify_page):
+    """Toasts sit at the bottom left, so they leave down or left; one the
+    server shows without a close button takes no swipe or Escape either."""
+    page = notify_page
+    pinned_handle = gui.add_notification("Pinned", with_close_button=False, auto_close_seconds=None)
+    pinned = toast_titled(page, "Pinned")
+    expect(pinned).to_have_count(1)
+    swipe(page, pinned, -200, 0)
+    swipe(page, pinned, 0, 120)
+    pinned.focus()
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(600)
+    expect(pinned).to_have_count(1)
+    pinned_handle.remove()
+    expect(pinned).to_have_count(0)
+
+    gui.add_notification("Loose", auto_close_seconds=None)
+    loose = toast_titled(page, "Loose")
+    expect(loose).to_have_count(1)
+    # Toward the canvas does nothing.
+    swipe(page, loose, 200, 0)
+    page.wait_for_timeout(600)
+    expect(loose).to_have_count(1)
+    swipe(page, loose, -200, 0)
+    expect(loose).to_have_count(0)
+
+
+def test_long_text_wraps_inside_keeps_its_line_breaks_and_selects(gui, notify_page):
+    gui.add_notification(
+        "Export failed: " + PATH,
+        body='Traceback (most recent call last):\n  File "' + PATH + '", line 42\nValueError: bad',
+        auto_close_seconds=None,
+    )
+    toast = toast_titled(notify_page, "Export failed")
+    expect(toast).to_have_count(1)
+    state = toast.evaluate(
+        """toast => {
+          const title = toast.querySelector('[data-slot="toast-title"]');
+          const body = toast.querySelector('[data-slot="toast-description"]');
+          return {
+            fits: [title, body].every((part) => part.scrollWidth <= part.clientWidth),
+            lines: body.innerText.split('\\n').length,
+            select: getComputedStyle(body).userSelect,
+          };
+        }"""
+    )
+    assert state == {"fits": True, "lines": 3, "select": "text"}, state
+
+
+def test_under_reduced_motion_a_toast_fades_in_and_out_in_place(gui, notify_page):
+    page = notify_page
+    sample = """() => {
+      const toast = document.querySelector('[data-slot="toast"]');
+      if (toast === null) return null;
+      return [Math.round(toast.getBoundingClientRect().top), Number(getComputedStyle(toast).opacity)];
+    }"""
+    record_frames(page, sample)
+    handle = gui.add_notification("Saved", auto_close_seconds=None)
+    expect(toasts(page)).to_have_count(1)
+    page.wait_for_timeout(400)
+    entering = [frame for frame in recorded_frames(page) if frame is not None]
+    assert len({top for top, _ in entering}) == 1, entering
+    assert min(opacity for _, opacity in entering) < 1, entering
+
+    record_frames(page, sample)
+    handle.remove()
+    expect(toasts(page)).to_have_count(0)
+    leaving = [frame for frame in recorded_frames(page) if frame is not None]
+    assert len({top for top, _ in leaving}) == 1, leaving
+    assert min(opacity for _, opacity in leaving) < 1, leaving

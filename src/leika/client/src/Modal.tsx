@@ -1,3 +1,5 @@
+import * as React from "react";
+
 import { useViewer } from "./ViewerContext";
 import { GuiModalMessage } from "./WebsocketMessages";
 import GeneratedGuiContainer from "./ControlPanel/Generated";
@@ -18,13 +20,20 @@ export function LeikaModal() {
 
 function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
   const viewer = useViewer();
+  const popupRef = React.useRef<HTMLDivElement>(null);
+  // Opened once mounted, so Base UI plays its entrance. A dismissal closes it
+  // here at once; the server hears once the exit has played, since its
+  // removal takes the modal's controls with it.
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => setOpen(true), []);
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (open) return;
-        // Dismissing asks the server to close the modal; its echo removes the
-        // modal and its components from every client.
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setOpen(false);
+      }}
+      onOpenChangeComplete={(next) => {
+        if (next) return;
         viewer.mutable.current.sendMessage({
           type: "GuiCloseModalMessage",
           uuid: conf.uuid,
@@ -33,12 +42,23 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
     >
       {/* No z-index of its own: dialogs and their nested portals stack by
           portal order, and raising this popup would strand its backdrop and
-          popups under it. */}
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
+          popups under it. The title stays while the controls scroll. */}
+      <DialogContent
+        ref={popupRef}
+        // The server, not a tap, opens it: on a touch screen focusing its
+        // first field would raise the keyboard over it.
+        initialFocus={() =>
+          matchMedia("(pointer: coarse)").matches ? popupRef.current : true
+        }
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-lg"
+      >
+        {/* Clear of the close button in the corner. */}
+        <DialogHeader className="pe-6">
           <DialogTitle>{conf.title}</DialogTitle>
         </DialogHeader>
-        <GeneratedGuiContainer containerUuid={conf.uuid} />
+        <div className="-mx-4 -mb-4 min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">
+          <GeneratedGuiContainer containerUuid={conf.uuid} />
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -958,7 +958,7 @@ def test_images_and_plots_share_their_expand_chrome_and_plotly_failures_recover(
     expect(image_button).to_be_visible()
 
     title = page.locator('[data-slot="dialog-title"]')
-    viewer = page.locator('[data-slot="dialog-content"][data-dialog-presentation="viewer"]')
+    viewer = page.locator('[data-slot="dialog-content"]')
     titles = []
     for button, name in ((image_button, "Preview"), (plot_button, "Plot")):
         button.click()

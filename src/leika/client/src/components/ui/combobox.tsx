@@ -67,7 +67,7 @@ export function ComboboxContent({
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           className={cn(
-            "group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size",
+            "group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size",
             POPUP_MOTION,
             className,
           )}
@@ -119,6 +119,20 @@ export function ComboboxWidthSizer({ labels }: { labels: readonly string[] }) {
       className="invisible h-0 overflow-hidden pr-9 pl-2.5 text-sm whitespace-pre-line"
     >
       {labels.join("\n")}
+    </div>
+  );
+}
+
+/** Says the list stops at `limit` matches, once it does. It wraps to the
+ * popup's width rather than widening it. */
+export function ComboboxLimitNote({ limit }: { limit: number }) {
+  if (ComboboxPrimitive.useFilteredItems().length < limit) return null;
+  return (
+    <div
+      data-slot="combobox-limit-note"
+      className="w-0 min-w-full px-2.5 py-1.5 text-xs text-muted-foreground"
+    >
+      Showing the first {limit} matches. Type to narrow the list.
     </div>
   );
 }

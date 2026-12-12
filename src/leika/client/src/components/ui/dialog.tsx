@@ -1,9 +1,9 @@
 import { XIcon } from "lucide-react";
-import * as React from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 
 import { cn, slotted } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { POPUP_MOTION } from "@/components/ui/popup";
 
 export const Dialog = DialogPrimitive.Root;
 
@@ -11,16 +11,15 @@ export function DialogContent({
   className,
   children,
   showCloseButton = true,
-  presentation = "dialog",
+  animated = true,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
-  /** `viewer`, every preview's presentation, is opaque from its first frame;
-   * `dialog` keeps the standard motion. */
-  presentation?: "dialog" | "viewer";
+  /** Whether it fades and grows as it opens and closes. Previews skip it to
+   * be opaque from their first frame; the command palette, which the
+   * keyboard opens, skips it to answer at once. */
+  animated?: boolean;
 }) {
-  const dialogInstance = React.useId();
-  const animated = presentation === "dialog";
   return (
     <DialogPrimitive.Portal data-slot="dialog-portal">
       {/* Base UI skips a nested dialog's backdrop by default; a nested viewer
@@ -28,22 +27,17 @@ export function DialogContent({
       <DialogPrimitive.Backdrop
         forceRender
         data-slot="dialog-overlay"
-        data-dialog-instance={dialogInstance}
-        data-dialog-presentation={presentation}
         className={cn(
           "fixed inset-0 isolate z-50 bg-black/10",
           animated &&
-            "duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+            "transition-opacity duration-100 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0",
         )}
       />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
-        data-dialog-instance={dialogInstance}
-        data-dialog-presentation={presentation}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl panel-surface-popover p-4 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none sm:max-w-sm",
-          animated &&
-            "duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          animated && POPUP_MOTION,
           className,
         )}
         {...props}
@@ -78,7 +72,8 @@ export const DialogHeader = slotted(
 export const DialogTitle = slotted(
   DialogPrimitive.Title,
   "dialog-title",
-  "text-base leading-none font-medium",
+  // A path or id with no spaces wraps rather than widening the dialog.
+  "text-base leading-none font-medium text-balance wrap-anywhere",
 );
 
 export const DialogDescription = slotted(

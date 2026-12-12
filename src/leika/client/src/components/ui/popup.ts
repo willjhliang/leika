@@ -1,3 +1,6 @@
-/** The motion floating popups share: fade and zoom, sliding in from the side they open on. */
+/** How popups and dialogs open and close: they fade and grow from 95%, a
+ * floating popup sliding in from the side it opens on; under reduced motion
+ * they only fade. Transitions on Base UI's starting and ending styles, not
+ * keyframes, so a popup closed mid-entrance turns back from where it is. */
 export const POPUP_MOTION =
-  "data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
+  "transition-[opacity,scale,translate] duration-100 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 motion-safe:data-starting-style:scale-95 motion-safe:data-ending-style:scale-95 motion-safe:data-[side=bottom]:data-starting-style:-translate-y-2 motion-safe:data-[side=top]:data-starting-style:translate-y-2 motion-safe:data-[side=left]:data-starting-style:translate-x-2 motion-safe:data-[side=right]:data-starting-style:-translate-x-2 motion-safe:data-[side=inline-start]:data-starting-style:translate-x-2 motion-safe:data-[side=inline-end]:data-starting-style:-translate-x-2";

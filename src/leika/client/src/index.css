@@ -60,6 +60,12 @@
   }
 }
 
+/* Leika's one motion curve, behind `ease-out`: a strong ease-out, so what
+   opens moves at once and settles gently. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 /* shadcn's neutral palette on Rex's surfaces: the chrome (`background`) is
    what the canvas and docked sidebar sit on; panes, menus and the floating
    panel are cards above it. `muted` keeps its step from both surfaces, so it
@@ -431,7 +437,7 @@
   }
 }
 
-/* Tailwind's default fade, which a button's own `transition-all` repeats. */
+/* Tailwind's default fade, which a button's own opacity transition repeats. */
 @utility reveal-overlay {
   @apply opacity-0 motion-safe:transition-opacity;
 

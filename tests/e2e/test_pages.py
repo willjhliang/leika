@@ -214,6 +214,9 @@ def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, 
 
     selector(page).click()
     menu = page.locator('[data-slot="select-content"]')
+    # Measured once its entrance has ended.
+    expect(menu).to_be_visible()
+    menu.evaluate("e => Promise.all(e.getAnimations().map((a) => a.finished))")
     menu_box = box(menu)
     assert menu_box["y"] + menu_box["height"] <= page.viewport_size["height"]
     assert menu.evaluate("element => element.scrollHeight > element.clientHeight")
