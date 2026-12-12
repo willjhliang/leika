@@ -148,10 +148,7 @@ function gridPoint(
 
 const geometryTransition = (ms: number) =>
   ["left", "top", "width", "height"]
-    .map(
-      (property) =>
-        `${property} ${ms}ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))`,
-    )
+    .map((property) => `${property} ${ms}ms var(--ease-out)`)
     .join(", ");
 
 /** The drag indicator beside a mouse pointer, or above a finger or pen that

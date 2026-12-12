@@ -21,6 +21,8 @@ export function runPlotlyBootstrap(source: string): void {
 export type PlotlyRenderRequest = {
   figure: PlotlyFigure;
   layout: Record<string, unknown>;
+  /** Called with the node Plotly drew in once the request has drawn. */
+  onDraw?: (node: HTMLDivElement) => void;
 };
 type Failure = { request: PlotlyRenderRequest; message: string };
 /** The child node Plotly draws in, whether a `react()` on it is unsettled, and
@@ -83,6 +85,9 @@ export function renderPlotly(
       void Promise.try(() =>
         plotly.react(target.node, data, request.layout, config),
       )
+        .then(() => {
+          if (current) request.onDraw?.(target.node);
+        })
         .catch((error: unknown) => {
           purge(target);
           if (!current) return;

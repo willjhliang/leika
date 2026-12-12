@@ -40,7 +40,7 @@ def assert_fits(bar) -> None:
         const slider = el.querySelector('[data-slot="slider"]').getBoundingClientRect();
         const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
         const contents = [...el.querySelectorAll(
-            '[data-slot="button"], [data-slot="slider"], span.tabular-nums, [data-slot="select-trigger"]'
+            'button, [role="combobox"], [data-slot="slider"], span.tabular-nums'
         )].map(item => {
             const content = item.querySelector(
                 '[data-slot="slider-track"], [data-slot="select-value"], svg'
@@ -279,7 +279,7 @@ def test_group_controls_hold_their_layout_while_the_page_loads(leika_server, pag
             if (window.__leikaFrames !== frames) return;
             const row = document.querySelector('[role="group"][aria-label="Playback"]');
             if (row !== null) frames.push([
-              row.querySelectorAll('button[title="Next frame"]').length,
+              row.querySelectorAll('button[aria-label="Next frame"]').length,
               row.querySelector('[data-slot="slider-track"]').getBoundingClientRect().width,
             ]);
             requestAnimationFrame(tick);

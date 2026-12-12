@@ -108,6 +108,37 @@ it("purges a plot whose render settles after the plot is gone", async () => {
   expect(plotly.purge).toHaveBeenCalledWith(renders[0].node);
 });
 
+it("hands a drawn plot's node to its request, unless the draw failed or was cancelled", async () => {
+  const { renderPlotly, plotly, renders } = await loadWithRuntime();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const host = {
+    current: null as Parameters<typeof renderPlotly>[1]["current"],
+  };
+  const root = asDiv(fakeElement());
+  const drawn = { ...request(), onDraw: vi.fn() };
+  renderPlotly(root, host, drawn, vi.fn());
+  await flush();
+  expect(drawn.onDraw).not.toHaveBeenCalled();
+  renders[0].resolve();
+  await flush();
+  expect(drawn.onDraw).toHaveBeenCalledExactlyOnceWith(renders[0].node);
+
+  const failed = { ...request(), onDraw: vi.fn() };
+  renderPlotly(root, host, failed, vi.fn());
+  await flush();
+  renders[1].reject(new Error("bad figure"));
+  await flush();
+  const cancelled = { ...request(), onDraw: vi.fn() };
+  const cancel = renderPlotly(root, host, cancelled, vi.fn());
+  await flush();
+  cancel();
+  renders[2].resolve();
+  await flush();
+  expect(plotly.react).toHaveBeenCalledTimes(3);
+  expect(failed.onDraw).not.toHaveBeenCalled();
+  expect(cancelled.onDraw).not.toHaveBeenCalled();
+});
+
 it("reports a failure of the current render", async () => {
   const { renderPlotly, plotly } = await loadWithRuntime();
   vi.spyOn(console, "error").mockImplementation(() => undefined);

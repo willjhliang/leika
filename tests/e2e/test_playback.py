@@ -105,3 +105,23 @@ def test_playback_rows_keep_their_layout_and_show_a_short_rate(leika_server, lei
         expect(seek).to_have_attribute("aria-valuenow", str(time))
         widths.add(box(track)["width"])
     assert len(widths) == 1, widths
+
+
+def test_playback_controls_say_what_they_do_in_the_shells_tooltip(leika_server, leika_page):
+    """The bar's buttons and speed show what they do in the shell's tooltip, as
+    the header's icon buttons do, rather than in a native title."""
+    page = leika_page
+    leika_server.gui.add_playback(duration=10, fps=10)
+    bar = page.get_by_role("group", name="Playback", exact=True)
+    tooltip = page.locator('[data-slot="tooltip-content"][data-open]')
+    expect(bar.get_by_role("button", name="Next frame", exact=True)).to_be_enabled()
+    for role, name in (
+        ("button", "Play"),
+        ("button", "Previous frame"),
+        ("button", "Next frame"),
+        ("combobox", "Playback speed"),
+        ("button", "Loop"),
+    ):
+        bar.get_by_role(role, name=name, exact=True).hover()
+        expect(tooltip).to_have_text(name)
+    expect(bar.locator("button[title], [role=combobox][title]")).to_have_count(0)

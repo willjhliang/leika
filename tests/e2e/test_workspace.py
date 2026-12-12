@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, center, drag, find_gui_row, open_leika
+from .utils import box, center, drag, find_gui_row, open_leika, wait_until
 
 
 def pane(page: Page, pane_id: str, part: str = "") -> Locator:
@@ -489,6 +489,70 @@ def test_plotly_and_viser_renderers_survive_updates_and_zoom(leika_server, leika
     assert frame.evaluate("() => window.leikaMarker") == "kept"
 
 
+# Each Plotly plot's mode bar rows, top margin, and the overlays over its plot
+# area: mode bar buttons, the figure's title and, in a pane, the title row.
+PLOT_OVERLAYS = """root => [...root.querySelectorAll('.js-plotly-plot')].map(plot => {
+  const area = plot.querySelector('.nsewdrag').getBoundingClientRect();
+  const pane = plot.closest('[data-viewport-pane]');
+  const buttons = [...plot.querySelectorAll('.modebar-btn')];
+  const overlays = [
+    ...buttons, plot.querySelector('.g-gtitle'),
+    ...(pane?.querySelectorAll('[data-viewport-pane-title] > *') ?? []),
+  ];
+  return {
+    pane: pane?.dataset.viewportPane ?? null,
+    rows: new Set(buttons.map(b => Math.round(b.getBoundingClientRect().top))).size,
+    top: Math.round(area.top - plot.getBoundingClientRect().top),
+    covering: overlays.filter(o => {
+      const b = o.getBoundingClientRect();
+      return b.width > 0 && b.right > area.left && b.left < area.right
+        && b.bottom > area.top && b.top < area.bottom;
+    }).map(o => o.getAttribute('data-title') ?? o.getAttribute('class') ?? o.tagName),
+  };
+})"""
+
+
+@pytest.mark.plotly
+def test_plotly_pane_overlays_stay_off_the_plot(leika_server, page):
+    """A Plotly pane's title row, mode bar and figure title sit above its plot,
+    however many rows a narrow pane's mode bar wraps to, at desktop and phone
+    sizes. A GUI plot keeps its compact top margin."""
+    go = pytest.importorskip("plotly.graph_objects")
+
+    def figure(title=None):
+        return go.Figure(go.Scatter(y=[1, 3, 2]), layout={"title": title, "showlegend": True})
+
+    leika_server.gui.add_plotly(figure())
+    leika_server.panes.add_plotly(figure("Response"), pane_id="wide", title="Wide")
+    row = leika_server.panes.add_row(relative_to="wide", placement="bottom")
+    row.add_plotly(figure("Step"), pane_id="titled", title="Titled")
+    row.add_plotly(figure(), pane_id="plain", title="A pane title long enough to truncate")
+    row.add_plotly(figure(), pane_id="untitled", title="")
+    phone = page.context.browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    try:
+        for screen in (
+            open_leika(page, leika_server.url),
+            open_leika(phone.new_page(), leika_server.url),
+        ):
+            expect(screen.locator("[data-viewport-pane] .nsewdrag")).to_have_count(
+                4, timeout=10_000
+            )
+            plots = []
+
+            def settled():
+                plots[:] = screen.locator("body").evaluate(PLOT_OVERLAYS)
+                return all(not plot["covering"] for plot in plots)
+
+            wait_until(settled, timeout=5)
+            panes = [plot for plot in plots if plot["pane"] is not None]
+            assert [plot["top"] for plot in plots if plot["pane"] is None] == [40]
+            assert max(plot["rows"] for plot in panes) > 1, plots
+    finally:
+        phone.close()
+
+
 def test_compact_panes_share_one_surface(leika_server, page):
     """Compact panes tile the canvas with no gap or inset; a hairline divider
     draws each seam, and zoom fills the whole canvas."""
@@ -635,6 +699,18 @@ def test_pointer_zoom_eases_and_keyboard_moves_land_at_once(leika_server, leika_
         changed = [frame for frame in frames if frame != frames[0]]
         assert any(abs(card - tiled) > 2 and abs(card - zoomed) > 2 for card, _ in changed)
         assert all(abs(content - target) <= 1 for _, content in changed), frames
+
+    # Cards move, and the panes a zoom hides fade, on Leika's one curve.
+    curves = pane(page, "second").evaluate(
+        """card => {
+          const style = getComputedStyle(card);
+          const curves = style.transitionTimingFunction.split(/,\\s*(?![^(]*\\))/);
+          return Object.fromEntries(
+            style.transitionProperty.split(", ").map((name, i) => [name, curves[i]]));
+        }"""
+    )
+    eased = {curves[name] for name in ("left", "top", "width", "height", "opacity")}
+    assert eased == {"cubic-bezier(0.23, 1, 0.32, 1)"}, curves
 
     # The keyboard: every frame shows the old size or the new one.
     page.mouse.move(*center(pane(page, "first")))

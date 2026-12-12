@@ -15,6 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
+import { HintTooltip } from "@/components/common";
+import { significant } from "@/components/numberInputUtils";
 import { cn } from "@/lib/utils";
 import { RAISED_SURFACE_CLASS } from "../ControlPanel/headerControl";
 
@@ -49,7 +51,7 @@ export interface PlaybackController {
 
 const PLAYBACK_RATES = [0.25, 0.5, 1, 1.5, 2];
 /** A rate as shown, to at most three significant digits: 0.833×. */
-const formatRate = (rate: number) => `${Number(rate.toPrecision(3))}×`;
+const formatRate = (rate: number) => `${significant(rate, 3)}×`;
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds)) return "–:––";
   const whole = Math.max(0, Math.floor(seconds));
@@ -105,24 +107,26 @@ export function PlaybackControls({
       ? "Preparing content…"
       : undefined;
   const canSeek = duration > 0 && !error && !disabled;
+  /** An icon button, which says `action` in the shell's tooltip. */
   const button = (
-    title: string,
+    action: string,
     icon: React.ReactNode,
     onClick: () => void,
     { className: place, ...props }: React.ComponentProps<typeof Button> = {},
   ) => (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      className={cn("shrink-0", place)}
-      aria-label={named(title)}
-      title={title}
-      disabled={!canSeek}
-      onClick={onClick}
-      {...props}
-    >
-      {icon}
-    </Button>
+    <HintTooltip hint={action}>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className={cn("shrink-0", place)}
+        aria-label={named(action)}
+        disabled={!canSeek}
+        onClick={onClick}
+        {...props}
+      >
+        {icon}
+      </Button>
+    </HintTooltip>
   );
   // Frame steps go first in a narrow pane. While a video clock has yet to
   // learn its frame rate, they hold their place, disabled, so the row does
@@ -194,23 +198,24 @@ export function PlaybackControls({
             if (value !== null) playback.setRate(value);
           }}
         >
-          <SelectTrigger
-            size="xs"
-            variant="ghost"
-            className={cn(
-              "rounded-full px-[5px] text-xs text-muted-foreground [&>svg]:hidden",
-              overlay && "@max-[200px]:hidden",
-            )}
-            aria-label={
-              controlLabel === null
-                ? "Playback speed"
-                : `${controlLabel} playback speed`
-            }
-            title="Playback speed"
-            disabled={!canSeek}
-          >
-            <SelectValue>{formatRate(rate)}</SelectValue>
-          </SelectTrigger>
+          <HintTooltip hint="Playback speed">
+            <SelectTrigger
+              size="xs"
+              variant="ghost"
+              className={cn(
+                "rounded-full px-[5px] text-xs text-muted-foreground [&>svg]:hidden",
+                overlay && "@max-[200px]:hidden",
+              )}
+              aria-label={
+                controlLabel === null
+                  ? "Playback speed"
+                  : `${controlLabel} playback speed`
+              }
+              disabled={!canSeek}
+            >
+              <SelectValue>{formatRate(rate)}</SelectValue>
+            </SelectTrigger>
+          </HintTooltip>
           <SelectContent
             side="top"
             align="end"

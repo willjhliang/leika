@@ -402,7 +402,8 @@
 }
 
 /* A Plotly pane's mode bar hangs below the pane's title row, which would
-   otherwise cover its buttons; Plotly places the bar with an inline style. */
+   otherwise cover its buttons, and the figure's top margin holds both
+   (PlotlyPlot.tsx). Plotly places the bar with an inline style. */
 [data-viewport-pane-renderer] .modebar-container {
   top: calc(var(--leika-header-control) + 0.5rem) !important;
 }

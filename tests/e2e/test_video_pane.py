@@ -212,19 +212,20 @@ def test_a_narrow_lone_video_bar_sheds_controls_it_has_no_room_for(leika_page, l
         # The bar's container queries read the content box's width.
         content.evaluate("(element, width) => { element.style.width = `${width}px`; }", width)
         shown = [control for control in controls.all() if control.is_visible()]
-        kept[width] = [control.get_attribute("title") for control in shown]
+        kept[width] = [control.get_attribute("aria-label") for control in shown]
         if clock.is_visible():
             kept[width].append("time")
         right = box(content)["x"] + width
         assert all(box(control)["x"] + box(control)["width"] <= right for control in shown)
-    full = ["Play", "Previous frame", "Next frame", "Playback speed", "Loop", "time"]
+    play, speed, loop = "Play Clip", "Clip playback speed", "Loop Clip"
+    full = [play, "Previous frame Clip", "Next frame Clip", speed, loop, "time"]
     assert kept == {
         320: full,
         250: full,
-        230: ["Play", "Playback speed", "Loop", "time"],
-        190: ["Play", "Loop", "time"],
-        140: ["Play", "Loop"],
-        90: ["Play"],
+        230: [play, speed, loop, "time"],
+        190: [play, loop, "time"],
+        140: [play, loop],
+        90: [play],
     }
 
 
@@ -271,13 +272,13 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
         expect(controls[1].locator('[data-slot="select-value"]')).to_have_text(f"{rate}×")
         gaps = bar.evaluate("""bar => {
             const box = selector => bar.querySelector(selector).getBoundingClientRect();
-            const play = box('button[data-slot="button"] svg');
+            const play = box('button svg');
             const track = box('[data-slot="slider-track"]');
             const time = document.createRange();
             time.selectNodeContents(bar.querySelector('span[aria-hidden="true"]'));
             const text = time.getBoundingClientRect();
             const speedText = box('[data-slot="select-value"]');
-            const loop = box('button[title="Loop"] svg');
+            const loop = box('button[aria-label^="Loop"] svg');
             return [track.left - play.right, text.left - track.right,
                 speedText.left - text.right, loop.left - speedText.right];
         }""")

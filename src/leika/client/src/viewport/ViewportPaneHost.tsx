@@ -129,7 +129,7 @@ export function ViewportPaneHost({
           placed && geometryTransition !== undefined
             ? [
                 geometryTransition,
-                `opacity ${FADE_MS}ms ease-out`,
+                `opacity ${FADE_MS}ms var(--ease-out)`,
                 `visibility ${FADE_MS}ms`,
                 // The zoomed card rises at once and stays above its
                 // neighbors until it has shrunk back into its slot.
