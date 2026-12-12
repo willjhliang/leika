@@ -32,7 +32,6 @@ class QueuedMessage:
     purge_entities: tuple[tuple[str, object], ...]
     removal: bool
     delivery_scope: str | None
-    excluded_client: int | None
     file_bytes: int = 0
 
     @classmethod
@@ -44,7 +43,6 @@ class QueuedMessage:
             message.purge_entities(),
             message.lifecycle_phase == "remove",
             message.delivery_scope(),
-            message.excluded_self_client,
             file_bytes,
         )
 
@@ -301,24 +299,15 @@ class AsyncMessageBuffer:
             self.event_loop.call_soon_threadsafe(self.message_event.set)
             self.event_loop.call_soon_threadsafe(self.flush_event.set)
 
-    def _ids_locked(
-        self,
-        after: int,
-        through: int,
-        client_id: int | None = None,
-        scope: str | None = None,
-    ) -> Iterator[int]:
-        """Queued IDs in order; given a client, only one scope's, minus its own echoes."""
+    def _ids_locked(self, after: int, through: int, scope: str | None = None) -> Iterator[int]:
+        """Queued IDs in order; given a scope, only that scope's."""
         # Removals may compact ``_ids`` during iteration; keep this generation.
         ids = self._ids
         for index in range(bisect_right(ids, after), len(ids)):
             if ids[index] > through:
                 break
             record = self._queued.get(ids[index])
-            if record is not None and (
-                client_id is None
-                or (record.delivery_scope == scope and record.excluded_client != client_id)
-            ):
+            if record is not None and (scope is None or record.delivery_scope == scope):
                 yield ids[index]
 
     async def window_generator(self, client_id: int) -> AsyncGenerator[MessageWindow, None]:
@@ -357,8 +346,12 @@ class AsyncMessageBuffer:
                     high_water = self._next_id - 1
                     latest = None if self.atomic_counter else self._scope_requests.get(client_id)
                     if latest is not None and latest is not request:
-                        globals_ = list(self._ids_locked(cursor, high_water, client_id))
-                        scoped = self._ids_locked(-1, high_water, client_id, latest.scope)
+                        globals_ = [
+                            message_id
+                            for message_id in self._ids_locked(cursor, high_water)
+                            if self._queued[message_id].delivery_scope is None
+                        ]
+                        scoped = self._ids_locked(-1, high_water, latest.scope)
                         replay = deque([*globals_, latest.begin, *scoped, latest.ready])
                         request, prefix, cutoff = latest, len(globals_), high_water
                     if self.atomic_counter:
@@ -382,9 +375,7 @@ class AsyncMessageBuffer:
                     else:
                         for message_id in self._ids_locked(cursor, high_water):
                             record = self._queued[message_id]
-                            wanted = record.excluded_client != client_id and (
-                                record.delivery_scope is None or record.delivery_scope == scope
-                            )
+                            wanted = record.delivery_scope is None or record.delivery_scope == scope
                             if wanted and not add(record):
                                 break
                             if not self.persistent_messages:

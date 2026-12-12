@@ -572,6 +572,13 @@ export interface GuiPreviewWatchMessage {
 }
 /** Sent client <-> server when properties of a GUI component change.
  *
+ * A browser shows its own edit of a value at once and names it with a
+ * random integer, ``updates["_edit"]``. Python answers each named edit with
+ * an update to every browser that states the value it keeps and lists, in
+ * ``updates["_edits"]``, the latest edit it has answered from each connected
+ * browser. Until an update lists its latest edit of a control, a browser
+ * keeps showing its own value there.
+ *
  * (automatically generated)
  */
 export interface GuiUpdateMessage {
@@ -1117,4 +1124,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "ab9c6a37d92a";
+export const LEIKA_PROTOCOL = "0c58b6ed435e";

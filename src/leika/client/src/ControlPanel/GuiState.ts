@@ -59,8 +59,9 @@ export interface GuiState {
   replay: "streaming" | "retained" | "complete";
 }
 
-/** A modal, `closing` once Python has removed it: it keeps its controls
- * through its exit, and goes with them by `dropModal`. */
+/** A modal, `closing` once Python has removed it or the viewer has dismissed
+ * it: it keeps its controls through its exit, and goes by `dropModal`. A
+ * replay of a dismissed modal Python still has open shows it open again. */
 export type GuiModal = GuiModalMessage & { closing?: boolean };
 
 /** One tab of a tab group: the container it shows, and its label and icon. */
@@ -184,6 +185,8 @@ export function createGuiState() {
   const membersFromContainerUuid = new Map<string, Set<string>>();
   // Each closing modal's removal, applied once its exit ends.
   const modalRemovals = new Map<string, GuiRemoveMessage>();
+  // The viewer's latest edit of each control that Python has yet to answer.
+  const unansweredEdits = new Map<string, number>();
 
   const apply = (messages: readonly GuiStateMessage[]) => {
     if (messages.length === 0) return;
@@ -228,6 +231,7 @@ export function createGuiState() {
         const previous = config(uuid);
         move(uuid, previous?.container_uuid);
         configUpdates.set(uuid, undefined);
+        unansweredEdits.delete(uuid);
         delete edit("uploadsInProgress")[uuid];
         if (previous?.type === "GuiTabGroupMessage")
           delete edit("tabsFromGroupUuid")[uuid];
@@ -248,14 +252,23 @@ export function createGuiState() {
         case "GuiUpdateMessage": {
           const current = config(message.uuid);
           if (current === undefined) break;
+          // The viewer's own edit, named by `_edit`, shows at once. Python's
+          // values for that control then wait until an update lists the edit
+          // in `_edits`, answering it with the value Python keeps.
+          const { _edit, _edits, ...updates } = message.updates;
+          const unanswered = unansweredEdits.get(message.uuid);
+          if (_edit !== undefined)
+            unansweredEdits.set(message.uuid, _edit as number);
+          else if (unanswered !== undefined) {
+            if ((_edits as number[] | undefined)?.includes(unanswered))
+              unansweredEdits.delete(message.uuid);
+            else delete updates.value;
+          }
           configUpdates.set(
             message.uuid,
-            ownImageBytes(
-              applyGuiConfigUpdate(current, message.updates),
-              current,
-            ),
+            ownImageBytes(applyGuiConfigUpdate(current, updates), current),
           );
-          if ("order" in message.updates) reordered.add(current.container_uuid);
+          if ("order" in updates) reordered.add(current.container_uuid);
           break;
         }
         case "GuiRemoveMessage": {
@@ -345,6 +358,7 @@ export function createGuiState() {
     tabOwnerFromUuid.clear();
     membersFromContainerUuid.clear();
     modalRemovals.clear();
+    unansweredEdits.clear();
     configStore.clear();
   };
   /** Show the new connection's GUI in place of a retained one. */
@@ -363,18 +377,39 @@ export function createGuiState() {
       if (store.get().replay === "retained") held.push(...messages);
       else apply(messages);
     },
-    /** Remove a modal once its exit has ended. One Python closed takes its
-     * controls with it; a dismissed one's go when Python's removal arrives. */
+    /** Close a modal the viewer dismissed. */
+    dismissModal: (uuid: string) => {
+      const { modals } = store.get();
+      store.set({
+        modals: modals.map((modal) =>
+          modal.uuid === uuid ? { ...modal, closing: true } : modal,
+        ),
+      });
+    },
+    /** Remove a closing modal once its exit has ended; one a replay showed
+     * again meanwhile stays. One Python closed takes its controls with it; a
+     * dismissed one's go when Python's removal arrives. */
     dropModal: (uuid: string) => {
       const { modals } = store.get();
+      if (!modals.some((modal) => modal.uuid === uuid && modal.closing)) return;
       store.set({ modals: modals.filter((modal) => modal.uuid !== uuid) });
       const removal = modalRemovals.get(uuid);
       modalRemovals.delete(uuid);
       if (removal !== undefined) apply([removal]);
     },
-    /** Apply a local edit, ahead of the message that reports it to Python. */
-    updateGuiProps: (uuid: string, updates: Record<string, unknown>) =>
-      apply([{ type: "GuiUpdateMessage", uuid, updates }]),
+    /** Show the viewer's edit of a control's value at once, and return the
+     * update that reports it to Python, named so Python's answer can be told
+     * apart from its other values for that control. */
+    edit: (uuid: string, value: unknown): GuiUpdateMessage => {
+      const _edit = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+      const message: GuiUpdateMessage = {
+        type: "GuiUpdateMessage",
+        uuid,
+        updates: { value, _edit },
+      };
+      apply([message]);
+      return message;
+    },
     /** Keep the GUI on screen for the next connection's to replace. One still
      * streaming is cleared instead, as the next connection streams it whole. */
     retain: () => {

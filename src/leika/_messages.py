@@ -151,9 +151,6 @@ class Message:
     """Base of every wire message. Concrete messages are dataclasses whose
     fields are the wire schema; the class name is the ``type`` discriminant."""
 
-    excluded_self_client: Optional[int] = None
-    """Client this message is not sent to: the one whose change it echoes."""
-
     _tags: ClassVar[Tuple[TagLiteral, ...]] = ()
     _entity: ClassVar[Optional[EntityLifecycle]] = None
     lifecycle_phase: ClassVar[Optional[LifecyclePhase]] = None
@@ -1026,7 +1023,14 @@ class GuiUpdateMessage(
     Message,
     entity=EntityLifecycle("gui", "update_dict", "uuid"),
 ):
-    """Sent client <-> server when properties of a GUI component change."""
+    """Sent client <-> server when properties of a GUI component change.
+
+    A browser shows its own edit of a value at once and names it with a
+    random integer, ``updates["_edit"]``. Python answers each named edit with
+    an update to every browser that states the value it keeps and lists, in
+    ``updates["_edits"]``, the latest edit it has answered from each connected
+    browser. Until an update lists its latest edit of a control, a browser
+    keeps showing its own value there."""
 
     uuid: str
     updates: Dict[str, Any]

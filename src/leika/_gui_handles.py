@@ -321,6 +321,9 @@ class _GuiHandleState(Generic[T]):
     callbacks: list[Callable[..., Any]] = dataclasses.field(default_factory=list)
     children: dict[str, _GuiHandle[Any]] = dataclasses.field(default_factory=dict)
     """Contained handles in creation order, a tab group's tabs included."""
+    edits: dict[ClientId, int] = dataclasses.field(default_factory=dict)
+    """An input's receipts: the latest browser edit Python answered from each
+    connected browser, by client; see :meth:`GuiInputHandle._answer`."""
     removed: bool = False
 
 
@@ -455,11 +458,10 @@ class _GuiHandle(Generic[T]):
         """Check and normalize a candidate state."""
         return props, value
 
-    def _commit(self, change: _Change, exclude_client: ClientId | None = None) -> None:
+    def _commit(self, change: _Change) -> None:
         """Queue a validated change, then apply it."""
         if change.updates:
             message = self._update_message(change.updates, change.props)
-            message.excluded_self_client = exclude_client
             self._impl.gui_api._websock_interface.queue_message_or_raise(message)
         self._apply(change)
 
@@ -484,9 +486,9 @@ class _GuiHandle(Generic[T]):
         and return the callbacks to run after it."""
         return None
 
-    def _refuse(self, message: Any) -> None:
+    def _refuse(self, message: Any, client: ClientHandle | None, client_id: ClientId) -> None:
         """Answer a browser message this handle will not act on, holding the
-        GUI lock."""
+        GUI lock; ``client`` is None once the sender has gone."""
 
     def _create_message(self) -> Message:
         """A panel control's creation message; other handles override this."""
@@ -616,29 +618,58 @@ class GuiInputHandle(_GuiHandle[T], Generic[T]):
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
-        """Apply a browser's value and echo it to the other browsers."""
-        if not isinstance(message, GuiUpdateMessage) or message.updates.keys() != {"value"}:
+        """Apply a browser's value, and answer its edit."""
+        updates = message.updates if isinstance(message, GuiUpdateMessage) else {}
+        if updates.keys() - {"_edit"} != {"value"}:
             return None
         try:
-            change = self._prepare({"value": self._client_value(message.updates["value"])})
+            change = self._prepare({"value": self._client_value(updates["value"])})
         except (TypeError, ValueError, OverflowError):
-            self._refuse(message)
+            self._refuse(message, client, client_id)
             return None
+        self._answer(message, client, client_id, change)
         if change is None:
             return None
-        # The source browser already shows its own edit.
-        self._commit(change, exclude_client=client_id)
         return tuple(self._impl.callbacks), GuiEvent(client, client_id, self, change.value)
 
     @override
-    def _refuse(self, message: Any) -> None:
-        """State the value again after refusing a browser's edit, which that
-        browser already shows. Every browser hears it, so it keeps its place
-        among, and replaces, the value updates already queued for them all."""
-        if isinstance(message, GuiUpdateMessage) and "value" in message.updates:
-            if not self._is_button:
-                update = self._update_message({"value": self._impl.value}, self._impl.props)
-                self._impl.gui_api._websock_interface.queue_message(update)
+    def _refuse(self, message: Any, client: ClientHandle | None, client_id: ClientId) -> None:
+        if isinstance(message, GuiUpdateMessage):
+            self._answer(message, client, client_id, None)
+
+    def _answer(
+        self,
+        message: GuiUpdateMessage,
+        client: ClientHandle | None,
+        client_id: ClientId,
+        change: _Change | None,
+    ) -> None:
+        """Commit a browser's edit, or nothing for one refused or changing
+        nothing, and answer it.
+
+        A browser shows its own edit at once and names it with a random
+        ``_edit``. Every browser hears the answer: the value Python keeps and,
+        as ``_edits``, the latest edit answered from each connected browser.
+        An answer that replaces an older one queued for the same control so
+        still answers what the older one did. A browser waiting on its edit
+        shows the value of the update that lists it, and none before.
+        """
+        edit = message.updates.get("_edit")
+        if type(edit) is not int or client is None or self._is_button:
+            if change is not None:
+                self._commit(change)
+            return
+        impl = self._impl
+        edits = {
+            other: answered
+            for other, answered in impl.edits.items()
+            if other == client_id or impl.gui_api._resolve_client(other) is not None
+        }
+        edits[client_id] = edit
+        change = change or _Change(impl.props, impl.value, impl.icon, {}, False)
+        updates = {**change.updates, "value": change.value, "_edits": tuple(edits.values())}
+        self._commit(dataclasses.replace(change, updates=updates))
+        impl.edits = edits
 
     def _client_value(self, value: Any) -> Any:
         """A browser's value, before the validation every value goes through.

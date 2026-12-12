@@ -21,12 +21,15 @@ export function LeikaModal() {
 function GeneratedModal({ conf }: { conf: GuiModal }) {
   const viewer = useViewer();
   const popupRef = React.useRef<HTMLDivElement>(null);
+  // A reconnect's retained GUI is inert, as in the panel: an edit or a
+  // dismissal there would reach no Python.
+  const retained = viewer.useGui((state) => state.replay === "retained");
   // Opened once mounted, so Base UI plays its entrance. A dismissal here or
   // Python's removal closes it, and it goes once its exit has played, its
   // controls in it all the while.
-  const [open, setOpen] = React.useState(false);
-  React.useEffect(() => setOpen(true), []);
-  const shown = open && !conf.closing;
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
+  const shown = mounted && !conf.closing;
   // Base UI ends only an exit it has begun: one Python closed before it
   // opened goes at once.
   const opened = React.useRef(false);
@@ -39,8 +42,8 @@ function GeneratedModal({ conf }: { conf: GuiModal }) {
     <Dialog
       open={shown}
       onOpenChange={(next) => {
-        if (next) return;
-        setOpen(false);
+        if (next || retained) return;
+        viewer.guiActions.dismissModal(conf.uuid);
         viewer.mutable.current.sendMessage({
           type: "GuiCloseModalMessage",
           uuid: conf.uuid,
@@ -55,6 +58,7 @@ function GeneratedModal({ conf }: { conf: GuiModal }) {
           popups under it. The title stays while the controls scroll. */}
       <DialogContent
         ref={popupRef}
+        inert={retained}
         // The server, not a tap, opens it: on a touch screen focusing its
         // first field would raise the keyboard over it.
         initialFocus={() =>

@@ -408,7 +408,7 @@ class GuiApi:
             if not isinstance(handle, _HANDLE_MESSAGES[type(message)]):
                 return
             if not handle._accepts_input():
-                handle._refuse(message)
+                handle._refuse(message, client, client_id)
                 return
             if client is None:
                 # Only a shared modal's dismissal outlives its sender; a
@@ -636,7 +636,8 @@ class GuiApi:
         auto_close_seconds: float | None = 5.0,
     ) -> NotificationHandle:
         """Show a notification to every client in this scope, on whichever page
-        each has selected.
+        each has selected. One a viewer closed, or that timed out, stays closed
+        in that browser tab through reconnects and reloads.
 
         Args:
             title: Title of the notification, not empty or only whitespace.

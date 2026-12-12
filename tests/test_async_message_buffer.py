@@ -38,8 +38,8 @@ def _named(name: str) -> _messages.Message:
     """The message a scenario names.
 
     ``g1``: global. ``a.1``: retained for scope ``a``, and ``a.p=2`` replaces
-    any ``a.p=...``. ``x1``: an echo excluded for client 1. ``rm-1``: a removal;
-    ``rm-b.1`` one in scope ``b``. ``begin:a``, ``ready:a``: scope ``a``'s markers.
+    any ``a.p=...``. ``rm-1``: a removal; ``rm-b.1`` one in scope ``b``.
+    ``begin:a``, ``ready:a``: scope ``a``'s markers.
     """
     if name.startswith(("begin:", "ready:")):
         marker = (
@@ -53,10 +53,6 @@ def _named(name: str) -> _messages.Message:
             if page
             else _messages.GuiRemoveMessage(pane)
         )
-    if name.startswith("x"):
-        echo = _messages.GuiUpdateMessage("echo", {"value": name})
-        echo.excluded_self_client = int(name[1:])
-        return echo
     scope, dot, item = name.partition(".")
     if not dot:
         return _messages.RunJavascriptMessage(name)
@@ -126,14 +122,14 @@ _SCENARIOS = {
         ("recv", 2, "g1 g2", "g3"),
         ("retained", "g1", "g2", "g3"),
     ]),
-    "unsubscribed clients get global messages except their own echoes": (True, 128, [
-        ("push", "g1", "a.1", "x1", "g2", "b.1"),
+    "unsubscribed clients get only global messages": (True, 128, [
+        ("push", "g1", "a.1", "g2", "b.1"),
         ("recv", 1, "g1 g2"),
-        ("recv", 2, "g1 x1 g2"),
-        ("push", "a.2", "x1", "g3"),
+        ("recv", 2, "g1 g2"),
+        ("push", "a.2", "g3"),
         ("recv", 1, "g3"),
         ("recv", 1),
-        ("recv", 2, "x1 g3"),
+        ("recv", 2, "g3"),
     ]),
     "a scope switch frames its replay before live messages": (True, 1, [
         ("push", "a.1", "a.p=1"),

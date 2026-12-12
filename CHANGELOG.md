@@ -85,8 +85,8 @@ Items marked breaking need call sites updated.
   typed number commits exactly as typed, and only within `min` and `max`: out
   of range, the field stays marked invalid and leaving it restores the last
   value. Fields show up to 15 significant digits and slider end labels up to
-  6. When Python refuses a browser's value, it restates the current one to
-  every browser. A control of ints refuses a fractional value, step, min or
+  6. When Python refuses a browser's value, every browser shows the one it
+  keeps. A control of ints refuses a fractional value, step, min or
   max with `ValueError` instead of truncating it.
 - GUI (breaking): a removed handle keeps its last state for reading and
   refuses updates and callbacks. Each property change is validated once and
@@ -186,8 +186,8 @@ Items marked breaking need call sites updated.
   the color area, and the slider takes clicks a little off its track.
 - Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
   time and its frame steps hold their space before their content arrives, and
-  numbers in the panel use tabular figures, so nothing below or beside them
-  moves. A page switch no longer slides dividers into place.
+  numbers in the panel, its popups and modals use tabular figures, so nothing
+  below or beside them moves. A page switch no longer slides dividers into place.
 - Accessibility: the workspace and the panel are landmarks, with the panel
   first in Tab order; each control's hint is its description; vector fields,
   color channels, the color area, playback controls, list marks, mini-form
@@ -203,18 +203,23 @@ Items marked breaking need call sites updated.
 - Dropdowns: one with more than 100 options opens searchable and draws its
   first 100 matches, so 10,000 options open in about 0.2s rather than 2s.
 - Video: a lone video's bar drops frame steps, speed, time and then loop as
-  its pane narrows, a video that cannot play says so in its pane, and speeds
-  show at most three significant digits.
+  its pane narrows, its buttons and speed say what they do in Leika's
+  tooltip, a video that cannot play says so in its pane, and speeds show at
+  most three significant digits.
 - Plotly: figures that set no margins get compact ones, so small plots are
-  mostly plot, and a pane's mode bar sits below its title row. A Plotly pane
-  lays out once a resize settles rather than every frame.
+  mostly plot. In a pane, the top margin also holds the pane's title row, the
+  mode bar below it (however many rows a narrow pane wraps it to) and the
+  figure's title, so none covers the plot. The mode bar leaves out Plotly's
+  logo, and a Plotly pane lays out once a resize settles rather than every
+  frame.
 - Notifications and modals: notifications swipe away down or left, keep line
   breaks and can be selected; one shown with `with_close_button=False` cannot
-  be swiped or Escaped away. Dismissing a modal closes it at once, and a tall
-  modal scrolls under a fixed title.
+  be swiped or Escaped away. Dismissing a modal closes it at once and tells
+  Python as it begins, a modal that Python closes plays the same exit, and a
+  tall modal scrolls under a fixed title.
 - Password page: it says why it refused (wrong password, too many attempts,
-  server unreachable), shows "Unlocking…" while it checks, and paints whole in
-  its own inlined fonts.
+  server unreachable) without moving its card, shows "Unlocking…" while it
+  checks, and paints whole in its own inlined fonts.
 - Browser storage: display settings move to a new storage key, so each
   browser's saved theme, accent, content fit and pane-title choices reset once,
   as does the color picker's remembered output format. Pane layouts saved by
@@ -329,7 +334,16 @@ Items marked breaking need call sites updated.
 - Commands: a `hotkey="space"` command fires on the space bar; it never
   matched before. Space and Enter without modifiers now go to a focused
   button, link, checkbox, switch, tab, option or menu item rather than to a
-  page hotkey.
+  page hotkey. Hotkeys and pane zoom keys work after using a slider, checkbox,
+  radio, button or color control; only fields that take typed text hold them
+  back.
+- Focus: closing the command palette, a header popout or a dialog from the
+  keyboard hands focus back without opening that button's tooltip, and a
+  dialog returns focus to what had it when it opened, so after the palette
+  opens from the canvas the next Escape restores a zoomed pane.
+- Server: `stop()` returns within about a second when a viewer's connection
+  has gone silent (a dropped tunnel, a sleeping laptop), rather than raising
+  after 10 seconds.
 - Dropdowns and popovers close on a click over an embedded scene.
 - Markdown: an image inside the label of an unfinished image, as in
   `![a ![b](c.png)](`, now shows its local file.
@@ -339,15 +353,28 @@ Items marked breaking need call sites updated.
 - Buttons: `on_hold` fires while Space or Enter is held on a focused button,
   and a held Enter presses a button once. An upload shows its progress bar
   only once it takes 200ms, and its failures end with "Try again."
-- Text: dialog and notification titles with long paths wrap inside them, a
-  text field wider than its value ends in an ellipsis, right-to-left labels
-  scroll from their start, and Python's HTML stays within the panel.
+- Text: dialog and notification titles with long paths wrap inside them with
+  space between their lines, a text field wider than its value ends in an
+  ellipsis, right-to-left labels scroll from their start, right-to-left
+  notifications and Markdown lay out from the right, and Python's HTML stays
+  within the panel.
 - The mouse wheel over a focused number field scrolls the panel instead of
   changing the number.
 - Colors: a color row's Reset restores the declared value after a hide and
   show or a reload, and a disabled color picker ignores arrow keys. Settings'
   accent Default swatch shows the theme's real accent in either scheme.
 - Command palette: it shows each command's description.
+- Edits: a control edited over a slow link ends on the value Python keeps.
+  Python answers each browser edit with the value it accepted, and a browser
+  keeps showing its own edit until that answer arrives, so a Python write
+  during an edit, a callback that rewrites the value (upper-casing text,
+  snapping a slider) or two viewers editing one control no longer leave
+  browsers disagreeing with Python or garble typing.
+- Notifications: one the viewer closed, or that timed out, stays closed in
+  that tab through reconnects and reloads.
+- Modals: while a reconnect holds the previous GUI, its modals are inert like
+  the panel, and a modal Python still has open shows open once the new
+  connection's GUI arrives.
 
 ## 0.4.0 — 2026-08-19
 

@@ -69,18 +69,16 @@ export default React.memo(function GeneratedGuiContainer({
 }: {
   containerUuid: string;
 }) {
-  const updateGuiProps = useViewer().guiActions.updateGuiProps;
+  const edit = useViewer().guiActions.edit;
   const messageSender = useThrottledMessageSender().send;
   const context = React.useMemo(
     () => ({
       GuiContainer,
       messageSender,
-      setValue: (uuid: string, value: NonNullable<unknown>) => {
-        updateGuiProps(uuid, { value });
-        messageSender({ type: "GuiUpdateMessage", uuid, updates: { value } });
-      },
+      setValue: (uuid: string, value: NonNullable<unknown>) =>
+        messageSender(edit(uuid, value)),
     }),
-    [updateGuiProps, messageSender],
+    [edit, messageSender],
   );
   return (
     <GuiComponentContext value={context}>

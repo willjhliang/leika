@@ -94,15 +94,18 @@ describe("makeThrottledMessageSender", () => {
     expect(sent).toEqual([message]);
   });
 
-  it("drops what was waiting when cancelled, and sends the next at once", () => {
-    const { send, sent, cancel } = makeSender();
+  it("sends what was waiting when flushed, and the next at once", () => {
+    // A control's last edit reaches Python though its panel goes, so the
+    // edit is answered.
+    const { send, sent, flush } = makeSender();
     send(value("a", 1));
     send(value("a", 2));
-    cancel();
+    flush();
+    expect(sent).toEqual([value("a", 1), value("a", 2)]);
     vi.advanceTimersByTime(WINDOW_MS);
-    expect(sent).toEqual([value("a", 1)]);
-    send(value("a", 3));
     expect(sent).toHaveLength(2);
+    send(value("a", 3));
+    expect(sent).toHaveLength(3);
   });
 
   it("does not move a deferred message onto a replacement connection", () => {

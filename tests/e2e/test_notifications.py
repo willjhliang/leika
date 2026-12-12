@@ -30,6 +30,21 @@ def toast_titled(page: Page, title: str) -> Locator:
     return toasts(page).filter(has=page.locator('[data-slot="toast-title"]', has_text=title))
 
 
+def test_a_notification_the_viewer_closed_stays_closed_in_that_tab(leika_server, gui, notify_page):
+    gui.add_notification("Kept", auto_close_seconds=None)
+    gui.add_notification("Closed here", auto_close_seconds=None)
+    expect(toasts(notify_page)).to_have_count(2)
+    toast_titled(notify_page, "Closed here").locator(CLOSE).click()
+    expect(toasts(notify_page)).to_have_count(1)
+    # Python still shows both, so a reload replays both, but this tab keeps
+    # closed the one its viewer closed. Another tab shows both.
+    open_leika(notify_page, leika_server.url)
+    expect(toast_titled(notify_page, "Kept")).to_be_visible()
+    expect(toast_titled(notify_page, "Closed here")).to_have_count(0)
+    other = open_leika(notify_page.context.new_page(), leika_server.url)
+    expect(toasts(other)).to_have_count(2)
+
+
 def test_notifications_render_their_parts_and_close_on_request(gui, notify_page):
     long_title = "A title long enough to fill the row and reach the corner"
     closable = gui.add_notification(

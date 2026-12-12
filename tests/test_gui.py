@@ -90,8 +90,12 @@ def _send(server: leika.Server, message: Any, client: int = 1) -> None:
     asyncio.run(server.gui._handle_message(ClientId(client), message))
 
 
-def _edit(server: leika.Server, handle: Any, value: object, client: int = 1) -> None:
-    _send(server, _messages.GuiUpdateMessage(handle.id, {"value": value}), client)
+def _edit(
+    server: leika.Server, handle: Any, value: object, client: int = 1, edit: int | None = None
+) -> None:
+    """Send a browser's edit, named ``edit`` as a browser names its own."""
+    updates = {"value": value} if edit is None else {"value": value, "_edit": edit}
+    _send(server, _messages.GuiUpdateMessage(handle.id, updates), client)
 
 
 def _slider(gui: leika.GuiApi) -> Any:
@@ -589,14 +593,14 @@ def test_browser_values_outside_the_rules_are_ignored(
     handle._add_callback(calls.append)
     before = (handle._impl.value, handle._impl.props, handle._impl.update_timestamp)
     sent = _record(monkeypatch, server)
-    _edit(server, handle, value, client=7)
+    _edit(server, handle, value, client=7, edit=5)
     assert (handle._impl.value, handle._impl.props, handle._impl.update_timestamp) == before
     assert calls == []
-    # Every browser, the one that sent the value included, hears the value
-    # again, so none goes on showing the refused one. Buttons show none.
-    restates = isinstance(handle, leika.GuiInputHandle) and not handle._is_button
-    assert [(m.uuid, m.excluded_self_client, m.updates) for m in sent] == (
-        [(handle.id, None, {"value": handle._impl.value})] if restates else []
+    # The edit is answered with the value Python keeps, which the browser that
+    # sent it shows again. Buttons show none.
+    answers = isinstance(handle, leika.GuiInputHandle) and not handle._is_button
+    assert [(m.uuid, m.updates) for m in sent] == (
+        [(handle.id, {"value": handle._impl.value, "_edits": (5,)})] if answers else []
     )
 
 
@@ -612,7 +616,7 @@ BROWSER_ACCEPTED = [
 
 
 @pytest.mark.parametrize(("make", "value", "expected"), BROWSER_ACCEPTED)
-def test_browser_values_within_the_rules_are_applied_and_echoed_to_others(
+def test_browser_values_within_the_rules_are_applied_and_answered_to_every_browser(
     server: leika.Server,
     monkeypatch: pytest.MonkeyPatch,
     browser: list[Any],
@@ -624,11 +628,51 @@ def test_browser_values_within_the_rules_are_applied_and_echoed_to_others(
     events: list[Any] = []
     handle._add_callback(events.append)
     sent = _record(monkeypatch, server)
-    _edit(server, handle, value, client=7)
+    _edit(server, handle, value, client=7, edit=5)
     assert handle.value == expected and [event.value for event in events] == [expected]
-    assert [(m.excluded_self_client, m.updates) for m in sent] == (
-        [] if handle._is_button else [(7, {"value": expected})]
+    assert [m.updates for m in sent] == (
+        [] if handle._is_button else [{"value": expected, "_edits": (5,)}]
     )
+
+
+def test_answers_list_the_latest_edit_of_each_connected_browser(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slider = _whole_slider(server.gui)
+    connected = {7, 8}
+    monkeypatch.setattr(
+        server.gui,
+        "_resolve_client",
+        lambda client_id: object() if client_id in connected else None,
+    )
+
+    def retained() -> list[dict[str, Any]]:
+        return [
+            m.updates
+            for m in _queued(server)
+            if isinstance(m, _messages.GuiUpdateMessage) and m.uuid == slider.id
+        ]
+
+    _edit(server, slider, 3, client=7, edit=70)
+    _edit(server, slider, 4, client=8, edit=80)
+    # The newer answer replaces the older one queued for the same control, and
+    # still answers the edit the older one did.
+    assert retained() == [{"value": 4, "_edits": [70, 80]}]
+    # Python's own change answers nothing and replaces no answer.
+    slider.value = 5
+    assert retained() == [{"value": 4, "_edits": [70, 80]}, {"value": 5}]
+    # An edit that changes nothing is answered too, and a browser's newer edit
+    # replaces its older one in the list.
+    _edit(server, slider, 5, client=7, edit=71)
+    assert retained() == [{"value": 5}, {"value": 5, "_edits": [71, 80]}]
+    assert slider.value == 5
+    # A browser that has gone drops out of the list.
+    connected.discard(8)
+    _edit(server, slider, 6, client=7, edit=72)
+    assert retained() == [{"value": 5}, {"value": 6, "_edits": [72]}]
+    # An edit without a name is applied and answers nothing.
+    _edit(server, slider, 7, client=7)
+    assert retained()[-1] == {"value": 7}
 
 
 def test_props_are_attributes_and_only_public_ones_are_settable(server: leika.Server) -> None:
@@ -956,9 +1000,9 @@ def test_a_raising_callback_skips_neither_its_peers_nor_publication(
         _send(server, message, client=7)
     assert continued == ["update", "submit", "hold", "command"]
     assert capsys.readouterr().err.count("RuntimeError: callback failed") == 5
-    # The change reached the other browsers, and the submit closed the popout.
-    echo, submit = sent
-    assert (echo.updates, echo.excluded_self_client) == ({"value": False}, 7)
+    # The change reached the browsers, and the submit closed the popout.
+    update, submit = sent
+    assert update.updates == {"value": False}
     assert submit == _messages.GuiFormSubmitMessage(form.id)
 
     # A programmatic change runs the same way, off the caller's thread.
@@ -1757,12 +1801,21 @@ def test_disabled_hidden_or_disconnected_controls_reject_stale_client_actions(
         assert preview._queues == {}
     assert calls == []
 
-    # A client gone between queueing and dispatch changes nothing.
+    # An edit of a disabled control is answered with the value Python keeps.
+    off = server.gui.add_checkbox("Off", True, disabled=True)
+    sent = _record(monkeypatch, server)
+    _edit(server, off, False, edit=4)
+    assert (off.value, [m.updates for m in sent]) == (True, [{"value": True, "_edits": (4,)}])
+
+    # A client gone between queueing and dispatch changes nothing and hears
+    # no answer.
     live = server.gui.add_checkbox("Live", True)
     timestamp = live.update_timestamp
     monkeypatch.setattr(server.gui, "_resolve_client", lambda _: None)
-    _edit(server, live, False)
-    assert (live.value, live.update_timestamp) == (True, timestamp)
+    sent.clear()
+    _edit(server, live, False, edit=5)
+    _edit(server, off, False, edit=6)
+    assert (live.value, live.update_timestamp, sent) == (True, timestamp, [])
 
 
 def test_file_button_press_is_single_flight_and_preserves_manual_disable(

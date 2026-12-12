@@ -66,11 +66,15 @@ outgoing page, inert; then it shows the replayed page at once. It keeps the
 last page shown as a warm cache, a model without renderer DOM or Viser
 connection.
 
-A GUI input updates the browser's state before its event reaches Python. Python
-then updates the handle and broadcasts the change to the other clients but not
-back to the source, so a fast slider does not flicker through an older round
-trip. A value Python refuses, it states again to every client, so the source
-stops showing it.
+A GUI input updates the browser's state before its event reaches Python, and
+the event names the edit with a random number. Python answers every edit it
+accepts, changes or refuses with an update to every client: the value it keeps,
+and the latest edit it has answered from each connected client. Until an update
+lists its latest edit of a control, a browser keeps its own value there, so a
+fast slider does not flicker through older round trips; the update that lists
+it sets Python's value, so every client ends where Python is. The answers ride
+the GUI's ordered stream, and a newer one that replaces a queued one still lists
+the edits the older one answered.
 
 Each outbound producer, the connection's own and the broadcast one, sends a
 WebSocket ping after its batch and nothing more until the pong. One batch per
@@ -86,7 +90,8 @@ fresh catalog and page stream replay. Panes whose IDs and sources match keep
 their mounted elements, including local video playback and Viser's iframe, but
 replayed state wins: removed panes disappear, changed sources update, and a
 different server or workspace clears the page. GUI controls, transfers,
-previews and notifications reset per connection.
+previews and notifications reset per connection, except that a tab keeps
+closed, through reconnects and reloads, each notification it closed itself.
 
 A pane handle keeps its identity while its renderer changes. Content is
 prepared outside the registry lock; the commit then checks that no other

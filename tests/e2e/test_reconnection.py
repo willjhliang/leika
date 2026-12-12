@@ -163,6 +163,44 @@ def test_a_reconnect_keeps_the_controls_and_pages_inert_until_the_new_ones_have_
     set_slider(page, slider, "Gain")
 
 
+def test_a_reconnect_keeps_a_modal_inert_and_shows_it_open_while_python_keeps_it(
+    leika_server, page
+):
+    """A modal of the held GUI takes no edit and no dismissal, which would
+    reach no Python, and one Python still has open shows open once the new
+    connection's GUI replaces it."""
+    server = leika_server
+    with server.gui.add_modal("Kept modal"):
+        checkbox = server.gui.add_checkbox("Modal box", initial_value=True)
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, server.url)
+    dialog = page.locator('[data-slot="dialog-content"]')
+    field = dialog.locator('[role="checkbox"]')
+    expect(field).to_have_attribute("aria-checked", "true")
+
+    page.evaluate("() => { window.heldSends = []; window.connectionTestSockets.at(-1).close(); }")
+    page.wait_for_function("() => window.heldSends.length > 0")
+    wait_until(lambda: len(server.clients) == 1)
+    expect(dialog).to_have_attribute("inert", "")
+    field.click(force=True)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    expect(dialog).to_be_visible()
+    expect(field).to_have_attribute("aria-checked", "true")
+
+    page.evaluate(
+        "() => { const held = window.heldSends; window.heldSends = null; held.forEach((send) => send()); }"
+    )
+    expect(page.locator(READY)).to_be_visible()
+    expect(dialog).to_be_visible()
+    expect(dialog).not_to_have_attribute("inert", "")
+    expect(field).to_have_attribute("aria-checked", "true")
+    assert checkbox.value is True
+    field.click()
+    expect(field).to_have_attribute("aria-checked", "false")
+    wait_until(lambda: checkbox.value is False)
+
+
 @pytest.mark.parametrize("background", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
 def test_reconnect_preserves_renderers_and_reconciles_content(

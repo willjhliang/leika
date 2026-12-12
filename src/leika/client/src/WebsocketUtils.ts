@@ -12,7 +12,7 @@ import type { Message } from "./WebsocketMessages";
 export const GUI_MESSAGE_THROTTLE_MS = 50;
 
 /** A throttled sender for this viewer. Its identity is stable, since it goes
- * into effect dependencies and context values, and its timer is cleared on
+ * into effect dependencies and context values, and it sends what waits on
  * unmount. */
 export function useThrottledMessageSender() {
   const viewer = useViewer();
@@ -20,7 +20,7 @@ export function useThrottledMessageSender() {
     () => makeThrottledMessageSender(viewer),
     [viewer],
   );
-  React.useEffect(() => sender.cancel, [sender]);
+  React.useEffect(() => sender.flush, [sender]);
   return sender;
 }
 
@@ -43,21 +43,24 @@ function coalescingKey(message: Message): string {
 /** Send at most one message per window per coalescing key; the rest wait for
  * the window to close, in the order first filed, so an edit arrives before
  * the submit that commits it. `coalesce: false` gives an event, such as a
- * press, a slot of its own: two presses are two presses. `cancel` drops what
- * waits; the sender stays usable. */
+ * press, a slot of its own: two presses are two presses. `flush` sends what
+ * waits now; the sender stays usable. */
 export function makeThrottledMessageSender(viewer: ViewerContextContents) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Each message keeps the sender of the connection it was made on, so a
   // reconnect never delivers it to the next one.
   const pending = new Map<string | object, [Message, MessageSender]>();
 
+  const sendPending = () => {
+    const queued = [...pending.values()];
+    pending.clear();
+    for (const [message, sendMessage] of queued) sendMessage(message);
+  };
   const openWindow = () => {
     timer = setTimeout(() => {
       timer = undefined;
       if (pending.size === 0) return;
-      const queued = [...pending.values()];
-      pending.clear();
-      for (const [message, sendMessage] of queued) sendMessage(message);
+      sendPending();
       openWindow();
     }, GUI_MESSAGE_THROTTLE_MS);
   };
@@ -86,10 +89,10 @@ export function makeThrottledMessageSender(viewer: ViewerContextContents) {
     }
   }
 
-  function cancel() {
+  function flush() {
     clearTimeout(timer);
     timer = undefined;
-    pending.clear();
+    sendPending();
   }
-  return { send, cancel };
+  return { send, flush };
 }

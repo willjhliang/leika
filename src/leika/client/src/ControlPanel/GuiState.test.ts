@@ -58,8 +58,25 @@ const command = (uuid: string, container = ROOT) =>
 const removal = (uuid: string, removed: string[] = []) =>
   ({ type: "GuiRemoveMessage", uuid, removed_uuids: removed }) as const;
 
-const reorder = (uuid: string, order: number) =>
-  ({ type: "GuiUpdateMessage", uuid, updates: { order } }) as const;
+const update = (uuid: string, updates: Record<string, unknown>) =>
+  ({ type: "GuiUpdateMessage", uuid, updates }) as const;
+
+const reorder = (uuid: string, order: number) => update(uuid, { order });
+
+const checkbox = (uuid: string, value: boolean) =>
+  ({
+    type: "GuiCheckboxMessage",
+    uuid,
+    value,
+    container_uuid: ROOT,
+    props: {
+      order: 0,
+      label: uuid,
+      hint: null,
+      visible: true,
+      disabled: false,
+    },
+  }) satisfies GuiCheckboxMessage;
 
 function session(...messages: GuiStateMessage[]) {
   const gui = createGuiState();
@@ -139,11 +156,11 @@ describe("createGuiState", () => {
   it("leaves snapshots alone for property updates that change nothing else", () => {
     const gui = session(folder("folder"));
     const before = gui.store.get();
-    gui.actions.updateGuiProps("folder", { label: "renamed" });
+    gui.actions.applyMessages([update("folder", { label: "renamed" })]);
     const renamed = gui.configStore.get("folder");
     expect(renamed?.props).toMatchObject({ label: "renamed" });
     expect(gui.store.get()).toBe(before);
-    gui.actions.updateGuiProps("folder", { label: "renamed" });
+    gui.actions.applyMessages([update("folder", { label: "renamed" })]);
     expect(gui.configStore.get("folder")).toBe(renamed);
   });
 
@@ -255,11 +272,16 @@ describe("createGuiState", () => {
     expect(gui.store.get().childrenFromContainerUuid).toEqual({});
   });
 
-  it("drops a dismissed modal, and its subtree on Python's removal", () => {
-    const gui = session(
-      { type: "GuiModalMessage", uuid: "modal", order: 0, title: "" },
-      folder("folder", "modal"),
-    );
+  it("closes a dismissed modal, and drops its subtree on Python's removal", () => {
+    const modal = {
+      type: "GuiModalMessage",
+      uuid: "modal",
+      order: 0,
+      title: "",
+    } as const;
+    const gui = session(modal, folder("folder", "modal"));
+    gui.actions.dismissModal("modal");
+    expect(gui.store.get().modals).toEqual([{ ...modal, closing: true }]);
     gui.actions.dropModal("modal");
     expect(gui.store.get().modals).toEqual([]);
     expect(gui.children("modal")).toEqual(["folder"]);
@@ -267,6 +289,26 @@ describe("createGuiState", () => {
     expect(gui.store.get().modals).toEqual([]);
     expect(gui.configStore.get("folder")).toBeUndefined();
     expect(gui.store.get().childrenFromContainerUuid).toEqual({});
+  });
+
+  it("shows again a dismissed modal that the next connection replays open", () => {
+    const modal = {
+      type: "GuiModalMessage",
+      uuid: "modal",
+      order: 0,
+      title: "",
+    } as const;
+    const gui = session(modal, folder("folder", "modal"));
+    gui.actions.completeReplay();
+    gui.actions.dismissModal("modal");
+    gui.actions.retain();
+    gui.actions.applyMessages([modal, folder("folder", "modal")]);
+    gui.actions.completeReplay();
+    expect(gui.store.get().modals).toEqual([modal]);
+    // The dismissed modal's exit, ending late, leaves the replayed one open.
+    gui.actions.dropModal("modal");
+    expect(gui.store.get().modals).toEqual([modal]);
+    expect(gui.children("modal")).toEqual(["folder"]);
   });
 
   it("derives tab descriptors from the flat tab lifecycle", () => {
@@ -333,11 +375,13 @@ describe("createGuiState", () => {
     expect(retained).not.toBe(oneByte);
     expect(retained.buffer.byteLength).toBe(1);
 
-    gui.actions.updateGuiProps("image", { label: "renamed", visible: false });
+    gui.actions.applyMessages([
+      update("image", { label: "renamed", visible: false }),
+    ]);
     expect(bytes()).toBe(retained);
 
     oneByte[0] = 99;
-    gui.actions.updateGuiProps("image", { _data: oneByte });
+    gui.actions.applyMessages([update("image", { _data: oneByte })]);
     expect(bytes()).not.toBe(oneByte);
     expect(bytes().buffer.byteLength).toBe(1);
     expect(bytes()[0]).toBe(99);
@@ -376,6 +420,59 @@ describe("createGuiState", () => {
     expect(upload()).toBeUndefined();
   });
 
+  it("shows the viewer's edit at once and Python's value once it answers the edit", () => {
+    const gui = session(checkbox("box", false));
+    const box = () => gui.configStore.get("box") as GuiCheckboxMessage;
+    const value = () => box().value;
+    const first = gui.actions.edit("box", true);
+    expect(first).toMatchObject({ uuid: "box", updates: { value: true } });
+    expect(Number.isSafeInteger(first.updates._edit)).toBe(true);
+    expect(value()).toBe(true);
+
+    // Until an update answers the edit, Python's values for that control
+    // wait, though its other properties apply.
+    gui.actions.applyMessages([
+      update("box", { value: false }),
+      update("box", { value: false, disabled: true }),
+      update("box", { value: false, _edits: [-1] }),
+    ]);
+    expect(value()).toBe(true);
+    expect(box().props.disabled).toBe(true);
+
+    // An answer to an older edit is not one to the latest.
+    const second = gui.actions.edit("box", false);
+    expect(second.updates._edit).not.toBe(first.updates._edit);
+    gui.actions.applyMessages([
+      update("box", { value: true, _edits: [first.updates._edit] }),
+    ]);
+    expect(value()).toBe(false);
+
+    // The answer sets Python's value, which may differ from the edit.
+    gui.actions.applyMessages([
+      update("box", { value: true, _edits: [-1, second.updates._edit] }),
+    ]);
+    expect(value()).toBe(true);
+    expect("_edits" in box().props).toBe(false);
+    gui.actions.applyMessages([update("box", { value: false })]);
+    expect(value()).toBe(false);
+  });
+
+  it("forgets an unanswered edit with its control or its connection", () => {
+    const gui = session(checkbox("box", false));
+    const value = () =>
+      (gui.configStore.get("box") as GuiCheckboxMessage).value;
+    gui.actions.edit("box", true);
+    gui.actions.applyMessages([removal("box"), checkbox("box", false)]);
+    gui.actions.applyMessages([update("box", { value: true })]);
+    expect(value()).toBe(true);
+
+    gui.actions.edit("box", false);
+    gui.actions.resetGui();
+    gui.actions.applyMessages([checkbox("box", false)]);
+    gui.actions.applyMessages([update("box", { value: true })]);
+    expect(value()).toBe(true);
+  });
+
   it("keeps an input's value top-level and a display element's in its props", () => {
     const gui = session(
       {
@@ -384,28 +481,18 @@ describe("createGuiState", () => {
         container_uuid: ROOT,
         props: { order: 1, value: 10, animated: false, visible: true },
       },
-      {
-        type: "GuiCheckboxMessage",
-        uuid: "checkbox",
-        value: false,
-        container_uuid: ROOT,
-        props: {
-          order: 2,
-          label: "Check",
-          hint: null,
-          visible: true,
-          disabled: false,
-        },
-      },
+      checkbox("checkbox", false),
     );
-    gui.actions.updateGuiProps("progress", { value: 40 });
-    gui.actions.updateGuiProps("checkbox", { value: true });
+    gui.actions.applyMessages([
+      update("progress", { value: 40 }),
+      update("checkbox", { value: true }),
+    ]);
     const progress = gui.configStore.get("progress") as GuiProgressBarMessage;
     expect(progress.props.value).toBe(40);
     expect("value" in progress).toBe(false);
-    const checkbox = gui.configStore.get("checkbox") as GuiCheckboxMessage;
-    expect(checkbox.value).toBe(true);
-    expect("value" in checkbox.props).toBe(false);
+    const input = gui.configStore.get("checkbox") as GuiCheckboxMessage;
+    expect(input.value).toBe(true);
+    expect("value" in input.props).toBe(false);
   });
 });
 
