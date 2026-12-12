@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { serverUrl } from "../SearchParamsUtils";
 import type { PlotlyFigure } from "../viewport/plotlyPayload";
 
 type Plotly = {
@@ -13,12 +14,9 @@ const runtimeUrl = Promise.withResolvers<string>();
 let runtime: Promise<Plotly> | null = null;
 
 /** Note where the server at `server`, a websocket URL, serves Plotly's script.
- * The path is relative to the server's root, which may sit under a path
- * prefix. A reconnect names it again; the page keeps the first. */
+ * A reconnect names it again; the page keeps the first. */
 export function setPlotlyRuntimeUrl(server: string, path: string): void {
-  const root = new URL(server.replace(/^ws/, "http"));
-  root.pathname = root.pathname.replace(/(\/index\.html)?\/?$/, "/");
-  runtimeUrl.resolve(new URL(path.replace(/^\//, ""), root).href);
+  runtimeUrl.resolve(serverUrl(server, path));
 }
 
 /** Plotly's runtime, loading it on the first call; a failed load is retried

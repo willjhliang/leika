@@ -133,8 +133,11 @@ following without depending on secret code:
   password. A lockout does not affect established sessions.
 - Every HTTP and websocket request passes the Host and Origin checks above. The
   session cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` over TLS.
-- Responses forbid MIME sniffing and referrers. Protected responses, runtime
-  assets included, are `no-store`. Framing is denied unless
+- Responses forbid MIME sniffing and referrers. Behind a password, browsers
+  keep only public code, the client's own files and Plotly's runtime, which
+  are the same for every app and named by their content hash; every response
+  that carries the app's data, from the page to registered assets, is
+  `no-store`, and no CDN stores any response. Framing is denied unless
   `Server(allow_embedding=True)`, which notebook `show()` needs and which
   relaxes no other check; proxied Viser routes allow same-origin framing only.
 - `server.panes.add_viser(viser_server)` proxies a local Viser server's HTTP

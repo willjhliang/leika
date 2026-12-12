@@ -67,8 +67,7 @@ def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
         cookie = _session(server._port)
         assert http_get(server._port, "/", cookie)[::2] == (200, INDEX)
         assert http_get(server._port, "/", {PASSWORD_HEADER: PASSWORD_ENCODED})[::2] == (200, INDEX)
-        status, headers, body = http_get(server._port, "/assets/worker.js", cookie)
-        assert (status, headers["cache-control"], body) == (200, "no-store", b"worker")
+        assert http_get(server._port, "/assets/worker.js", cookie)[::2] == (200, b"worker")
 
         # The handshake is refused before the protocol check or any accounting.
         url = f"ws://127.0.0.1:{server._port}"
@@ -169,12 +168,51 @@ def test_malformed_credentials_are_cleanly_rejected(
     assert response is not None and response.status_code == status
 
 
-def test_authenticated_resources_never_enter_shared_caches(tmp_path: Path) -> None:
-    asset = tmp_path / "private.png"
-    asset.write_bytes(b"private asset")
-    with _protected(tmp_path) as server:
-        cookie = _session(server._port)
-        for path in ("/", server.register_http_asset(asset).url, "/missing"):
-            _, headers, _ = http_get(server._port, path, cookie)
+PUBLIC = "public, max-age=31536000, immutable"
+PRIVATE = "private, max-age=31536000, immutable"
+
+
+@pytest.mark.parametrize("password", [None, PASSWORD], ids=["open", "protected"])
+def test_behind_a_password_browsers_keep_only_public_code(
+    tmp_path: Path, password: str | None
+) -> None:
+    """Public code, the client's files and pinned runtimes, is cached for
+    good; behind a password by the browser alone, and every response that
+    carries the app's data is no-store. No CDN stores a protected response."""
+    index = tmp_path / "index.html"
+    index.write_bytes(INDEX)
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/index-Ab1.js").write_bytes(b"code")
+    (tmp_path / "runtime.js").write_bytes(b"window.Plotly = {};")
+    (tmp_path / "private.png").write_bytes(b"private asset")
+    with serving(index_html=index, password=password) as server:
+        session = {} if password is None else _session(server._port)
+        runtime = server.register_http_asset(tmp_path / "runtime.js", pinned=True).url
+        data = server.register_http_asset(tmp_path / "private.png").url
+        # Each response's Cache-Control without a password and behind one.
+        cases = [
+            ("/", {}, "no-cache", "no-store"),
+            ("/assets/index-Ab1.js", {}, PUBLIC, PRIVATE),
+            # A revalidated file answers as the file it confirms.
+            ("/assets/index-Ab1.js", {"If-None-Match": "*"}, PUBLIC, PRIVATE),
+            (runtime, {}, PUBLIC, PRIVATE),
+            (data, {}, PRIVATE, "no-store"),
+            ("/missing", {}, None, "no-store"),
+        ]
+        for path, request_headers, open_value, protected_value in cases:
+            _, headers, _ = http_get(server._port, path, {**session, **request_headers})
+            assert headers.get("cache-control") == (protected_value if password else open_value)
+            assert headers.get("cdn-cache-control") == ("no-store" if password else None)
+            # Cached or not, each stays behind the password.
+            assert password is None or http_get(server._port, path)[0] == 401
+        if password is None:
+            return
+        # The login page, a login and the websocket handshake carry no data
+        # worth keeping either.
+        login = {PASSWORD_HEADER: PASSWORD_ENCODED}
+        responses = [http_get(server._port, "/")[1], http_get(server._port, AUTH_PATH, login)[1]]
+        with ws_connect(f"ws://127.0.0.1:{server._port}", additional_headers=session) as websocket:
+            # Looked up case-insensitively, so it reads like the dicts above.
+            responses.append(websocket.response.headers)
+        for headers in responses:
             assert headers["cache-control"] == headers["cdn-cache-control"] == "no-store"
-            assert http_get(server._port, path)[0] == 401

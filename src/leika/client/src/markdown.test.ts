@@ -1,7 +1,7 @@
 // Pins the pipeline against what GitHub shows for the same README, and the
 // worker's progressive parse against a whole one. Styling is measured e2e.
 
-import { createElement, Fragment } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
@@ -27,14 +27,26 @@ import {
   ProgressiveMarkdownParser,
   type MarkdownPatch,
 } from "./progressiveMarkdown";
+import { ViewerContext, type ViewerContextContents } from "./ViewerContext";
 
+/** Drawn by a viewer of a server under a path prefix, which documents' server
+ * URLs resolve against. */
+const inViewer = (...children: ReactNode[]) =>
+  createElement(
+    ViewerContext,
+    {
+      value: {
+        server: "wss://lab.test/proxy/8080",
+      } as ViewerContextContents,
+    },
+    ...children,
+  );
+const ROOT = "https://lab.test/proxy/8080/";
 const renderWith = (components: MarkdownComponents) => {
   const compile = createMarkdownCompiler(components);
   return (markdown: string) =>
     renderToStaticMarkup(
-      createElement(
-        Fragment,
-        null,
+      inViewer(
         ...parseMarkdown(markdown).blocks.map((block) => compile(block.node)),
       ),
     );
@@ -47,9 +59,7 @@ const withMedia = renderWith({
   picture: MarkdownPicture,
 });
 const drawn = (document: RenderedDocument) =>
-  renderToStaticMarkup(
-    createElement(Fragment, null, ...document.blocks.map((b) => b.element)),
-  );
+  renderToStaticMarkup(inViewer(...document.blocks.map((b) => b.element)));
 const asset = (width: number, height: number) =>
   `/leika-assets/${"a".repeat(64)}.png?w=${width}&h=${height}`;
 const inlined = (fill: string) => `data:image/png;base64,${fill.repeat(2000)}`;
@@ -222,13 +232,13 @@ describe("what a document may contain", () => {
   });
 
   test("only Leika's assets and data images are drawn; the rest stay links", () => {
-    // Unmeasured, they load eagerly.
-    for (const source of [
-      "/leika-assets/plot.png",
-      "data:image/png;base64,AAAA",
+    // Unmeasured, they load eagerly; an asset from the server's root.
+    for (const [source, src] of [
+      ["/leika-assets/plot.png", `${ROOT}leika-assets/plot.png`],
+      ["data:image/png;base64,AAAA", "data:image/png;base64,AAAA"],
     ]) {
       const out = withMedia(`![plot](${source})`);
-      expect(out).toContain(`<img src="${source}" alt="plot"`);
+      expect(out).toContain(`<img src="${src}" alt="plot"`);
       expect(out).not.toContain("loading=");
     }
     // A measured asset reserves its box, so it can be fetched lazily.
@@ -255,10 +265,12 @@ describe("what a document may contain", () => {
     expect(cloned.headings).toEqual(renderMarkdown(source).headings);
     // While a streamed preview's images are pending, none is drawn.
     const lead = renderToStaticMarkup(
-      createElement(
-        PreviewImageSourcesContext,
-        { value: { pending: true } },
-        ...cloned.blocks.map((block) => block.element),
+      inViewer(
+        createElement(
+          PreviewImageSourcesContext,
+          { value: { pending: true } },
+          ...cloned.blocks.map((block) => block.element),
+        ),
       ),
     );
     expect(lead).toContain("Heading");

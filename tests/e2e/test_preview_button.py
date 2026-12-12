@@ -214,8 +214,7 @@ def test_previews_work_on_an_http_hostname(browser_type):
 def test_the_markdown_worker_is_its_own_file_kept_across_reloads(page, monkeypatch, password):
     """The page leaves the streamed preview's worker out: the first preview
     fetches it from beside the page, behind the password when one is set, and
-    a reloaded page takes it from the browser's cache unless a password
-    forbids storing it."""
+    a reloaded page takes it from the browser's cache, behind a password too."""
     from leika._transport._http import HttpRequestHandler
 
     fetched: list[str] = []
@@ -247,8 +246,8 @@ def test_the_markdown_worker_is_its_own_file_kept_across_reloads(page, monkeypat
             dialog = _press(page, "Read report")
             expect(dialog.get_by_role("heading", name="Streamed ending")).to_be_visible()
             _close(page)
+    assert len(fetched) == 1
     assert re.fullmatch(r"/assets/markdownPreviewWorker-[\w-]+\.js", fetched[0])
-    assert fetched == fetched[:1] * (1 if password is None else 2)
 
 
 def test_a_file_that_cannot_be_shown_closes_the_popup_with_a_notice(gui, leika_page):
@@ -766,7 +765,7 @@ def test_a_preview_in_view_is_warmed_before_its_press(gui, leika_page, tmp_path)
     expect(dialog).to_contain_text("Warmed")
     image = dialog.locator(".typeset img")
     expect(image).to_have_js_property("naturalWidth", 8)
-    assert (image.get_attribute("src") or "").startswith("/leika-assets/")
+    assert (image.get_attribute("src") or "").startswith(leika_page.url + "leika-assets/")
 
 
 def test_first_inline_image_loads_before_later_image_preparation_finishes(

@@ -9,6 +9,8 @@ import {
   PreviewImageSourcesContext,
   previewImageSourceKey,
 } from "../filePreview";
+import { serverUrl } from "../SearchParamsUtils";
+import { useViewer } from "../ViewerContext";
 import { MediaImage } from "./MediaImage";
 import { MediaPreview, MediaSurface } from "./MediaPreview";
 import {
@@ -125,14 +127,20 @@ function imageMemoryKey(src: string): string {
   return `markdown-image:${src.length.toString(36)}:${(hash >>> 0).toString(36)}`;
 }
 
-/** Content inside its link. A link out of the document opens in a new tab,
- * since leaving would end the live session; one within it scrolls there
+/** Content inside its link, which a server's root-relative URL leads from
+ * the root of `server`. A link out of the document opens in a new tab, since
+ * leaving would end the live session; one within it scrolls there
  * (MarkdownRenderer). */
-function linked(content: React.ReactNode, link: AnchorProps | undefined) {
+function linked(
+  content: React.ReactNode,
+  link: AnchorProps | undefined,
+  server: string,
+) {
   if (link === undefined) return content;
   return (
     <a
       {...link}
+      href={link.href && serverUrl(server, link.href)}
       target={link.href?.startsWith("#") ? undefined : "_blank"}
       rel="noreferrer noopener"
     >
@@ -143,6 +151,7 @@ function linked(content: React.ReactNode, link: AnchorProps | undefined) {
 
 /** An image made by Markdown, expandable when a controller owns it. */
 export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
+  const { server } = useViewer();
   const openImage = React.use(OpenImageContext);
   const insideLink = React.use(InsideLinkContext);
   const streamed = React.use(PreviewImageSourcesContext);
@@ -163,7 +172,7 @@ export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
         {props.alt}
       </span>
     );
-    return linked(alt, linkedBy);
+    return linked(alt, linkedBy, server);
   }
   const src = resolved ?? props.src;
   const allowed = drawable(src);
@@ -171,17 +180,18 @@ export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
     // Never fetched: the image is a link the reader can choose to follow.
     const link =
       linkedBy ?? (src === undefined || insideLink ? undefined : { href: src });
-    return linked(props.alt?.trim() || src, link);
+    return linked(props.alt?.trim() || src, link, server);
   }
 
   // A measured asset's box is reserved, so its fetch can wait until the
   // reader nears it without moving the document.
   const deferred = allowed.size !== null;
+  const url = serverUrl(server, src);
   const image = (
     <MediaImage
       ref={imageRef}
       {...props}
-      src={src}
+      src={url}
       width={allowed.size?.width ?? props.width}
       height={allowed.size?.height ?? props.height}
       className={cn(
@@ -194,7 +204,7 @@ export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
   );
   // A link with other children cannot lift the image out, so it stays an
   // ordinary link with no nested control.
-  if (openImage === null || insideLink) return linked(image, linkedBy);
+  if (openImage === null || insideLink) return linked(image, linkedBy, server);
 
   const title = props.alt?.trim() || "Image";
   const expand = () => {
@@ -206,7 +216,7 @@ export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
         element !== null && element.naturalWidth > 0
           ? { width: element.naturalWidth, height: element.naturalHeight }
           : allowed.size,
-      src,
+      src: url,
       title,
       titleAttribute: props.title,
     });
@@ -218,13 +228,14 @@ export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
       inline
       onExpand={expand}
     >
-      {linked(image, linkedBy)}
+      {linked(image, linkedBy, server)}
     </MediaSurface>
   );
 }
 
 /** A link that hoists a sole image's expand button beside the anchor. */
 export function MarkdownLink({ children, ...props }: AnchorProps) {
+  const { server } = useViewer();
   const child = React.Children.toArray(children)[0];
   if (
     React.Children.count(children) === 1 &&
@@ -235,7 +246,7 @@ export function MarkdownLink({ children, ...props }: AnchorProps) {
   }
   return (
     <InsideLinkContext value={true}>
-      {linked(children, props)}
+      {linked(children, props, server)}
     </InsideLinkContext>
   );
 }

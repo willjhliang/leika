@@ -423,8 +423,11 @@ class Server:
         root-relative URL, cacheable forever: ``/leika-assets/<hash><suffix>``.
 
         Browsers fetch heavy content, such as a document's images, faster this
-        way than inside a message. The file is read once: later changes to it
-        do not change the URL's content. Assets share a 128 MiB cache.
+        way than inside a message. Markdown and video panes fetch the URL from
+        the server's root, which may sit under a path prefix; HTML from
+        :meth:`GuiApi.add_html` takes it as written. The file is read once:
+        later changes to it do not change the URL's content. Assets share a
+        128 MiB cache.
 
         Args:
             path: Regular file to serve.

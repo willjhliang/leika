@@ -11,6 +11,7 @@ import {
   type DocumentHeading,
   type MarkdownBlock,
 } from "../markdown";
+import { serverUrl } from "../SearchParamsUtils";
 import { MarkdownImage, MarkdownLink, MarkdownPicture } from "./MarkdownMedia";
 
 // typeset.css draws how documents look; components exist for what a tag does.
@@ -147,9 +148,10 @@ export function resetMarkdownDocumentCache(): void {
 export const MARKDOWN_WARM_MAX_BYTES = 512 * 1024;
 export const MARKDOWN_WARM_MAX_ASSETS = 128;
 
-/** Prefetch a warmed document's immutable images before it is opened, at the
- * exact URLs (with `?w=&h=`) its images will request. */
-export function warmMarkdownBlob(blob: Blob): void {
+/** Prefetch the immutable images of a document warmed from the server at
+ * `server` before it is opened, at the exact URLs (with `?w=&h=`) its images
+ * will request. */
+export function warmMarkdownBlob(blob: Blob, server: string): void {
   if (blob.size > MARKDOWN_WARM_MAX_BYTES) return;
   const started = generation;
   void blob.text().then((source) => {
@@ -159,7 +161,7 @@ export function warmMarkdownBlob(blob: Blob): void {
       source.match(/\/leika-assets\/[\w.-]+(?:\?w=\d+&h=\d+)?/g),
     );
     for (const url of [...urls].slice(0, MARKDOWN_WARM_MAX_ASSETS)) {
-      void fetch(url).catch(() => undefined);
+      void fetch(serverUrl(server, url)).catch(() => undefined);
     }
   });
 }

@@ -83,6 +83,8 @@ describe("FileDownloads", () => {
   });
 });
 
+const SERVER = "ws://leika.test";
+
 describe("handleFileDownloadMessage", () => {
   it("keeps a download link's toast, and its URL, until dismissed", () => {
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:link");
@@ -91,6 +93,7 @@ describe("handleFileDownloadMessage", () => {
     handleFileDownloadMessage(
       start({ disposition: "link", part_count: 0, filename: "signal.csv" }),
       new FileDownloads(),
+      SERVER,
     );
     const options = add.mock.calls[0][0];
     expect(options).toMatchObject({
@@ -110,10 +113,11 @@ describe("handleFileDownloadMessage", () => {
     handleFileDownloadMessage(
       start({ ...preview, disposition: "preview" }),
       downloads,
+      SERVER,
     );
-    handleFileDownloadMessage(part(0, [1]), downloads);
+    handleFileDownloadMessage(part(0, [1]), downloads, SERVER);
     expect(filePreviewStore.snapshot()?.contents).toBeNull();
-    handleFileDownloadMessage(part(1, [2]), downloads);
+    handleFileDownloadMessage(part(1, [2]), downloads, SERVER);
     const contents = filePreviewStore.snapshot()?.contents;
     expect(contents?.blob.type).toBe("text/markdown");
     expect(await bytesOf(contents?.blob)).toEqual([1, 2]);
@@ -126,11 +130,12 @@ describe("handleFileDownloadMessage", () => {
     handleFileDownloadMessage(
       start({ ...preview, disposition: "preview", part_count: 1 }),
       downloads,
+      SERVER,
     );
-    handleFileDownloadMessage(abort(), downloads);
+    handleFileDownloadMessage(abort(), downloads, SERVER);
     expect(filePreviewStore.snapshot()).toBeNull();
     // The aborted transfer's late part has nothing left to join.
-    handleFileDownloadMessage(part(0, [1]), downloads);
+    handleFileDownloadMessage(part(0, [1]), downloads, SERVER);
     expect(filePreviewStore.snapshot()).toBeNull();
 
     openFilePreview({
@@ -145,9 +150,10 @@ describe("handleFileDownloadMessage", () => {
     handleFileDownloadMessage(
       start({ ...preview, disposition: "reload", transfer_uuid: "reload" }),
       downloads,
+      SERVER,
     );
     expect(reloadIsOnItsWay("button")).toBe(true);
-    handleFileDownloadMessage(abort("reload"), downloads);
+    handleFileDownloadMessage(abort("reload"), downloads, SERVER);
     expect(reloadIsOnItsWay("button")).toBe(false);
   });
 });

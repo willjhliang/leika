@@ -977,8 +977,9 @@ class _PaneAdder:
 
         Args:
             source: Local ``Path``, served through :meth:`Server.register_http_asset`
-                (64 MiB per file, 128 MiB in all), or an absolute HTTP(S) or
-                root-relative URL.
+                (64 MiB per file, 128 MiB in all), or an absolute HTTP(S) URL,
+                or a root-relative one, fetched from the server's root under
+                any path prefix.
             autoplay: Start playing once loaded.
             loop: Restart at the end.
             muted: Mute the audio.

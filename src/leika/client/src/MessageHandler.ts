@@ -139,10 +139,10 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
       // Abort is bidirectional. An active upload gets first claim on its
       // client-generated transfer ID; otherwise it belongs to a download.
       if (uploads.acceptAbort(message)) return;
-      return handleFileDownloadMessage(message, downloads);
+      return handleFileDownloadMessage(message, downloads, viewer.server);
     case "FileTransferStartDownload":
     case "FileTransferPart":
-      return handleFileDownloadMessage(message, downloads);
+      return handleFileDownloadMessage(message, downloads, viewer.server);
     case "FileTransferPartAck": {
       const componentId = uploads.acceptAck(message);
       if (componentId !== null)

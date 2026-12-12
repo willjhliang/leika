@@ -63,11 +63,13 @@ export class FileDownloads {
   }
 }
 
-/** Process one download message: assemble the file, then hand it to whoever
- * asked for it -- a preview, the warm cache, a save, or a link. */
+/** Process one download message from the server at `server`: assemble the
+ * file, then hand it to whoever asked for it -- a preview, the warm cache, a
+ * save, or a link. */
 export function handleFileDownloadMessage(
   message: FileTransferStartDownload | FileTransferPart | FileTransferAbort,
   downloads: FileDownloads,
+  server: string,
 ): void {
   if (message.type === "FileTransferAbort") {
     const metadata = downloads.abort(message.transfer_uuid);
@@ -116,7 +118,7 @@ export function handleFileDownloadMessage(
     // readied the rest of the way while the reader is elsewhere.
     warmFilePreview(sourceUuid, filename, metadata.source_version, blob);
     if (previewKindFor(metadata.mime_type, filename) === "markdown")
-      warmMarkdownBlob(blob);
+      warmMarkdownBlob(blob, server);
     return;
   }
 

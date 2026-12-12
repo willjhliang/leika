@@ -152,7 +152,7 @@ def test_the_pages_own_files_are_served_beside_it_cached_for_good_and_text_compr
                 assert (gzip.decompress(body) if gzipped else body) == payload
                 charset = "; charset=utf-8" if text else ""
                 assert headers["content-type"] == media_type + charset
-                assert headers["cache-control"] == "private, max-age=31536000, immutable"
+                assert headers["cache-control"] == "public, max-age=31536000, immutable"
                 assert headers["vary"] == "Accept-Encoding"
         # A browser that accepts Brotli gets the build's copy where there is one.
         accepts = {"Accept-Encoding": "gzip, deflate, br;q=1.0, zstd"}
@@ -297,8 +297,8 @@ def test_equal_assets_share_a_snapshot_and_the_oldest_are_evicted(
     newest = register("more.txt", b"more")
     assert registry.get(older) is None
     assert [registry.get(name) for name in (shared, newest)] == [
-        (b"shared", None),
-        (b"more", None),
+        (b"shared", None, False),
+        (b"more", None, False),
     ]
     assert registry._bytes == 10
 
@@ -323,7 +323,7 @@ def test_a_pinned_asset_outlives_evictions_and_is_served_gzipped(
         )
         assert (gzip.decompress(body), headers["vary"]) == (payload, "Accept-Encoding")
         assert headers["content-type"] == "text/javascript"
-        assert headers["cache-control"] == "private, max-age=31536000, immutable"
+        assert headers["cache-control"] == "public, max-age=31536000, immutable"
         status, headers, body = http_get(server._port, url, {"Accept-Encoding": "identity"})
         assert (status, body, headers["etag"]) == (200, payload, f'"{name}"')
         assert "content-encoding" not in headers

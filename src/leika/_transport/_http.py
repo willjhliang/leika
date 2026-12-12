@@ -30,7 +30,11 @@ _CLIENT_TYPES = {
 }
 """Each client file's media type; the text types are worth compressing, while WOFF2
 is compressed already."""
+_PUBLIC_CODE = "public, max-age=31536000, immutable"
+"""Code the same for every app, named by its content hash: the client's files
+and pinned runtime assets, which any cache may keep for good."""
 _IMMUTABLE = "private, max-age=31536000, immutable"
+"""A response named by its content hash, which only the browser may keep."""
 _PAGE_MESSAGES = b'<script id="leika-page-messages" type="application/json">%s</script>'
 """The client page's element for the messages it applies before its first render,
 empty in the built page."""
@@ -84,12 +88,16 @@ class HttpRequestHandler:
 
     def prepare_headers(self, status: http.HTTPStatus, headers: Headers) -> None:
         if self._auth_guard is not None:
-            # A shared cache must never hand an authenticated response to a
-            # later anonymous client.
+            # Behind a password, the browser alone keeps public code, and no
+            # cache keeps the rest, which carries the app's data. No shared
+            # cache keeps any response, so none hands an authenticated one to
+            # a later anonymous client.
+            public = headers.get_all("Cache-Control") == [_PUBLIC_CODE]
             for name in ("Cache-Control", "CDN-Cache-Control"):
                 if name in headers:
                     del headers[name]
-                headers[name] = "no-store"
+            headers["Cache-Control"] = _IMMUTABLE if public else "no-store"
+            headers["CDN-Cache-Control"] = "no-store"
         self._policy.secure_headers(status, headers)
 
     async def response_for(self, request: Request) -> Response | None:
@@ -133,7 +141,7 @@ class HttpRequestHandler:
         etag = f'"{name}"'
         headers = {
             "Content-Type": mimetypes.guess_type(url_path)[0] or "application/octet-stream",
-            "Cache-Control": _IMMUTABLE,
+            "Cache-Control": _PUBLIC_CODE if snapshot.pinned else _IMMUTABLE,
             "Content-Security-Policy": "sandbox; frame-ancestors 'none'",
             "Accept-Ranges": "bytes",
             "ETag": etag,
@@ -190,7 +198,7 @@ class HttpRequestHandler:
         else:
             coding = "gzip" if "gzip" in accepted else ""
         etag = f'"{digest}-{coding}"' if coding else f'"{digest}"'
-        cache_control = "no-cache" if page else _IMMUTABLE
+        cache_control = "no-cache" if page else _PUBLIC_CODE
         headers = {"Cache-Control": cache_control, "ETag": etag, "Vary": "Accept-Encoding"}
         candidates = {
             candidate.strip().removeprefix("W/")

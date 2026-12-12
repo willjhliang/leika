@@ -225,8 +225,9 @@ Items marked breaking need call sites updated.
   round corners.
 - Loading: the client is a small page plus a script, stylesheet and fonts
   under content-hashed names in `assets/` beside it, which the browser's
-  cache keeps (behind a password nothing is stored), so a revisit downloads
-  only the page. A reverse proxy in front of Leika must forward `assets/`
+  cache keeps (behind a password too), so a revisit downloads only the page:
+  over an SSH tunnel, a reload behind a password draws a Plotly plot in about
+  0.5 s instead of 1.3 s. A reverse proxy in front of Leika must forward `assets/`
   too, and a path prefix needs its trailing slash. Geist's Cyrillic,
   Vietnamese and extended-Latin subsets load only when text needs them, and
   the Markdown preview's worker on the first streamed preview. Browsers that
@@ -390,14 +391,18 @@ Items marked breaking need call sites updated.
   one "Protocol mismatch" reason that covers both the schema and the package
   version. The client page is served only at `/` and `/index.html`.
   `Server.register_http_asset()` names every asset
-  `/leika-assets/<hash><suffix>`, without an image's size. Behind a
-  password, every response, runtime assets included, is `no-store` for
-  browsers and CDNs.
+  `/leika-assets/<hash><suffix>`, without an image's size. The client's
+  content-hashed files and Plotly's runtime are `public, immutable`. Behind a
+  password, only the browser keeps them (`private, immutable`), every response
+  that carries the app's data, from the page to registered assets, is
+  `no-store`, and `CDN-Cache-Control: no-store` keeps every response out of
+  CDNs.
 - Build: the `leika-build-client` console script and the `LEIKA_CLIENT_BUILD`
   environment variable are removed. A source checkout still rebuilds the
   browser client when its sources change, judged first by their sizes and
   modification times, so a server starts without reading them all, and
-  `make build-client` builds it explicitly. Building needs `npm` on `PATH`; Leika no longer downloads Node.
+  `make build-client` builds it explicitly. Building needs `npm` on `PATH`;
+  Leika no longer downloads Node.
   The sdist now carries the built client instead of its TypeScript sources,
   and no longer includes the documentation; change the client from a git
   checkout.
@@ -412,6 +417,11 @@ Items marked breaking need call sites updated.
 
 ### Fixed
 
+- Path prefixes: behind a proxy that serves Leika under a path, such as
+  JupyterHub's `/user/<name>/proxy/8080/`, or with `?websocket=`, Markdown
+  images and links to registered assets, file previews' figures, video panes
+  and Viser panes load from the server's root. HTML from `add_html` uses an
+  asset URL as written.
 - Commands: a `hotkey="space"` command fires on the space bar; it never
   matched before. Space and Enter without modifiers now go to a focused
   button, link, checkbox, switch, tab, option or menu item rather than to a

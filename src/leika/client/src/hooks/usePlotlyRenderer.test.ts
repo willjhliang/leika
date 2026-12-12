@@ -204,21 +204,6 @@ it("loads Plotly once, from the server's root, when the first plot draws", async
   expect(plotly.react).toHaveBeenCalledTimes(3);
 });
 
-it.each([
-  ["ws://127.0.0.1:8080", "http://127.0.0.1:8080/leika-assets/p.js"],
-  ["ws://127.0.0.1:8080/index.html", "http://127.0.0.1:8080/leika-assets/p.js"],
-  [
-    "wss://lab.test/proxy/8080/",
-    "https://lab.test/proxy/8080/leika-assets/p.js",
-  ],
-])("loads the script of the server at %s from %s", async (server, url) => {
-  const { setPlotlyRuntimeUrl, renderPlotly, scripts } = await load();
-  setPlotlyRuntimeUrl(server, "/leika-assets/p.js");
-  renderPlotly(asDiv(fakeElement()), { current: null }, request(), vi.fn());
-  await flush();
-  expect(scripts.map((script) => script.src)).toEqual([url]);
-});
-
 it("reports a failed load at once, and the next plot loads it again", async () => {
   const { setPlotlyRuntimeUrl, renderPlotly, scripts } = await load();
   const { plotly } = fakePlotly();

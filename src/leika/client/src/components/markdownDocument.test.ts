@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { MARKDOWN_RENDER_MAX_SOURCE_BYTES as MAX } from "../markdown";
+import { ViewerContext, type ViewerContextContents } from "../ViewerContext";
 import * as markdownDocument from "./markdownDocument";
 import {
   MARKDOWN_CACHE_MAX_CHARS,
@@ -26,9 +27,16 @@ import {
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { sectionAtScroll, type SectionLayout } from "./markdownSectionLayout";
 
+/** The server of the test's viewer, under a path prefix. */
+const SERVER = "wss://lab.test/proxy/8080";
+const ROOT = "https://lab.test/proxy/8080/";
 const markup = (node: ReactNode, controlled = false) =>
   renderToStaticMarkup(
-    controlled ? createElement(MarkdownMediaController, null, node) : node,
+    createElement(
+      ViewerContext,
+      { value: { server: SERVER } as ViewerContextContents },
+      controlled ? createElement(MarkdownMediaController, null, node) : node,
+    ),
   );
 const html = (markdown: string, controlled = false) =>
   markup(
@@ -116,7 +124,7 @@ describe("the document cache", () => {
     let resolveText!: (source: string) => void;
     const text = () =>
       new Promise<string>((resolve) => (resolveText = resolve));
-    warmMarkdownBlob({ size: 32, text } as Blob);
+    warmMarkdownBlob({ size: 32, text } as Blob, SERVER);
     resetMarkdownDocumentCache();
     resolveText("![plot](/leika-assets/a.png?w=1&h=1)");
     await Promise.resolve();
@@ -130,16 +138,20 @@ describe("the document cache", () => {
       { length: MARKDOWN_WARM_MAX_ASSETS + 2 },
       (_, index) => `![${index}](/leika-assets/${index}.png?w=1&h=1)`,
     );
-    warmMarkdownBlob(blob([...assets, assets[0]].join("\n")));
+    warmMarkdownBlob(blob([...assets, assets[0]].join("\n")), SERVER);
     await Promise.resolve();
     expect(fetch).toHaveBeenCalledTimes(MARKDOWN_WARM_MAX_ASSETS);
-    expect(fetch).toHaveBeenCalledWith("/leika-assets/0.png?w=1&h=1");
+    // From the server's root, where the image will ask for it.
+    expect(fetch).toHaveBeenCalledWith(`${ROOT}leika-assets/0.png?w=1&h=1`);
 
     const tooLarge = vi.fn(() => Promise.resolve(""));
-    warmMarkdownBlob({
-      size: MARKDOWN_WARM_MAX_BYTES + 1,
-      text: tooLarge,
-    } as unknown as Blob);
+    warmMarkdownBlob(
+      {
+        size: MARKDOWN_WARM_MAX_BYTES + 1,
+        text: tooLarge,
+      } as unknown as Blob,
+      SERVER,
+    );
     expect(tooLarge).not.toHaveBeenCalled();
   });
 });
@@ -159,6 +171,15 @@ describe("figures and links", () => {
     ]) {
       expect(drawn).toContain(attribute);
     }
+  });
+
+  test("the server's URLs in a document are fetched from its root", () => {
+    const drawn = html(
+      "![Plot](/leika-assets/plot.png) [Data](/leika-assets/data.csv) [Top](#top)",
+    );
+    expect(drawn).toContain(`src="${ROOT}leika-assets/plot.png"`);
+    expect(drawn).toContain(`href="${ROOT}leika-assets/data.csv"`);
+    expect(drawn).toContain('href="#top"');
   });
 
   test("an external figure is a link and causes no image request", () => {

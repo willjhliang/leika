@@ -23,7 +23,8 @@ class HttpAsset(NamedTuple):
     """Where a registered file is served, and its size if it is a picture."""
 
     url: str
-    """Root-relative URL path the file is served at."""
+    """Root-relative URL path the file is served at; the client resolves it
+    against the server's root, which may sit under a path prefix."""
     pixel_size: tuple[int, int] | None
     """``(width, height)`` if the file's header declares one, else ``None``."""
 
@@ -33,12 +34,14 @@ class Snapshot(NamedTuple):
 
     content: bytes
     gzipped: bytes | None
+    pinned: bool
+    """Whether the file is the server's own code, the same for every app."""
 
 
 class HttpAssetRegistry:
     """Snapshots of registered files, shared by every response.
 
-    A file is served at ``/leika-assets/<sha256>[-<width>x<height>]<suffix>``.
+    A file is served at ``/leika-assets/<sha256><suffix>``.
     """
 
     def __init__(self) -> None:
@@ -62,7 +65,7 @@ class HttpAssetRegistry:
             if pinned is not None:
                 return pinned
             content = self._snapshots.get(name)
-            return None if content is None else Snapshot(content, None)
+            return None if content is None else Snapshot(content, None, False)
 
     def register(self, path: Path, *, pinned: bool = False) -> HttpAsset:
         """Snapshot a file under a URL named by its content hash, so responses
@@ -82,7 +85,7 @@ class HttpAssetRegistry:
             if self._closed:
                 raise RuntimeError("Cannot register HTTP assets after server shutdown.")
             if pinned:
-                self._pinned[name] = Snapshot(content, gzipped)
+                self._pinned[name] = Snapshot(content, gzipped, True)
             else:
                 self._bytes -= len(self._snapshots.pop(name, b""))
                 self._snapshots[name] = content

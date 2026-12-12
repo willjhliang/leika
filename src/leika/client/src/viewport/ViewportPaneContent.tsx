@@ -6,6 +6,7 @@ import { MediaImage } from "../components/MediaImage";
 import { useObjectUrl } from "../components/useObjectUrl";
 import { Spinner } from "../components/ui/spinner";
 import { useColorScheme } from "../hooks/useColorScheme";
+import { serverUrl } from "../SearchParamsUtils";
 import { useViewer } from "../ViewerContext";
 import { PlaybackControls } from "./PlaybackControls";
 import { PANE_OVERLAY_ROW } from "./paneOverlay";
@@ -138,11 +139,12 @@ function PaneImage(props: {
  * pane, or flipping the theme, which Viser reads from its URL, loads a new
  * frame and so resets the scene connection and camera. */
 function ViserPane({ url, title }: { url: string; title: string }) {
+  const { server } = useViewer();
   const colorScheme = useColorScheme();
   const src = React.useMemo(() => {
     try {
       // `darkMode` is presence-based, so the light theme removes it.
-      const parsed = new URL(url, window.location.href);
+      const parsed = new URL(serverUrl(server, url));
       if (colorScheme === "dark") parsed.searchParams.set("darkMode", "");
       else parsed.searchParams.delete("darkMode");
       return parsed.toString();
@@ -151,7 +153,7 @@ function ViserPane({ url, title }: { url: string; title: string }) {
       // target fails to load instead of taking down the workspace.
       return url;
     }
-  }, [url, colorScheme]);
+  }, [server, url, colorScheme]);
   // Keyed, so each frame shows the overlay until its own load.
   return <ViserFrame key={src} src={src} title={title} />;
 }
@@ -225,7 +227,7 @@ const VideoPane = React.memo(function VideoPane({
     <div className="@container relative size-full">
       <video
         ref={ref}
-        src={options._url}
+        src={serverUrl(viewer.server, options._url)}
         aria-label={name}
         muted={options.muted}
         playsInline
