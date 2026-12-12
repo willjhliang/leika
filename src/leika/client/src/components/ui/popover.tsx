@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
 import { cn, slotted } from "@/lib/utils";
-import { POPUP_MOTION } from "@/components/ui/popup";
+import { FLOATING_SURFACE, POPUP_MOTION } from "@/components/ui/popup";
 
 export function Popover(props: PopoverPrimitive.Root.Props) {
   // A backdrop catches outside clicks over embedded iframes as well.
@@ -33,7 +33,8 @@ export function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-lg panel-surface-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden",
+            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 panel-surface-popover p-2.5 text-sm text-popover-foreground outline-hidden",
+            FLOATING_SURFACE,
             POPUP_MOTION,
             className,
           )}

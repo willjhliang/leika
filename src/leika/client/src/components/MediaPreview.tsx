@@ -120,7 +120,7 @@ export function MediaPreview({
           // container, so a document can ask for room beside it.
           "isolate @container/preview grid-cols-[minmax(0,1fr)] transition-none",
           fullscreen
-            ? "top-0 left-0 h-dvh max-w-none translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none shadow-none ring-0 sm:max-w-none"
+            ? "top-0 left-0 h-dvh max-w-none translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none shadow-none sm:max-w-none"
             : cn(
                 // An `auto` row would grow the popup to a tall document,
                 // making it a second scroller around the reader's.

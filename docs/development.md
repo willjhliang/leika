@@ -96,7 +96,10 @@ buttons hover with the shell's round `--leika-tint`, and a folder's title is a
 pill above its outlined rows. The app shell around them is styled after the Rex
 terminal app: gray window chrome with the pane workspace and the floating panel
 as rounded cards above it, and pills and round buttons `--leika-header-control`
-tall. The look lives in the theme tokens in `src/leika/client/src/index.css`,
+tall. Menus, popovers, dialogs and toasts float as the panel does, with its
+corners and floating shadow (`FLOATING_SURFACE` in
+`src/leika/client/src/components/ui/popup.ts`); tooltips keep shadcn's. The
+look lives in the theme tokens in `src/leika/client/src/index.css`,
 where one base rule gives the shell Rex's type weights and tabular figures,
 and `--leika-pane-*` and `--leika-panel-radius` size its cards.
 

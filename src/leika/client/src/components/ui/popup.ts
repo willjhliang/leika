@@ -1,3 +1,10 @@
+/** How menus, popovers, dialogs and toasts look: as the floating panel does,
+ * with its corners and its floating shadow, whose hairline outlines them,
+ * in either style. What sits close inside one rounds to the panel's radius
+ * less its inset, so the corners stay concentric. Tooltips keep their own. */
+export const FLOATING_SURFACE =
+  "rounded-(--leika-panel-radius) shadow-(--leika-shadow-floating)";
+
 /** How popups and dialogs open and close: they fade and grow from 95%, a
  * floating popup sliding in from the side it opens on; under reduced motion
  * they only fade. Transitions on Base UI's starting and ending styles, not

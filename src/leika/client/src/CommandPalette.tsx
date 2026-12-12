@@ -110,7 +110,6 @@ export function CommandPalette() {
                 id={"leika-command-" + uuid}
                 value={uuid}
                 keywords={[props.label, props.description ?? ""]}
-                className="in-data-[slot=dialog-content]:rounded-md!"
                 data-leika-command-action
                 disabled={props.disabled}
                 onSelect={() => {

@@ -1017,6 +1017,8 @@ def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
     expect(full_window).to_have_attribute("aria-pressed", "true")
     full = _settled_rect(leika_page)
     assert full == {"x": 0, "y": 0, "width": viewport["width"], "height": viewport["height"]}
+    # Square-cornered, where a windowed preview takes the floating panel's corners.
+    expect(dialog).to_have_css("border-radius", "0px")
     # The picture is fitted to the window's shape, not cropped or overflowed.
     assert dialog.locator("img").evaluate(
         """el => {

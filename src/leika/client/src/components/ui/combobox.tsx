@@ -5,7 +5,7 @@ import { cn, slotted } from "@/lib/utils";
 import { HoverScrollText } from "@/components/HoverScrollText";
 import { Input } from "@/components/ui/input";
 import { InputGroup } from "@/components/ui/input-group";
-import { POPUP_MOTION } from "@/components/ui/popup";
+import { FLOATING_SURFACE, POPUP_MOTION } from "@/components/ui/popup";
 
 export const Combobox = ComboboxPrimitive.Root;
 
@@ -67,7 +67,8 @@ export function ComboboxContent({
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
           className={cn(
-            "group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size",
+            "group/combobox-content relative max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden bg-popover text-popover-foreground *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:rounded-[calc(var(--leika-panel-radius)-var(--spacing))] *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:border-input/30 *:data-[slot=input-group]:bg-input/30 *:data-[slot=input-group]:shadow-none *:data-[slot=input-group]:contain-inline-size",
+            FLOATING_SURFACE,
             POPUP_MOTION,
             className,
           )}
@@ -94,7 +95,7 @@ export function ComboboxItem({
       data-slot="combobox-item"
       // The check's gutter is reserved only on the row that shows the check.
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-1.5 pl-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-[variant=destructive]:data-highlighted:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:pr-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "relative flex w-full cursor-default items-center gap-2 rounded-[calc(var(--leika-panel-radius)-var(--spacing))] py-1 pr-1.5 pl-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-[variant=destructive]:data-highlighted:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:pr-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         className,
       )}
       {...props}

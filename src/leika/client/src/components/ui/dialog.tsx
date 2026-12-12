@@ -4,7 +4,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 
 import { cn, slotted } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { POPUP_MOTION } from "@/components/ui/popup";
+import { FLOATING_SURFACE, POPUP_MOTION } from "@/components/ui/popup";
 
 export const Dialog = DialogPrimitive.Root;
 
@@ -47,7 +47,8 @@ export function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl panel-surface-popover p-4 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none sm:max-w-sm",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 panel-surface-popover p-4 text-sm text-popover-foreground outline-none sm:max-w-sm",
+          FLOATING_SURFACE,
           animated && POPUP_MOTION,
           className,
         )}

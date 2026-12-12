@@ -2,17 +2,11 @@ import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 
 import { buttonVariants } from "@/components/ui/button";
-import { POPUP_MOTION } from "@/components/ui/popup";
+import { FLOATING_SURFACE, POPUP_MOTION } from "@/components/ui/popup";
 import { HoverScrollText } from "@/components/HoverScrollText";
 import { cn, slotted } from "@/lib/utils";
 
 export const Select = SelectPrimitive.Root;
-
-export const SelectGroup = slotted(
-  SelectPrimitive.Group,
-  "select-group",
-  "scroll-my-1 p-1",
-);
 
 export const SelectValue = slotted(
   SelectPrimitive.Value,
@@ -89,7 +83,8 @@ export function SelectContent({
           data-slot="select-content"
           data-align-trigger={alignItemWithTrigger}
           className={cn(
-            "relative isolate z-50 max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[max(var(--anchor-width),--spacing(36))] origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10",
+            "relative isolate z-50 max-h-(--available-height) w-max max-w-(--leika-menu-max-width) min-w-[max(var(--anchor-width),--spacing(36))] origin-(--transform-origin) overflow-x-hidden overflow-y-auto bg-popover text-popover-foreground",
+            FLOATING_SURFACE,
             // Over its trigger, the list appears in place.
             !alignItemWithTrigger && POPUP_MOTION,
             className,
@@ -102,7 +97,11 @@ export function SelectContent({
           >
             <ChevronUpIcon />
           </SelectPrimitive.ScrollUpArrow>
-          <SelectPrimitive.List>{children}</SelectPrimitive.List>
+          {/* Inset from the popup's edges, so every list's rows round
+              concentrically within its corners. */}
+          <SelectPrimitive.List className="p-1">
+            {children}
+          </SelectPrimitive.List>
           <SelectPrimitive.ScrollDownArrow
             data-slot="select-scroll-down-button"
             className={cn("bottom-0", SCROLL_ARROW_CLASS)}
@@ -125,7 +124,7 @@ export function SelectItem({
       data-slot="select-item"
       // The check's gutter is reserved only on the row that shows the check.
       className={cn(
-        "relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-1.5 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:pr-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex w-full cursor-default items-center gap-1.5 rounded-[calc(var(--leika-panel-radius)-var(--spacing))] py-1 pr-1.5 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-[selected]:pr-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className,
       )}
       {...props}

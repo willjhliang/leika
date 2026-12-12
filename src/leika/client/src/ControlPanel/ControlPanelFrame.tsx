@@ -11,6 +11,7 @@ import { PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import React from "react";
 
 import { motionExceedsThreshold } from "../dragUtils";
+import { FLOATING_SURFACE } from "../components/ui/popup";
 import { cn } from "../lib/utils";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { ControlPanelContents, PanelHeader } from "./ControlPanel";
@@ -321,7 +322,7 @@ export function ControlPanelFrame() {
           "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] text-sm text-foreground",
           docked
             ? "panel-surface-background"
-            : "rounded-(--leika-panel-radius) panel-surface-card shadow-(--leika-shadow-floating)",
+            : [FLOATING_SURFACE, "panel-surface-card"],
         )}
         style={
           docked

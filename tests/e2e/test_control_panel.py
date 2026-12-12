@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import MARK, NO_SOCKET, Point, box, center, drag, open_leika, wait_until
+from .utils import MARK, NO_SOCKET, Point, box, center, drag, find_gui_row, open_leika, wait_until
 
 # Conftest's viewport, and the panel's own width (ControlPanel/controlWidth.ts).
 VIEWPORT_W = 960.0
@@ -592,6 +592,41 @@ def test_every_surface_that_holds_gui_names_its_paint(leika_server, page):
 
     page.set_viewport_size({"width": 420, "height": 700})
     assert_painted(panel_button, "[data-leika-bottom-panel]")
+
+
+def test_menus_dialogs_and_toasts_float_as_the_floating_panel_does(leika_server, page):
+    """One family of floating surfaces: a menu, a dialog and a toast take the
+    floating panel's corners and shadow rather than shadcn's stock ones."""
+    gui = leika_server.gui
+    gui.configure_theme(control_layout="floating", theme="light")
+    gui.add_dropdown("Mode", ["Alpha", "Beta"])
+    open_leika(page, leika_server.url)
+    expect(panel(page)).to_have_attribute("data-leika-placement", "floating")
+
+    def frame(locator: Locator) -> dict[str, str]:
+        return locator.evaluate(
+            "el => { const s = getComputedStyle(el);"
+            " return {radius: s.borderTopLeftRadius, shadow: s.boxShadow}; }"
+        )
+
+    floating = frame(panel(page))
+    assert floating["radius"] != "0px", floating
+    find_gui_row(page, "Mode").get_by_role("combobox").click()
+    menu = page.locator('[data-slot="select-content"][data-open]')
+    assert frame(menu) == floating
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
+
+    with gui.add_modal("Details"):
+        gui.add_button("Modal button")
+    assert frame(page.locator('[data-slot="dialog-content"]')) == floating
+    page.keyboard.press("Escape")
+    expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
+
+    gui.add_notification("Export finished", auto_close_seconds=None)
+    toast = page.locator('[data-slot="toast"]')
+    expect(toast).to_be_visible()
+    assert frame(toast) == floating
 
 
 # Where a collapsed floating panel's header sits.

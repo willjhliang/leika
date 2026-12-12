@@ -6,7 +6,6 @@ import { HoverScrollText } from "../components/HoverScrollText";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -103,13 +102,11 @@ function PageMenu() {
         </SelectTrigger>
         {/* Always below the pill, so a page switch never moves the menu. */}
         <SelectContent align="start" alignItemWithTrigger={false}>
-          <SelectGroup>
-            {items.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
     </span>
