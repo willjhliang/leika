@@ -99,12 +99,10 @@ function useDocumentTheme(
 ): void {
   React.useLayoutEffect(() => {
     const root = document.documentElement;
-    // Switch schemes without animating every transition through the change.
-    const pause = document.createElement("style");
-    pause.textContent = "*,*::before,*::after{transition:none!important}";
-    document.head.appendChild(pause);
-    root.classList.toggle("dark", scheme === "dark");
-    root.style.colorScheme = scheme;
+    withoutTransitions(() => {
+      root.classList.toggle("dark", scheme === "dark");
+      root.style.colorScheme = scheme;
+    });
     // Tints the browser's own chrome to continue the app's window chrome.
     const meta = document.querySelector<HTMLMetaElement>(
       'meta[name="theme-color"]',
@@ -113,7 +111,6 @@ function useDocumentTheme(
       meta.content = getComputedStyle(root)
         .getPropertyValue("--background")
         .trim();
-    setTimeout(() => pause.remove(), 1);
   }, [scheme]);
   React.useEffect(() => {
     const { style } = document.documentElement;
@@ -126,8 +123,23 @@ function useDocumentTheme(
     }
   }, [accent]);
   React.useLayoutEffect(() => {
-    document.documentElement.dataset.leikaPaneStyle = paneStyle;
+    withoutTransitions(() => {
+      document.documentElement.dataset.leikaPaneStyle = paneStyle;
+    });
   }, [paneStyle]);
+}
+
+/** Restyle the page at once rather than animating every transition through
+ * the change. Children's layout effects may already have computed the old
+ * styles, as on the first render, so the new ones are computed while
+ * transitions are off. */
+function withoutTransitions(change: () => void): void {
+  const pause = document.createElement("style");
+  pause.textContent = "*,*::before,*::after{transition:none!important}";
+  document.head.appendChild(pause);
+  change();
+  void document.body.offsetHeight;
+  pause.remove();
 }
 
 function ViewerContents() {
