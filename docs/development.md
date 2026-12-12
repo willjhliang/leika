@@ -69,8 +69,7 @@ WebSockets 12, Pillow 11.3 and Viser 0.2.11. Leika uses the WebSockets 12
 server API, `websockets.legacy.server`, on every supported release; upstream
 maintains it until November 2029 under its
 [migration policy](https://websockets.readthedocs.io/en/stable/howto/upgrade.html).
-Leika uses Pillow to encode PNG and JPEG and otherwise only to read the size
-from a PNG, JPEG, GIF or WebP header, never decoding pixels, which keeps it
+Leika uses Pillow only to encode PNG and JPEG, never to decode, which keeps it
 clear of the decoders with known vulnerabilities in old Pillow releases. CI's minimum-versions job installs those versions on Python 3.10 and
 runs the unit tests and the Viser pane browser tests; to reproduce it:
 

@@ -106,8 +106,10 @@ def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
     """Each viewer, the download corner, and one Escape closing the dialog."""
     readings = tmp_path / "readings.csv"
     readings.write_bytes(b"time,signal\n0,0.5\n")
+    field = tmp_path / "field.png"
+    field.write_bytes(_png(8, 6))
     # Hinted openers: a focused tooltip trigger would swallow the next Escape.
-    gui.add_preview_button("Show field", _png(8, 6), filename="field.png", hint="A picture")
+    gui.add_preview_button("Show field", field, hint="A picture")
     gui.add_preview_button("Show readings", readings, hint="A table")
     notes = b"# Heading\n\nSome **bold** prose.\n"
     gui.add_preview_button("Show notes", notes, filename="notes.md", hint="Docs")
@@ -248,7 +250,7 @@ def test_popup_opens_before_the_server_prepares_the_file(gui, leika_page):
     assert dialog.evaluate("element => element === window.loadingPopup")
 
 
-@pytest.mark.parametrize("size_bytes", [512 * 1024, 8 * 1024 * 1024])
+@pytest.mark.parametrize("size_bytes", [32 * 1024, 512 * 1024, 8 * 1024 * 1024])
 def test_first_screen_is_readable_while_the_rest_is_still_preparing(
     gui, leika_page, tmp_path, monkeypatch, size_bytes
 ):
@@ -308,6 +310,7 @@ def test_a_cached_document_opens_at_once_and_refreshes_in_place(
     record_frames(leika_page, "frame => frame.scrollTop", frame.element_handle())
     document.write_text(body + "## Updated ending\n" + tail)
     expect(dialog.get_by_role("heading", name="Updated ending")).to_have_count(1, timeout=10_000)
+    expect(dialog.get_by_role("heading", name="Original ending")).to_have_count(0)
     _settle(leika_page)
     assert min(recorded_frames(leika_page)) == pytest.approx(initial, abs=2)
     assert frame.evaluate("el => el.scrollTop") == pytest.approx(initial, abs=2)
@@ -489,9 +492,10 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
     before = "\n\n".join(
         f"Opening paragraph {index} keeps the figure below the first frame." for index in range(24)
     )
-    after = "\n\n".join(
-        f"Closing paragraph {index} keeps the report scrollable." for index in range(30)
+    closing = "\n\n".join(
+        f"Closing paragraph {index} keeps the report scrollable." for index in range(10)
     )
+    after = "\n\n".join(f"{closing}\n\n![Figure {index}](figure.png)" for index in range(3))
     report = tmp_path / "report.md"
     report.write_text(
         f"# Report\n\n{before}\n\n![Validation curve](figure.png)\n\n"
@@ -545,17 +549,22 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
     assert reserved["image"]["height"] == pytest.approx(reserved["image"]["width"] / 2, abs=0.1)
     assert reserved["surface"] == reserved["image"] == reserved["paragraph"]
 
-    # Bring the lazy figure into range while its request is held. That can
+    # Bring the lazy figures into range while their requests are held. That can
     # materialize deferred blocks, so compare only after layout settles.
-    image.scroll_into_view_if_needed()
+    figures = outer.locator("img")
+    expect(figures).to_have_count(5)
+    for index in range(5):
+        figures.nth(index).scroll_into_view_if_needed()
     deadline = time.monotonic() + 5.0
     while not held and time.monotonic() < deadline:
         leika_page.wait_for_timeout(10)
-    assert held, "the figure request was supposed to still be in flight"
+    assert held, "the figure requests were supposed to still be in flight"
     leika_page.evaluate(
         "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
     )
     in_view = image.evaluate(geometry)
+    document_height = frame.evaluate("el => el.scrollHeight")
+    assert figures.evaluate_all("images => images.every(image => image.naturalWidth === 0)")
 
     # A route delivered to this handler stays owned by it: release each one,
     # and let any request racing the hand-off through.
@@ -563,9 +572,12 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
     for route in held:
         route.continue_()
     leika_page.unroute("**/leika-assets/**", hold)
-    expect(image).to_have_js_property("naturalWidth", 1200)
+    for index in range(5):
+        figures.nth(index).scroll_into_view_if_needed()
+        expect(figures.nth(index)).to_have_js_property("naturalWidth", 1200)
     leika_page.wait_for_timeout(100)
     assert image.evaluate(geometry) == in_view, "the figure moved when its pixels arrived"
+    assert frame.evaluate("el => el.scrollHeight") == document_height, "the document reflowed"
 
     # A linked figure: the link and its expand control are sibling actions.
     address = leika_page.url
@@ -962,7 +974,8 @@ def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(gui, leik
     def content(_: leika.GuiEvent) -> bytes:
         nonlocal presses
         presses += 1
-        return f"# Reading {presses}\n".encode()
+        # The first reload answers with the contents already shown.
+        return f"# Reading {max(presses - 1, 1)}\n".encode()
 
     gui.add_preview_button("Show reading", content, filename="reading.md")
     dialog = _press(leika_page, "Show reading")
@@ -970,16 +983,18 @@ def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(gui, leik
     reload = dialog.get_by_role("button", name="Reload")
 
     # A local answer lands within a frame or two; the spin still finishes the
-    # turn it started, since a twitch reads as the button failing.
+    # turn it started, since a twitch reads as the button failing. An
+    # unchanged answer stops it too, well before the 10 s give-up.
     icon = dialog.locator("[data-leika-preview-reload] svg")
     spinning = re.compile(r"\banimate-spin\b")
-    started = time.monotonic()
-    reload.click()
-    expect(icon).to_have_class(spinning)
-    expect(dialog).to_contain_text("Reading 2")
-    expect(icon).not_to_have_class(spinning)
-    # One turn of `animate-spin` is 1s; a slow machine can only lengthen it.
-    assert time.monotonic() - started >= 0.9
+    for shown in ("Reading 1", "Reading 2"):
+        started = time.monotonic()
+        reload.click()
+        expect(icon).to_have_class(spinning)
+        expect(dialog).to_contain_text(shown)
+        expect(icon).not_to_have_class(spinning)
+        # One turn of `animate-spin` is 1s; a slow machine can only lengthen it.
+        assert time.monotonic() - started >= 0.9
     expect(dialog).to_have_count(1)
 
     # A reload that lands mid-scroll waits for the reading frame's scrollend.
@@ -990,7 +1005,7 @@ def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(gui, leik
         # holds the gesture open without racing a real one.
         frame.dispatch_event("scroll")
         reload.click()
-        wait_until(lambda: presses == displayed + 1, timeout=5.0)
+        wait_until(lambda: presses == displayed + 2, timeout=5.0)
         leika_page.wait_for_timeout(250)
         expect(dialog).to_contain_text(f"Reading {displayed}")
         expect(dialog).not_to_contain_text(f"Reading {displayed + 1}")

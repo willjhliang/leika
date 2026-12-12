@@ -212,8 +212,14 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
 # Each header popup is opened from every placement that tests it.
 HEADER_POPUPS = {
     "floating": ("settings",),
-    "left": ("connection",),
+    "left": ("settings", "connection"),
     "right": ("settings", "connection"),
+}
+# Where a folded panel's header sits, with no page tabs to sit beside.
+FOLDED_AT = {
+    "floating": (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0),
+    "left": (0.0, 0.0),
+    "right": (VIEWPORT_W - CONTROL_WIDTH_PX, 0.0),
 }
 
 
@@ -227,6 +233,10 @@ def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
     badge = card.locator("[data-leika-connection-trigger]")
     gear = card.locator("[data-leika-settings-trigger]").locator("..")
     original = box(card)
+    assert (original["x"], original["y"]) == pytest.approx(FOLDED_AT[placement], abs=0.5)
+    assert original["height"] < 80.0
+    workspace = box(page.locator("[data-viewport-workspace]"))
+    assert (workspace["x"], workspace["width"]) == pytest.approx((0.0, VIEWPORT_W), abs=0.5)
 
     # Collapsing under the pointer leaves the header available for a second click.
     expect(card).not_to_have_css("background-color", CLEAR)
@@ -270,7 +280,7 @@ def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
     for popup in HEADER_POPUPS[placement]:
         trigger = card.locator(f"[data-leika-{popup}-trigger]")
         content = page.locator(f"[data-leika-{popup}-popover]")
-        for dismissal in ("pointer", "keyboard"):
+        for dismissal in ("pointer", "keyboard", "trigger"):
             badge.hover()
             trigger.click()
             expect(content).to_be_visible()
@@ -284,11 +294,14 @@ def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
                 page.mouse.click(*CANVAS)
                 expect(content).to_have_count(0)
                 expect(card).to_have_css("background-color", CLEAR)
-            else:
+            elif dismissal == "keyboard":
                 page.keyboard.press("Escape")
                 expect(content).to_have_count(0)
                 expect(trigger).to_be_focused()
                 expect(card).not_to_have_css("background-color", CLEAR)
+            else:
+                trigger.click()
+                expect(content).to_have_count(0)
             expect(card).to_have_attribute("data-leika-collapsed", "true")
 
 

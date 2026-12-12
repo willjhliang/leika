@@ -89,7 +89,6 @@ function PaneImage(props: {
  * frame and so resets the scene connection and camera. */
 function ViserPane({ url, title }: { url: string; title: string }) {
   const colorScheme = useColorScheme();
-  const [loadedSrc, setLoadedSrc] = React.useState<string | null>(null);
   const src = React.useMemo(() => {
     try {
       // `darkMode` is presence-based, so the light theme removes it.
@@ -103,6 +102,12 @@ function ViserPane({ url, title }: { url: string; title: string }) {
       return url;
     }
   }, [url, colorScheme]);
+  // Keyed, so each frame shows the overlay until its own load.
+  return <ViserFrame key={src} src={src} title={title} />;
+}
+
+function ViserFrame({ src, title }: { src: string; title: string }) {
+  const [loaded, setLoaded] = React.useState(false);
   return (
     <div className="absolute inset-0 overflow-hidden bg-card">
       {/* No sandbox: viser's client needs scripts, web workers and
@@ -110,15 +115,14 @@ function ViserPane({ url, title }: { url: string; title: string }) {
        * pages too and nothing for network failures, so the overlay is
        * best-effort: it clears on load and otherwise stays. */}
       <iframe
-        key={src}
         src={src}
         title={title}
         referrerPolicy="no-referrer"
         allow="fullscreen; clipboard-write"
-        onLoad={() => setLoadedSrc(src)}
+        onLoad={() => setLoaded(true)}
         className="absolute inset-0 block size-full border-0 bg-card"
       />
-      {loadedSrc !== src && (
+      {!loaded && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 bg-card text-sm text-muted-foreground">
           <Spinner />
           Loading viser…

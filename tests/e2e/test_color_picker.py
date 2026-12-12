@@ -132,6 +132,24 @@ def test_rgb_picker_keyboard_canvas_formats_server_sync_and_disabled_state(gui, 
         picker = open_picker(leika_page, "Plot color")
         expect(picker.locator("[data-leika-color-format]")).to_contain_text(name)
 
+    # Disabled mid-drag, the canvas stops editing the color.
+    selection = picker.locator("[data-leika-color-selection]")
+    area = box(selection)
+    x, y = area["x"] + area["width"] / 2, area["y"] + area["height"] / 2
+    leika_page.mouse.move(x, y)
+    leika_page.mouse.down()
+    leika_page.mouse.move(x + 10, y + 5)
+    wait_until(lambda: color.value != (1, 2, 3))
+    color.disabled = True
+    expect(selection).to_have_attribute("aria-disabled", "true")
+    leika_page.wait_for_timeout(150)
+    sent, shown = color.value, plot_trigger.inner_text()
+    leika_page.mouse.move(area["x"] + 5, area["y"] + area["height"] - 5)
+    leika_page.wait_for_timeout(200)
+    leika_page.mouse.up()
+    assert plot_trigger.inner_text() == shown
+    assert color.value == sent
+
 
 def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(gui, leika_page):
     page = leika_page
@@ -187,7 +205,8 @@ def test_rgba_picker_canvas_alpha_formats_geometry_and_opacity_preservation(gui,
     assert "10, 20, 30" in background
     assert "url(" in background
 
-    expect(output.nth(1)).not_to_have_attribute("readonly", "")
+    for field in (output.first, output.nth(1)):
+        expect(field).not_to_have_attribute("readonly", "")
     output.nth(1).fill("25")
     wait_until(lambda: color.value == (10, 20, 30, 64))
     output.nth(1).press("Enter")

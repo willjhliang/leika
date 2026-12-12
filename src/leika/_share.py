@@ -83,7 +83,11 @@ class CloudflaredTunnel:
         self._process = process
         # The child would otherwise outlive a program that never calls close().
         atexit.register(self.close)
-        threading.Thread(target=self._read_output, args=(process,), daemon=True).start()
+        try:
+            threading.Thread(target=self._read_output, args=(process,), daemon=True).start()
+        except Exception as error:
+            self.close()
+            raise ShareTunnelError(f"Failed to read cloudflared's output: {error}") from error
         if self._url_event.wait(timeout):
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=_STARTUP_STABILITY_SECONDS)

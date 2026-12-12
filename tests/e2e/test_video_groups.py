@@ -262,6 +262,8 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(leika_page, l
     for _ in range(30):
         count = page.evaluate("window.presented.length")
         step.click()
-        page.wait_for_function(f"window.presented.length > {count} && !{VIDEOS}[0].seeking")
+        page.wait_for_function(
+            f"window.presented.length > {count} && !{VIDEOS}[0].seeking", timeout=5_000
+        )
         shown.append(page.evaluate("window.presented.at(-1)"))
     assert shown == list(range(1, 31))

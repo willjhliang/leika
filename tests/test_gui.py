@@ -218,6 +218,23 @@ ADD_ERRORS = [
     (lambda gui: gui.add_playback(duration=1, speed=float("nan")), ValueError, "speed"),
     (lambda gui: gui.add_playback(duration=True), ValueError, "duration"),
     (lambda gui: gui.add_video_controls(sync_group=""), ValueError, "empty"),
+    # Only documented options: the rest would set private props or internal state.
+    (
+        lambda gui: gui.add_text(None, "x", editable=False, markdown=True, _source="stale"),
+        TypeError,
+        "unexpected keyword argument '_source'",
+    ),
+    (lambda gui: gui.add_button("B", _icon_html="<img>"), TypeError, "'_icon_html'"),
+    (lambda gui: gui.add_button("B", _hold_callback_freqs=(1e3,)), TypeError, "'_hold_callback"),
+    (
+        lambda gui: gui.add_download_button("D", b"x", filename="d.txt", _busy=True),
+        TypeError,
+        "'_busy'",
+    ),
+    (lambda gui: gui.add_html("x", attributes={"content": "y"}), TypeError, "'attributes'"),
+    (lambda gui: gui.add_checkbox("C", True, icon=leika.Icon.PLAY), TypeError, "'icon'"),
+    (lambda gui: gui.add_folder("F", icon=None), TypeError, "'icon'"),
+    (lambda gui: gui.add_divider(hint="h"), TypeError, "'hint'"),
 ]
 
 
@@ -322,6 +339,7 @@ CHANGE_ERRORS = [
     (_plane, {"value": (0.0, 0.0, 0.0)}, ValueError, "2 components"),
     (_plane, {"value": (2.0, 0.0)}, ValueError, "above max"),
     (_plane, {"value": ("1", "2")}, TypeError, "real numbers"),
+    (_plane, {"value": (True, False)}, TypeError, "real numbers"),
     (_plane, {"max": np.zeros((2, 1))}, ValueError, "vector of 2"),
     (lambda gui: gui.add_checkbox("C", True), {"value": "false"}, TypeError, "bool"),
     (lambda gui: gui.add_checkbox("C", True), {"disabled": "no"}, TypeError, "disabled"),
@@ -386,6 +404,9 @@ def test_invalid_changes_raise_and_change_nothing(
     sent = _record(monkeypatch, server)
     with pytest.raises(error, match=match):
         handle.update(**change)
+    if change.keys() == {"value"}:  # The setter takes the same path.
+        with pytest.raises(error, match=match):
+            handle.value = change["value"]
     assert handle._impl.props is props and handle._impl.value is value and sent == []
 
 
@@ -638,6 +659,23 @@ def test_client_local_gui_resolves_only_its_live_owner(server: leika.Server) -> 
     assert replacement.gui._resolve_client(client_id) is replacement
     server._connected_clients.pop(client_id)
     assert replacement.gui._resolve_client(client_id) is None
+
+
+def test_a_dismissed_modal_closes_for_everyone_unless_it_is_another_clients(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = server.gui.add_modal("Shared")
+    _send(server, _messages.GuiCloseModalMessage(shared.id), client=9)  # Gone since.
+    assert shared._impl.removed
+
+    owner, other = _client(server, 1), _client(server, 2)
+    for client in (owner, other):
+        monkeypatch.setitem(server._connected_clients, ClientId(client.client_id), client)
+    local = owner.gui.add_modal("Local")
+    for sender in (2, 1):
+        close = _messages.GuiCloseModalMessage(local.id)
+        asyncio.run(owner.gui._handle_message(ClientId(sender), close))
+        assert local._impl.removed is (sender == 1)
 
 
 def test_markdown_source_follows_what_is_rendered(server: leika.Server, tmp_path: Path) -> None:
@@ -911,6 +949,9 @@ def test_form_submission_and_its_browser_reset(server: leika.Server, browser: li
     form.visible = False
     _send(server, _messages.GuiFormResetMessage(form.id))
     assert name.value == "Grace"
+    # A submit still reaches a hidden form, as submit_form() does.
+    _send(server, _messages.GuiFormSubmitMessage(form.id))
+    assert submitted == ["Ada", "Grace", "Grace"]
     with server.gui.add_form(mini=True) as mini:
         query = server.gui.add_text("Query", "")
     query.value = "typed"
@@ -979,6 +1020,29 @@ def test_form_reset_restores_what_the_fields_were_declared_with(server: leika.Se
     _wait_for(lambda: updates == ["Grace", "Ada"])
     late.remove()  # A removed field is skipped rather than resurrected.
     form.reset_form()
+
+
+def test_a_rejected_form_reset_changes_no_field(
+    server: leika.Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with server.gui.add_form(label="Profile") as form:
+        name = server.gui.add_text("Name", "Ada")
+        age = server.gui.add_number("Age", 36)
+    name.value, age.value = "Grace", 45
+    updates: list[object] = []
+    for field in (name, age):
+        field.on_update(lambda event: updates.append(event.value))
+
+    def reject(_: Any) -> None:
+        raise RuntimeError("batch rejected")
+
+    # Only the batch is refused, which queueing field by field would slip past.
+    monkeypatch.setattr(server.gui._websock_interface, "queue_messages_or_raise", reject)
+    with pytest.raises(RuntimeError, match="batch rejected"):
+        form.reset_form()
+    assert (name.value, age.value) == ("Grace", 45)
+    time.sleep(0.05)
+    assert updates == []
 
 
 def test_failed_and_invalid_form_contexts_retire_the_whole_subtree(server: leika.Server) -> None:

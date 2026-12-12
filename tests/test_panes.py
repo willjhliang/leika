@@ -150,24 +150,46 @@ def test_has_viewers_follows_visibility_and_page_subscriptions(server: leika.Ser
     assert seen == [False, False, True, False]
 
 
+def _image_pane(server: leika.Server) -> Any:
+    return server.panes.add_image(FRAME, title="Original", loading="Waiting")
+
+
+def _plotly_pane(server: leika.Server) -> Any:
+    go = pytest.importorskip("plotly.graph_objects")
+    return server.panes.add_plotly(go.Figure(go.Scatter(y=[1, 3, 2])))
+
+
 @pytest.mark.parametrize(
-    "change",
+    ("add", "change"),
     [
-        lambda pane: setattr(pane, "title", "Updated"),
-        lambda pane: setattr(pane, "visible", False),
-        lambda pane: setattr(pane, "loading", "Preparing"),
-        lambda pane: setattr(pane, "fit", "stretch"),
-        lambda pane: pane.update(FRAME + 1, loading=False),
-        lambda pane: pane.clear(),
-        lambda pane: pane.set_viser("https://example.com/scene"),
-        lambda pane: pane.remove(),
+        *(
+            (_image_pane, change)
+            for change in (
+                lambda pane: setattr(pane, "title", "Updated"),
+                lambda pane: setattr(pane, "visible", False),
+                lambda pane: setattr(pane, "loading", "Preparing"),
+                lambda pane: setattr(pane, "fit", "stretch"),
+                lambda pane: pane.update(FRAME + 1, loading=False),
+                lambda pane: pane.clear(),
+                lambda pane: pane.set_viser("https://example.com/scene"),
+                lambda pane: pane.remove(),
+            )
+        ),
+        pytest.param(_plotly_pane, lambda pane: pane.remove(), marks=pytest.mark.plotly),
+        (lambda server: server.panes.add_matplotlib(Figure()), lambda pane: pane.remove()),
     ],
-    ids=["title", "visible", "loading", "fit", "update", "clear", "replace", "remove"],
+    ids=[
+        *("title", "visible", "loading", "fit", "update", "clear", "replace", "remove"),
+        *("plotly-remove", "matplotlib-remove"),
+    ],
 )
 def test_a_failed_publication_changes_nothing(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch, change: Callable[[Any], None]
+    server: leika.Server,
+    monkeypatch: pytest.MonkeyPatch,
+    add: Callable[[leika.Server], Any],
+    change: Callable[[Any], None],
 ) -> None:
-    pane = server.panes.add_image(FRAME, title="Original", loading="Waiting")
+    pane = add(server)
     state = (pane._renderer, pane._source, pane._props, retained(server))
     reject_queueing(server, monkeypatch)
     with pytest.raises(RuntimeError, match="publication failed"):
@@ -617,6 +639,9 @@ def test_viser_pane_owns_its_proxy_route(server: leika.Server) -> None:
     pane.update(target)
     assert pane.port == 9876 and pane._settings == {"minimize_gui": False}
     assert target.calls == []
+    other = fake_viser(9877)  # Another server gets its own route in place of the old one.
+    pane.update(other)
+    assert pane.port == 9877 and pane.url != route and list(proxy._endpoints) == [pane.url]
     pane.remove()
     assert proxy._endpoints == {}
 
@@ -625,6 +650,11 @@ def test_viser_panel_is_minimized_unless_opted_out(server: leika.Server) -> None
     target = fake_viser()
     pane = server.panes.add_viser(target)
     assert target.calls == ["dock_right", "minimize"]
+    # A failed add leaves the user's Viser panel alone.
+    rejected = fake_viser(8400)
+    with pytest.raises(ValueError, match="already exists"):
+        server.panes.add_viser(rejected, pane_id=pane.pane_id)
+    assert rejected.calls == []
     pane.update(target)  # Re-minimizes a panel the viewer expanded.
     pane.update("http://viser.example.com:9000")  # A URL is out of Python's reach.
     assert target.calls == ["dock_right", "minimize"] * 2

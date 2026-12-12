@@ -4,6 +4,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -209,6 +210,22 @@ def test_concurrent_close_takes_process_ownership_once() -> None:
         thread.join(timeout=1)
     assert all(not thread.is_alive() for thread in threads)
     assert (process.terminate_calls, process.wait_calls) == (1, 1)
+
+
+def test_reader_start_failure_closes_cloudflared(monkeypatch: pytest.MonkeyPatch) -> None:
+    process = _Process()
+    monkeypatch.setattr(leika._share.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(leika._share.subprocess, "Popen", lambda *args, **kwargs: process)
+    tunnel = CloudflaredTunnel(1234)
+
+    class Unstartable(threading.Thread):
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(leika._share, "threading", SimpleNamespace(Thread=Unstartable))
+    with pytest.raises(ShareTunnelError, match="can't start new thread"):
+        tunnel.start(timeout=1)
+    assert (process.terminate_calls, tunnel.url) == (1, None)
 
 
 def test_process_cleanup_is_bounded_and_escalates_to_kill(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1380,8 +1380,8 @@ class CommandProps:
     modifier: Optional[KeyModifier]
     """Modifiers held with the hotkey; None means none."""
     disabled: bool
-    _icon_html: Optional[str] = _default(None)
     """Whether the command shows but cannot run."""
+    _icon_html: Optional[str] = _default(None)
 
 
 @dataclasses.dataclass

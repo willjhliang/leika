@@ -59,10 +59,12 @@ function parseClientSettings(stored: unknown): ClientSettings {
   return {
     ...(Object.fromEntries(choices) as Omit<ClientSettings, "accentColor">),
     // An accent that no longer parses would blank out every control that
-    // reads `--primary`.
+    // reads `--primary`. Only the opaque `rgb()` or 3/6-digit hex the accent
+    // picker writes is kept.
     accentColor:
       typeof accent === "string" &&
       accent.length <= MAX_ACCENT_COLOR_CODE_UNITS &&
+      /^(?:rgb\(|#(?:[\da-f]{3}|[\da-f]{6})$)/i.test(accent.trim()) &&
       parseColor(accent) !== null
         ? accent
         : null,

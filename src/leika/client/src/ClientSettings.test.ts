@@ -70,6 +70,11 @@ describe("client settings", () => {
     ],
     // An accent that no longer parses, or is too long to try, is dropped.
     ["an unparsable accent", { accentColor: "chartreuse-ish" }, {}],
+    // Only the opaque colors the accent picker writes are kept.
+    ["a 3-digit hex accent", { accentColor: "#AbC" }, { accentColor: "#AbC" }],
+    ["an rgba() accent", { accentColor: "rgba(10, 20, 30, 1)" }, {}],
+    ["a 4-digit hex accent", { accentColor: "#abcd" }, {}],
+    ["an 8-digit hex accent", { accentColor: "#aabbccdd" }, {}],
     [
       "an overlong accent",
       { accentColor: `#${"0".repeat(MAX_ACCENT_COLOR_CODE_UNITS)}` },

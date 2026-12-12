@@ -333,13 +333,17 @@ def test_marked_slider_drag_survives_unrelated_streaming_rerenders(gui, leika_pa
     assert annotations.evaluate("element => element.scrollWidth <= element.clientWidth")
 
     stop_stream, stream_started = threading.Event(), threading.Event()
+    stream_errors: list[BaseException] = []
 
     def update_unrelated_handle() -> None:
         counter = 0
-        while not stop_stream.wait(0.005):
-            counter += 1
-            stream.value = counter
-            stream_started.set()
+        try:
+            while not stop_stream.wait(0.005):
+                counter += 1
+                stream.value = counter
+                stream_started.set()
+        except BaseException as error:
+            stream_errors.append(error)
 
     def value() -> float:
         return float(row.get_by_role("slider").get_attribute("aria-valuenow") or "0")
@@ -371,6 +375,7 @@ def test_marked_slider_drag_survives_unrelated_streaming_rerenders(gui, leika_pa
         stop_stream.set()
         producer.join(timeout=2.0)
     assert not producer.is_alive()
+    assert stream_errors == []
 
 
 def test_a_multi_slider_takes_track_clicks_and_keys_and_stops_if_disabled_mid_drag(gui, leika_page):
@@ -522,7 +527,7 @@ def test_visibility_toggles_uniformly_across_element_kinds(gui, leika_page):
             handle.visible = visible
         for locator in shown:
             if visible:
-                expect(locator).to_be_visible(timeout=15_000)
+                expect(locator).to_be_visible()
             else:
                 expect(locator).to_have_count(0)
 
@@ -574,22 +579,33 @@ def test_live_image_keeps_last_frame_mounted_during_replacements(gui, leika_page
     expect(inline_image).to_be_visible(timeout=15_000)
     leika_page.get_by_role("button", name="Expand image").click()
     viewer = leika_page.get_by_role("dialog", name="Live preview", exact=True)
-    expect(viewer.get_by_role("img", name="Live preview", exact=True)).to_be_visible()
+    expanded_image = viewer.get_by_role("img", name="Live preview", exact=True)
+    expect(expanded_image).to_be_visible()
+    for node, name in ((inline_image, "inline"), (expanded_image, "expanded")):
+        node.evaluate("(element, name) => { element.dataset.identity = name; }", name)
+    update_errors: list[BaseException] = []
 
     def publish_frames() -> None:
-        time.sleep(0.15)
-        for index in range(24):
-            image.image = np.full((18, 24, 3), (index * 11) % 256, dtype=np.uint8)
-            time.sleep(0.025)
+        try:
+            time.sleep(0.15)
+            for index in range(24):
+                image.image = np.full((18, 24, 3), (index * 11) % 256, dtype=np.uint8)
+                time.sleep(0.025)
+        except BaseException as error:
+            update_errors.append(error)
 
     producer = threading.Thread(target=publish_frames, daemon=True)
     producer.start()
     continuity = leika_page.evaluate(WATCH_IMAGE_CONTINUITY, "Live preview")
     producer.join(timeout=2.0)
     assert not producer.is_alive()
+    assert update_errors == []
     for kind in ("inline", "expanded"):
         assert continuity[kind]["replacements"] > 0, continuity
         assert continuity[kind]["missing"] == 0, continuity
+    # The same nodes still show the image once the frames stop.
+    expect(inline_image).to_have_attribute("data-identity", "inline")
+    expect(expanded_image).to_have_attribute("data-identity", "expanded")
 
 
 # Plotly.react behind a switch: "pass" through, "reject" at once, or "hold"
@@ -925,6 +941,8 @@ def test_a_list_is_edited_added_to_removed_from_and_reordered(gui, leika_page):
     page.wait_for_timeout(250)
     # Nothing is reported until the entry lands.
     assert entries.value == ("ALPHA", "gamma", ""), entries.value
+    # A second press, as from another finger, takes no second entry.
+    page.get_by_label("Reorder entry 2").dispatch_event("pointerdown", {"pointerId": 2})
     carried = page.locator("[data-leika-list-carried]")
     expect(carried).to_have_count(1)
     expect(carried.locator("[data-leika-list-entry]")).to_have_value("ALPHA")
@@ -1016,10 +1034,42 @@ def test_a_frozen_list_keeps_its_length_and_order(gui, leika_page):
     entries = gui.add_list("Fixed", ("read", "only"), frozen=True)
     boxes = leika_page.locator("[data-leika-list-entry]")
     expect(boxes).to_have_count(2)
-    expect(leika_page.locator("[data-leika-list-add]")).to_have_count(0)
+    for control in ("grip", "remove", "add"):
+        expect(leika_page.locator(f"[data-leika-list-{control}]")).to_have_count(0)
     boxes.nth(1).fill("edited")
     wait_until(lambda: entries.value == ("read", "edited"))
 
     entries.frozen = False
     expect(leika_page.locator("[data-leika-list-add]")).to_have_count(1)
     expect(leika_page.locator("[data-leika-list-grip]")).to_have_count(2)
+
+
+@pytest.mark.parametrize("change", ["value", "disabled", "frozen"])
+def test_a_change_from_python_ends_a_list_drag_without_a_drop(gui, leika_page, change):
+    """A drag holds entries by place, so a list replaced, disabled or frozen
+    under it drops nothing; only a list still editable takes the next drag."""
+    page = leika_page
+    entries = gui.add_list("Order", ("a", "b", "c"))
+    rows = page.locator("[data-leika-list-item]")
+    carried = page.locator("[data-leika-list-carried]")
+    expect(rows).to_have_count(3)
+    rows.first.hover()
+    grip = center(page.get_by_label("Reorder entry 1"))
+    last = (grip[0], center(rows.nth(2))[1])
+    page.mouse.move(*grip)
+    page.mouse.down()
+    page.mouse.move(*last, steps=4)
+    expect(carried).to_have_count(1)
+    if change == "value":
+        entries.value = ("x", "y", "z")
+    else:
+        setattr(entries, change, True)
+    expect(carried).to_have_count(0)
+    page.mouse.up()
+
+    drag(page, grip, last)
+    if change == "value":
+        wait_until(lambda: entries.value == ("y", "z", "x"))
+    else:
+        page.wait_for_timeout(250)
+        assert entries.value == ("a", "b", "c")

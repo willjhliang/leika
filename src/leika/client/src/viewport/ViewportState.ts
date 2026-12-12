@@ -1,5 +1,3 @@
-import React from "react";
-
 import { createStore } from "../store";
 import {
   EMPTY_LAYOUT,
@@ -588,8 +586,3 @@ export function createViewportState(
 }
 
 export type ViewportSession = ReturnType<typeof createViewportState>;
-
-/** Own one viewport session per viewer. */
-export function useViewportState(): ViewportSession {
-  return React.useState(() => createViewportState())[0];
-}

@@ -1069,7 +1069,7 @@ FileContent = Union[bytes, Path, Callable[["GuiEvent[Any]"], Union[bytes, Path]]
 a synchronous function called at click time returning either."""
 
 
-def _file_content(content: object, filename: str | None) -> FileContent:
+def _file_content(content: object, filename: str | None, factory: str) -> FileContent:
     """Check a file button's contents and name before they are used."""
     if filename is not None:
         validate_file_display_name(filename)
@@ -1084,7 +1084,10 @@ def _file_content(content: object, filename: str | None) -> FileContent:
             "content providers must be synchronous callables; async providers are not supported"
         )
     if filename is None and type(content) is bytes:
-        raise ValueError("filename= is required when the contents are bytes.")
+        raise ValueError(
+            "filename= is required when the contents are bytes, which carry no name;"
+            f" passed to {factory}()."
+        )
     return cast(FileContent, content)
 
 
@@ -1097,6 +1100,8 @@ class _GuiFileButtonHandle(GuiButtonHandle):
 
     _content: FileContent
     _filename: str | None
+    _factory: ClassVar[str]
+    """The ``GuiApi`` method that adds this kind of button."""
 
     @property
     def content(self) -> FileContent:
@@ -1108,7 +1113,7 @@ class _GuiFileButtonHandle(GuiButtonHandle):
     def content(self, content: FileContent) -> None:
         with self._impl.gui_api._lock:
             self._check_live()
-            self._content = _file_content(content, self._filename)
+            self._content = _file_content(content, self._filename, self._factory)
 
     @property
     def filename(self) -> str | None:
@@ -1120,7 +1125,7 @@ class _GuiFileButtonHandle(GuiButtonHandle):
     def filename(self, filename: str | None) -> None:
         with self._impl.gui_api._lock:
             self._check_live()
-            _file_content(self._content, filename)
+            _file_content(self._content, filename, self._factory)
             self._filename = filename
 
     def _resolve(self, event: GuiEvent[Any]) -> Tuple[str, bytes | Path]:
@@ -1163,6 +1168,8 @@ class GuiDownloadButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that saves a file on the client that presses it.
     Its ``value`` is a :class:`GuiButtonHandle`'s."""
 
+    _factory = "add_download_button"
+
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
         reaction = super()._receive(message, client, client_id)
@@ -1200,6 +1207,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that shows a file in a dialog on the client that
     presses it. Its ``value`` is a :class:`GuiButtonHandle`'s."""
 
+    _factory = "add_preview_button"
     _max_bytes: int
     _PENDING_MAX = 32
     _IMAGES_MAX = 128
@@ -1525,10 +1533,15 @@ class GuiFormHandle(GuiContainer, GuiFormProps):
         return props, value
 
     @override
+    def _accepts_input(self) -> bool:
+        # A submit reaches a hidden form too, as submit_form() does.
+        return not self._impl.removed
+
+    @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
         if isinstance(message, _messages.GuiFormSubmitMessage):
             return self._submit(), GuiEvent(client, client_id, self)
-        if not self.mini:  # Only a regular form draws a Reset.
+        if self.visible and not self.mini:  # Only a visible regular form draws a Reset.
             self.reset_form()
         return None
 
@@ -1580,9 +1593,13 @@ class GuiFormHandle(GuiContainer, GuiFormProps):
                 gui_api._websock_interface.queue_messages_or_raise(messages)
             for field, change in changes:
                 field._apply(change)
-        for field, change in changes:
-            event = GuiEvent(None, None, field, change.value)
-            gui_api._schedule_callbacks(tuple(field._impl.callbacks), event)
+            # Snapshot under the lock, as one change's callbacks are.
+            reactions = [
+                (tuple(field._impl.callbacks), GuiEvent(None, None, field, change.value))
+                for field, change in changes
+            ]
+        for callbacks, event in reactions:
+            gui_api._schedule_callbacks(callbacks, event)
 
     def submit_form(self) -> None:
         """Submit the form: run ``on_submit`` callbacks and close its popout on

@@ -18,7 +18,8 @@ import leika._pages as pages_impl
 import leika._server as server_impl
 import leika._transport._websocket as websocket_impl
 from leika._client_handle import ClientHandle
-from leika._transport._websocket import ClientId, WebsockServer
+from leika._transport._message_buffer import AsyncMessageBuffer
+from leika._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
 
 from .serving import wait_for, websock_server, ws_connect
 
@@ -208,6 +209,18 @@ def test_immediate_connect_callback_skips_a_disconnected_snapshot(
         server._connected_clients.pop(client_id)
     asyncio.run(scheduled[0])
     assert seen == []
+
+
+def test_client_handle_gui_uses_the_connection_loop(server: leika.Server) -> None:
+    loop = asyncio.new_event_loop()
+    try:
+        local, shared = (
+            AsyncMessageBuffer(loop, persistent_messages=kept) for kept in (False, True)
+        )
+        client = ClientHandle(WebsockClientConnection(ClientId(1), local, shared), server)
+        assert client.gui._event_loop is loop and loop is not server._event_loop
+    finally:
+        loop.close()
 
 
 class _RichStr(str):

@@ -373,3 +373,40 @@ async def test_backpressure_sends_newer_frames_after_each_receipt_without_blocki
     receipt.set_result(0.0)
     assert await slow.values() == [99]
     buffer.set_done()
+
+
+@run_async
+async def test_backpressure_holds_a_connection_local_buffer_until_receipt() -> None:
+    buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=False)
+    socket = _RecordingSocket()
+    assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": 0}))
+    asyncio.ensure_future(_message_producer(socket, buffer, 1))  # type: ignore[arg-type]
+    assert await socket.values() == [0]
+    receipt = await asyncio.wait_for(socket.receipts.get(), timeout=1)
+    for value in range(1, 100):
+        assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": value}))
+    buffer.flush()
+    await asyncio.sleep(0.05)
+    assert socket.frames.empty()
+    receipt.set_result(0.0)
+    assert await socket.values() == [99]
+    buffer.set_done()
+
+
+@run_async
+async def test_frames_reuse_bytes_encoded_once_at_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    encoded: list[_messages.Message] = []
+    encode = _messages.Message.encode
+    monkeypatch.setattr(
+        _messages.Message, "encode", lambda message: encoded.append(message) or encode(message)
+    )
+    buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=True)
+    messages = [_messages.GuiUpdateMessage(uuid, {"value": 1}) for uuid in ("a", "b")]
+    assert buffer.push_many(messages)
+    for client_id in range(2):
+        socket = _RecordingSocket(automatic_receipts=True)
+        asyncio.ensure_future(_message_producer(socket, buffer, client_id))  # type: ignore[arg-type]
+        assert await socket.values() == [1, 1]
+    # Every client's frame is built from the bytes encoded at push.
+    assert encoded == messages
+    buffer.set_done()

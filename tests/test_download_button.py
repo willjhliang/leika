@@ -91,7 +91,7 @@ class _AsyncCallable:
     ("content", "filename", "error", "match"),
     [
         # Nothing about bytes says what to call them.
-        (b"a,b\n", None, ValueError, "filename= is required"),
+        (b"a,b\n", None, ValueError, r"filename= is required.*passed to {factory}\(\)"),
         # A str could be the contents or a path; guessing sends the wrong file.
         ("notes.txt", "notes.txt", TypeError, "bytes, a Path"),
         (object(), "notes.txt", TypeError, "bytes, a Path"),
@@ -102,7 +102,7 @@ class _AsyncCallable:
 def test_contents_that_cannot_be_sent_are_refused_before_any_press(
     server: leika.Server, factory: str, content: Any, filename: Any, error: Any, match: str
 ) -> None:
-    make = getattr(server.gui, factory)
+    make, match = getattr(server.gui, factory), match.format(factory=factory)
     with pytest.raises(error, match=match):
         make("Look", content, filename=filename)
     handle = make("Look", Path("old.txt"), filename=filename)

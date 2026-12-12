@@ -301,6 +301,9 @@ def test_the_scheme_follows_the_browser_until_the_viewer_chooses(leika_server, p
     page.emulate_media(color_scheme="dark")
     page.wait_for_timeout(250)
     wait_for_scheme(page, "light")
+    # Under a light OS, only the choice can give dark: the chrome follows it
+    # (no `prefers-color-scheme` media query would), and so does a reload.
+    page.emulate_media(color_scheme="light")
     choose(page, pane, "theme", "Dark")
     wait_for_scheme(page, "dark")
     assert chrome_color() != light

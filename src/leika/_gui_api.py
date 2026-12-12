@@ -159,6 +159,16 @@ class GuiButtonOptions(GuiInputOptions, total=False):
     """Icon beside the text."""
 
 
+def _options(given: Mapping[str, Any], declared: type[GuiOptions]) -> Mapping[str, Any]:
+    """An ``add_*`` method's ``**kwargs``, if they name only its options type's
+    keys: they reach the props dataclass and :meth:`GuiApi._add_control`,
+    which also take private props and internal keywords."""
+    unexpected = sorted(given.keys() - declared.__optional_keys__)
+    if unexpected:
+        raise TypeError(f"unexpected keyword argument {unexpected[0]!r}")
+    return given
+
+
 _HANDLE_MESSAGES: dict[type[_messages.Message], type[_GuiHandle[Any]]] = {
     _messages.GuiUpdateMessage: GuiInputHandle,
     _messages.GuiDropdownOpenMessage: GuiDropdownHandle,
@@ -392,13 +402,17 @@ class GuiApi:
         accepts input now, then run the callbacks it returns. Every GUI hears
         every message, and the browser does not wait on one that names nothing."""
         client = self._resolve_client(client_id)
-        if client is None:
-            return
         with self._lock:
             handle = self._handles.get(message.uuid)
             if not isinstance(handle, _HANDLE_MESSAGES[type(message)]):
                 return
             if not handle._accepts_input():
+                return
+            if client is None:
+                # Only a shared modal's dismissal outlives its sender; a
+                # client's own modal closes for that client alone.
+                if isinstance(handle, GuiModalHandle) and self._owner is self._server:
+                    handle.close()
                 return
             reaction = handle._receive(message, client, client_id)
         if reaction is not None:  # User code never runs under the lock.
@@ -689,7 +703,11 @@ class GuiApi:
                 popout. Needs a label.
         """
         return self._add_control(
-            GuiFolderHandle, label=label, expand_by_default=expand_by_default, popup=popup, **kwargs
+            GuiFolderHandle,
+            label=label,
+            expand_by_default=expand_by_default,
+            popup=popup,
+            **_options(kwargs, GuiOptions),
         )
 
     def add_form(
@@ -718,7 +736,9 @@ class GuiApi:
         # portal, where the walk stops and a fresh <form> is well-formed.
         if self._ancestor_form(self._get_container_uuid()) is not None:
             raise ValueError("Nested forms are not supported.")
-        return self._add_control(GuiFormHandle, label=label, mini=mini, **kwargs)
+        return self._add_control(
+            GuiFormHandle, label=label, mini=mini, **_options(kwargs, GuiOptions)
+        )
 
     def add_modal(self, title: str, *, order: float | None = None) -> GuiModalHandle:
         """Show a modal window over whichever page each viewer has selected;
@@ -733,7 +753,7 @@ class GuiApi:
 
     def add_tab_group(self, **kwargs: Unpack[GuiOptions]) -> GuiTabGroupHandle:
         """Add a tab group; add tabs with :meth:`GuiTabGroupHandle.add_tab`."""
-        return self._add_control(GuiTabGroupHandle, **kwargs)
+        return self._add_control(GuiTabGroupHandle, **_options(kwargs, GuiOptions))
 
     def add_html(self, content: str, **kwargs: Unpack[GuiOptions]) -> GuiHtmlHandle:
         """Add trusted raw HTML.
@@ -744,7 +764,7 @@ class GuiApi:
         Args:
             content: Trusted HTML to display.
         """
-        return self._add_control(GuiHtmlHandle, content=content, **kwargs)
+        return self._add_control(GuiHtmlHandle, content=content, **_options(kwargs, GuiOptions))
 
     def add_playback(
         self,
@@ -792,7 +812,7 @@ class GuiApi:
             loop=loop,
             fps=fps,
             buffering=buffering,
-            **kwargs,
+            **_options(kwargs, GuiOptions),
         )
 
     def add_video_controls(
@@ -812,12 +832,15 @@ class GuiApi:
                 ``sync_group``; nonempty, at most 1,024 UTF-16 units.
         """
         return self._add_control(
-            GuiVideoControlsHandle, label=label, sync_group=sync_group, **kwargs
+            GuiVideoControlsHandle,
+            label=label,
+            sync_group=sync_group,
+            **_options(kwargs, GuiOptions),
         )
 
     def add_divider(self, **kwargs: Unpack[GuiOptions]) -> GuiDividerHandle:
         """Add a horizontal divider line."""
-        return self._add_control(GuiDividerHandle, **kwargs)
+        return self._add_control(GuiDividerHandle, **_options(kwargs, GuiOptions))
 
     def add_image(
         self,
@@ -845,7 +868,7 @@ class GuiApi:
             _data=data,
             _format=resolved_format,
             attributes={"_image": snapshot, "_jpeg_quality": jpeg_quality, "_user_format": format},
-            **kwargs,
+            **_options(kwargs, GuiOptions),
         )
 
     def add_plotly(
@@ -875,7 +898,7 @@ class GuiApi:
             _theme_templates=plotly_theme_templates(),
             aspect=aspect,
             attributes={"_config": config},
-            **kwargs,
+            **_options(kwargs, GuiOptions),
         )
 
     def add_progress_bar(
@@ -889,7 +912,10 @@ class GuiApi:
             animated: Whether the bar shows an animated loading state.
         """
         return self._add_control(
-            GuiProgressBarHandle, value=initial_value, animated=animated, **kwargs
+            GuiProgressBarHandle,
+            value=initial_value,
+            animated=animated,
+            **_options(kwargs, GuiOptions),
         )
 
     @overload
@@ -940,7 +966,13 @@ class GuiApi:
             if not isinstance(merge, bool) or not isinstance(color, str):
                 raise ValueError("color= and merge= take one value for a single button.")
             return self._add_control(
-                GuiButtonHandle, False, text=text, label=label, color=color, icon=icon, **kwargs
+                GuiButtonHandle,
+                False,
+                text=text,
+                label=label,
+                color=color,
+                icon=icon,
+                **_options(kwargs, GuiInputOptions),
             )
         if icon is not None:
             raise ValueError("icon= is for a single button, not a row.")
@@ -952,7 +984,7 @@ class GuiApi:
             color=color,
             options=options,
             merge=merge,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     def add_upload_button(
@@ -969,7 +1001,11 @@ class GuiApi:
             mime_type: MIME type filter for the files offered.
         """
         return self._add_control(
-            GuiUploadButtonHandle, UploadedFile("", b""), text=text, mime_type=mime_type, **kwargs
+            GuiUploadButtonHandle,
+            UploadedFile("", b""),
+            text=text,
+            mime_type=mime_type,
+            **_options(kwargs, GuiButtonOptions),
         )
 
     def add_download_button(
@@ -994,9 +1030,16 @@ class GuiApi:
             filename: Name to save under; optional only for a path, whose
                 name is the default.
         """
-        attributes = {"_content": _file_content(content, filename), "_filename": filename}
+        attributes = {
+            "_content": _file_content(content, filename, GuiDownloadButtonHandle._factory),
+            "_filename": filename,
+        }
         return self._add_control(
-            GuiDownloadButtonHandle, False, text=text, attributes=attributes, **kwargs
+            GuiDownloadButtonHandle,
+            False,
+            text=text,
+            attributes=attributes,
+            **_options(kwargs, GuiButtonOptions),
         )
 
     def add_preview_button(
@@ -1028,7 +1071,7 @@ class GuiApi:
         """
         _validate_nonnegative_integer(max_bytes, "max_bytes")
         attributes = {
-            "_content": _file_content(content, filename),
+            "_content": _file_content(content, filename, GuiPreviewButtonHandle._factory),
             "_filename": filename,
             "_max_bytes": max_bytes,
         }
@@ -1038,7 +1081,7 @@ class GuiApi:
             text=text,
             _prefetch=True,
             attributes=attributes,
-            **kwargs,
+            **_options(kwargs, GuiButtonOptions),
         )
 
     def add_toggle(
@@ -1089,14 +1132,16 @@ class GuiApi:
             multiple=multiple,
             required=required,
             merge=merge,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     def add_checkbox(
         self, label: str, initial_value: bool, **kwargs: Unpack[GuiInputOptions]
     ) -> GuiCheckboxHandle:
         """Add a checkbox."""
-        return self._add_control(GuiCheckboxHandle, initial_value, label=label, **kwargs)
+        return self._add_control(
+            GuiCheckboxHandle, initial_value, label=label, **_options(kwargs, GuiInputOptions)
+        )
 
     def add_text(
         self,
@@ -1142,7 +1187,7 @@ class GuiApi:
             editable=editable,
             markdown=markdown,
             attributes={"_image_root": image_root},
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     @overload
@@ -1195,7 +1240,12 @@ class GuiApi:
             frozen: Fix the rows' number and order, and with a mark their text.
         """
         return self._add_control(
-            GuiListHandle, initial_value, label=label, mark=mark, frozen=frozen, **kwargs
+            GuiListHandle,
+            initial_value,
+            label=label,
+            mark=mark,
+            frozen=frozen,
+            **_options(kwargs, GuiInputOptions),
         )
 
     def add_number(
@@ -1225,7 +1275,7 @@ class GuiApi:
             step=step,
             min=min,
             max=max,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     @overload
@@ -1293,7 +1343,7 @@ class GuiApi:
             max=max,
             step=step,
             precision=precision,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     @overload
@@ -1342,7 +1392,7 @@ class GuiApi:
             label=label,
             options=options,
             searchable=searchable,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     def add_slider(
@@ -1357,12 +1407,15 @@ class GuiApi:
         show_value: bool = False,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiSliderHandle[IntOrFloat]:
-        """Add a slider.
+        """Add a slider. The min, max, step and initial value should have
+        matching types.
 
         Args:
             marks: Optional marks below the slider, each a number or a
                 ``(number, label)`` pair.
-            show_value: Whether to show an editable number box beside the slider.
+            show_value: Whether to show an editable number box beside the
+                slider. Off by default, which leaves the slider the row's full
+                width; the marks below it still name the range.
         """
         return self._add_control(
             GuiSliderHandle,
@@ -1374,7 +1427,7 @@ class GuiApi:
             precision=_compute_precision_digits(step),
             show_value=show_value,
             marks=marks,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     def add_multi_slider(
@@ -1413,7 +1466,7 @@ class GuiApi:
             precision=_compute_precision_digits(step),
             fixed_endpoints=fixed_endpoints,
             marks=marks,
-            **kwargs,
+            **_options(kwargs, GuiInputOptions),
         )
 
     @overload
@@ -1441,4 +1494,6 @@ class GuiApi:
             initial_value: Starting color, whose channel count the picker
                 keeps: integers in [0, 255], or floats in [0, 1] scaled to match.
         """
-        return self._add_control(GuiColorHandle, initial_value, label=label, **kwargs)
+        return self._add_control(
+            GuiColorHandle, initial_value, label=label, **_options(kwargs, GuiInputOptions)
+        )

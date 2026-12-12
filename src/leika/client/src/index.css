@@ -232,7 +232,6 @@
       [data-slot="button"],
       [data-slot="combobox-trigger"],
       [data-slot="popover-trigger"],
-      [data-slot="toggle"],
       [data-slot="toggle-group-item"]
     ) {
     @apply h-6;

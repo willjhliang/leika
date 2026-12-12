@@ -232,7 +232,11 @@ function ColorPicker({
           pointAt(event);
         }}
         onPointerMove={(event) => {
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          // Python may disable the picker mid-drag.
+          if (
+            !disabled &&
+            event.currentTarget.hasPointerCapture(event.pointerId)
+          ) {
             pointAt(event);
           }
         }}

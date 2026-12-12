@@ -61,6 +61,7 @@ def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server,
     gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
     for index in range(60):
         gui.add_checkbox(f"Control {index + 1}", initial_value=index % 2 == 0)
+    page.set_viewport_size({"width": 1440, "height": 900})
     open_leika(page, leika_server.url)
     panel = page.get_by_test_id("control-panel")
     expect(panel).to_have_attribute("data-leika-placement", layout)
@@ -73,7 +74,7 @@ def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server,
     if layout == "floating":
         bounds = box(panel)
         assert abs(bounds["y"] - 15.0) <= 0.5
-        assert bounds["height"] <= 700 - 30 + 0.5
+        assert bounds["height"] <= 900 - 30 + 0.5
     metrics = body.evaluate(SCROLL_METRICS)
     assert 0 < metrics["clientHeight"] < metrics["scrollHeight"], metrics
     expect(last).not_to_be_in_viewport()

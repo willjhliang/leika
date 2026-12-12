@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -79,6 +80,15 @@ def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
         assert rejected.value.response.status_code == 401
         with ws_connect(url, additional_headers=cookie) as websocket:
             assert websocket.protocol.close_code is None
+
+
+def test_the_login_page_reads_the_theme_the_client_stores() -> None:
+    client = Path(auth_module.__file__).parents[1] / "client" / "src" / "ClientSettings.ts"
+    settings = client.read_text()
+    key = re.search(r'CLIENT_SETTINGS_STORAGE_KEY = "([^"]+)"', settings)
+    assert key is not None and "darkMode: [null, true, false]" in settings
+    page = auth_module._LOGIN_PAGE.decode()
+    assert f'localStorage.getItem("{key[1]}")' in page and "stored.darkMode" in page
 
 
 def test_only_the_trusted_tunnel_gets_a_secure_cookie(tmp_path: Path) -> None:

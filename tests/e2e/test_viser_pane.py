@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 
 import numpy as np
-from playwright.sync_api import expect
+from playwright.sync_api import Route, expect
 
 import leika
 
@@ -37,6 +37,30 @@ def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
     handle.visible = True
     expect(iframe).to_be_visible()
     assert frame.evaluate("window.sceneMarker === document")
+    # Each new frame shows the overlay until its own load, even one back at
+    # the address an earlier frame loaded. Holding the frames' requests keeps
+    # them loading.
+    loading = pane.get_by_text("Loading viser…")
+    expect(loading).to_have_count(0)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        if route.request.frame.parent_frame is None:
+            route.continue_()
+        else:
+            held.append(route)
+
+    leika_page.route("**/*", hold)
+    handle.update(f"{leika_server.url}/other")
+    expect(iframe).to_have_attribute("src", f"{leika_server.url}/other")
+    expect(loading).to_be_visible()
+    handle.update(leika_server.url)
+    expect(iframe).to_have_attribute("src", f"{leika_server.url}/")
+    expect(loading).to_be_visible()
+    # Release the current frame; the replaced one's request went with it.
+    held[-1].continue_()
+    leika_page.unroute("**/*", hold)
+    expect(loading).to_have_count(0)
     handle.update(f"{leika_server.url}/other")
     expect(iframe).to_have_attribute("src", f"{leika_server.url}/other")
     # A server target is proxied through Leika's own origin.

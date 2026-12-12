@@ -411,7 +411,9 @@ class Server:
 
     def register_http_asset(self, path: Path) -> str:
         """Serve a file over HTTP, behind the server's password, and return its
-        root-relative URL, ``/leika-assets/<hash><suffix>``, cacheable forever.
+        root-relative URL, cacheable forever: ``/leika-assets/<hash><suffix>``,
+        or ``/leika-assets/<hash>-<width>x<height><suffix>`` for a PNG, JPEG,
+        GIF or WebP whose header declares its size.
 
         Browsers fetch heavy content, such as a document's images, faster this
         way than inside a message. The file is read once: later changes to it

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type ConnectionCounters,
   connectionRows,
+  connectionStats,
   emptyCounters,
   formatBytes,
   formatDuration,
@@ -128,4 +129,14 @@ describe("connectionRows", () => {
       Connected: "--",
     });
   });
+});
+
+it("counts each watcher's stop once", () => {
+  const stop = connectionStats.watch();
+  const other = connectionStats.watch();
+  stop();
+  stop();
+  expect(connectionStats.store.get().watchers).toBe(1);
+  other();
+  expect(connectionStats.store.get().watchers).toBe(0);
 });

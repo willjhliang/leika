@@ -239,6 +239,8 @@ Items marked breaking need call sites updated.
 - Dropdowns and popovers close on a click over an embedded scene.
 - Markdown: an image inside the label of an unfinished image, as in
   `![a ![b](c.png)](`, now shows its local file.
+- Password page: it follows the light or dark theme a viewer chose in
+  Settings; it read an older storage key, so it followed only the OS.
 
 ## 0.4.0 — 2026-08-19
 

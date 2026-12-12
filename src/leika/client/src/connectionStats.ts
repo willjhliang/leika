@@ -148,10 +148,16 @@ const store = createStore<{
 
 export const connectionStats = {
   store,
-  /** Start measuring, and return the function that stops. */
+  /** Start measuring, and return the function that stops; calling it again
+   * does nothing. */
   watch: (): (() => void) => {
     store.set((state) => ({ watchers: state.watchers + 1 }));
-    return () => store.set((state) => ({ watchers: state.watchers - 1 }));
+    let watching = true;
+    return () => {
+      if (!watching) return;
+      watching = false;
+      store.set((state) => ({ watchers: state.watchers - 1 }));
+    };
   },
   record: (counters: ConnectionCounters) =>
     store.set((state) => ({ latest: counters, previous: state.latest })),

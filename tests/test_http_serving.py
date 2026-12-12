@@ -4,7 +4,11 @@ import asyncio
 import gzip
 import hashlib
 import http.client
+import io
 import os
+import struct
+import warnings
+import zlib
 from pathlib import Path
 
 import pytest
@@ -114,6 +118,66 @@ def test_asset_names_carry_content_hash_picture_size_and_safe_suffix(
     odd.write_bytes(b"12345")
     with pytest.raises(ValueError, match="larger"):
         registry.register(odd)
+
+
+def _png_header(width: int, height: int, crc: int | None = None) -> bytes:
+    """A PNG signature and IHDR chunk, with its own CRC or the one given."""
+    ihdr = b"IHDR" + struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0)
+    crc = zlib.crc32(ihdr) if crc is None else crc
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + ihdr + struct.pack(">I", crc)
+
+
+def _encoded(format: str, **options: object) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (23, 45)).save(buffer, format=format, **options)
+    return buffer.getvalue()
+
+
+JPEG, GIF = _encoded("JPEG"), _encoded("GIF")
+
+
+@pytest.mark.parametrize(
+    ("content", "size"),
+    [
+        (_encoded("WEBP", lossless=True), (23, 45)),
+        # The frame header behind 40 KB of metadata, as EXIF often puts it.
+        (JPEG[:2] + b"\xff\xe1" + struct.pack(">H", 40_002) + bytes(40_000) + JPEG[2:], (23, 45)),
+        # A header is all a size needs, whatever follows it.
+        (JPEG[: JPEG.index(b"\xff\xc0") + 20], (23, 45)),
+        (_png_header(64, 32, crc=0), (64, 32)),
+        (b"GIF89a" + struct.pack("<HH", 12, 34), (12, 34)),
+        # Declared, not decoded: past Pillow's decompression-bomb limits.
+        (_png_header(10_000, 10_000), (10_000, 10_000)),
+        (_png_header(100_000, 100_000), (100_000, 100_000)),
+        (GIF[:6] + struct.pack("<HH", 0, 10) + GIF[10:], None),
+        (b"", None),
+        (_png_header(4, 4)[:20], None),
+        (b"\xff\xd8\xff\xd9", None),
+        (b"RIFF\x00\x00\x00\x00WEBPVP8 ", None),
+    ],
+    ids=[
+        "lossless-webp",
+        "jpeg-behind-metadata",
+        "jpeg-truncated-after-frame",
+        "png-bad-crc",
+        "bare-gif-header",
+        "100-mpx",
+        "10-gpx",
+        "zero-width",
+        "empty",
+        "truncated-png",
+        "jpeg-without-frame",
+        "webp-without-payload",
+    ],
+)
+def test_picture_sizes_are_read_from_the_header_alone(
+    tmp_path: Path, content: bytes, size: tuple[int, int] | None
+) -> None:
+    picture = tmp_path / "picture.bin"
+    picture.write_bytes(content)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert HttpAssetRegistry().register(picture).pixel_size == size
 
 
 def test_equal_assets_share_a_snapshot_and_the_oldest_are_evicted(
