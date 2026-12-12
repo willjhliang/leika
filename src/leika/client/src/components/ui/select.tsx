@@ -68,18 +68,14 @@ export function SelectContent({
   side,
   align,
   alignItemWithTrigger = true,
-  container,
   ...props
 }: SelectPrimitive.Popup.Props &
   Pick<
     SelectPrimitive.Positioner.Props,
     "align" | "side" | "alignItemWithTrigger"
-  > & {
-    /** Keep the popup inside a fullscreen element when one owns the trigger. */
-    container?: SelectPrimitive.Portal.Props["container"];
-  }) {
+  >) {
   return (
-    <SelectPrimitive.Portal container={container}>
+    <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner
         side={side}
         sideOffset={4}

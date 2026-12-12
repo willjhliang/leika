@@ -132,7 +132,7 @@ function ViserFrame({ src, title }: { src: string; title: string }) {
   );
 }
 
-/** A video and its controls, kept in step with its group's clock. */
+/** A video, kept in step with its group's clock, and a lone video's controls. */
 const VideoPane = React.memo(function VideoPane({
   pane,
 }: {
@@ -145,7 +145,6 @@ const VideoPane = React.memo(function VideoPane({
   const key = videoPlaybackKey(pane, pageId);
   const playback = viewer.videoPlayback.get(key);
   const ref = React.useRef<HTMLVideoElement>(null);
-  const playerRef = React.useRef<HTMLDivElement>(null);
   const [error, setError] = React.useState(false);
   const { paneId, props: options } = pane;
   // A player hidden behind another pane's zoom pauses like an offscreen one,
@@ -175,7 +174,7 @@ const VideoPane = React.memo(function VideoPane({
   }, [playback, paneId]);
   React.useEffect(() => sync.current(), [hiddenByZoom]);
   return (
-    <div ref={playerRef} className="group/video @container relative size-full">
+    <div className="group/video @container relative size-full">
       <video
         ref={ref}
         src={options._url}
@@ -187,13 +186,9 @@ const VideoPane = React.memo(function VideoPane({
         onLoadedData={() => setError(false)}
         className="block size-full bg-(--leika-media-background) object-contain"
       />
-      {options.controls && (
-        <PlaybackControls
-          playback={playback}
-          playerRef={playerRef}
-          label={options.title}
-          grouped={options.sync_group !== null}
-        />
+      {/* A group's bar is its `add_video_controls` row in the panel. */}
+      {options.controls && options.sync_group === null && (
+        <PlaybackControls playback={playback} label={options.title} overlay />
       )}
       {error && (
         <p role="alert" className="absolute inset-3">

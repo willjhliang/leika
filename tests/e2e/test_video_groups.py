@@ -58,11 +58,12 @@ def assert_fits(bar) -> None:
     assert geometry["gaps"] == pytest.approx([12] * len(geometry["gaps"]), abs=0.5)
 
 
-def test_shared_dock_controls_seek_step_rate_and_fullscreen(leika_page, leika_server):
+def test_shared_dock_controls_seek_step_and_rate(leika_page, leika_server):
     setup_group(leika_server)
     page = leika_page
     wait_for_videos(page, 4, "v.currentTime > .1 && !v.paused")
-    expect(page.get_by_role("button", name="Pause Camera 0", exact=True)).to_have_count(0)
+    # Members have no bar of their own; the panel's controls drive them.
+    expect(page.get_by_role("group", name="Camera 0 playback", exact=True)).to_have_count(0)
     page.get_by_role("button", name="Pause Playback", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
     seek = page.get_by_role("slider", name="Seek Playback", exact=True)
@@ -74,13 +75,7 @@ def test_shared_dock_controls_seek_step_rate_and_fullscreen(leika_page, leika_se
     page.get_by_role("combobox", name="Playback playback speed").click()
     page.get_by_role("option", name="2×", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.playbackRate === 2)")
-    page.get_by_role("button", name="Fullscreen Camera 0", exact=True).click()
-    page.wait_for_function("document.fullscreenElement !== null")
-    page.get_by_role("button", name="Next frame Camera 0", exact=True).click()
-    # Invisible fullscreen siblings retain the shared paused seek position.
-    page.wait_for_function(at_frame(6))
-    page.get_by_role("button", name="Exit fullscreen Camera 0", exact=True).click()
-    expect(seek).to_have_attribute("aria-valuenow", "0.6")
+    expect(seek).to_have_attribute("aria-valuenow", "0.5")
 
 
 def test_group_visibility_replacement_loop_and_client_isolation(leika_page, leika_server):

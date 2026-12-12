@@ -174,40 +174,6 @@ def test_video_touch_controls(leika_page, leika_server):
         context.close()
 
 
-def test_video_fullscreen_keeps_player_and_controls(leika_page, leika_server):
-    page = leika_page
-    leika_server.panes.add_video(CLIP, title="Task", autoplay=False)
-    video = page.locator("video")
-    bar = page.get_by_role("group", name="Task playback", exact=True)
-    fullscreen = page.get_by_role("button", name="Fullscreen Task", exact=True)
-    wait_for_video(page, "v.readyState >= 2")
-    video.evaluate("v => { window.originalVideo = v; v.currentTime = .5; }")
-    fullscreen.click()
-    wait_for_video(page, "document.fullscreenElement === v.parentElement")
-    assert video.evaluate(
-        "v => v === window.originalVideo && v.paused && Math.abs(v.currentTime - .5) < .01"
-    )
-    video.hover()
-    expect(bar).to_have_css("opacity", "1")
-    bar.hover()
-    expect(bar).to_have_css("opacity", "1")
-    page.get_by_role("combobox", name="Task playback speed", exact=True).click()
-    option = page.get_by_role("option", name="0.5×", exact=True)
-    expect(option).to_be_visible()
-    assert option.evaluate("e => document.fullscreenElement.contains(e)")
-    option.click()
-    wait_for_video(page, "v.playbackRate === .5")
-    page.get_by_role("button", name="Exit fullscreen Task", exact=True).click()
-    page.wait_for_function("document.fullscreenElement === null")
-    assert video.evaluate("v => v === window.originalVideo && v.paused && v.playbackRate === .5")
-    fullscreen.click()
-    page.wait_for_function("document.fullscreenElement !== null")
-    # A browser-initiated exit updates the button as well.
-    page.evaluate("document.exitFullscreen()")
-    expect(fullscreen).to_have_count(1)
-    assert video.evaluate("v => v === window.originalVideo && v.paused")
-
-
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("width", [1080, 720])
 def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
@@ -225,7 +191,7 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
     controls = [
         bar.get_by_role("button", name="Play Task 0", exact=True),
         bar.get_by_role("combobox"),
-        bar.get_by_role("button", name="Fullscreen Task 0", exact=True),
+        bar.get_by_role("button", name="Loop Task 0", exact=True),
     ]
     backgrounds = []
     for control in controls:
@@ -258,10 +224,7 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
             const text = time.getBoundingClientRect();
             const speedText = box('[data-slot="select-value"]');
             const loop = box('button[title="Loop"] svg');
-            const fullscreen = [...bar.querySelectorAll('button[data-slot="button"] svg')]
-                .at(-1).getBoundingClientRect();
             return [track.left - play.right, text.left - track.right,
-                speedText.left - text.right, loop.left - speedText.right,
-                fullscreen.left - loop.right];
+                speedText.left - text.right, loop.left - speedText.right];
         }""")
         assert gaps == pytest.approx([12] * len(gaps), abs=0.5), gaps

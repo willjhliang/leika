@@ -969,7 +969,7 @@ class _PaneAdder:
             autoplay: Start playing once loaded.
             loop: Restart at the end.
             muted: Mute the audio.
-            controls: Show the playback bar.
+            controls: Show the playback bar; a sync group's members have none.
             sync_group: Shared playback group, or None to play alone.
             fps: Source frame rate, which enables frame stepping; give every member
                 of a group the same rate.

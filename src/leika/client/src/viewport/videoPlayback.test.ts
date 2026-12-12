@@ -3,7 +3,7 @@ import { VideoPlayback } from "./videoPlayback";
 import type { ViewportVideoPane } from "./ViewportState";
 
 // Deterministic media: the browser suite exercises real decoding, seeking,
-// fullscreen, visibility and independent clients.
+// visibility and independent clients.
 class Media extends EventTarget {
   paused = true;
   readyState = 4;

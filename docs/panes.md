@@ -116,15 +116,15 @@ the browser fetches the media over HTTP, so no frames pass through Python or
 the websocket; serve collections larger than the HTTP asset cache from a media
 server and pass their URLs. A lone video's playback bar appears while the
 pointer is over the pane, and stays on touch devices: play and pause, seek,
-speed, loop and fullscreen, plus previous and next frame when `fps=` gives the
-frame rate. `controls=False` hides it. The same URL keeps the playback
+speed and loop, plus previous and next frame when `fps=` gives the frame rate.
+`controls=False` hides it. The same URL keeps the playback
 position; a different one starts a new player.
 
 ### Shared playback
 
 Videos that share a `sync_group` on the shown page play on one timeline in each
-browser, driven by {meth}`~leika.GuiApi.add_video_controls` and by the bar in a
-member's fullscreen view:
+browser, driven by {meth}`~leika.GuiApi.add_video_controls` rather than a bar
+of their own:
 
 ```python
 server.gui.add_video_controls(sync_group="episode")
