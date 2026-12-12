@@ -26,7 +26,6 @@ def plotly_json(figure: go.Figure, config: dict[str, Any] | None) -> str:
     template, or with Plotly's stock default, is sent without one, and takes the
     browser's light or dark template."""
     import plotly.graph_objects as go
-    from plotly.utils import PlotlyJSONEncoder
 
     if not isinstance(figure, go.Figure):
         raise TypeError("figure must be a plotly.graph_objects.Figure.")
@@ -36,7 +35,7 @@ def plotly_json(figure: go.Figure, config: dict[str, Any] | None) -> str:
         layout.pop("template", None)
     if config is not None:
         plot["config"] = config
-    return json.dumps(plot, cls=PlotlyJSONEncoder, separators=(",", ":"))
+    return _json(plot)
 
 
 def plotly_figure(source: str) -> go.Figure:
@@ -64,7 +63,6 @@ def plotly_theme_templates() -> str:
     colors set outright since Plotly derives them from the paper. A pane
     deepens the top margin in the browser, below its title row and mode bar."""
     import plotly.io as pio
-    from plotly.utils import PlotlyJSONEncoder
 
     def themed(name: str, ink: str) -> dict[str, Any]:
         template = pio.templates[name].to_plotly_json()
@@ -86,7 +84,21 @@ def plotly_theme_templates() -> str:
         "light": themed("plotly_white", "0,0,0"),
         "dark": themed("plotly_dark", "255,255,255"),
     }
-    return json.dumps(templates, cls=PlotlyJSONEncoder, separators=(",", ":"))
+    return _json(templates)
+
+
+def _json(value: Any) -> str:
+    """Compact JSON as Plotly's encoder writes it, with non-finite numbers as
+    null. That encoder parses and writes its output again whenever the text
+    holds "NaN" or "Infinity", which a large base64 array does by chance;
+    writing strictly first leaves that to a real non-finite number."""
+    from plotly.utils import PlotlyJSONEncoder
+
+    encoder = PlotlyJSONEncoder(separators=(",", ":"))
+    try:
+        return json.dumps(value, default=encoder.default, allow_nan=False, separators=(",", ":"))
+    except ValueError:
+        return encoder.encode(value)
 
 
 @functools.cache

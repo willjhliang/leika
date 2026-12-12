@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import struct
 import warnings
+import zlib
 from io import BytesIO
 from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from PIL import Image
+
+_FLOAT_BLOCK = 1 << 16
+"""Float values converted at a time, so a block stays in cache through its passes."""
 
 
 def colors_to_uint8(colors: np.ndarray) -> npt.NDArray[np.uint8]:
@@ -17,13 +22,20 @@ def colors_to_uint8(colors: np.ndarray) -> npt.NDArray[np.uint8]:
     if colors.dtype == np.uint8:
         return colors
     if np.issubdtype(colors.dtype, np.floating):
-        if not np.isfinite(colors).all():
-            raise ValueError("Image values must be finite.")
-        # Clip before scaling, so a large finite float16 saturates rather than
-        # overflowing during the multiplication.
-        scaled = np.clip(colors, 0, 1)
-        np.multiply(scaled, 255.0, out=scaled)
-        return scaled.astype(np.uint8)
+        values = colors.reshape(-1)
+        result = np.empty(values.size, np.uint8)
+        scaled = np.empty(min(values.size, _FLOAT_BLOCK), colors.dtype)
+        for start in range(0, values.size, _FLOAT_BLOCK):
+            block = values[start : start + _FLOAT_BLOCK]
+            if not np.isfinite(block).all():
+                raise ValueError("Image values must be finite.")
+            part = scaled[: block.size]
+            # Clip before scaling, so a large finite float16 saturates rather
+            # than overflowing during the multiplication.
+            np.clip(block, 0, 1, out=part)
+            np.multiply(part, 255.0, out=part)
+            result[start : start + block.size] = part
+        return result.reshape(colors.shape)
     if np.issubdtype(colors.dtype, np.integer):
         return np.clip(colors, 0, 255).astype(np.uint8)
     raise TypeError("Image values must use an integer or floating dtype.")
@@ -54,15 +66,47 @@ def prepare_image(
     alpha = snapshot.shape[2] == 4
     resolved: Literal["jpeg", "png"] = ("png" if alpha else "jpeg") if format == "auto" else format
     pixels = colors_to_uint8(snapshot)
+    if resolved == "png":
+        return snapshot, resolved, _png(pixels)
+    if alpha:
+        warnings.warn("Encoding an RGBA image as JPEG discards its alpha channel.", stacklevel=3)
     output = BytesIO()
-    if resolved == "jpeg":
-        if alpha:
-            warnings.warn(
-                "Encoding an RGBA image as JPEG discards its alpha channel.", stacklevel=3
-            )
-        quality = 85 if jpeg_quality is None else jpeg_quality
-        Image.fromarray(pixels[..., :3]).save(output, format="JPEG", quality=quality)
-    else:
-        # Fast compression: panes stream frames, and size matters less than time.
-        Image.fromarray(pixels).save(output, format="PNG", compress_level=1)
+    quality = 85 if jpeg_quality is None else jpeg_quality
+    Image.fromarray(pixels[..., :3]).save(output, format="JPEG", quality=quality)
     return snapshot, resolved, output.getvalue()
+
+
+_PNG_CHUNK_BYTES = 1 << 30
+"""The most image data in one chunk, under the format's limit of 2**31 - 1."""
+
+
+def _png(pixels: npt.NDArray[np.uint8]) -> bytes:
+    """Encode RGB or RGBA pixels as PNG, for speed: each row stored as its
+    difference from the row above (PNG's "Up" filter), deflated at zlib's
+    fastest level. Pillow picks a filter per row by trying several, which
+    costs as much as the compression and seldom makes a smaller file."""
+    height, width, channels = pixels.shape
+    rows = pixels.reshape(height, width * channels)
+    filtered = np.empty((height, width * channels + 1), np.uint8)
+    filtered[:, 0] = 2  # Up; above the first row is a row of zeros.
+    filtered[0, 1:] = rows[0]
+    np.subtract(rows[1:], rows[:-1], out=filtered[1:, 1:])
+    data = zlib.compress(filtered, 1)
+    header = struct.pack(">IIBBBBB", width, height, 8, 6 if channels == 4 else 2, 0, 0, 0)
+    chunks = [
+        (b"IHDR", header),
+        *(
+            (b"IDAT", data[at : at + _PNG_CHUNK_BYTES])
+            for at in range(0, len(data), _PNG_CHUNK_BYTES)
+        ),
+        (b"IEND", b""),
+    ]
+    parts = [b"\x89PNG\r\n\x1a\n"]
+    for tag, body in chunks:
+        parts += (
+            struct.pack(">I", len(body)),
+            tag,
+            body,
+            struct.pack(">I", zlib.crc32(body, zlib.crc32(tag))),
+        )
+    return b"".join(parts)

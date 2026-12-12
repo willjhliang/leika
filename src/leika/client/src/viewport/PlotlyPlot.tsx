@@ -3,7 +3,12 @@ import { usePlotlyRenderer } from "../hooks/usePlotlyRenderer";
 import { useColorScheme } from "../hooks/useColorScheme";
 import { useElementSize } from "../hooks/useElementSize";
 import { cn } from "../lib/utils";
-import { type PlotlyFigure, plotlyFigure } from "./plotlyPayload";
+import {
+  type PlotlyFigure,
+  parseFigure,
+  type ThemeTemplates,
+  themedFigure,
+} from "./plotlyPayload";
 
 /** How long a box must hold a size before the plot lays out to it, as in
  * Plotly's own resize handling. */
@@ -111,15 +116,21 @@ export const PlotlyPlot = React.memo(function PlotlyPlot({
   const height = aspect === undefined ? boxHeight : width / aspect;
   const colorScheme = useColorScheme();
   const [paneTop, setPaneTop] = React.useState(PANE_TOP_MARGIN);
+  // Parsed once each: a new margin, theme or size draws the same data.
+  const parsed = React.useMemo(() => parseFigure(figureJson), [figureJson]);
+  const templates = React.useMemo(
+    () => JSON.parse(themeTemplates) as ThemeTemplates,
+    [themeTemplates],
+  );
   const barred = React.useMemo(
     () =>
-      plotlyFigure(
-        figureJson,
-        themeTemplates,
+      themedFigure(
+        parsed,
+        templates,
         colorScheme,
         inPane ? paneTop : undefined,
       ),
-    [figureJson, themeTemplates, colorScheme, inPane, paneTop],
+    [parsed, templates, colorScheme, inPane, paneTop],
   );
   const short =
     inPane &&
@@ -127,14 +138,14 @@ export const PlotlyPlot = React.memo(function PlotlyPlot({
     plotRoom(barred, width, height).height < USABLE_PLOT;
   const figure = React.useMemo(() => {
     if (!short) return barred;
-    const bare = plotlyFigure(
-      figureJson,
-      themeTemplates,
+    const bare = themedFigure(
+      parsed,
+      templates,
       colorScheme,
       PANE_TITLE_MARGIN,
     );
     return { ...bare, config: { ...bare.config, displayModeBar: false } };
-  }, [short, barred, figureJson, themeTemplates, colorScheme]);
+  }, [short, barred, parsed, templates, colorScheme]);
   const room = plotRoom(figure, width, height);
   const fits = room.width >= LEAST_PLOT && room.height >= LEAST_PLOT;
   const request = React.useMemo(

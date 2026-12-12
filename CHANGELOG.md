@@ -228,6 +228,12 @@ Items marked breaking need call sites updated.
   on the first streamed preview and then kept by the browser's cache (behind
   a password nothing is stored), so a reverse proxy in front of Leika must
   forward `assets/` too.
+- Streaming: PNG images (RGBA, or `format="png"`) encode about twice as fast,
+  so a 640x480 RGBA stream keeps up with 30 Hz (from about 19 fps), and
+  float images convert to 8-bit with about a third less Python time per
+  frame. Plotly panes and plots decode their NumPy arrays once, so a resize,
+  theme or margin change redraws a large figure several times faster, and
+  large figures serialize up to twice as fast in Python.
 - Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
   time and its frame steps hold their space before their content arrives, and
   numbers in the panel, its popups and modals use tabular figures, so nothing

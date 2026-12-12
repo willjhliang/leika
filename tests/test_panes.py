@@ -584,6 +584,25 @@ def test_gui_plots_and_panes_share_theme_template_handling(server: leika.Server)
     assert gui_themed._plotly_json_str == pane_themed._plotly_json_str
 
 
+@pytest.mark.plotly
+def test_plotly_json_is_what_plotlys_encoder_writes() -> None:
+    go = pytest.importorskip("plotly.graph_objects")
+    from plotly.utils import PlotlyJSONEncoder
+
+    from leika._plotly import plotly_json
+
+    # Bytes whose base64 spells "NaN", and real non-finite numbers, written as null.
+    spelled = go.Figure(go.Scatter(y=np.array([0x35, 0xA3, 0x40], np.uint8)))
+    nonfinite = go.Figure(go.Scatter(y=[1.0, float("nan"), -float("inf")]))
+    for figure in (spelled, nonfinite):
+        plot = figure.to_dict()
+        del plot["layout"]["template"]
+        expected = json.dumps(plot, cls=PlotlyJSONEncoder, separators=(",", ":"))
+        assert plotly_json(figure, None) == expected
+    assert '"bdata":"NaNA"' in plotly_json(spelled, None)
+    assert json.loads(plotly_json(nonfinite, None))["data"][0]["y"] == [1.0, None, None]
+
+
 def _server_at(port: Any) -> SimpleNamespace:
     return SimpleNamespace(get_port=lambda: port, get_host=str)
 

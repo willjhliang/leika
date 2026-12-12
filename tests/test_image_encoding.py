@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import warnings
+import zlib
 from io import BytesIO
 from typing import Any, cast
 
@@ -79,3 +80,33 @@ def test_float_normalization_preserves_values_and_caller_storage(dtype: Any) -> 
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(source, before)
     assert not np.shares_memory(result, source)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_float_normalization_spans_blocks_and_refuses_any_non_finite_value(bad: float) -> None:
+    from leika._image_encoding import _FLOAT_BLOCK, colors_to_uint8
+
+    source = np.linspace(-0.5, 1.5, 3 * (2 * _FLOAT_BLOCK + 7), dtype=np.float64).reshape(-1, 1, 3)
+    expected = (np.clip(source, 0, 1) * 255.0).astype(np.uint8)
+    np.testing.assert_array_equal(colors_to_uint8(source), expected)
+    source[-1, 0, 2] = bad
+    with pytest.raises(ValueError, match="finite"):
+        colors_to_uint8(source)
+
+
+@pytest.mark.parametrize("shape", [(1, 1, 3), (1, 7, 4), (9, 1, 3), (31, 17, 4), (64, 48, 3)])
+def test_png_decodes_to_the_exact_pixels(shape: tuple[int, int, int]) -> None:
+    pixels = np.random.default_rng(sum(shape)).integers(0, 256, shape, dtype=np.uint8)
+    _, image_format, payload = prepare_image(pixels, "png", None)
+    assert image_format == "png"
+    with Image.open(BytesIO(payload)) as decoded:
+        assert decoded.mode == ("RGBA" if shape[2] == 4 else "RGB")
+        np.testing.assert_array_equal(np.asarray(decoded), pixels)
+    at, tags = 8, []
+    while at < len(payload):
+        length = int.from_bytes(payload[at : at + 4], "big")
+        chunk = payload[at + 4 : at + 8 + length]
+        assert payload[at + 8 + length : at + 12 + length] == zlib.crc32(chunk).to_bytes(4, "big")
+        tags.append(chunk[:4])
+        at += 12 + length
+    assert tags == [b"IHDR", b"IDAT", b"IEND"]
