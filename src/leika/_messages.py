@@ -430,10 +430,11 @@ class GuiRemoveMessage(
 
 
 @dataclasses.dataclass
-class RunJavascriptMessage(Message):
-    """Run JavaScript on the client; used to load Plotly's runtime."""
+class PlotlyRuntimeMessage(Message):
+    """Where the server serves Plotly's browser runtime, which a client loads
+    when it first draws a plot."""
 
-    source: str
+    url: str
 
 
 @dataclasses.dataclass

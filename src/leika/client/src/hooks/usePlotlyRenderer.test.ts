@@ -20,17 +20,23 @@ const request = (): PlotlyRenderRequest => ({
 });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** A fresh module, so the runtime has not loaded yet. */
+type Script = { src: string; onload(): void; onerror(): void };
+
+/** A fresh module, so the runtime has not loaded yet. The scripts it adds to
+ * the page wait in `scripts` for a test to load them. */
 async function load() {
   vi.resetModules();
-  vi.stubGlobal("document", { createElement: fakeElement });
+  const scripts: Script[] = [];
+  vi.stubGlobal("document", {
+    createElement: fakeElement,
+    head: { append: (script: Script) => scripts.push(script) },
+  });
   vi.stubGlobal("window", {});
-  return import("./usePlotlyRenderer");
+  return { ...(await import("./usePlotlyRenderer")), scripts };
 }
 
-/** Install a Plotly whose `react()` calls settle only when a test says so. */
-async function loadWithRuntime() {
-  const module = await load();
+/** A Plotly whose `react()` calls settle only when a test says so. */
+function fakePlotly() {
   const renders: (PromiseWithResolvers<void> & { node: unknown })[] = [];
   const plotly = {
     react: vi.fn((node: unknown) => {
@@ -39,9 +45,24 @@ async function loadWithRuntime() {
     }),
     purge: vi.fn(),
   };
+  return { plotly, renders };
+}
+
+/** Run a script the page added, as if it had loaded and installed `plotly`. */
+function install(script: Script, plotly: object) {
   vi.stubGlobal("window", { Plotly: plotly });
-  // A replay after a reconnect must not rerun the script.
-  module.runPlotlyBootstrap("throw new Error('ran again');");
+  script.onload();
+}
+
+/** A module whose runtime loads as soon as a plot asks for it. */
+async function loadWithRuntime() {
+  const module = await load();
+  const { plotly, renders } = fakePlotly();
+  module.setPlotlyRuntimeUrl("ws://leika.test", "/leika-assets/plotly.js");
+  vi.stubGlobal("document", {
+    createElement: fakeElement,
+    head: { append: (script: Script) => install(script, plotly) },
+  });
   return { ...module, plotly, renders };
 }
 
@@ -157,8 +178,76 @@ it("reports a failure of the current render", async () => {
   });
 });
 
-it("reports a runtime missing after 10 s, then renders once a script installs it", async () => {
-  const { runPlotlyBootstrap, renderPlotly } = await load();
+it("loads Plotly once, from the server's root, when the first plot draws", async () => {
+  const { setPlotlyRuntimeUrl, renderPlotly, scripts } = await load();
+  const { plotly } = fakePlotly();
+  setPlotlyRuntimeUrl("wss://lab.test/user/proxy/8080", "/leika-assets/p.js");
+  await flush();
+  expect(scripts).toEqual([]);
+
+  const roots = [fakeElement(), fakeElement()];
+  for (const root of roots)
+    renderPlotly(asDiv(root), { current: null }, request(), vi.fn());
+  await flush();
+  expect(scripts.map((script) => script.src)).toEqual([
+    "https://lab.test/user/proxy/8080/leika-assets/p.js",
+  ]);
+  install(scripts[0], plotly);
+  await flush();
+  expect(plotly.react).toHaveBeenCalledTimes(2);
+
+  // A reconnect names the script again, and later plots reuse the load.
+  setPlotlyRuntimeUrl("wss://lab.test/user/proxy/8080", "/leika-assets/p.js");
+  renderPlotly(asDiv(fakeElement()), { current: null }, request(), vi.fn());
+  await flush();
+  expect(scripts).toHaveLength(1);
+  expect(plotly.react).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  ["ws://127.0.0.1:8080", "http://127.0.0.1:8080/leika-assets/p.js"],
+  ["ws://127.0.0.1:8080/index.html", "http://127.0.0.1:8080/leika-assets/p.js"],
+  [
+    "wss://lab.test/proxy/8080/",
+    "https://lab.test/proxy/8080/leika-assets/p.js",
+  ],
+])("loads the script of the server at %s from %s", async (server, url) => {
+  const { setPlotlyRuntimeUrl, renderPlotly, scripts } = await load();
+  setPlotlyRuntimeUrl(server, "/leika-assets/p.js");
+  renderPlotly(asDiv(fakeElement()), { current: null }, request(), vi.fn());
+  await flush();
+  expect(scripts.map((script) => script.src)).toEqual([url]);
+});
+
+it("reports a failed load at once, and the next plot loads it again", async () => {
+  const { setPlotlyRuntimeUrl, renderPlotly, scripts } = await load();
+  const { plotly } = fakePlotly();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  setPlotlyRuntimeUrl("ws://leika.test", "/leika-assets/p.js");
+  const setFailure = vi.fn();
+  const current = request();
+  renderPlotly(asDiv(fakeElement()), { current: null }, current, setFailure);
+  await flush();
+  scripts[0].onerror();
+  await flush();
+  expect(setFailure).toHaveBeenCalledExactlyOnceWith({
+    request: current,
+    message: "Plotly failed to load. See the browser console for details.",
+  });
+
+  const root = fakeElement();
+  renderPlotly(asDiv(root), { current: null }, current, setFailure);
+  await flush();
+  expect(scripts).toHaveLength(2);
+  install(scripts[1], plotly);
+  await flush();
+  expect(root.children).toHaveLength(1);
+  expect(setFailure).toHaveBeenLastCalledWith(null);
+});
+
+it("reports a runtime missing after 10 s, then renders once it loads", async () => {
+  const { setPlotlyRuntimeUrl, renderPlotly, scripts } = await load();
+  const { plotly } = fakePlotly();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.useFakeTimers();
   const root = fakeElement();
@@ -175,10 +264,10 @@ it("reports a runtime missing after 10 s, then renders once a script installs it
   });
 
   vi.useRealTimers();
-  runPlotlyBootstrap("window.other = true;");
+  setPlotlyRuntimeUrl("ws://leika.test", "/leika-assets/p.js");
   await flush();
   expect(root.children).toHaveLength(0);
-  runPlotlyBootstrap("window.Plotly = { react() {}, purge() {} };");
+  install(scripts[0], plotly);
   await flush();
   expect(root.children).toHaveLength(1);
   expect(setFailure).toHaveBeenLastCalledWith(null);

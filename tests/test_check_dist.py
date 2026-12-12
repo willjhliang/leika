@@ -15,7 +15,10 @@ NOTICES = [
 ]
 CLIENT = [
     "leika/client/build/index.html",
-    "leika/client/build/assets/markdownPreviewWorker-Ab_1-2.js",
+    "leika/client/build/assets/index-Ab_1-2.js",
+    "leika/client/build/assets/index-Ab_1-2.css",
+    "leika/client/build/assets/index-Ab_1-2.js.br",
+    "leika/client/build/assets/geist-latin-ext-wght-normal-Ab_1-2.woff2",
     "leika/client/build/THIRD_PARTY_NOTICES.txt",
 ]
 
@@ -49,6 +52,9 @@ def test_missing_bundle_and_client_sources_fail(
     output = capsys.readouterr().out
     assert "is missing leika/client/build/index.html" in output
     assert "is missing leika/client/build/assets/*.js" in output
+    assert "is missing leika/client/build/assets/*.css" in output
+    assert "is missing leika/client/build/assets/*.br" in output
+    assert "is missing leika/client/build/assets/*.woff2" in output
     assert "should not contain leika/client/src/App.tsx" in output
     assert "is missing src/leika/client/build/index.html" in output
     assert "is missing src/leika/client/build/assets/*.js" in output

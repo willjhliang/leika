@@ -1650,27 +1650,32 @@ def test_elements_are_registered_as_they_are_published_complete(
     server.gui.add_modal("Modal")
     server.gui.add_image(np.zeros((4, 6, 3), dtype=np.uint8), label="Frame")
     server.gui.add_plotly(plotly.Figure(), aspect=2.0)
-    created = [m for m in sent if not isinstance(m, _messages.RunJavascriptMessage)]
+    created = [m for m in sent if not isinstance(m, _messages.PlotlyRuntimeMessage)]
     assert [m.uuid for m in created] == list(server.gui._handles)
     image, plot = created[-2:]
     assert (bool(image.props._data), image.props._format) == (True, "jpeg")
     assert (plot.props.aspect, plot.props._plotly_json_str[0]) == (2.0, "{")
 
 
-def test_plotly_runtime_is_queued_once_for_every_scope(server: leika.Server) -> None:
+def test_plotly_runtime_is_served_and_named_once_for_every_scope(server: leika.Server) -> None:
     plotly = pytest.importorskip("plotly.graph_objects")
     queued: list[Any] = []
     client = _client(server, 101, queued)
 
     def runtimes() -> list[Any]:
-        return [m for m in _queued(server) if isinstance(m, _messages.RunJavascriptMessage)]
+        return [m for m in _queued(server) if isinstance(m, _messages.PlotlyRuntimeMessage)]
 
     assert runtimes() == []
     client.gui.add_plotly(plotly.Figure())
     server.gui.add_plotly(plotly.Figure())
     server.panes.add_plotly(plotly.Figure(), pane_id="plotly-runtime-test")
-    assert len(runtimes()) == 1 and "Plotly" in runtimes()[0].source
-    assert not any(isinstance(m, _messages.RunJavascriptMessage) for m in queued)
+    assert len(runtimes()) == 1
+    assert not any(isinstance(m, _messages.PlotlyRuntimeMessage) for m in queued)
+    # The URL names Plotly's script, pinned beyond the asset cache's evictions.
+    registry = server._websock_server._http_asset_registry
+    snapshot = registry.get(runtimes()[0].url.removeprefix("/leika-assets/"))
+    assert snapshot is not None and b"plotly" in snapshot.content[:2000].lower()
+    assert snapshot.gzipped is not None
 
 
 @pytest.mark.parametrize(

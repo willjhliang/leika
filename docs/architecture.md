@@ -2,11 +2,15 @@
 
 This page records the design decisions behind Leika and their reasons, for
 contributors. Leika is one Python server and one generated React client: a
-single-file page, and the Markdown preview's worker, which loads only when a
-streamed preview first needs it. HTTP serves both from memory with precomputed
-gzip copies: the page revalidated by its ETag, and the worker cached for good
-under a content-hashed name, so a page only ever starts the worker built with
-it. One websocket carries typed MessagePack messages both ways; each server
+small page and the files it loads, its script, stylesheet and fonts, and the
+Markdown preview's worker, which loads only when a streamed preview first needs
+it. HTTP serves them from memory, the text compressed: as the Brotli copies the
+build writes beside the scripts and stylesheet for a browser that accepts
+Brotli, else gzipped once. The page is revalidated by its ETag, and each file
+is cached for good under a content-hashed name, so a page only ever loads the
+files built with it, and a revisit loads none of them again. The stylesheet carries Geist's Latin subset,
+so the first paint has it; the browser fetches another subset only when text
+needs it. One websocket carries typed MessagePack messages both ways; each server
 frame is a zstd-compressed batch.
 
 The client offers a protocol fingerprint, a hash of the package version and the
@@ -111,8 +115,11 @@ Synchronous callbacks and deferred file transfers share one 32-thread pool.
 Image and Plotly preparation is shared by GUI controls and panes and depends on
 neither. GUI plots and Plotly panes share one serializer, which stores a
 figure's JSON and a private copy of its config, so the getter rebuilds an
-independent figure. The first figure queues Plotly's browser runtime once, as a
-retained message.
+independent figure. The first figure serves Plotly's browser runtime as a
+pinned HTTP asset, outside the asset cache's evictions and gzipped, and queues
+its URL once as a retained message. A browser loads the script only when it
+first draws a plot, so a page that shows none never fetches it, and the HTTP
+cache keeps it across visits.
 
 In the browser, `createGuiState()` and `createViewportState()` build complete
 GUI and viewport sessions without React, so tests drive the same actions and

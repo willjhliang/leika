@@ -20,14 +20,16 @@ lists them.
 
 ## Building the client
 
-The server serves the single-file page `src/leika/client/build/index.html` and
-the Markdown preview's worker, which the page loads on demand from
-`build/assets/` under a content-hashed name. In a source checkout, a server
+The server serves the page `src/leika/client/build/index.html` and the files it
+loads from `build/assets/` under content-hashed names: its script, stylesheet
+and fonts, and the Markdown preview's worker, each script and stylesheet with
+a Brotli copy beside it. In a source checkout, a server
 rebuilds the client before starting when an output is missing or its sources
 changed since the last build, and `make build-client` does the same
 explicitly. A build runs `npm ci` when `package-lock.json` changed since the
 last install, then `npm run build`, and records a hash of the sources in
-`build/.leika-sources`. The Hatch build hook puts the built client, without
+`build/.leika-sources`, with their sizes and modification times, so a later
+check reads the sources only when those changed. The Hatch build hook puts the built client, without
 its sources, into every sdist and wheel, so an installed package never
 rebuilds.
 

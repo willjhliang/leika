@@ -79,6 +79,9 @@ exclude = ["/src/leika/client"]
 artifacts = [
   "/src/leika/client/build/index.html",
   "/src/leika/client/build/assets/*.js",
+  "/src/leika/client/build/assets/*.css",
+  "/src/leika/client/build/assets/*.br",
+  "/src/leika/client/build/assets/*.woff2",
   "/src/leika/client/build/THIRD_PARTY_NOTICES.txt",
 ]
 

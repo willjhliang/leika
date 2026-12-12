@@ -216,9 +216,9 @@ class WebsockServer(WebsockMessageHandler):
         """Trust forwarded origin metadata only for one exact proxy hostname."""
         self._http_policy.trust_proxy_host(host)
 
-    def register_http_asset(self, path: Path) -> HttpAsset:
+    def register_http_asset(self, path: Path, *, pinned: bool = False) -> HttpAsset:
         """Serve an immutable snapshot of one file under its content hash."""
-        return self._http_asset_registry.register(path)
+        return self._http_asset_registry.register(path, pinned=pinned)
 
     def start(self) -> None:
         """Start the one-shot server thread and wait until it is listening."""

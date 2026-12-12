@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -71,6 +73,32 @@ def test_build_installs_only_when_the_lockfile_changes(client: Path, npm: list) 
     (client / "package-lock.json").write_text('{"lockfileVersion": 3}')
     autobuild.build_client()
     assert [call[0] for call in npm] == ["ci", "run", "run", "ci", "run"]
+
+
+def test_a_check_reads_the_sources_only_once_their_stats_change(
+    client: Path, npm: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settled = time.time() - 60
+    source = client / "src/app.ts"
+    for path in (source, client / "package-lock.json"):
+        os.utime(path, (settled, settled))
+    autobuild.build_client()
+    hashed: list[int] = []
+    source_hash = autobuild._source_hash
+    monkeypatch.setattr(
+        autobuild, "_source_hash", lambda sources: hashed.append(1) or source_hash(sources)
+    )
+    assert autobuild.is_current() and autobuild.is_current()
+    assert hashed == []
+
+    # A new modification time sends the next check to the content, once.
+    os.utime(source, (settled + 1, settled + 1))
+    assert autobuild.is_current() and autobuild.is_current()
+    assert len(hashed) == 1
+    # An edit just made is read on every check, as its time may not change.
+    source.write_text("export const value = 2;\n")
+    assert not autobuild.is_current() and not autobuild.is_current()
+    assert len(hashed) == 3
 
 
 @pytest.mark.parametrize("output", ["index.html", "assets"])

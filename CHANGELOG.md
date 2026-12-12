@@ -223,11 +223,19 @@ Items marked breaking need call sites updated.
 - Corners: every rounded corner is a squircle in Chromium-based browsers, so
   pills are continuous capsules; circles stay round, and other browsers keep
   round corners.
-- Page size: the page loads about 117 KB (19%) less gzipped. The Markdown
-  preview's worker is its own file under `assets/` beside the page, fetched
-  on the first streamed preview and then kept by the browser's cache (behind
-  a password nothing is stored), so a reverse proxy in front of Leika must
-  forward `assets/` too.
+- Loading: the client is a small page plus a script, stylesheet and fonts
+  under content-hashed names in `assets/` beside it, which the browser's
+  cache keeps (behind a password nothing is stored), so a revisit downloads
+  only the page. A reverse proxy in front of Leika must forward `assets/`
+  too, and a path prefix needs its trailing slash. Geist's Cyrillic,
+  Vietnamese and extended-Latin subsets load only when text needs them, and
+  the Markdown preview's worker on the first streamed preview. Browsers that
+  accept Brotli (localhost and HTTPS) get the script and stylesheet 17%
+  smaller. A first visit downloads about 385 KB instead of 625 KB.
+- Plotly: a browser loads Plotly's runtime from a cached URL when it first
+  draws a plot, instead of receiving all 4.85 MB in every connection's
+  replay, so a page with no plot on screen is ready several times sooner
+  (the showcase at 4x CPU throttling: 4.8 s to 0.9 s).
 - Streaming: PNG images (RGBA, or `format="png"`) encode about twice as fast,
   so a 640x480 RGBA stream keeps up with 30 Hz (from about 19 fps), and
   float images convert to 8-bit with about a third less Python time per
@@ -374,8 +382,9 @@ Items marked breaking need call sites updated.
   browsers and CDNs.
 - Build: the `leika-build-client` console script and the `LEIKA_CLIENT_BUILD`
   environment variable are removed. A source checkout still rebuilds the
-  browser client when its sources change, and `make build-client` builds it
-  explicitly. Building needs `npm` on `PATH`; Leika no longer downloads Node.
+  browser client when its sources change, judged first by their sizes and
+  modification times, so a server starts without reading them all, and
+  `make build-client` builds it explicitly. Building needs `npm` on `PATH`; Leika no longer downloads Node.
   The sdist now carries the built client instead of its TypeScript sources,
   and no longer includes the documentation; change the client from a git
   checkout.

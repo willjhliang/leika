@@ -169,9 +169,9 @@ def test_peer_close_cancels_blocked_work_and_runs_disconnect(
         with _connect(server) as websocket:
             if blocked == "failing connect callback":
                 # A failed connect callback is reported; the connection stays live.
-                assert server.queue_message(_messages.RunJavascriptMessage("still live"))
+                assert server.queue_message(_messages.PlotlyRuntimeMessage("still live"))
                 server.flush()
-                assert _decode_frame(websocket.recv(timeout=2))[-1]["source"] == "still live"
+                assert _decode_frame(websocket.recv(timeout=2))[-1]["url"] == "still live"
             else:
                 websocket.send(_ping())
                 assert started.wait(2)
@@ -226,9 +226,9 @@ def test_bad_input_closes_only_its_connection(
             assert _close_code(websocket)[0] == expected_code
 
             # The listener and every other connection stay healthy.
-            assert server.queue_message(_messages.RunJavascriptMessage("after"))
+            assert server.queue_message(_messages.PlotlyRuntimeMessage("after"))
             server.flush()
-            assert _decode_frame(healthy.recv(timeout=2))[-1]["source"] == "after"
+            assert _decode_frame(healthy.recv(timeout=2))[-1]["url"] == "after"
         assert _admitted(server)
     assert "Traceback" not in capsys.readouterr().err
 
@@ -314,7 +314,7 @@ async def test_closed_connection_refuses_state_messages() -> None:
     connection = WebsockClientConnection(
         ClientId(1), local, AsyncMessageBuffer(loop, persistent_messages=True)
     )
-    message = _messages.RunJavascriptMessage("state")
+    message = _messages.PlotlyRuntimeMessage("state")
     with connection.atomic():
         assert local.atomic_counter == 1
         connection.queue_messages_or_raise([message])

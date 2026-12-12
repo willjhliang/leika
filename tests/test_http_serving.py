@@ -124,33 +124,52 @@ def test_only_the_index_routes_serve_the_client_page(tmp_path: Path) -> None:
         assert http_get(server._port, "/")[0] == 404
 
 
-def test_the_pages_own_scripts_are_served_beside_it_gzipped_and_cached_for_good(
+def test_the_pages_own_files_are_served_beside_it_cached_for_good_and_text_compressed(
     tmp_path: Path,
 ) -> None:
     index = tmp_path / "index.html"
     index.write_bytes(b"page")
     (tmp_path / "assets").mkdir()
-    payload = b"self.onmessage = () => {};\n" * 200
-    (tmp_path / "assets/worker-Ab_1-2.js").write_bytes(payload)
+    files = {
+        "/assets/index-Ab_1-2.js": (b"self.onmessage = () => {};\n" * 200, "text/javascript"),
+        "/assets/index-Ab_1-2.css": (b"body { margin: 0 }\n" * 200, "text/css"),
+        "/assets/font-Ab_1-2.woff2": (b"wOF2" + bytes(range(256)) * 8, "font/woff2"),
+    }
+    for path, (payload, _) in files.items():
+        (tmp_path / path[1:]).write_bytes(payload)
+    brotli = b"the build's Brotli copy"
+    (tmp_path / "assets/index-Ab_1-2.js.br").write_bytes(brotli)
     (tmp_path / "assets/notes.txt").write_bytes(b"never served")
     (tmp_path / "secret.js").write_bytes(b"never served")
     with serving(index_html=index) as server:
-        path = "/assets/worker-Ab_1-2.js"
-        for encoding in ("identity", "gzip"):
-            status, headers, body = http_get(server._port, path, {"Accept-Encoding": encoding})
-            gzipped = headers.get("content-encoding") == "gzip"
-            assert (status, gzipped) == (200, encoding == "gzip")
-            assert (gzip.decompress(body) if gzipped else body) == payload
-            assert headers["content-type"] == "text/javascript; charset=utf-8"
-            assert headers["cache-control"] == "private, max-age=31536000, immutable"
-            assert headers["vary"] == "Accept-Encoding"
+        for path, (payload, media_type) in files.items():
+            text = media_type.startswith("text/")
+            for encoding in ("identity", "gzip"):
+                status, headers, body = http_get(server._port, path, {"Accept-Encoding": encoding})
+                gzipped = headers.get("content-encoding") == "gzip"
+                # A font is compressed already.
+                assert (status, gzipped) == (200, text and encoding == "gzip")
+                assert (gzip.decompress(body) if gzipped else body) == payload
+                charset = "; charset=utf-8" if text else ""
+                assert headers["content-type"] == media_type + charset
+                assert headers["cache-control"] == "private, max-age=31536000, immutable"
+                assert headers["vary"] == "Accept-Encoding"
+        # A browser that accepts Brotli gets the build's copy where there is one.
+        accepts = {"Accept-Encoding": "gzip, deflate, br;q=1.0, zstd"}
+        status, headers, body = http_get(server._port, "/assets/index-Ab_1-2.js", accepts)
+        assert (status, headers["content-encoding"], body) == (200, "br", brotli)
+        assert headers["etag"].endswith('-br"')
+        _, headers, body = http_get(server._port, "/assets/index-Ab_1-2.css", accepts)
+        assert headers["content-encoding"] == "gzip"
+        assert gzip.decompress(body) == files["/assets/index-Ab_1-2.css"][0]
         for path in (
+            "/assets/index-Ab_1-2.js.br",
             "/assets/notes.txt",
             "/assets/missing.js",
             "/assets/../secret.js",
             "/assets/..%2fsecret.js",
-            "/assets/worker-Ab_1-2.js/",
-            "/worker-Ab_1-2.js",
+            "/assets/index-Ab_1-2.js/",
+            "/index-Ab_1-2.js",
             "/secret.js",
         ):
             assert http_get(server._port, path)[0] == 404
@@ -172,7 +191,7 @@ def test_assets_are_sandboxed_immutable_snapshots_released_on_stop(tmp_path: Pat
         assert headers["x-content-type-options"] == "nosniff"
         assert http_get(server._port, second)[2] == b"other"
     registry = server._http_asset_registry
-    assert (registry._snapshots, registry._bytes) == ({}, 0)
+    assert (registry._snapshots, registry._pinned, registry._bytes) == ({}, {}, 0)
     source.write_bytes(b"late")
     with pytest.raises(RuntimeError, match="after server shutdown"):
         server.register_http_asset(source)
@@ -276,8 +295,43 @@ def test_equal_assets_share_a_snapshot_and_the_oldest_are_evicted(
     assert register("copy.txt", b"shared") == shared
     assert registry._bytes == 10
     newest = register("more.txt", b"more")
-    assert [registry.get(name) for name in (older, shared, newest)] == [None, b"shared", b"more"]
+    assert registry.get(older) is None
+    assert [registry.get(name) for name in (shared, newest)] == [
+        (b"shared", None),
+        (b"more", None),
+    ]
     assert registry._bytes == 10
+
+
+def test_a_pinned_asset_outlives_evictions_and_is_served_gzipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(asset_impl, "_HTTP_ASSET_CACHE_MAX_BYTES", 10)
+    script = tmp_path / "runtime.js"
+    payload = b"window.Plotly = {};\n" * 100
+    script.write_bytes(payload)
+    (tmp_path / "large.bin").write_bytes(bytes(11))
+    with serving() as server:
+        url = server.register_http_asset(script, pinned=True).url
+        server.register_http_asset(tmp_path / "large.bin")
+        name = url.removeprefix("/leika-assets/")
+        status, headers, body = http_get(server._port, url, {"Accept-Encoding": "gzip"})
+        assert (status, headers["content-encoding"], headers["etag"]) == (
+            200,
+            "gzip",
+            f'"{name}-gzip"',
+        )
+        assert (gzip.decompress(body), headers["vary"]) == (payload, "Accept-Encoding")
+        assert headers["content-type"] == "text/javascript"
+        assert headers["cache-control"] == "private, max-age=31536000, immutable"
+        status, headers, body = http_get(server._port, url, {"Accept-Encoding": "identity"})
+        assert (status, body, headers["etag"]) == (200, payload, f'"{name}"')
+        assert "content-encoding" not in headers
+        # A range is of the file's own bytes.
+        ranged = {"Accept-Encoding": "gzip", "Range": "bytes=0-5"}
+        status, headers, body = http_get(server._port, url, ranged)
+        assert (status, body, "content-encoding" in headers) == (206, payload[:6], False)
+    assert server._http_asset_registry._pinned == {}
 
 
 def test_runtime_asset_byte_ranges(tmp_path: Path) -> None:

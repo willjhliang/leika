@@ -130,7 +130,7 @@ def test_lifecycle_purges_and_entities_and_other_messages_never_coalesce() -> No
     pane = m.ViewportPaneUpdateMessage("page", "pane", {"title": "x"})
     assert pane.lifecycle_entity() == ("viewport-content", ("page", "pane"))
     others = (
-        m.RunJavascriptMessage("source"),
+        m.PlotlyRuntimeMessage("/leika-assets/plotly.js"),
         m.ClientPingMessage(1.0),
         m.GuiPreviewCancelMessage("b"),
     )

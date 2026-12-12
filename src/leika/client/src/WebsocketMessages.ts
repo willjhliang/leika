@@ -325,13 +325,14 @@ export interface GuiRemoveMessage {
   uuid: string;
   removed_uuids: string[];
 }
-/** Run JavaScript on the client; used to load Plotly's runtime.
+/** Where the server serves Plotly's browser runtime, which a client loads
+ * when it first draws a plot.
  *
  * (automatically generated)
  */
-export interface RunJavascriptMessage {
-  type: "RunJavascriptMessage";
-  source: string;
+export interface PlotlyRuntimeMessage {
+  type: "PlotlyRuntimeMessage";
+  url: string;
 }
 /** Show a notification.
  *
@@ -1013,7 +1014,7 @@ export type Message =
   | GuiDropdownMessage
   | GuiButtonGroupMessage
   | GuiRemoveMessage
-  | RunJavascriptMessage
+  | PlotlyRuntimeMessage
   | NotificationShowMessage
   | NotificationUpdateMessage
   | RemoveNotificationMessage
@@ -1124,4 +1125,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "0c58b6ed435e";
+export const LEIKA_PROTOCOL = "ecea7c5a1528";

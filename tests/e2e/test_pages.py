@@ -358,21 +358,36 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
     assert_workspace_never_emptied(page)
 
 
-def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, page):
+def test_plotly_loads_once_when_a_plot_first_shows_and_survives_a_reconnect(leika_server, page):
+    """Plotly's script loads only when a page shows a plot: once for every plot,
+    and not again after a reconnect to a restarted server."""
     go = pytest.importorskip("plotly.graph_objects")
     mark = page.locator(MARK)
+    scripts: list[str] = []
+    page.on(
+        "request",
+        lambda request: scripts.append(request.url) if "/leika-assets/" in request.url else None,
+    )
 
     def declare(server: leika.Server) -> None:
         plots = server.pages.add("Plots", page_id="plots")
         plots.panes.add_plotly(go.Figure(go.Scatter(y=[3, 4])), pane_id="plot")
+        plots.panes.add_plotly(go.Figure(go.Bar(y=[1, 2])), pane_id="bars")
 
     declare(leika_server)
     open_leika(page, leika_server.url)
-    page.wait_for_function("() => window.Plotly !== undefined", timeout=15_000)
+    page.wait_for_timeout(300)
+    assert scripts == []
+    assert page.evaluate("() => window.Plotly === undefined")
+
+    choose_page(page, "Plots")
+    expect(page.locator(".js-plotly-plot")).to_have_count(2, timeout=15_000)
+    assert len(scripts) == 1
+    choose_page(page, "Main")
     leika_server.stop()
     expect(mark).to_have_attribute("aria-label", mark_name("Connecting…"), timeout=15_000)
 
-    # The same workspace keeps its panes, and replays the runtime once more.
+    # The same workspace keeps its panes, and names the runtime once more.
     with leika.Server(
         host="127.0.0.1",
         port=leika_server.port,
@@ -381,3 +396,6 @@ def test_a_browser_that_loaded_plotly_reconnects_on_another_page(leika_server, p
     ) as restarted:
         declare(restarted)
         expect(mark).to_have_attribute("aria-label", mark_name("Connected"), timeout=15_000)
+        choose_page(page, "Plots")
+        expect(page.locator(".js-plotly-plot")).to_have_count(2, timeout=15_000)
+    assert len(scripts) == 1

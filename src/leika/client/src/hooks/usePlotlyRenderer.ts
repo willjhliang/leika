@@ -7,15 +7,43 @@ type Plotly = {
   purge(node: HTMLElement): void;
 };
 
-// Plotly arrives as a script the server sends, so renderers wait on this.
-const runtime = Promise.withResolvers<Plotly>();
 const installedPlotly = () => (window as unknown as { Plotly?: Plotly }).Plotly;
+// The server names Plotly's script; the first plot drawn loads it.
+const runtimeUrl = Promise.withResolvers<string>();
+let runtime: Promise<Plotly> | null = null;
 
-/** Run the server's Plotly script unless a reconnect replay finds it installed. */
-export function runPlotlyBootstrap(source: string): void {
-  if (installedPlotly() === undefined) new Function(source)();
-  const plotly = installedPlotly();
-  if (plotly !== undefined) runtime.resolve(plotly);
+/** Note where the server at `server`, a websocket URL, serves Plotly's script.
+ * The path is relative to the server's root, which may sit under a path
+ * prefix. A reconnect names it again; the page keeps the first. */
+export function setPlotlyRuntimeUrl(server: string, path: string): void {
+  const root = new URL(server.replace(/^ws/, "http"));
+  root.pathname = root.pathname.replace(/(\/index\.html)?\/?$/, "/");
+  runtimeUrl.resolve(new URL(path.replace(/^\//, ""), root).href);
+}
+
+/** Plotly's runtime, loading it on the first call; a failed load is retried
+ * by the next. */
+function loadPlotly(): Promise<Plotly> {
+  runtime ??= runtimeUrl.promise
+    .then(
+      (url) =>
+        new Promise<Plotly>((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = url;
+          script.onload = () => {
+            const plotly = installedPlotly();
+            if (plotly === undefined) reject(new Error(`${url} has no Plotly`));
+            else resolve(plotly);
+          };
+          script.onerror = () => reject(new Error(`${url} failed to load`));
+          document.head.append(script);
+        }),
+    )
+    .catch((error: unknown) => {
+      runtime = null;
+      throw error;
+    });
+  return runtime;
 }
 
 export type PlotlyRenderRequest = {
@@ -57,14 +85,22 @@ export function renderPlotly(
   setFailure: (failure: Failure | null) => void,
 ): () => void {
   let current = true;
-  const loadTimeout = setTimeout(() => {
-    console.error("Plotly's script has not arrived from the server in 10 s.");
+  const loadFailed = () =>
     setFailure({
       request,
       message: "Plotly failed to load. See the browser console for details.",
     });
+  const loadTimeout = setTimeout(() => {
+    console.error("Plotly's script has not arrived from the server in 10 s.");
+    loadFailed();
   }, 10_000);
-  void runtime.promise.then((plotly) => {
+  void loadPlotly().then(drawWith, (error: unknown) => {
+    clearTimeout(loadTimeout);
+    if (!current) return;
+    console.error("Plotly failed to load:", error);
+    loadFailed();
+  });
+  function drawWith(plotly: Plotly): void {
     clearTimeout(loadTimeout);
     if (!current) return;
     setFailure(null);
@@ -112,7 +148,7 @@ export function renderPlotly(
     };
     if (target.pending) target.waiting = draw;
     else draw();
-  });
+  }
   return () => {
     current = false;
     clearTimeout(loadTimeout);

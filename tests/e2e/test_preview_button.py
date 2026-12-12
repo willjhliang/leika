@@ -222,7 +222,8 @@ def test_the_markdown_worker_is_its_own_file_kept_across_reloads(page, monkeypat
     respond = HttpRequestHandler.response_for
 
     async def record(self, request):
-        if "/assets/" in request.path:
+        # The page's own script and stylesheet load beside it too.
+        if request.path.startswith("/assets/markdownPreviewWorker-"):
             fetched.append(request.path)
         return await respond(self, request)
 

@@ -9,7 +9,7 @@ import {
   receiveFilePreviewReady,
   receiveFilePreviewText,
 } from "./filePreview";
-import { runPlotlyBootstrap } from "./hooks/usePlotlyRenderer";
+import { setPlotlyRuntimeUrl } from "./hooks/usePlotlyRenderer";
 import {
   dismissNotification,
   showNotification,
@@ -101,8 +101,8 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
     case "ThemeConfigurationMessage":
       guiActions.setTheme(message);
       return applyConfiguredTheme(viewer, message.theme);
-    case "RunJavascriptMessage":
-      return runPlotlyBootstrap(message.source);
+    case "PlotlyRuntimeMessage":
+      return setPlotlyRuntimeUrl(viewer.server, message.url);
     case "NotificationShowMessage":
       return showNotification(message.uuid, message.props);
     case "NotificationUpdateMessage":

@@ -13,10 +13,13 @@ MAX_BYTES = 5_000_000
 BUNDLE = {
     "leika/client/build/index.html",
     "leika/client/build/assets/*.js",
+    "leika/client/build/assets/*.css",
+    "leika/client/build/assets/*.br",
+    "leika/client/build/assets/*.woff2",
     "leika/client/build/THIRD_PARTY_NOTICES.txt",
 }
-"""Patterns for the built client: its page, the scripts the page loads on demand, and
-the notices."""
+"""Patterns for the built client: its page, the scripts, stylesheet and fonts the page
+loads, Brotli copies of the scripts and stylesheet, and the notices."""
 
 
 def _missing(archive: Path, names: set[str], required: set[str]) -> list[str]:

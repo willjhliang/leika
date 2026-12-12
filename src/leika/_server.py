@@ -223,7 +223,8 @@ class Server:
         return f"http://{url_host(host)}:{self.port}"
 
     def _ensure_plotly_runtime(self) -> None:
-        """Queue Plotly's browser runtime once; replay brings it to later browsers."""
+        """Serve Plotly's browser runtime and queue its URL once; replay brings it
+        to later browsers, each of which loads it when it first draws a plot."""
         with self._plotly_lock:
             if self._plotly_runtime_queued:
                 return
@@ -234,8 +235,9 @@ class Server:
                     "You must have the `plotly` package installed to use Plotly elements."
                 ) from error
             runtime = Path(plotly.__file__ or "").parent / "package_data" / "plotly.min.js"
+            asset = self._websock_server.register_http_asset(runtime, pinned=True)
             self._websock_server.queue_message_or_raise(
-                _messages.RunJavascriptMessage(source=runtime.read_text("utf-8"))
+                _messages.PlotlyRuntimeMessage(url=asset.url)
             )
             self._plotly_runtime_queued = True
 
