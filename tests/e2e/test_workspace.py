@@ -49,7 +49,7 @@ def test_image_panes_tile_resize_persist_and_update(leika_server, leika_page):
     expect(image).to_have_attribute("src", re.compile(r"^blob:"))
     expect(renderer_images).to_have_count(1)
     old_source = image.get_attribute("src")
-    image.evaluate("element => { element.dataset.leikaImageIdentity = 'kept'; }")
+    image.evaluate("element => { element.dataset.identity = 'kept'; }")
     left.title = "Updated left"
     left.fit = "fill"
     left.update(np.full((24, 32, 3), 127, dtype=np.uint8))
@@ -57,7 +57,7 @@ def test_image_panes_tile_resize_persist_and_update(leika_server, leika_page):
     expect(image).to_have_css("object-fit", "cover")
     expect(image).not_to_have_attribute("src", old_source or "")
     expect(renderer_images).to_have_count(1)
-    expect(image).to_have_attribute("data-leika-image-identity", "kept")
+    expect(image).to_have_attribute("data-identity", "kept")
 
     # A dragged divider's layout survives a reload.
     x, y = center(page.locator('[data-viewport-divider-direction="row"]').first)
@@ -92,6 +92,7 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
     expect(pane(page, "second")).to_be_visible()
     divider = page.locator(f'[data-viewport-divider-direction="{direction}"]')
     expect(divider).to_have_attribute("aria-valuenow", "30")
+    expect(divider).to_have_attribute("role", "separator")
     workspace = canvas(page)
     dimension = "width" if direction == "row" else "height"
     gap = pane_gap(page)
@@ -103,9 +104,16 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
     assert abs(box(pane(page, "first"))[dimension] - box(pane(page, "second"))[dimension]) <= 1
     assert abs(first_slot() - workspace[dimension] / 2) <= 1
 
+    # The pointer learns of a comfortable divider from its cursor alone;
+    # keyboard focus marks it.
+    mark = divider.locator("span")
+    divider.hover()
+    expect(divider).to_have_css("cursor", "col-resize" if direction == "row" else "row-resize")
+    expect(mark).to_have_css("opacity", "0")
     divider.focus()
     divider.press("ArrowRight" if direction == "row" else "ArrowDown")
     expect(divider).to_have_attribute("aria-valuenow", "31")
+    expect(mark).to_have_css("opacity", "1")
     assert abs(first_slot() - workspace[dimension] * 31 / 60) <= 1
     divider.press("Shift+ArrowLeft" if direction == "row" else "Shift+ArrowUp")
     expect(divider).to_have_attribute("aria-valuenow", "27")
@@ -154,6 +162,9 @@ def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_
     )
     hint = page.locator('[data-viewport-drop-hint="split"]')
     expect(hint).to_be_visible()
+    # The chip at the pointer stands in for the title pill, at its height.
+    chip = page.locator("[data-viewport-drag-indicator]")
+    assert box(chip)["height"] == box(pane(page, "first", "-handle"))["height"] == 28
     preview = box(hint)
     workspace = canvas(page)
     gap = pane_gap(page)
@@ -169,9 +180,9 @@ def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_
 
 
 def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
-    """Zoom is browser-local: the header button, a header double-click and
-    Mod+E toggle it, and Escape restores unless a popup takes the key. Header
-    focus rings show only for the keyboard."""
+    """Zoom is browser-local: the zoom button, a title double-click and Mod+E
+    toggle it, and Escape restores unless a popup takes the key. The title's
+    focus ring shows only for the keyboard."""
     page = leika_page
     leika_server.gui.add_dropdown("Choice", options=("alpha", "beta"))
     row = leika_server.panes.add_row()
@@ -203,7 +214,6 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
         for key in ["x", "y", "width", "height"]:
             assert abs(restored[key] - tiled[key]) <= 1
 
-    # The floating control panel covers the right pane's header buttons.
     pane(page, "first", "-zoom").click()
     expect_zoomed("first", "second")
     # Rearranging is off while zoomed: a title drag previews nothing.
@@ -223,7 +233,7 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     expect_tiled()
 
     # Mod+E acts on the pane under the pointer, unless the keyboard was used
-    # last and a pane's header has focus.
+    # last and a pane's title row has focus.
     page.mouse.move(*center(pane(page, "first")))
     page.keyboard.press("ControlOrMeta+e")
     expect_zoomed("first", "second")
@@ -260,21 +270,21 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     expect(pane(page, "first")).to_be_visible()
     expect(page.locator("[data-viewport-pane-zoomed]")).to_have_count(0)
 
-    # No strip: a title pill and a round zoom button beside it, the size of
-    # the panel header's, with the pane showing past them.
-    header = pane(page, "first", "-handle")
-    for chip in (header, pane(page, "first", "-zoom")):
-        radius = chip.evaluate("e => parseFloat(getComputedStyle(e).borderTopLeftRadius)")
-        assert radius >= box(chip)["height"] / 2
-    title, zoom = box(header), box(pane(page, "first", "-zoom"))
+    # A title pill and a round zoom button beside it, the size of the panel
+    # header's controls, with the pane showing past them.
+    handle = pane(page, "first", "-handle")
+    for control in (handle, pane(page, "first", "-zoom")):
+        radius = control.evaluate("e => parseFloat(getComputedStyle(e).borderTopLeftRadius)")
+        assert radius >= box(control)["height"] / 2
+    title, zoom = box(handle), box(pane(page, "first", "-zoom"))
     gear = box(page.get_by_role("button", name="Settings", exact=True))
     assert title["height"] == zoom["height"] == zoom["width"] == gear["height"] == 28
     assert zoom["x"] - (title["x"] + title["width"]) == pytest.approx(4, abs=0.5)
-    strip = box(pane(page, "first", "-header"))
+    row = box(pane(page, "first", "-title"))
     assert page.evaluate(
-        "point => document.elementFromPoint(...point).closest('[data-viewport-pane-header]')"
+        "point => document.elementFromPoint(...point).closest('[data-viewport-pane-title]')"
         " === null",
-        [strip["x"] + strip["width"] / 2, strip["y"] + strip["height"] / 2],
+        [row["x"] + row["width"] / 2, row["y"] + row["height"] / 2],
     )
 
     # The title's focus ring shows only for the keyboard.
@@ -288,20 +298,20 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
             " document.activeElement.matches(':focus-visible')]"
         )
 
-    header.click()
+    handle.click()
     assert focus() == ["first", False]
     for toggle, zoomed_count in (
-        (header.dblclick, 1),
-        (header.dblclick, 0),
+        (handle.dblclick, 1),
+        (handle.dblclick, 0),
         (lambda: pane(page, "first", "-zoom").click(), 1),
-        (header.dblclick, 0),
+        (handle.dblclick, 0),
     ):
         toggle()
         expect(zoomed).to_have_count(zoomed_count)
         assert focus() == ["first", False]
 
     # Shift plus an arrow swaps the clicked pane and shows where focus is.
-    header.click()
+    handle.click()
     page.keyboard.press("Shift+ArrowRight")
     expect(page.locator("[data-viewport-workspace] > [aria-live]")).to_have_text(
         "Swapped First with Second."
@@ -310,6 +320,31 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     page.keyboard.press("Tab")
     assert focus() == ["first", True]
     assert page.evaluate("document.activeElement.hasAttribute('data-viewport-pane-zoom')")
+
+
+def test_an_untitled_pane_is_called_pane(leika_server, leika_page):
+    """An untitled pane's drag handle is a round grip like its zoom button,
+    and every label and announcement calls it "pane"."""
+    page = leika_page
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="blank")
+    row.add_pane(pane_id="second", title="Second")
+    expect(pane(page, "second")).to_be_visible()
+    handle, zoom = pane(page, "blank", "-handle"), pane(page, "blank", "-zoom")
+    expect(pane(page, "blank")).to_have_attribute("aria-label", "pane")
+    expect(zoom).to_have_attribute("aria-label", "Zoom pane")
+    expect(handle).to_have_attribute("aria-label", re.compile("^Drag pane onto another pane:"))
+    expect(handle.locator("svg")).to_have_count(1)
+    expect(handle).to_have_text("")
+    assert box(handle) | {"x": 0} == box(zoom) | {"x": 0}
+    expect(page.locator("[data-viewport-divider]")).to_have_attribute(
+        "aria-label", "Resize pane and Second"
+    )
+    handle.focus()
+    page.keyboard.press("Shift+ArrowRight")
+    expect(page.locator("[data-viewport-workspace] > [aria-live]")).to_have_text(
+        "Swapped pane with Second."
+    )
 
 
 @pytest.mark.plotly
@@ -325,7 +360,7 @@ def test_plotly_and_viser_renderers_survive_updates_and_zoom(leika_server, leika
     row.add_pane(pane_id="other", title="Other")
     plot = pane(page, "plot").locator(".js-plotly-plot")
     expect(plot).to_be_visible(timeout=10_000)
-    plot.evaluate("element => { element.dataset.leikaIdentity = 'kept'; }")
+    plot.evaluate("element => { element.dataset.identity = 'kept'; }")
     iframe = pane(page, "scene", "-content").locator("iframe")
     expect(iframe).to_have_count(1)
     frame = iframe.element_handle().content_frame()
@@ -343,7 +378,7 @@ def test_plotly_and_viser_renderers_survive_updates_and_zoom(leika_server, leika
     expect(pane(page, "scene")).to_be_hidden()
     page.keyboard.press("Escape")
 
-    expect(plot).to_have_attribute("data-leika-identity", "kept", timeout=10_000)
+    expect(plot).to_have_attribute("data-identity", "kept", timeout=10_000)
     assert frame.evaluate("() => window.leikaMarker") == "kept"
 
 
@@ -359,9 +394,7 @@ def test_compact_panes_share_one_surface(leika_server, page):
     row.add_pane(pane_id="top", title="Top")
     leika_server.panes.add_column(relative_to="top").add_pane(pane_id="bottom", title="Bottom")
     expect(pane(page, "bottom")).to_be_visible()
-    expect(page.locator("[data-viewport-workspace]")).to_have_attribute(
-        "data-viewport-pane-style", "compact"
-    )
+    expect(page.locator("html")).to_have_attribute("data-leika-pane-style", "compact")
     assert pane_gap(page) == 0
 
     area = canvas(page)
@@ -379,9 +412,9 @@ def test_compact_panes_share_one_surface(leika_server, page):
         "e => getComputedStyle(e).boxShadow.split(/,(?![^(]*\\))/).map(s => s.trim())"
     )
     assert all(shadow.endswith("0px 0px 0px 0px") for shadow in shadows), shadows
-    # Shorter pills, with the panel header's.
-    assert box(pane(page, "left", "-header"))["height"] == 32
-    assert box(pane(page, "left", "-handle"))["height"] == 24
+    # Shorter pills, with the panel header's controls.
+    gear = box(page.get_by_role("button", name="Settings", exact=True))
+    assert box(pane(page, "left", "-handle"))["height"] == gear["height"] == 24
     # Each seam is one hairline, on its grid line.
     seam = box(page.locator('[data-viewport-divider-direction="row"] > span'))
     assert seam["width"] == 1 and seam["x"] == top["x"]

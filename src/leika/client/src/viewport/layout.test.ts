@@ -428,33 +428,22 @@ describe("grid geometry", () => {
 
 describe("ViewportDivider", () => {
   const { grid, dividers } = measure(nested, 960, 700);
-  const render = (depth: number, compact: boolean) =>
+  const renderSeam = (depth: number) =>
     renderToStaticMarkup(
       React.createElement(ViewportDivider, {
         divider: dividers.find((divider) => divider.path.length === depth)!,
         grid,
-        compact,
+        compact: true,
         geometryTransition: undefined,
-        label: "Resize Before and After panes",
+        label: "Resize Before and After",
         onPointerDown: () => {},
         onKeyDown: () => {},
       }),
     );
 
-  it("leaves the cursor to mark a comfortable gap, but for keyboard focus", () => {
-    const markup = render(0, false);
-    expect(markup).toContain('role="separator"');
-    expect(markup).toContain("col-resize");
-    expect(markup).toContain(
-      "opacity-0 group-focus-visible/divider:opacity-100",
-    );
-    expect(markup).not.toContain("group-hover");
-    expect(markup).not.toContain("--leika-hairline");
-  });
-
   it("draws each compact seam once, as a hairline on its grid line", () => {
-    expect(render(0, true)).toContain("left:50%;width:1px;top:0");
+    expect(renderSeam(0)).toContain("left:50%;width:1px;top:0");
     // The inner seam starts a pixel past the root seam it meets.
-    expect(render(1, true)).toContain("top:50%;height:1px;left:1px");
+    expect(renderSeam(1)).toContain("top:50%;height:1px;left:1px");
   });
 });

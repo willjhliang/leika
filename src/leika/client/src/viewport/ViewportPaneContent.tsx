@@ -1,41 +1,73 @@
 import React from "react";
 import { type ContentFit, OBJECT_FIT } from "../ClientSettings";
+import { cn } from "../lib/utils";
 import { MediaImage } from "../components/MediaImage";
 import { useObjectUrl } from "../components/useObjectUrl";
 import { Spinner } from "../components/ui/spinner";
 import { useColorScheme } from "../hooks/useColorScheme";
 import { useViewer } from "../ViewerContext";
 import { PlaybackControls } from "./PlaybackControls";
+import { PANE_OVERLAY_ROW } from "./paneOverlay";
 import { PlotlyPlot } from "./PlotlyPlot";
 import { videoPlaybackKey } from "./videoPlayback";
 import {
   displayedViewportPage,
+  paneName,
   type ViewportPane,
   type ViewportVideoPane,
   zoomedViewportPaneId,
 } from "./ViewportState";
 
+/** A pane's loading overlay, hiding its content: a spinner, and what is
+ * loading when that is known. */
+export function PaneLoading({
+  message,
+  className,
+}: {
+  message: string | null;
+  className?: string;
+}) {
+  return (
+    <div
+      data-viewport-pane-loading
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-label={message || "Loading"}
+      className={cn(
+        "absolute inset-0 flex items-center justify-center gap-2 bg-card p-4 text-center text-sm text-muted-foreground",
+        className,
+      )}
+    >
+      <Spinner aria-hidden="true" className="size-3.5" />
+      {message && <span>{message}</span>}
+    </div>
+  );
+}
+
 /** What a pane holds, drawn to fill it. Content awaiting a refresh draws
  * nothing. */
 export function PaneContent({ pane }: { pane: ViewportPane }) {
   if (pane.refreshPending !== undefined) return null;
-  const { title } = pane.props;
+  const name = paneName(pane);
   switch (pane.kind) {
     case "empty":
       return null;
     case "image": {
       const { _data, _format, fit } = pane.props;
       const type = `image/${_format}`;
-      return <PaneImage data={_data} type={type} title={title} fit={fit} />;
+      return <PaneImage data={_data} type={type} title={name} fit={fit} />;
     }
     case "matplotlib":
       // Relayed as SVG: an `img` cannot run script the SVG may carry, and
-      // scales the vector without a redraw in Python.
+      // scales the vector without a redraw in Python. A figure always fits,
+      // whatever the Content fit setting: cropping or stretching a plot
+      // would distort its axes.
       return (
         <PaneImage
           data={pane.props._svg}
           type="image/svg+xml"
-          title={title}
+          title={name}
           fit="fit"
         />
       );
@@ -58,7 +90,7 @@ export function PaneContent({ pane }: { pane: ViewportPane }) {
         />
       );
     case "viser":
-      return <ViserPane url={pane.props._url} title={title} />;
+      return <ViserPane url={pane.props._url} title={name} />;
   }
 }
 
@@ -85,14 +117,14 @@ function PaneImage(props: {
       src={url}
       alt={props.title}
       draggable={false}
-      className="block size-full bg-(--leika-media-background) select-none"
+      className="block size-full bg-card select-none"
       style={{ objectFit }}
     />
   );
 }
 
-/** A live viser scene: viser's own client in an iframe. Re-pointing the
- * pane, or flipping the theme, which viser reads from its URL, loads a new
+/** A live Viser scene: Viser's own client in an iframe. Re-pointing the
+ * pane, or flipping the theme, which Viser reads from its URL, loads a new
  * frame and so resets the scene connection and camera. */
 function ViserPane({ url, title }: { url: string; title: string }) {
   const colorScheme = useColorScheme();
@@ -117,7 +149,7 @@ function ViserFrame({ src, title }: { src: string; title: string }) {
   const [loaded, setLoaded] = React.useState(false);
   return (
     <div className="absolute inset-0 overflow-hidden bg-card">
-      {/* No sandbox: viser's client needs scripts, web workers and
+      {/* No sandbox: Viser's client needs scripts, web workers and
        * same-origin storage. A cross-origin frame signals load for error
        * pages too and nothing for network failures, so the overlay is
        * best-effort: it clears on load and otherwise stays. */}
@@ -129,12 +161,7 @@ function ViserFrame({ src, title }: { src: string; title: string }) {
         onLoad={() => setLoaded(true)}
         className="absolute inset-0 block size-full border-0 bg-card"
       />
-      {!loaded && (
-        <div className="absolute inset-0 flex items-center justify-center gap-2 bg-card text-sm text-muted-foreground">
-          <Spinner />
-          Loading viser…
-        </div>
-      )}
+      {!loaded && <PaneLoading message="Loading Viser…" />}
     </div>
   );
 }
@@ -154,6 +181,7 @@ const VideoPane = React.memo(function VideoPane({
   const ref = React.useRef<HTMLVideoElement>(null);
   const [error, setError] = React.useState(false);
   const { paneId, props: options } = pane;
+  const name = paneName(pane);
   const objectFit = useObjectFit(options.fit);
   // A player hidden behind another pane's zoom pauses like an offscreen one,
   // and catches up when the zoom ends.
@@ -182,22 +210,27 @@ const VideoPane = React.memo(function VideoPane({
   }, [playback, paneId]);
   React.useEffect(() => sync.current(), [hiddenByZoom]);
   return (
-    <div className="group/video @container relative size-full">
+    <div className="@container relative size-full">
       <video
         ref={ref}
         src={options._url}
-        aria-label={options.title}
+        aria-label={name}
         muted={options.muted}
         playsInline
         preload="auto"
         onError={() => setError(true)}
         onLoadedData={() => setError(false)}
-        className="block size-full bg-(--leika-media-background)"
+        className="block size-full bg-card"
         style={{ objectFit }}
       />
       {/* A group's bar is its `add_video_controls` row in the panel. */}
       {options.controls && options.sync_group === null && (
-        <PlaybackControls playback={playback} label={options.title} overlay />
+        <PlaybackControls
+          playback={playback}
+          label={name}
+          overlay
+          className={cn(PANE_OVERLAY_ROW, "bottom-0 reveal-overlay")}
+        />
       )}
       {error && (
         <p role="alert" className="absolute inset-3">

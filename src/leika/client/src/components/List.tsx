@@ -157,8 +157,7 @@ export default function ListComponent({
                 // border lit, and lifted over the row below, while the keys
                 // are on one of them.
                 !frozen && [
-                  "group-hover/entry:pr-10",
-                  "group-has-[[data-leika-list-controls]_:focus-visible]/entry:pr-10",
+                  "revealed:pr-10",
                   "group-has-[[data-leika-list-controls]_:focus-visible]/entry:border-ring",
                   "group-has-[[data-leika-list-controls]_:focus-visible]/entry:z-10",
                 ],

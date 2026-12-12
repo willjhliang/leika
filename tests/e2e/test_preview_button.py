@@ -896,7 +896,7 @@ def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
     assert right["Reload"] < download < right["Fill the window"] < right["Close"], right
 
     leika_page.get_by_role("button", name="Fill the window").click()
-    expect(dialog).to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).to_have_attribute("data-leika-preview-fullscreen", "true")
     full = _settled_rect(leika_page)
     assert full == {"x": 0, "y": 0, "width": viewport["width"], "height": viewport["height"]}
     # The picture is fitted to the window's shape, not cropped or overflowed.
@@ -911,12 +911,12 @@ def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
     _close(leika_page)
     _press(leika_page, "Show notes")
     expect(dialog).to_be_visible()
-    expect(dialog).not_to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).not_to_have_attribute("data-leika-preview-fullscreen", "true")
     _close(leika_page)
     _press(leika_page, "Show tall")
-    expect(dialog).to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).to_have_attribute("data-leika-preview-fullscreen", "true")
     leika_page.get_by_role("button", name="Exit full window").click()
-    expect(dialog).not_to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).not_to_have_attribute("data-leika-preview-fullscreen", "true")
     _close(leika_page)
     assert _opened_size(leika_page, "Show tall") == tall
 
@@ -1119,12 +1119,12 @@ def test_a_document_lists_its_contents_where_there_is_room_and_remembers_it_per_
     _press(page, "Show other")
     expect(dialog).to_contain_text("Training report")
     expect(contents).to_have_count(0)
-    expect(dialog).not_to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).not_to_have_attribute("data-leika-preview-fullscreen", "true")
     _close(page)
 
     page.reload()
     _press(page, "Show notes")
-    expect(dialog).to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).to_have_attribute("data-leika-preview-fullscreen", "true")
     expect(hide).to_have_attribute("aria-pressed", "true")
     expect(contents).to_be_visible()
     # Turning both back off removes the file from the stored sets.
@@ -1135,7 +1135,7 @@ def test_a_document_lists_its_contents_where_there_is_room_and_remembers_it_per_
     page.reload()
     _press(page, "Show notes")
     expect(show).to_have_attribute("aria-pressed", "false")
-    expect(dialog).not_to_have_attribute("data-preview-fullscreen", "true")
+    expect(dialog).not_to_have_attribute("data-leika-preview-fullscreen", "true")
     expect(contents).to_have_count(0)
 
 

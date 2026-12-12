@@ -15,6 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
+import { cn } from "@/lib/utils";
+import { RAISED_CONTROL_CLASS } from "../ControlPanel/headerControl";
 
 export interface PlaybackState {
   time: number;
@@ -51,17 +53,19 @@ function formatTime(seconds: number): string {
 }
 
 /** Playback controls in a GUI row, or, with `overlay`, a bar over a lone
- * video pane that appears on hover. */
+ * video pane, raised like the pane's title pill; `className` places it. */
 export function PlaybackControls({
   playback,
   overlay = false,
   label: controlLabel,
   disabled = false,
+  className,
 }: {
   playback: PlaybackController;
   label: string | null;
   overlay?: boolean;
   disabled?: boolean;
+  className?: string;
 }) {
   const { paused, time, duration, rate, fps, loop, buffering, error } =
     playback.state();
@@ -74,7 +78,6 @@ export function PlaybackControls({
       ? "Preparing content…"
       : undefined;
   const canSeek = duration > 0 && !error && !disabled;
-  const textSize = inPanel ? "text-xs" : "text-[11px]";
   const button = (
     title: string,
     icon: React.ReactNode,
@@ -100,17 +103,23 @@ export function PlaybackControls({
       role="group"
       aria-label={`${label} playback`}
       title={inPanel ? status : undefined}
-      className={
-        inPanel
-          ? "min-w-0"
-          : "absolute inset-x-0 bottom-0 p-1 opacity-0 group-hover/video:opacity-100 [@media(hover:none)]:opacity-100"
-      }
+      className={cn(inPanel && "min-w-0", className)}
     >
       {/* Each item contributes a 6px content inset, giving a 12px visible gap.
           The 24px icon buttons already inset their 12px icons by 6px; the
           speed trigger uses 5px padding plus its 1px transparent border. */}
       <div
-        className={`flex min-w-0 items-center rounded-full ${compact ? "h-6" : "h-8"} ${inPanel ? "" : "border bg-card px-1 text-card-foreground shadow-sm"}`}
+        className={cn(
+          "flex min-w-0 items-center rounded-full",
+          inPanel
+            ? compact
+              ? "h-6"
+              : "h-8"
+            : cn(
+                RAISED_CONTROL_CLASS,
+                "h-(--leika-header-control) flex-1 px-1 text-card-foreground",
+              ),
+        )}
       >
         {button(
           paused ? "Play" : "Pause",
@@ -146,7 +155,7 @@ export function PlaybackControls({
         </div>
         {!compact && (
           <span
-            className={`shrink-0 px-1.5 tabular-nums whitespace-nowrap ${textSize}`}
+            className="shrink-0 px-1.5 text-xs tabular-nums whitespace-nowrap"
             aria-hidden="true"
             title={`${formatTime(time)} / ${formatTime(duration)}`}
           >
@@ -168,7 +177,7 @@ export function PlaybackControls({
           <SelectTrigger
             size="xs"
             variant="ghost"
-            className={`rounded-full px-[5px] text-muted-foreground [&>svg]:hidden ${textSize}`}
+            className="rounded-full px-[5px] text-xs text-muted-foreground [&>svg]:hidden"
             aria-label={`${label} playback speed`}
             title="Playback speed"
             disabled={!canSeek}

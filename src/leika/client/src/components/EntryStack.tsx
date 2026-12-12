@@ -30,14 +30,6 @@ export type EntryRow = {
   count: number;
 };
 
-/** The grip and remove stay mounted, for the tab order and the focus a
- * reorder hands on, but show only while the row is hovered or the keys are on
- * one of them (`:focus-visible`, so a finished drag does not keep them out). */
-const CONTROLS = cn(
-  "pointer-events-none opacity-0",
-  "group-hover/entry:pointer-events-auto group-hover/entry:opacity-100",
-  "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
-);
 const CONTROL = cn(
   "flex h-full w-4 shrink-0 items-center justify-center rounded-sm",
   "text-muted-foreground hover:text-foreground",
@@ -214,6 +206,9 @@ export function EntryStack<T>({
           return (
             <div
               key={place}
+              // The row reveals its grip and remove, which stay mounted for
+              // the tab order and the focus a reorder hands on.
+              data-leika-reveal-region
               className={cn(
                 "group/entry relative min-w-0",
                 place > 0 && "-mt-px",
@@ -243,7 +238,7 @@ export function EntryStack<T>({
                 <span
                   className={cn(
                     "absolute inset-y-0 right-1.5 z-20 flex items-center",
-                    inHand ? "opacity-100" : CONTROLS,
+                    !inHand && "reveal-overlay",
                   )}
                   data-leika-list-controls
                 >

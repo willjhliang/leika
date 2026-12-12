@@ -29,6 +29,7 @@ import {
 import {
   displayedViewportPage,
   isViewportPageReady,
+  paneName,
   zoomedViewportPaneId,
 } from "./ViewportState";
 import { ViewportPaneHost } from "./ViewportPaneHost";
@@ -41,12 +42,6 @@ const ARROW_EDGES: Partial<Record<string, Edge>> = {
   ArrowUp: "top",
   ArrowDown: "bottom",
 };
-
-/** Compact panes are one surface: no gap between them and no rounding. */
-const COMPACT_PANE_TOKENS = {
-  "--leika-pane-gap": "0px",
-  "--leika-pane-radius": "0px",
-} as React.CSSProperties;
 
 interface GestureStart {
   pointerId: number;
@@ -145,22 +140,22 @@ const lineAxis = (divider: Divider) =>
   divider.direction === "row" ? "column" : "row";
 
 /** The drag indicator beside the pointer, kept on screen: it is at most
- * 16rem wide (`max-w-64`) and 2rem tall (`h-8`). */
+ * 16rem wide (`max-w-64`) and a title pill tall. */
 const indicatorPosition = ({ clientX, clientY }: PointerPosition) => ({
   left: `clamp(8px, ${clientX + 12}px, calc(100vw - 16rem - 8px))`,
-  top: `clamp(8px, ${clientY + 12}px, calc(100vh - 2rem - 8px))`,
+  top: `clamp(8px, ${clientY + 12}px, calc(100vh - var(--leika-header-control) - 8px))`,
 });
 type PointerPosition = { clientX: number; clientY: number };
 
-/** The pane a zoom hotkey means: after keyboard input, the one whose header
- * has focus; after pointer input, the one under the pointer. Either falls
- * back to the other. */
+/** The pane a zoom hotkey means: after keyboard input, the one whose title
+ * row has focus; after pointer input, the one under the pointer. Either
+ * falls back to the other. */
 function zoomHotkeyTarget(root: HTMLElement, keyboardLast: boolean) {
   const focused = document.activeElement?.closest<HTMLElement>(
-    "[data-viewport-pane-header]",
+    "[data-viewport-pane-title]",
   );
   const focusedPane =
-    (focused && root.contains(focused) && focused.dataset.viewportPaneHeader) ||
+    (focused && root.contains(focused) && focused.dataset.viewportPaneTitle) ||
     null;
   const hoveredPane =
     root.querySelector<HTMLElement>("[data-viewport-pane]:hover")?.dataset
@@ -171,7 +166,7 @@ function zoomHotkeyTarget(root: HTMLElement, keyboardLast: boolean) {
 }
 
 /** The pane workspace: the displayed page's panes tiled on a grid, with
- * dividers to resize them, header drags to rearrange them, and zoom. */
+ * dividers to resize them, title drags to rearrange them, and zoom. */
 export function ViewportWorkspace() {
   const viewer = useViewer();
   const { viewportActions: actions, useViewport } = viewer;
@@ -192,8 +187,7 @@ export function ViewportWorkspace() {
   // geometry they act on is not on screen.
   const zoomedPaneId = useViewport(zoomedViewportPaneId);
   const rearrangeable = interactive && zoomedPaneId === null;
-  const paneStyle = viewer.useSettings((s) => s.paneStyle);
-  const compact = paneStyle === "compact";
+  const compact = viewer.useSettings((s) => s.paneStyle === "compact");
   const rootRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const size = useWorkspaceSize(rootRef);
@@ -223,10 +217,8 @@ export function ViewportWorkspace() {
     [displayLayout.root, grid.columns, grid.rows],
   );
 
-  const pane = (paneId: string) =>
-    displayedViewportPage(useViewport.get())?.panes[paneId];
-  const title = (paneId: string) =>
-    pane(paneId)?.props.title ?? "viewport pane";
+  const name = (paneId: string) =>
+    paneName(displayedViewportPage(useViewport.get())?.panes[paneId]);
 
   const commit = (next: Layout, current: Layout, message: string) => {
     if (sameLayout(next, current)) return;
@@ -336,7 +328,7 @@ export function ViewportWorkspace() {
       commit(gesture.layout, gesture.startLayout, message);
     } else if (gesture.hint !== null) {
       const { paneId, region, layout: next } = gesture.hint;
-      const [source, target] = [title(gesture.paneId), title(paneId)];
+      const [source, target] = [name(gesture.paneId), name(paneId)];
       commit(
         next,
         gesture.startLayout,
@@ -347,8 +339,8 @@ export function ViewportWorkspace() {
     }
   };
 
-  /** Start a gesture from a press on a header or divider, unless one may not
-   * start now. */
+  /** Start a gesture from a press on a pane's drag handle or a divider,
+   * unless one may not start now. */
   const beginGesture = (
     event: React.PointerEvent<HTMLElement>,
     fields: GestureFields,
@@ -362,7 +354,7 @@ export function ViewportWorkspace() {
     )
       return;
     event.stopPropagation();
-    // A header press keeps its default: the browser gives the handle pointer
+    // A handle press keeps its default: the browser gives the handle pointer
     // focus, which shows no ring, and `select-none` stops text selection.
     if (fields.kind === "divider") event.preventDefault();
     // Captured so the gesture keeps its moves over pane iframes.
@@ -414,7 +406,7 @@ export function ViewportWorkspace() {
     event.stopPropagation();
     const line = divider.coordinate + step * (event.shiftKey ? 4 : 1);
     const resized = resizeAt(layout, divider, line);
-    const panes = `${title(divider.beforePaneId)} and ${title(divider.afterPaneId)}`;
+    const panes = `${name(divider.beforePaneId)} and ${name(divider.afterPaneId)}`;
     commit(
       resized.layout,
       layout,
@@ -441,7 +433,7 @@ export function ViewportWorkspace() {
     commit(
       dropPane(layout, paneId, targetId, "center"),
       layout,
-      `Swapped ${title(paneId)} with ${title(targetId)}.`,
+      `Swapped ${name(paneId)} with ${name(targetId)}.`,
     );
   };
 
@@ -497,13 +489,9 @@ export function ViewportWorkspace() {
     <div
       ref={rootRef}
       data-viewport-workspace
-      data-viewport-pane-style={paneStyle}
       aria-busy={!interactive}
       className="relative isolate size-full overflow-hidden bg-background"
-      style={{
-        padding: WORKSPACE_PADDING,
-        ...(compact && COMPACT_PANE_TOKENS),
-      }}
+      style={{ padding: WORKSPACE_PADDING }}
     >
       <div
         ref={canvasRef}
@@ -541,7 +529,7 @@ export function ViewportWorkspace() {
             }
             geometryTransition={paneTransition}
             isDragging={dragged === paneId}
-            onHeaderPointerDown={(event, paneId) =>
+            onTitlePointerDown={(event, paneId) =>
               beginGesture(event, {
                 kind: "pane",
                 paneId,
@@ -551,7 +539,7 @@ export function ViewportWorkspace() {
                 hint: null,
               })
             }
-            onHeaderKeyDown={swapWithKeyboard}
+            onTitleKeyDown={swapWithKeyboard}
             onToggleZoom={toggleZoom}
           />
         ))}
@@ -564,7 +552,7 @@ export function ViewportWorkspace() {
               grid={grid}
               compact={compact}
               geometryTransition={paneTransition}
-              label={`Resize ${title(divider.beforePaneId)} and ${title(divider.afterPaneId)} panes`}
+              label={`Resize ${name(divider.beforePaneId)} and ${name(divider.afterPaneId)}`}
               onPointerDown={(event) => beginDividerDrag(event, divider)}
               onKeyDown={(event) => resizeWithKeyboard(event, divider)}
             />
@@ -599,15 +587,14 @@ export function ViewportWorkspace() {
         <div
           ref={indicatorRef}
           data-viewport-drag-indicator
-          data-viewport-pane-id={dragged}
           aria-hidden="true"
-          className="pointer-events-none fixed z-1000 flex h-8 w-max max-w-64 items-center rounded-full bg-card px-3 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
+          className="pointer-events-none fixed z-1000 flex h-(--leika-header-control) w-max max-w-64 items-center rounded-full bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
           style={{
             ...indicatorPosition(pointerRef.current),
             cursor: "grabbing",
           }}
         >
-          <span className="truncate">{title(dragged)}</span>
+          <span className="truncate">{name(dragged)}</span>
         </div>
       )}
 

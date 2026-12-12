@@ -9,14 +9,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { RAISED_CONTROL_CLASS } from "../ControlPanel/headerControl";
 import { HintTooltip } from "./common";
 import { guiLabelClassName } from "./guiLabelStyles";
 import { usePreviewFullscreen } from "./previewFlags";
 
-/** Media with a hover-revealed control that opens its preview; focus and
- * coarse pointers (which never hover) reveal it too. No `onExpand`, no
- * control. `inline` draws it on a block `span`, valid inside a Markdown
- * paragraph or link. */
+/** Media with a control that opens its preview, which the media reveals. No
+ * `onExpand`, no control. `inline` draws it on a block `span`, valid inside a
+ * Markdown paragraph or link. */
 export function MediaSurface({
   subject,
   accessibleLabel,
@@ -40,11 +40,15 @@ export function MediaSurface({
   const label = `Expand ${subject}`;
   const expand = onExpand !== undefined && (
     <HintTooltip hint={label}>
-      {/* A GUI row's height, bottom-right, away from titles and legends. */}
+      {/* A GUI row's height, bottom-right, away from titles and legends;
+          raised over the media as a pane's zoom button is. */}
       <Button
-        variant="secondary"
+        variant="ghost"
         size="icon-sm"
-        className="absolute right-2 bottom-2 size-6 opacity-0 group-hover/media:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+        className={cn(
+          RAISED_CONTROL_CLASS,
+          "absolute right-2 bottom-2 size-6 reveal-overlay",
+        )}
         onClick={onExpand}
         aria-label={accessibleLabel ?? label}
       >
@@ -54,14 +58,19 @@ export function MediaSurface({
   );
   return inline ? (
     <span
-      className="group/media relative block w-fit max-w-full"
+      className="relative block w-fit max-w-full"
       data-leika-inline-media
+      data-leika-reveal-region
     >
       {children}
       {expand}
     </span>
   ) : (
-    <div ref={ref} className={cn("group/media relative", className)}>
+    <div
+      ref={ref}
+      className={cn("relative", className)}
+      data-leika-reveal-region
+    >
       {children}
       {expand}
     </div>
@@ -141,7 +150,7 @@ export function MediaPreview({
               ),
         )}
         style={fullscreen ? undefined : { width, height }}
-        data-preview-fullscreen={fullscreen ? "true" : undefined}
+        data-leika-preview-fullscreen={fullscreen || undefined}
       >
         <DialogHeader>
           {/* Quiet like a GUI label: a caption for what the popup shows, not
@@ -155,7 +164,6 @@ export function MediaPreview({
           offset="right-10"
           onClick={() => setFullscreen(!fullscreen)}
           aria-pressed={fullscreen}
-          data-leika-preview-fullscreen
         >
           {fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
         </PreviewCorner>

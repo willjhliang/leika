@@ -77,8 +77,6 @@
   /* What the control panel is painted on, for things inside it that must
      hide what is behind them. The panel sets it; this is the docked default. */
   --leika-panel-surface: var(--background);
-  /* Image and video letterboxing matches the pane card they sit in. */
-  --leika-media-background: var(--card);
   /* The shell's own radii, apart from the controls' `--radius`. The hairline
      is translucent so it reads on either surface. */
   --leika-pane-radius: 10px;
@@ -102,7 +100,12 @@
   --leika-menu-max-width: min(32rem, calc(100vw - 1rem));
 }
 
+/* Compact panes are one surface: no gap between them, no rounding, and
+   shorter pills. Set on the root, so everything that borrows the pane tokens,
+   such as folder outlines and the dock preview, follows it. */
 [data-leika-pane-style="compact"] {
+  --leika-pane-gap: 0px;
+  --leika-pane-radius: 0px;
   --leika-header-control: 1.5rem;
 }
 
@@ -158,7 +161,7 @@
   :is(
     [data-leika-panel-header],
     [data-leika-bottom-panel-handle],
-    [data-viewport-pane-header],
+    [data-viewport-pane-title],
     [data-viewport-pane-loading],
     [data-viewport-drag-indicator],
     [data-viewport-empty],
@@ -398,4 +401,44 @@
 .leika-carrying,
 .leika-carrying * {
   cursor: grabbing !important;
+}
+
+/* Hover-revealed overlays: a pane's title and zoom button, a lone video's
+   bar, a list row's grip and remove, and media's expand button. Each shows
+   while the pointer is over its region (`data-leika-reveal-region`), while
+   keyboard focus is anywhere in that region, while one of the region's popups
+   is open, and always on devices without hover. Keyboard focus is
+   `:focus-visible`, which a click's focus does not match, except in a text
+   field: browsers mark a text field however it was focused, so its focus does
+   not count. `revealed:` styles anything else in the region with its
+   overlays, such as the room a list entry leaves for its controls. */
+@custom-variant revealed {
+  @media (hover: none) {
+    @slot;
+  }
+
+  @media (hover: hover) {
+    &:where([data-leika-reveal-region]:hover *) {
+      @slot;
+    }
+  }
+
+  &:where(
+    [data-leika-reveal-region]:has(
+        :focus-visible:not(:read-write),
+        [data-popup-open]
+      )
+      *
+  ) {
+    @slot;
+  }
+}
+
+/* Tailwind's default fade, which a button's own `transition-all` repeats. */
+@utility reveal-overlay {
+  @apply opacity-0 motion-safe:transition-opacity;
+
+  @variant revealed {
+    opacity: 1;
+  }
 }

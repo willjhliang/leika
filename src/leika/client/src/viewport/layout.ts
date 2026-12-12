@@ -314,8 +314,8 @@ export function placePane(
   return withRoot(layout, moveToEdge(layout.root, paneId, target, edge));
 }
 
-/** Apply a pane-header drop: center swaps the two panes, an edge moves the
- * source beside the target. */
+/** Apply a pane's drop on another: center swaps the two panes, an edge moves
+ * the source beside the target. */
 export function dropPane(
   layout: Layout,
   paneId: string,

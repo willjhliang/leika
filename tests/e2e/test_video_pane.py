@@ -1,7 +1,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, VIDEOS, box, wait_for_scheme
+from .utils import CLIP, VIDEOS, box, open_leika, wait_for_scheme
 
 
 def wait_for_video(page, condition: str) -> None:
@@ -96,14 +96,16 @@ def test_video_compact_controls(leika_page, leika_server):
     page.get_by_role("button", name="Pause Task", exact=True).click()
     wait_for_video(page, "v.paused")
 
-    # Clicking a control must not pin the bar open through retained focus.
+    # Clicking a control must not pin the bar open through retained focus,
+    # but keyboard focus in it shows it.
     expect(play).to_be_focused()
     video.hover()
     expect(bar).to_have_css("opacity", "1")
     page.mouse.move(-1, -1)
     expect(bar).to_have_css("opacity", "0")
-    seek.focus()
-    expect(bar).to_have_css("opacity", "0")
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="Previous frame Task", exact=True)).to_be_focused()
+    expect(bar).to_have_css("opacity", "1")
     seek.press("Home")
     seek.press("ArrowRight")
     wait_for_video(page, "Math.floor(v.currentTime * 10) === 1")
@@ -112,9 +114,10 @@ def test_video_compact_controls(leika_page, leika_server):
     wait_for_video(page, "Math.abs(v.currentTime / v.duration - .75) < .1")
     assert video.evaluate("v => v.paused")
 
+    # The open speed menu keeps the bar it hangs from.
     page.get_by_role("combobox", name="Task playback speed", exact=True).click()
     page.mouse.move(-1, -1)
-    expect(bar).to_have_css("opacity", "0")
+    expect(bar).to_have_css("opacity", "1")
     page.get_by_role("option", name="2×", exact=True).click()
     video.hover()
     expect(bar).to_have_css("opacity", "1")
@@ -228,3 +231,32 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
                 speedText.left - text.right, loop.left - speedText.right];
         }""")
         assert gaps == pytest.approx([12] * len(gaps), abs=0.5), gaps
+
+
+@pytest.mark.parametrize("style", ["comfortable", "compact"])
+def test_a_lone_video_bar_is_raised_like_the_pane_title(leika_server, page, style):
+    """The bar is the title pill's height in either pane style, on the same
+    raised surface, and as far from the pane's bottom as the title is from
+    its top."""
+    page.add_init_script(
+        f"localStorage.setItem('leika.settings.v4', JSON.stringify({{paneStyle: '{style}'}}))"
+    )
+    open_leika(page, leika_server.url)
+    leika_server.panes.add_video(CLIP, pane_id="video", title="Task", autoplay=False)
+    pane = page.locator('[data-viewport-pane="video"]')
+    bar = page.get_by_role("group", name="Task playback", exact=True).locator("> div")
+    title = page.locator('[data-viewport-pane-handle="video"]')
+    expect(bar).to_be_visible()
+    page.mouse.move(1, 1)
+
+    def look(element) -> dict[str, str]:
+        return element.evaluate(
+            """e => { const s = getComputedStyle(e);
+            return {height: s.height, background: s.backgroundColor, shadow: s.boxShadow}; }"""
+        )
+
+    assert look(bar) == look(title)
+    assert look(title)["height"] == ("28px" if style == "comfortable" else "24px")
+    card, pill, strip = box(pane), box(title), box(bar)
+    assert pill["y"] - card["y"] == card["y"] + card["height"] - strip["y"] - strip["height"]
+    assert pill["x"] - card["x"] == strip["x"] - card["x"]

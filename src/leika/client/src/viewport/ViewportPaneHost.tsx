@@ -1,8 +1,7 @@
 import type React from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { GripVertical, Maximize2, Minimize2 } from "lucide-react";
 import { Card } from "../components/ui/card";
 import { HoverScrollText } from "../components/HoverScrollText";
-import { Spinner } from "../components/ui/spinner";
 import {
   HEADER_CONTROL_CLASS,
   RAISED_CONTROL_CLASS,
@@ -11,11 +10,12 @@ import { HeaderIconButton } from "../ControlPanel/PanelPopouts";
 import { cn } from "../lib/utils";
 import { useViewer } from "../ViewerContext";
 import { type GridRect, type GridSpec, cardStyle } from "./layout";
-import { displayedViewportPane } from "./ViewportState";
-import { PaneContent } from "./ViewportPaneContent";
+import { displayedViewportPane, paneName } from "./ViewportState";
+import { PaneContent, PaneLoading } from "./ViewportPaneContent";
+import { PANE_OVERLAY_ROW } from "./paneOverlay";
 
-/** Fades for the header and for panes a zoom hides or reveals, as long as
- * the workspace's pane geometry transition. */
+/** The fade for panes a zoom hides or reveals, as long as the workspace's
+ * pane geometry transition. */
 const FADE_MS = 160;
 
 /** A pane that is not laid out keeps its renderer mounted out of sight. */
@@ -29,7 +29,7 @@ const UNPLACED_STYLE: React.CSSProperties = {
   pointerEvents: "none",
 };
 
-/** One pane's card: its header, content and loading overlay, placed at
+/** One pane's card: its content, loading overlay and title row, placed at
  * `rect`, or kept mounted out of sight while `rect` is null. */
 export function ViewportPaneHost({
   pageId,
@@ -39,8 +39,8 @@ export function ViewportPaneHost({
   zoom,
   geometryTransition,
   isDragging,
-  onHeaderPointerDown,
-  onHeaderKeyDown,
+  onTitlePointerDown,
+  onTitleKeyDown,
   onToggleZoom,
 }: {
   pageId: string | null;
@@ -52,11 +52,13 @@ export function ViewportPaneHost({
   /** Undefined when the viewer prefers reduced motion. */
   geometryTransition: string | undefined;
   isDragging: boolean;
-  onHeaderPointerDown: (
+  /** A press on the pane's drag handle. */
+  onTitlePointerDown: (
     event: React.PointerEvent<HTMLElement>,
     paneId: string,
   ) => void;
-  onHeaderKeyDown: (
+  /** A key on the pane's drag handle. */
+  onTitleKeyDown: (
     event: React.KeyboardEvent<HTMLElement>,
     paneId: string,
   ) => void;
@@ -72,23 +74,46 @@ export function ViewportPaneHost({
 
   const placed = rect !== null;
   const title = pane.props.title;
+  const name = paneName(pane);
   const loading = pane.refreshPending !== undefined || pane.props.loading;
   const zoomed = zoom === "zoomed";
   const ZoomIcon = zoomed ? Minimize2 : Maximize2;
+  /** The drag handle's behavior and name, whichever shape it takes. */
+  const handle = {
+    "data-viewport-pane-handle": paneId,
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) =>
+      onTitlePointerDown(event, paneId),
+    onDoubleClick: () => onToggleZoom(paneId),
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) =>
+      onTitleKeyDown(event, paneId),
+    style: {
+      cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
+      touchAction: "none",
+    },
+    ...(zoomed
+      ? { "aria-label": name }
+      : {
+          "aria-label": `Drag ${name} onto another pane: its center swaps, and an edge splits. Shift plus arrow keys swap directionally.`,
+          "aria-keyshortcuts":
+            "Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown",
+          "aria-roledescription": "movable split pane",
+        }),
+  };
 
   return (
     <Card
       data-viewport-pane={placed ? paneId : undefined}
       data-viewport-pane-zoomed={zoomed || undefined}
+      data-leika-reveal-region
       role="region"
-      aria-label={title}
+      aria-label={name}
       aria-hidden={!placed || undefined}
       aria-busy={loading !== false || undefined}
       // Comfortable, a card on the chrome: rounded, outlined by the raised
       // hairline, and clipping its content to its corners. Compact, part of
       // one flat surface whose seams the dividers draw.
       className={cn(
-        "group/pane isolate min-h-0 min-w-0 gap-0 overflow-hidden rounded-(--leika-pane-radius) py-0 ring-0",
+        "isolate min-h-0 min-w-0 gap-0 overflow-hidden rounded-(--leika-pane-radius) py-0 ring-0",
         placed && !compact && "shadow-(--leika-shadow-raised)",
       )}
       style={{
@@ -128,75 +153,53 @@ export function ViewportPaneHost({
           <PaneContent pane={pane} />
         </div>
         {loading !== false && (
-          <div
-            data-viewport-pane-loading
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            aria-label={
-              typeof loading === "string" && loading ? loading : "Loading"
-            }
-            className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-card p-4 text-center text-sm text-muted-foreground"
-          >
-            <Spinner aria-hidden="true" className="size-3.5" />
-            {typeof loading === "string" && <span>{loading}</span>}
-          </div>
+          <PaneLoading
+            message={typeof loading === "string" ? loading : null}
+            className="z-10"
+          />
         )}
       </div>
 
       {placed && (
         <div
-          data-viewport-pane-header={paneId}
           data-viewport-pane-title={paneId}
-          // Over the content's top-left corner: a title pill, which is the
-          // drag handle, and a round zoom button beside it.
+          // Over the content's top-left corner: the drag handle, which is a
+          // title pill or, untitled, a round grip, and a round zoom button
+          // beside it.
           className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-1 p-1 select-none",
+            PANE_OVERLAY_ROW,
+            "top-0 z-20 select-none",
             // A drag hides it: the drag preview stands in for it. Otherwise
-            // it shows while the pointer is over the pane and on keyboard
-            // focus but not a click's, so it closes once the pointer leaves;
-            // the Pane titles setting keeps it shown.
-            isDragging
-              ? "opacity-0"
-              : showTitles
-                ? "opacity-100"
-                : "opacity-0 group-hover/pane:opacity-100 has-[:focus-visible]:opacity-100",
+            // the pane reveals it, unless the Pane titles setting keeps it
+            // shown.
+            isDragging ? "opacity-0" : !showTitles && "reveal-overlay",
           )}
-          style={{
-            transition: geometryTransition && `opacity ${FADE_MS}ms ease-out`,
-          }}
         >
-          <button
-            type="button"
-            data-viewport-pane-handle={paneId}
-            title={title}
-            onPointerDown={(event) => onHeaderPointerDown(event, paneId)}
-            onDoubleClick={() => onToggleZoom(paneId)}
-            onKeyDown={(event) => onHeaderKeyDown(event, paneId)}
-            className={cn(
-              HEADER_CONTROL_CLASS,
-              RAISED_CONTROL_CLASS,
-              "flex min-w-0 items-center px-2.5 text-left text-sm font-medium text-foreground",
-            )}
-            style={{
-              cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
-              touchAction: "none",
-            }}
-            {...(zoomed
-              ? { "aria-label": title }
-              : {
-                  "aria-label": `Drag ${title} onto another pane: its center swaps, and an edge splits. Shift plus arrow keys swap directionally.`,
-                  "aria-keyshortcuts":
-                    "Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown",
-                  "aria-roledescription": "movable split pane",
-                })}
-          >
-            <HoverScrollText>{title}</HoverScrollText>
-          </button>
+          {title ? (
+            <button
+              type="button"
+              title={title}
+              {...handle}
+              className={cn(
+                HEADER_CONTROL_CLASS,
+                RAISED_CONTROL_CLASS,
+                "flex min-w-0 items-center px-2.5 text-left text-sm font-medium text-foreground",
+              )}
+            >
+              <HoverScrollText>{title}</HoverScrollText>
+            </button>
+          ) : (
+            <HeaderIconButton
+              {...handle}
+              className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
+            >
+              <GripVertical />
+            </HeaderIconButton>
+          )}
           <HeaderIconButton
             className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
             data-viewport-pane-zoom={paneId}
-            aria-label={`Zoom ${title}`}
+            aria-label={`Zoom ${name}`}
             aria-pressed={zoomed}
             aria-keyshortcuts="Meta+E Control+E"
             onClick={() => onToggleZoom(paneId)}

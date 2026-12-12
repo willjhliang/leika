@@ -22,9 +22,9 @@ with leika.Server(workspace_id="run", label="Live signals") as server:
     analysis.gui.add_dropdown("Metric", options=("loss", "accuracy"))
 ```
 
-With more than one page, the control panel's header starts with the selected
-page's name, which opens a menu of the pages by pointer, or by arrow keys and
-then Enter. A page's controls, commands and hotkeys apply only while it is
+With more than one page, the control panel's header shows the selected page's
+name, which opens a menu of the pages by pointer, or by arrow keys and then
+Enter. A page's controls, commands and hotkeys apply only while it is
 selected; modals, notifications and `configure_theme` are workspace-wide. Each
 viewer selects pages independently and receives pane updates only for the page
 it shows. On selection the server replays the page's latest state, and the
@@ -53,6 +53,12 @@ Only `add_plotly` needs its library; `add_matplotlib` and `add_viser` accept
 any object with `savefig`, or with `get_port()` and `get_host()`. Leika does not
 restyle a Matplotlib figure, so give it a transparent face and mid-gray ink to
 read in both themes. For large Plotly scatters, use `scattergl`.
+
+An image or video pane is sized by its `fit`: `"fit"` shows all of it,
+`"fill"` covers the pane and crops the rest, and `"stretch"` stretches it to the
+pane's shape. With `fit=None`, the default, each viewer's Content fit setting
+chooses. A Matplotlib figure always fits, since cropping or stretching a plot
+would distort its axes.
 
 ## Changing content
 
@@ -90,17 +96,19 @@ grid.add_plotly(figure, pane_id="signal", title="Signal")
 ```
 
 These place panes only the first time; after that the viewer's saved
-arrangement wins. Each pane is a card with its title in a pill and a round
-zoom button at its top. Drag a title onto another pane to rearrange: the center
-swaps the two, and an edge splits there; a focused title swaps with its
-neighbor on Shift and an arrow key. Drag the gap between panes to resize them, or focus it
-and use the arrow keys, with Shift for bigger steps. Boundaries snap to a grid
-that aligns equal splits of two to six panes.
+arrangement wins. Each pane is a card whose title, in a pill, and round zoom
+button overlay the top of its content; an untitled pane, such as an `add_pane`
+slot, has a round grip in place of the pill. They show while the pointer is
+over the pane, while keyboard focus is anywhere in it, and always on touch
+screens; the Pane titles setting keeps them shown. The Pane style setting
+chooses Comfortable, separate rounded cards, or Compact, one surface divided by
+hairlines with smaller titles.
 
-The Pane style setting chooses Comfortable, separate rounded cards, or Compact,
-one surface divided by hairlines with smaller titles. A pane's title and zoom
-button overlay its content and appear while the pointer is over the pane or
-keyboard focus is in it; the Pane titles setting keeps them shown.
+Drag a title onto another pane to rearrange: the center swaps the two, and an
+edge splits there; a focused title swaps with its neighbor on Shift and an
+arrow key. Drag the gap between panes to resize them, or focus it and use the
+arrow keys, with Shift for bigger steps. Boundaries snap to a grid that aligns
+equal splits of two to six panes.
 
 Zoom fills the page with one pane: click its zoom button, double-click its
 title, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its title
@@ -113,12 +121,15 @@ when shown. Zoom belongs to the page and the browser, and is never saved.
 
 `add_video` adds a browser-native player. Python publishes only the source and
 the browser fetches the media over HTTP, so no frames pass through Python or
-the websocket; serve collections larger than the HTTP asset cache from a media
-server and pass their URLs. A lone video's playback bar appears while the
-pointer is over the pane, and stays on touch devices: play and pause, seek,
-speed and loop, plus previous and next frame when `fps=` gives the frame rate.
-`controls=False` hides it. The same URL keeps the playback
-position; a different one starts a new player.
+the websocket. Leika serves a local `Path` itself, up to 64 MiB a file and
+128 MiB in all, evicting the oldest beyond that; serve larger files and
+collections from a media server and pass their URLs.
+
+A lone video has a playback bar over the bottom of its pane, with play and
+pause, seek, speed and loop, plus previous and next frame when `fps=` gives the
+frame rate. It shows with the pane's title, and stays while its speed menu is
+open; `controls=False` hides it. The same URL keeps the playback position; a
+different one starts a new player.
 
 ### Shared playback
 

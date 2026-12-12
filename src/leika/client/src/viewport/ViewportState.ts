@@ -106,6 +106,11 @@ export function displayedViewportPane(
   return page?.pageId === pageId ? page.panes[paneId] : undefined;
 }
 
+/** What labels and announcements call a pane: its title, or "pane" when it
+ * has none or is gone. */
+export const paneName = (pane: ViewportPane | undefined): string =>
+  pane?.props.title || "pane";
+
 /** The displayed page's zoomed pane, while it is still in that page's layout. */
 export function zoomedViewportPaneId(state: ViewportState): string | null {
   const page = displayedViewportPage(state);

@@ -114,7 +114,7 @@ def test_pane_loading_overlays_content_without_changing_layout_or_remounting(
     expect(overlay).to_have_attribute("aria-label", "Loading")
     expect(image).to_have_count(1)
     before = box(pane)
-    image.evaluate("element => { element.dataset.mountIdentity = 'kept'; }")
+    image.evaluate("element => { element.dataset.identity = 'kept'; }")
 
     # The renderer is its own low stacking context, so a library's very high
     # z-index content cannot escape over the loading overlay.
@@ -140,14 +140,15 @@ def test_pane_loading_overlays_content_without_changing_layout_or_remounting(
     handle.update(np.full((24, 32, 3), 127, dtype=np.uint8), loading=False)
     expect(overlay).to_have_count(0)
     expect(pane).not_to_have_attribute("aria-busy", "true")
-    expect(image).to_have_attribute("data-mount-identity", "kept")
+    expect(image).to_have_attribute("data-identity", "kept")
     assert box(pane) == before
 
 
 @pytest.mark.matplotlib
 def test_matplotlib_pane_renders_svg_and_rescales_without_a_redraw(leika_server, leika_page):
     """The figure arrives as an SVG blob, so the browser rescales it without
-    Python sending a new figure."""
+    Python sending a new figure. It always fits, whatever the viewer's Content
+    fit, so its axes keep their shape."""
     plt = pytest.importorskip("matplotlib.pyplot")
     figure, axes = plt.subplots()
     axes.plot([0, 1, 2], [1, 3, 2])
@@ -158,6 +159,16 @@ def test_matplotlib_pane_renders_svg_and_rescales_without_a_redraw(leika_server,
         image = leika_page.locator('[data-viewport-pane-content="figure"] img')
         expect(leika_page.locator('[data-viewport-pane-title="figure"]')).to_have_text("Figure")
         expect(image).to_have_count(1)
+        leika_page.evaluate(
+            "localStorage.setItem('leika.settings.v4', JSON.stringify({contentFit: 'stretch'}))"
+        )
+        leika_page.reload()
+        photo = leika_server.panes.add_image(np.zeros((12, 16, 3), np.uint8), pane_id="photo")
+        expect(leika_page.locator('[data-viewport-pane="photo"] img')).to_have_css(
+            "object-fit", "fill"
+        )
+        expect(image).to_have_css("object-fit", "contain")
+        photo.remove()
         source = image.get_attribute("src")
         assert source is not None and source.startswith("blob:")
         assert image.evaluate("async (el) => (await (await fetch(el.src)).blob()).type") == (
@@ -174,11 +185,11 @@ def test_matplotlib_pane_renders_svg_and_rescales_without_a_redraw(leika_server,
         )
         assert image.get_attribute("src") == source
 
-        image.evaluate("element => { element.dataset.leikaImageIdentity = 'kept'; }")
+        image.evaluate("element => { element.dataset.identity = 'kept'; }")
         axes.set_title("Second figure")
         handle.update(figure)
         expect(image).not_to_have_attribute("src", source)
-        expect(image).to_have_attribute("data-leika-image-identity", "kept")
+        expect(image).to_have_attribute("data-identity", "kept")
         expect(image).to_have_count(1)
         handle.remove()
         expect(pane).to_have_count(0)
