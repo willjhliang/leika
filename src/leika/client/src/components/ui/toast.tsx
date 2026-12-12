@@ -98,18 +98,27 @@ function ToastList() {
 
 export function Toaster({
   style,
+  className,
+  viewportRef,
   ...props
 }: Omit<ToastPrimitive.Provider.Props, "toastManager"> & {
   /** Placement overrides for the viewport, which defaults to bottom-right. */
   style?: React.CSSProperties;
+  className?: string;
+  /** The viewport, for whatever carries it, as the phone sheet does. */
+  viewportRef?: React.Ref<HTMLDivElement>;
 }) {
   return (
     <ToastPrimitive.Provider toastManager={toast} {...props}>
       <ToastPrimitive.Portal data-slot="toast-portal">
         <ToastPrimitive.Viewport
+          ref={viewportRef}
           data-slot="toast-viewport"
           style={style}
-          className="pointer-events-none fixed inset-x-4 bottom-4 z-50 mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full"
+          className={cn(
+            "pointer-events-none fixed inset-x-4 bottom-4 z-50 mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full",
+            className,
+          )}
         >
           <ToastList />
         </ToastPrimitive.Viewport>

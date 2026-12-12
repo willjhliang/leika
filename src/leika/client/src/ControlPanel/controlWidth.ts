@@ -1,5 +1,4 @@
-/** The control panel's starting width, and how far a viewer may resize it.
- * `max-w-80` in the bottom sheet restates the starting width for Tailwind. */
+/** The control panel's starting width, and how far a viewer may resize it. */
 export const CONTROL_WIDTH_PX = 320;
 export const MIN_CONTROL_WIDTH_PX = 220;
 export const MAX_CONTROL_WIDTH_PX = 600;

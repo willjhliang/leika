@@ -145,7 +145,8 @@ class GuiInputOptions(GuiOptions, total=False):
     disabled: bool
     """Whether the viewer cannot use it; False by default."""
     hint: str | None
-    """Text shown on hover; none by default."""
+    """Text shown in a tooltip on hover or keyboard focus, or on a touch
+    screen on a long press on the label; none by default."""
 
 
 class GuiButtonOptions(GuiInputOptions, total=False):

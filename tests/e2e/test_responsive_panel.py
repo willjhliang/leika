@@ -56,6 +56,12 @@ def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_serve
         ), value
 
 
+def shown_height(page: Page, sheet: Locator) -> float:
+    """How much of the phone sheet is in the window: it folds by sliding
+    down, keeping its height."""
+    return page.viewport_size["height"] - box(sheet)["y"]  # type: ignore[index]
+
+
 def assert_scrolls_only_down(page: Page, body: Locator) -> None:
     """A panel body scrolls only down: a row wider than it cannot slide the
     controls sideways, and a scroll that reaches its end stays in it rather
@@ -148,9 +154,9 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     page.set_viewport_size({"width": 420, "height": 700})
     expect(page.get_by_test_id("control-panel")).to_have_count(0)
     sheet = page.locator("[data-leika-bottom-panel]")
+    # Full width, as a bottom sheet on a phone is.
     bounds = box(sheet)
-    assert bounds["x"] >= -0.5
-    assert bounds["x"] + bounds["width"] <= 420.5
+    assert (bounds["x"], bounds["width"]) == pytest.approx((0, 420), abs=0.5)
     assert abs(bounds["y"] + bounds["height"] - 700) <= 1.0
 
     handle = sheet.locator("[data-leika-bottom-panel-handle]")
@@ -204,9 +210,7 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     expect(page.get_by_text("Second folder", exact=True)).to_be_visible()
 
     page.set_viewport_size({"width": 240, "height": 700})
-    bounds = box(sheet)
-    assert bounds["x"] >= -0.5
-    assert bounds["x"] + bounds["width"] <= 240.5
+    expect(sheet).to_have_css("width", "240px")
 
 
 def test_the_phone_sheet_clears_the_canvas_and_toasts_and_is_its_header_without_controls(
@@ -228,7 +232,7 @@ def test_the_phone_sheet_clears_the_canvas_and_toasts_and_is_its_header_without_
     handle.click()
     expect(handle).to_have_attribute("aria-expanded", "false")
     folded = box(sheet)
-    assert folded["height"] == pytest.approx(box(header)["height"], abs=0.5)
+    assert shown_height(page, sheet) == pytest.approx(box(header)["height"], abs=0.5)
     canvas = box(workspace)
     assert canvas["y"] + canvas["height"] == pytest.approx(folded["y"], abs=0.5)
 
@@ -247,7 +251,7 @@ def test_the_phone_sheet_clears_the_canvas_and_toasts_and_is_its_header_without_
     page.get_by_role("option", name="Notes", exact=True).click()
     expect(handle).to_have_count(0)
     expect(sheet.locator("[data-leika-panel-body]")).to_be_hidden()
-    wait_until(lambda: abs(box(sheet)["height"] - box(header)["height"]) <= 0.5)
+    wait_until(lambda: abs(shown_height(page, sheet) - box(header)["height"]) <= 0.5)
 
 
 def test_the_phone_sheet_stands_open_until_the_page_is_known_to_have_no_controls(
@@ -265,19 +269,19 @@ def test_the_phone_sheet_stands_open_until_the_page_is_known_to_have_no_controls
         offline.goto(leika_server.url)
         sheet = offline.locator("[data-leika-bottom-panel]")
         expect(sheet).to_be_visible()
-        assert box(sheet)["height"] == pytest.approx(0.6 * 700, abs=0.5)
+        assert shown_height(offline, sheet) == pytest.approx(0.6 * 700, abs=0.5)
     finally:
         offline.close()
 
     open_leika(page, leika_server.url)
     sheet = page.locator("[data-leika-bottom-panel]")
     expect(page.get_by_text("Enabled", exact=True)).to_be_visible()
-    assert box(sheet)["height"] == pytest.approx(0.6 * 700, abs=0.5)
+    assert shown_height(page, sheet) == pytest.approx(0.6 * 700, abs=0.5)
     page.locator("[data-leika-page-menu]").click()
     page.get_by_role("option", name="Notes", exact=True).click()
     expect(sheet.locator("[data-leika-bottom-panel-handle]")).to_have_count(0)
     header = sheet.locator("[data-leika-panel-header]").locator("..")
-    assert box(sheet)["height"] == pytest.approx(box(header)["height"], abs=0.5)
+    assert shown_height(page, sheet) == pytest.approx(box(header)["height"], abs=0.5)
 
 
 def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(gui, leika_page):

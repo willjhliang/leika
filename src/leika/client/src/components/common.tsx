@@ -8,6 +8,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useLongPressTooltip } from "@/hooks/useLongPressTooltip";
 import { cn } from "@/lib/utils";
 import { HoverScrollText } from "./HoverScrollText";
 import { guiLabelClassName, guiRowGridClassName } from "./guiLabelStyles";
@@ -22,22 +23,67 @@ const hintIdOf = (uuid: string, hint: string | null | undefined) =>
  * the id of the hint that describes the control. */
 export type GuiControlProps = { id: string; "aria-describedby"?: string };
 
-/** A tooltip around `children`, or `children` alone without a hint. Kept
- * mounted while disabled, so a remount never interrupts a drag on the child. */
+/** A hint's tooltip: a few lines at most, wrapped anywhere. */
+const HINT_CLASS = "max-w-60 whitespace-normal [overflow-wrap:anywhere]";
+
+/** A tooltip around `children`, or `children` alone without a hint, opened
+ * by hover, keyboard focus and, on a touch screen, a long press. Kept mounted
+ * while disabled, so a remount never interrupts a drag on the child. */
 export function HintTooltip({
   hint,
   disabled = false,
+  longPress = true,
   children,
 }: {
   hint?: string | null;
   disabled?: boolean;
+  /** Off where a long press is the child's own, as on a row's controls,
+   * whose label takes it instead. */
+  longPress?: boolean;
   children: React.ReactElement;
 }) {
+  const press = useLongPressTooltip();
   if (hint == null) return children;
   return (
-    <Tooltip disabled={disabled}>
-      <TooltipTrigger render={children} />
-      <TooltipContent className="max-w-60 whitespace-normal [overflow-wrap:anywhere]">
+    <Tooltip disabled={disabled} {...press.root}>
+      <TooltipTrigger render={children} {...(longPress ? press.trigger : {})} />
+      <TooltipContent className={HINT_CLASS}>{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** A row's label, ellipsized to its column. A long press on it shows a
+ * touch screen what hover finds on the controls, the hint, under the whole
+ * label if the column cuts it short; hover scrolls the label instead. */
+function RowLabel({
+  id,
+  label,
+  hint,
+  ...props
+}: React.ComponentProps<typeof FieldLabel> & {
+  label: string;
+  hint?: string | null;
+}) {
+  const [cut, setCut] = React.useState(false);
+  const press = useLongPressTooltip((trigger) => {
+    const clipped =
+      trigger.querySelector("[data-leika-hover-scroll-overflow]") !== null;
+    setCut(clipped);
+    return clipped || hint != null;
+  });
+  return (
+    <Tooltip {...press.root}>
+      {/* The trigger takes the id, which it would otherwise replace. */}
+      <TooltipTrigger
+        id={id}
+        render={<FieldLabel {...props} />}
+        {...press.trigger}
+      >
+        {/* `text-overflow` does nothing on the flex label itself. */}
+        <HoverScrollText className="w-full">{label}</HoverScrollText>
+      </TooltipTrigger>
+      <TooltipContent className={cn(HINT_CLASS, "flex-col items-start")}>
+        {cut && <span className="font-medium">{label}</span>}
         {hint}
       </TooltipContent>
     </Tooltip>
@@ -96,7 +142,7 @@ export function GuiInputRow({
   );
   if (label == null)
     return (
-      <HintTooltip hint={hint} disabled={hintDisabled}>
+      <HintTooltip hint={hint} disabled={hintDisabled} longPress={false}>
         <Field {...state}>
           {controls}
           {description}
@@ -116,7 +162,7 @@ export function GuiInputRow({
       {...state}
       data-leika-gui-row
     >
-      <FieldLabel
+      <RowLabel
         id={labelId}
         htmlFor={associateLabel ? uuid : undefined}
         className={cn(
@@ -124,11 +170,10 @@ export function GuiInputRow({
           alignLabelToFirstRow && "flex min-h-6 items-center",
           guiLabelClassName,
         )}
-      >
-        {/* `text-overflow` does nothing on the flex label itself. */}
-        <HoverScrollText className="w-full">{label}</HoverScrollText>
-      </FieldLabel>
-      <HintTooltip hint={hint} disabled={hintDisabled}>
+        label={label}
+        hint={hint}
+      />
+      <HintTooltip hint={hint} disabled={hintDisabled} longPress={false}>
         <FieldContent className="gui-row-controls min-w-0">
           {controls}
         </FieldContent>

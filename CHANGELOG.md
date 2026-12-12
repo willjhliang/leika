@@ -190,7 +190,24 @@ Items marked breaking need call sites updated.
   the color area. A slider takes a finger only once it moves sideways, so a
   vertical swipe across one scrolls the phone sheet and a tap sets it on
   release; it takes mouse and pen clicks a little off its track. Text fields
-  use 16px text on touch screens, so phones do not zoom in on them.
+  use 16px text on touch screens, so phones do not zoom in on them. A long
+  press on a control's label or a hinted icon button shows its hint, and a
+  label the panel cuts short in full, in Leika's tooltip for 1.5s after the
+  finger lifts; the press selects and presses nothing.
+- Phone sheet: it spans the window's width. A finger on its header carries
+  it, with notifications on its top edge; let go, it settles open or folded
+  by where it is and how fast it moved, stretches less and less past its
+  ends, and can be caught while settling. A tap on the header still folds or
+  unfolds it, and a fold restored on reload shows at once.
+- Overlays: menus, popovers, dialogs (Python modals, the command palette and
+  file previews) and notifications take the floating panel's rounded corners
+  and shadow in both styles, and their rows and search fields round to
+  match. Tooltips keep their look, and a full-window preview stays square.
+- Page size: the page loads about 117 KB (19%) less gzipped. The Markdown
+  preview's worker is its own file under `assets/` beside the page, fetched
+  on the first streamed preview and then kept by the browser's cache (behind
+  a password nothing is stored), so a reverse proxy in front of Leika must
+  forward `assets/` too.
 - Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
   time and its frame steps hold their space before their content arrives, and
   numbers in the panel, its popups and modals use tabular figures, so nothing
@@ -337,7 +354,11 @@ Items marked breaking need call sites updated.
 - Examples: the showcase replays a recorded episode of Isaac Lab's in-hand
   cube reorientation task: a Viser scene poses the Allegro hand's link meshes
   and the textured cube from Isaac Sim's assets by their recorded poses,
-  follows three synced camera clips. It needs Viser 1.1.
+  follows three synced camera clips. It needs Viser 1.1. `all_features.py` uses every pane type,
+  control and feature across four pages, with a Stress page of worst-case
+  data: long, unbroken, right-to-left and emoji text, extreme numbers, 10,000
+  options, hundreds of list rows, many panes, a 60 Hz control, a burst of
+  notifications, a slow callback and a long modal.
 
 ### Fixed
 

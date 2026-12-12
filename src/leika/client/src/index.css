@@ -270,6 +270,12 @@
   overflow: hidden;
 }
 
+/* A long press on a tooltip's trigger shows the tooltip on a touch screen,
+   rather than the system's callout for an image such as Leika's mark. */
+[data-leika-long-press] {
+  -webkit-touch-callout: none;
+}
+
 /* An input's ellipsis must not paint over its value while it scrolls. */
 [data-leika-hover-scroll-input][data-leika-hover-scroll-active] {
   text-overflow: clip;

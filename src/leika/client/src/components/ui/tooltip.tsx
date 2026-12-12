@@ -1,7 +1,7 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import * as React from "react";
 
-import { cn, slotted } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { POPUP_MOTION } from "@/components/ui/popup";
 
 /** Keys that act rather than move focus. Focus that moves after one is a
@@ -52,10 +52,9 @@ export function Tooltip({
     />
   );
 }
-export const TooltipTrigger = slotted(
-  TooltipPrimitive.Trigger,
-  "tooltip-trigger",
-);
+/** Unslotted: it renders the element it is given, which keeps its own
+ * `data-slot`. */
+export const TooltipTrigger = TooltipPrimitive.Trigger;
 
 export function TooltipContent({
   className,

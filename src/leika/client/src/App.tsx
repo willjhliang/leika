@@ -9,8 +9,11 @@ import { ControlPanelFrame } from "./ControlPanel/ControlPanelFrame";
 import {
   ControlPanelContext,
   useControlPanelSession,
+  SHEET_HEIGHT,
+  SHEET_SETTLE,
+  sheetTransform,
   useDockedWidth,
-  useSheetHeight,
+  useSheetOpen,
 } from "./ControlPanel/controlPanelLayout";
 import { accentForeground } from "./components/colorUtils";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
@@ -169,9 +172,10 @@ function ViewerContents() {
 function AppLayout() {
   // Below this width the control panel becomes a bottom sheet.
   const mobile = useMediaQuery("(max-width: 36em)");
+  const toasts = React.useRef<HTMLDivElement>(null);
   return (
     <div className="relative flex size-full overflow-clip">
-      <DockedToaster mobile={mobile} />
+      <DockedToaster mobile={mobile} viewportRef={toasts} />
       {/* Clipped, not hidden: focus in a panel that hangs below the window
           must not scroll the canvas. */}
       <div className="relative h-full flex-1 overflow-clip bg-background">
@@ -183,7 +187,7 @@ function AppLayout() {
           <ViewportWorkspace />
         </CanvasInset>
       </div>
-      {mobile && <BottomPanel />}
+      {mobile && <BottomPanel toasts={toasts} />}
     </div>
   );
 }
@@ -213,17 +217,26 @@ function CanvasInset({
 }
 
 /** Toasts sit at the bottom left, clear of a left-docked panel, and on a
- * phone above the sheet. */
-function DockedToaster({ mobile }: { mobile: boolean }) {
+ * phone above the sheet, riding its top edge as it moves. */
+function DockedToaster({
+  mobile,
+  viewportRef,
+}: {
+  mobile: boolean;
+  viewportRef: React.Ref<HTMLDivElement>;
+}) {
   const left = useDockedWidth("left", mobile);
-  const sheet = useSheetHeight();
+  const sheetOpen = useSheetOpen();
   return (
     <Toaster
       limit={10}
+      viewportRef={viewportRef}
+      className={mobile ? SHEET_SETTLE : undefined}
       style={{
         left: `calc(${left}px + 1rem)`,
         right: "auto",
-        bottom: mobile ? `calc(${sheet} + 1rem)` : undefined,
+        bottom: mobile ? `calc(${SHEET_HEIGHT} + 1rem)` : undefined,
+        transform: mobile ? sheetTransform(sheetOpen) : undefined,
         marginInline: 0,
         width: `min(24rem, calc(100vw - ${left}px - 2rem))`,
       }}

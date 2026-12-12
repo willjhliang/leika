@@ -148,10 +148,25 @@ export function useDockedWidth(
   );
 }
 
-/** The phone sheet's height: 60% of the window while it shows controls,
- * else its header alone. */
-export function useSheetHeight(): string {
+/** The phone sheet's height, which folding leaves alone: the sheet slides
+ * down until its header alone shows. */
+export const SHEET_HEIGHT = "60vh";
+
+/** Where the phone sheet rests, open or folded, as the transform that also
+ * carries its toasts on its top edge. */
+export function sheetTransform(open: boolean): string {
+  return `translateY(${open ? "0px" : `calc(${SHEET_HEIGHT} - var(--leika-panel-header))`})`;
+}
+
+/** How the sheet and its toasts settle once let go: Leika's curve over an
+ * edge-attached sheet's half second, and at once under reduced motion or
+ * while a finger holds the sheet. */
+export const SHEET_SETTLE =
+  "transition-transform duration-500 ease-out motion-reduce:transition-none data-leika-sheet-held:transition-none";
+
+/** Whether the phone sheet stands open: while it shows controls, else it is
+ * folded to its header. */
+export function useSheetOpen(): boolean {
   const expanded = !useControlPanel().store((layout) => layout.collapsed);
-  const hasGui = useSelectedPageHasGui();
-  return expanded && hasGui ? "60vh" : "var(--leika-panel-header)";
+  return useSelectedPageHasGui() && expanded;
 }

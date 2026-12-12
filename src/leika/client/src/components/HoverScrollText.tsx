@@ -6,7 +6,9 @@ import { type HoverScrollCycle, startHoverScrollCycle } from "./hoverScroll";
 /** One line of text that keeps its ellipsis until hovered, then travels to its
  * hidden end, measured since fonts, styling and resizes all change it. The
  * text sets its own direction, so right-to-left text clips and travels from
- * its start on the right. */
+ * its start on the right. A finger on a touch screen does not hover: it
+ * would move the text under itself, where a row's label shows it whole in
+ * a tooltip instead. */
 export function HoverScrollText({
   className,
   children,
@@ -56,6 +58,7 @@ export function HoverScrollText({
       data-leika-hover-scroll
       onPointerEnter={(event) => {
         onPointerEnter?.(event);
+        if (event.pointerType === "touch") return;
         cycleRef.current?.stop();
         const container = event.currentTarget;
         const content = contentRef.current!;

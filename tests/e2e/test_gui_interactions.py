@@ -162,8 +162,6 @@ def test_button_and_upload_hints_and_a_multi_part_upload(gui, leika_page):
     ):
         button = leika_page.get_by_role("button", name=name, exact=True)
         expect(button).to_have_attribute("data-slot", "button")
-        tooltip_trigger = button.locator('xpath=ancestor::*[@data-slot="tooltip-trigger"][1]')
-        expect(tooltip_trigger).to_have_count(1)
         button.hover()
         expect(leika_page.locator('[data-slot="tooltip-content"]', has_text=hint)).to_be_visible()
     file_input = leika_page.locator('input[type="file"][accept="image/png"]')
