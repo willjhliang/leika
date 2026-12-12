@@ -1,5 +1,5 @@
-/* The client's shadcn look on Furo. The color tokens are Furo CSS variables
- * set in conf.py, so they flip with Furo's theme switch. Furo's stylesheet
+/* A shadcn look on Furo. The color tokens are Furo CSS variables set in
+ * conf.py, so they flip with Furo's theme switch. Furo's stylesheet
  * loads first, so overrides take a `body` prefix to win on specificity. */
 
 /* Self-hosted fonts; see geist-OFL.txt and almarai-OFL.txt. */
@@ -46,13 +46,13 @@
 
 /* ------------------------------------------------------------- typography */
 
-/* The client's weight scale, where normal is 300 and medium 400. */
+/* A light weight scale: normal is 300 and medium 400. */
 body {
   font-weight: 300;
 }
 
-/* Long-form prose reads at 16px and half a weight step heavier than the
- * client's 13px panels, where 300 would look thin. */
+/* Long-form prose reads at 16px and half a weight step heavier, where 300
+ * would look thin. */
 body article {
   font-size: 1rem;
   font-weight: 350;
@@ -84,7 +84,7 @@ body article :is(h2, h3) {
   margin-top: 1.5rem;
 }
 
-/* The client's medium bold vanishes in prose, so bold takes the heading weight. */
+/* A medium bold vanishes in prose, so bold takes the heading weight. */
 body article strong {
   font-weight: 600;
 }
@@ -437,8 +437,8 @@ body label:focus-visible {
   outline-offset: 2px;
 }
 
-/* The client's thin scrollbar. The tokens live on body, out of the root
- * scroller's reach, so its colors are literal. */
+/* A thin scrollbar, as in the client. The tokens live on body, out of the
+ * root scroller's reach, so its colors are literal. */
 html {
   scrollbar-width: thin;
   scrollbar-color: oklch(0.922 0 0) transparent;

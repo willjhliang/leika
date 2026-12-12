@@ -51,10 +51,7 @@ nitpick_ignore_regex = [
     ("py:class", r"leika\._.*"),
     ("py:obj", r"leika\._.*"),
     ("py:class", r"_.*"),
-    (
-        "py:class",
-        r"(?:GuiEvent\[Any\]|IntOrFloat|NoneOrCoroutine|PaneLoading|Placement|StringType|TGuiHandle|go\.Figure)",
-    ),
+    ("py:class", r"(?:GuiEvent\[Any\]|IntOrFloat|PaneLoading|StringType|TGuiHandle|go\.Figure)"),
 ]
 # Real APIs that Python's inventory names differently from the annotations.
 nitpick_ignore = [

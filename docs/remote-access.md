@@ -3,9 +3,9 @@
 A server binds to `0.0.0.0` by default, on port `8080` or the next free one
 (`server.port`), so other machines on the network can reach it even though the
 printed URL says `localhost`. Use `Server(host="127.0.0.1")` to keep it local.
-For a server on another machine, the usual path is port forwarding
-(`ssh -L 8080:localhost:8080 ...`); a password, a share tunnel or a mesh VPN
-gives other controlled access.
+For a server on another machine, port forwarding, as in the
+[quickstart](index.md#quickstart), is the usual path; a password, a share
+tunnel or a mesh VPN gives other controlled access.
 
 ## Allowed hosts
 
@@ -18,10 +18,10 @@ server = leika.Server(allowed_hosts=["camera.local", "demo.tailnet-name.ts.net"]
 
 This defends against DNS rebinding, where a hostile page points a name it
 controls at the server and uses a browser as a local-network proxy. A browser
-`Origin`, when present, must also match the scheme, hostname and port. Entries
-are hostnames or IP literals, without schemes, ports, paths or wildcards; list
-both the short and the full name if both are used. An explicit DNS bind accepts
-its own name.
+`Origin`, when present, must also match the scheme, hostname and port, which
+blocks cross-site websocket hijacking. Entries are hostnames or IP literals,
+without schemes, ports, paths or wildcards; list both the short and the full
+name if both are used. An explicit DNS bind accepts its own name.
 
 To allow names for every server, list them in
 `~/.config/leika/allowed_hosts.json` (or
@@ -37,10 +37,6 @@ malformed or unreadable file fails startup with its path and cause. A
 `403 FORBIDDEN` from a tailnet URL while localhost works usually means the
 browser's hostname is missing.
 
-Pages refuse to be framed unless the server is created with
-`allow_embedding=True`, which notebook `show()` also needs. Embedding does not
-relax the Host, Origin or password checks.
-
 ## Password protection
 
 ```python
@@ -49,8 +45,8 @@ server = leika.Server(password="hunter2")
 
 With a password set, the server refuses unauthenticated HTTP requests and
 websockets. Browsers get a login page, and the correct password earns a
-session cookie that lasts until the server restarts. Scripts can instead send
-the password, URL-encoded, in a header:
+session cookie. Scripts can instead send the password, URL-encoded, in a
+header:
 
 ```bash
 curl -H "x-leika-password: hunter2" http://localhost:8080/
@@ -75,22 +71,17 @@ Leika password (auto-generated): mV4nP-xq2Lw9
 Open it from any machine and log in. The tunnel is an outbound connection to
 Cloudflare's edge, so it works from behind NATs, firewalls and VPNs, and the
 edge's TLS upgrades the websocket to `wss://`. It needs the `cloudflared`
-binary on the `PATH`:
+binary on the `PATH`: `brew install cloudflared` on macOS, or see Cloudflare's
+[downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
 
-```bash
-brew install cloudflared  # macOS; other platforms:
-# https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
-```
-
-Because the URL is public, sharing always requires a password: pass one, or
-leave it unset to have one generated and printed. Sharing also requires a
-loopback `host`, so the only routes in are localhost and the tunnel. The URL is
-new each run, lives as long as the server, and is available as
-`server.share_url`; Cloudflare may answer with error 530 for a few seconds
-before it starts serving. Quick tunnels are Cloudflare's free, anonymous tier,
-with no uptime promise. Leika trusts forwarded headers only from the tunnel
-hostname that `share=True` created, so another Cloudflare tunnel is not a
-drop-in replacement.
+Because the URL is public, sharing always requires a password, generated and
+printed if none is passed, and a loopback `host`, so the only routes in are
+localhost and the tunnel. The URL is new each run, lives as long as the server,
+and is available as `server.share_url`; Cloudflare may answer with error 530
+for a few seconds before it starts serving. Quick tunnels are Cloudflare's
+free, anonymous tier, with no uptime promise. Leika trusts forwarded headers
+only from the tunnel hostname that `share=True` created, so another Cloudflare
+tunnel is not a drop-in replacement.
 
 ## Mesh VPNs
 
@@ -136,13 +127,12 @@ What the gate guarantees, none of it depending on the code being secret:
 - Wrong guesses are throttled globally, ten per minute across every place a
   password is accepted, so online brute force cannot outrun even a modest
   password. Established sessions are unaffected by a lockout.
-- Every HTTP and websocket request passes Host validation, and a request with an
-  `Origin` must match the effective origin. This blocks DNS rebinding and
-  cross-site websocket hijacking. The session cookie is `HttpOnly` and
-  `SameSite=Lax`, and `Secure` over TLS.
+- Every HTTP and websocket request passes the Host and Origin checks above. The
+  session cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` over TLS.
 - Responses forbid MIME sniffing and referrers. Protected responses, runtime
   assets included, are `no-store`. Framing is denied unless
-  `allow_embedding=True`; proxied Viser routes allow same-origin framing only.
+  `Server(allow_embedding=True)`, which notebook `show()` needs and which
+  relaxes no other check; proxied Viser routes allow same-origin framing only.
 - `server.panes.add_viser(viser_server)` carries a local Viser server's HTTP
   and websocket traffic through the same gate; bind Viser to `127.0.0.1`.
   Clients cannot request a Viser share tunnel through the proxy. Plain URL

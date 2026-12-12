@@ -21,8 +21,8 @@ server rebuilds it before starting when it is missing or older than the client
 sources, and `make build-client` does the same explicitly. A build runs
 `npm ci` when `package-lock.json` changed since the last install, then
 `npm run build`, and records a hash of the sources in `build/.leika-sources`.
-The Hatch build hook puts the client into every sdist and wheel, so an
-installed wheel never rebuilds.
+The Hatch build hook puts the built client, without its sources, into every
+sdist and wheel, so an installed package never rebuilds.
 
 Node is pinned in `src/leika/client/.nvmrc`, which CI reads through
 `setup-node`. Use that npm major version for any command that rewrites
@@ -37,23 +37,16 @@ the client's version file, and the `leika.Icon` enum and SVG archive, and
 ## Checks
 
 ```bash
-make lint
-make typecheck
-make client-test
-make test
-make docs
-make test-e2e
-make package
-make gallery  # After visual client or gallery-registry changes.
+make lint typecheck client-test test docs  # Before every change.
+make test-e2e  # Browser-facing changes.
+make package   # Packaging changes.
+make gallery   # Visual client or gallery-registry changes.
 ```
 
-Run through `make docs` before opening a change; add `make test-e2e` for
-browser-facing changes and `make package` for packaging changes. CI runs these
-targets on every pull request. Unit tests must work without the optional
+CI runs these on every pull request. Unit tests must work without the optional
 plotting libraries unless marked `plotly` or `matplotlib`. `make package`
-builds the sdist and wheel into `dist/`, each with the built client and without
-its sources, and checks them with `scripts/check_dist.py` and
-`twine check --strict`.
+builds the sdist and wheel into `dist/` and checks them with
+`scripts/check_dist.py` and `twine check --strict`.
 
 The Playwright suite in `tests/e2e` runs against the built client, building it
 when stale; install Chromium once with `python -m playwright install chromium`.
@@ -63,11 +56,11 @@ source. Failure artifacts go under `test-results/` when capture is enabled.
 
 `make docs` runs `scripts/check_docs.py`, which checks local links and compiles
 every example and Markdown Python block, then builds `docs/` with Sphinx into
-`docs/_build/html`, failing on any warning. The guides are Markdown through
-MyST so they read well on GitHub. The API reference under `docs/api/` is
-autodoc, so docstrings are its only source, but a new public name must be added
-to its page there. CI publishes `main` to GitHub Pages and runs
-`make linkcheck` on external links weekly.
+`docs/_build/html`, failing on any warning. The guides are MyST Markdown so they
+read well on GitHub. The API reference under `docs/api/` is autodoc, so
+docstrings are its only source, but a new public name must be added to its page
+there. CI publishes `main` to GitHub Pages and runs `make linkcheck` on
+external links weekly.
 
 ## Minimum supported versions
 
@@ -76,10 +69,10 @@ WebSockets 12, Pillow 11.3 and Viser 0.2.11. Leika uses the WebSockets 12
 server API, `websockets.legacy.server`, on every supported release; upstream
 maintains it until November 2029 under its
 [migration policy](https://websockets.readthedocs.io/en/stable/howto/upgrade.html).
-Leika opens images only as PNG or JPEG, which keeps it clear of the decoders
-with known vulnerabilities in old Pillow releases. CI's minimum-versions job
-installs those versions on Python 3.10 and runs the unit tests and the Viser
-pane browser tests; to reproduce it:
+Leika uses Pillow to encode PNG and JPEG and otherwise only to read the size
+from a PNG, JPEG, GIF or WebP header, never decoding pixels, which keeps it
+clear of the decoders with known vulnerabilities in old Pillow releases. CI's minimum-versions job installs those versions on Python 3.10 and
+runs the unit tests and the Viser pane browser tests; to reproduce it:
 
 ```bash
 python -m pip install -c tests/constraints/isaac51.txt -e ".[dev]"
@@ -88,34 +81,34 @@ python -m pip check
 
 ## Client UI
 
-Controls and app chrome use the shadcn/ui Base/Nova preset on Base UI,
-styled after the Rex terminal app: grey window chrome with panes, tabs, menus
-and the floating panel as rounded cards above it.
-`src/leika/client/components.json` pins the preset, the neutral base color and
-Lucide. The look lives in the theme tokens in `src/leika/client/src/index.css`.
-The components in `src/leika/client/src/components/ui` are generated, then
-trimmed to the variants and props the client uses; `slotted()` in
-`src/leika/client/src/lib/utils.ts` builds their plain wrappers. After
-`npm ci`, add one from the client directory with the pinned CLI, which runs
-the local package rather than downloading one, and trim it the same way:
+Controls and app chrome use the shadcn/ui Base/Nova preset on Base UI, styled
+after the Rex terminal app: grey window chrome with panes, tabs, menus and the
+floating panel as rounded cards above it. `src/leika/client/components.json`
+pins the preset, the neutral base color and Lucide, and the look lives in the
+theme tokens in `src/leika/client/src/index.css`. The components in
+`src/leika/client/src/components/ui` are generated, then trimmed to the
+variants and props the client uses; `slotted()` in
+`src/leika/client/src/lib/utils.ts` builds their plain wrappers. Compose them
+directly rather than through a wrapper layer. After `npm ci`, add one from the
+client directory with the pinned CLI, which runs the local package rather than
+downloading one, and trim it the same way:
 
 ```bash
 npm exec -- shadcn add <component>
 ```
 
 The `shadcn` package stays pinned because `index.css` imports its Tailwind
-support stylesheet. When its version or the preset changes, regenerate and
-trim the components and update the package, theme tokens, licenses and
-provenance together. Compose the generated primitives directly rather than through a
-wrapper layer. `components/ui/status.tsx` comes from the separate shadcn.io
+support stylesheet. When its version or the preset changes, regenerate and trim
+the components and update the package, theme tokens, licenses and provenance
+together. `components/ui/status.tsx` comes from the separate shadcn.io
 collection, which has no `shadcn add` path, so refreshing it means copying it
 again. Record any further vendored component in
 `src/leika/_licenses/shadcn-io-PROVENANCE.md`; `scripts/check_dist.py` requires
 every notice in that directory in the wheel.
 
-The docs site follows the client's look: `docs/conf.py` sets the client's
-tokens as Furo's CSS variables, and `docs/_static/leika.css` restyles Furo's
-components with them.
+The docs site carries shadcn's neutral palette and the client's Geist type over
+to Furo: `docs/conf.py` sets the tokens as Furo's CSS variables, and
+`docs/_static/leika.css` restyles Furo's components with them.
 
 ## Releases
 

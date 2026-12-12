@@ -62,13 +62,10 @@ Python renders from a playback bar.
 
 ## Documentation
 
-- [Pages and panes](https://willjhliang.github.io/leika/panes.html): what a
-  workspace holds, and how viewers arrange it.
-- [Controls](https://willjhliang.github.io/leika/gallery.html): the control
-  panel and every control in it.
-- [Remote access](https://willjhliang.github.io/leika/remote-access.html):
-  allowed hosts, passwords, share links and the security model.
-- [API reference](https://willjhliang.github.io/leika/api/index.html).
+- [Pages and panes](https://willjhliang.github.io/leika/panes.html),
+  [Controls](https://willjhliang.github.io/leika/gallery.html) and
+  [Remote access](https://willjhliang.github.io/leika/remote-access.html)
+  guides, and the [API reference](https://willjhliang.github.io/leika/api/index.html).
 - [Architecture](https://willjhliang.github.io/leika/architecture.html) and
   [Development](https://willjhliang.github.io/leika/development.html), for
   contributors.
