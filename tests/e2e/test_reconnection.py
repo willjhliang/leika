@@ -7,9 +7,10 @@ from playwright.sync_api import expect
 
 import leika
 
-from .utils import CLIP, MARK, READY, find_gui_input, open_leika, wait_until
+from .utils import CLIP, MARK, READY, box, find_gui_input, find_gui_row, open_leika, wait_until
 
-# Record every socket the page opens, so a test can close one directly.
+# Record every socket the page opens, so a test can close one directly, and
+# hold what the page sends while `window.heldSends` is a list.
 RECORD_SOCKETS = """(() => {
     const BrowserWebSocket = window.WebSocket;
     window.connectionTestSockets = [];
@@ -17,6 +18,10 @@ RECORD_SOCKETS = """(() => {
         constructor(...args) {
             super(...args);
             window.connectionTestSockets.push(this);
+        }
+        send(data) {
+            if (window.heldSends) window.heldSends.push(() => super.send(data));
+            else super.send(data);
         }
     };
 })();"""
@@ -104,6 +109,58 @@ def test_a_replaced_socket_cannot_disturb_its_successor(leika_server, page):
     expect(page.locator(MARK)).to_have_attribute("title", "Connected")
     assert page.evaluate("() => window.connectionTestSockets.length") == 2
     set_slider(page, slider, "Recovered gain")
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_a_reconnect_keeps_the_controls_and_pages_inert_until_the_new_ones_have_all_arrived(
+    leika_server, page, phone
+):
+    """The previous connection's controls and pages stay on screen, inert,
+    while the new connection replays, then give way to its controls in one
+    step, so the panel neither empties and refills nor, on a phone, folds."""
+    server = leika_server
+    slider = server.gui.add_slider("Gain", 0.5, min=0.0, max=1.0, step=0.1)
+    removed = server.gui.add_checkbox("Removed", initial_value=True)
+    server.pages.add("Notes", page_id="notes")
+    if phone:
+        page.set_viewport_size({"width": 420, "height": 700})
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, server.url)
+    gui = page.locator("[data-leika-generated-gui]")
+    find_gui_row(page, "Gain").evaluate("row => { window.keptRow = row; }")
+    sheet = page.locator("[data-leika-bottom-panel]")
+    height = box(sheet)["height"] if phone else None
+
+    # Dropped while hidden, the page waits to reconnect until it is shown.
+    set_visibility(page, "hidden")
+    page.evaluate("() => window.connectionTestSockets.at(-1).close()")
+    wait_until(lambda: not server.clients)
+    removed.remove()
+    server.gui.add_checkbox("Added", initial_value=True)
+    # Holding the page's subscription keeps its stream, and the GUI the
+    # server sent ahead of it, from completing.
+    page.evaluate("() => { window.heldSends = []; }")
+    set_visibility(page, "visible")
+    page.wait_for_function("() => window.heldSends.length > 0")
+    wait_until(lambda: len(server.clients) == 1)
+    page.wait_for_timeout(300)
+    expect(gui.get_by_text("Removed", exact=True)).to_be_visible()
+    expect(gui.get_by_text("Added", exact=True)).to_have_count(0)
+    expect(gui.locator("[inert]:not([hidden])")).to_have_count(1)
+    expect(page.locator("[data-leika-page-menu]")).to_be_visible()
+    if phone:
+        assert box(sheet)["height"] == height
+
+    page.evaluate(
+        "() => { const held = window.heldSends; window.heldSends = null; held.forEach((send) => send()); }"
+    )
+    expect(page.locator(READY)).to_be_visible()
+    expect(gui.get_by_text("Added", exact=True)).to_be_visible()
+    expect(gui.get_by_text("Removed", exact=True)).to_have_count(0)
+    expect(gui.locator("[inert]")).to_have_count(0)
+    # The same server's controls are the same controls, never remounted.
+    assert find_gui_row(page, "Gain").evaluate("row => row === window.keptRow")
+    set_slider(page, slider, "Gain")
 
 
 @pytest.mark.parametrize("background", [False, True])

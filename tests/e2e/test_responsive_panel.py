@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import MARK, box, center, drag, find_gui_input, open_leika, wait_until
+from .utils import MARK, NO_SOCKET, box, center, drag, find_gui_input, open_leika, wait_until
 
 SCROLL_METRICS = "e => ({clientHeight: e.clientHeight, scrollHeight: e.scrollHeight})"
 
@@ -227,6 +227,36 @@ def test_the_phone_sheet_clears_the_canvas_and_toasts_and_is_its_header_without_
     expect(handle).to_have_count(0)
     expect(sheet.locator("[data-leika-panel-body]")).to_be_hidden()
     wait_until(lambda: abs(box(sheet)["height"] - box(header)["height"]) <= 0.5)
+
+
+def test_the_phone_sheet_stands_open_until_the_page_is_known_to_have_no_controls(
+    leika_server, gui, page
+):
+    """Until the connection's replay has said which pages have controls, the
+    sheet takes a page to have them, so it does not rise as they arrive."""
+    gui.add_checkbox("Enabled", initial_value=True)
+    leika_server.pages.add("Notes", page_id="notes")
+    page.set_viewport_size({"width": 420, "height": 700})
+    offline = page.context.new_page()
+    try:
+        offline.set_viewport_size({"width": 420, "height": 700})
+        offline.add_init_script(NO_SOCKET)
+        offline.goto(leika_server.url)
+        sheet = offline.locator("[data-leika-bottom-panel]")
+        expect(sheet).to_be_visible()
+        assert box(sheet)["height"] == pytest.approx(0.6 * 700, abs=0.5)
+    finally:
+        offline.close()
+
+    open_leika(page, leika_server.url)
+    sheet = page.locator("[data-leika-bottom-panel]")
+    expect(page.get_by_text("Enabled", exact=True)).to_be_visible()
+    assert box(sheet)["height"] == pytest.approx(0.6 * 700, abs=0.5)
+    page.locator("[data-leika-page-menu]").click()
+    page.get_by_role("option", name="Notes", exact=True).click()
+    expect(sheet.locator("[data-leika-bottom-panel-handle]")).to_have_count(0)
+    header = sheet.locator("[data-leika-panel-header]").locator("..")
+    assert box(sheet)["height"] == pytest.approx(box(header)["height"], abs=0.5)
 
 
 def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(gui, leika_page):

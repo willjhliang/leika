@@ -26,7 +26,7 @@ import {
   type ViewerContextContents,
   warnDisconnectedSend,
 } from "./ViewerContext";
-import { connectViewer } from "./WebsocketInterface";
+import { applyPageMessages, connectViewer } from "./WebsocketInterface";
 import { Toaster } from "./components/ui/toast";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useColorScheme, type ColorScheme } from "./hooks/useColorScheme";
@@ -60,9 +60,11 @@ function createViewer(server: string): ViewerContextContents {
 }
 
 export function Root() {
-  const [viewer] = React.useState(() =>
-    createViewer(websocketServer(window.location.href)),
-  );
+  const [viewer] = React.useState(() => {
+    const viewer = createViewer(websocketServer(window.location.href));
+    applyPageMessages(viewer, window.location.href);
+    return viewer;
+  });
   React.useEffect(() => {
     const { videoPlayback, useViewport, mutable } = viewer;
     const disconnect = connectViewer(viewer);

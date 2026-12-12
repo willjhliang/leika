@@ -68,8 +68,8 @@ export function createControlPanelSession(storage?: PersistedStorage | null) {
 
   return {
     store,
-    /** Point the session at the server's workspace (null until the server
-     * names it) and the theme's starting placement. */
+    /** Point the session at the server's workspace (null until the page or
+     * the server names it) and the theme's starting placement. */
     sync(
       server: string,
       workspaceId: string | null,
@@ -77,8 +77,8 @@ export function createControlPanelSession(storage?: PersistedStorage | null) {
     ) {
       const configuredChanged = nextConfigured !== configured;
       configured = nextConfigured;
-      // A reconnect clears the workspace until the server names it again;
-      // meanwhile the panel stays put and nothing is saved.
+      // Until the workspace is named, the panel stays put and nothing is
+      // saved.
       const key =
         workspaceId === null
           ? null
@@ -129,7 +129,7 @@ export function useControlPanelSession(): ControlPanelSession {
 }
 
 export function useControlPanel(): ControlPanelSession {
-  const session = React.useContext(ControlPanelContext);
+  const session = React.use(ControlPanelContext);
   if (session === null)
     throw new Error("useControlPanel must be used within ControlPanelContext");
   return session;

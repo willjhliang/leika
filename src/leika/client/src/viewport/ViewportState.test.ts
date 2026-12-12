@@ -379,13 +379,14 @@ describe("page streams", () => {
     expect(pane("current").kind).toBe("image");
   });
 
-  it("retains one displayed snapshot across reconnects until a fresh replay completes", () => {
+  it("retains one displayed snapshot and the catalog across reconnects until a fresh replay completes", () => {
     const { actions, state, view } = openPages();
     stream(actions, MAIN, 1, ["keep", "removed"]);
     const displayed = state().pages[MAIN];
     actions.reconnect();
     actions.reconnect();
-    expect(state()).toMatchObject({ pages: {}, catalogReady: false });
+    expect(state()).toMatchObject({ pageOrder: [MAIN], catalogReady: false });
+    expect(state().pages[MAIN].panes).toEqual({});
     expect(state().transitionPage).toBe(displayed);
     expect(view()).toBe(
       "active default, showing default [keep removed], warm none, busy",
@@ -401,6 +402,19 @@ describe("page streams", () => {
     expect(view()).toBe(
       "active default, showing default [keep added], warm none, ready",
     );
+  });
+
+  it("orders the catalog as the server lists it, dropping pages it no longer has", () => {
+    const { actions, state } = openPages([MAIN, "gone", "kept"]);
+    const pageOrder = state().pageOrder;
+    actions.reconnect();
+    for (const pageId of [MAIN, "kept"])
+      actions.addPage(pageId, pageId, pageId === MAIN);
+    expect(state().pageOrder).toBe(pageOrder);
+    actions.addPage("added", "added", false);
+    actions.finishPageCatalog([MAIN, "added", "kept"]);
+    expect(state().pageOrder).toEqual([MAIN, "added", "kept"]);
+    expect(Object.keys(state().pages)).toEqual([MAIN, "added", "kept"]);
   });
 
   it.each(["server", "workspace", "page"])(

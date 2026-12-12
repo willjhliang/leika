@@ -15,10 +15,12 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import ContextManager, NewType, TypeVar, cast
 
+import msgspec.json
 import msgspec.msgpack
 import websockets.exceptions
 import websockets.legacy.server
 import zstandard
+from typing_extensions import override
 from websockets import Headers
 from websockets.headers import parse_subprotocol
 from websockets.http11 import Request
@@ -137,7 +139,9 @@ class WebsockServer(WebsockMessageHandler):
 
     Messages queued on the server are retained and sent to every client;
     ``on_connect`` and ``on_disconnect`` run for each client in order with
-    its traffic. The caller validates the arguments.
+    its traffic. The latest queued message of each of ``page_message_types``
+    is also written into the served client page, which applies them before
+    its first render. The caller validates the arguments.
     """
 
     def __init__(
@@ -148,6 +152,7 @@ class WebsockServer(WebsockMessageHandler):
         on_connect: Callable[[WebsockClientConnection], Awaitable[None]],
         on_disconnect: Callable[[WebsockClientConnection], Awaitable[None]],
         index_html: Path | None = None,
+        page_message_types: tuple[type[Message], ...] = (),
         verbose: bool = True,
         password: str | None = None,
         allowed_hosts: frozenset[str] = frozenset(),
@@ -170,11 +175,39 @@ class WebsockServer(WebsockMessageHandler):
         self._auth_guard = HttpPasswordGuard(password) if password is not None else None
         self._viser_proxy = ViserProxy(protected=password is not None)
         self._index_html = index_html
+        self._page_message_types = page_message_types
+        # Replaced whole under the lock, so a reader needs no lock.
+        self._page_messages: dict[type[Message], Message] = {}
+        self._page_messages_lock = threading.Lock()
         self._client_buffers: dict[int, AsyncMessageBuffer] = {}
         self._client_buffers_lock = threading.Lock()
         self._stop_event: asyncio.Event | None = None
         self._stop_requested = threading.Event()
         self._server_thread: threading.Thread | None = None
+
+    @override
+    def queue_message(self, message: Message) -> bool:
+        queued = super().queue_message(message)
+        if queued:
+            self._keep_page_messages((message,))
+        return queued
+
+    @override
+    def queue_messages_or_raise(self, messages: Sequence[Message]) -> None:
+        super().queue_messages_or_raise(messages)
+        self._keep_page_messages(messages)
+
+    def _keep_page_messages(self, messages: Sequence[Message]) -> None:
+        kept = {type(m): m for m in messages if type(m) in self._page_message_types}
+        if kept:
+            with self._page_messages_lock:
+                self._page_messages = {**self._page_messages, **kept}
+
+    def _page_messages_json(self) -> bytes:
+        """The page messages, in the order first queued, as a JSON array that is
+        safe inside a ``<script>`` element."""
+        messages = [msgspec.msgpack.decode(m.encode()) for m in self._page_messages.values()]
+        return msgspec.json.encode(messages).replace(b"<", b"\\u003c")
 
     def trust_proxy_host(self, host: str) -> None:
         """Trust forwarded origin metadata only for one exact proxy hostname."""
@@ -274,6 +307,7 @@ class WebsockServer(WebsockMessageHandler):
         active_client_ids: set[ClientId] = set()
         http_handler = HttpRequestHandler(
             index_html=self._index_html,
+            page_messages=self._page_messages_json,
             assets=self._http_asset_registry,
             policy=self._http_policy,
             auth_guard=self._auth_guard,

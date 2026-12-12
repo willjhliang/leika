@@ -7,6 +7,7 @@ import hashlib
 import http
 import mimetypes
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from websockets import Headers
@@ -18,6 +19,9 @@ from ._http_security import HttpRequestPolicy, is_websocket_upgrade, response
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
 _BYTE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)")
+_PAGE_MESSAGES = b'<script id="leika-page-messages" type="application/json">%s</script>'
+"""The client page's element for the messages it applies before its first render,
+empty in the built page."""
 
 
 def _byte_range(value: str, size: int) -> tuple[int, int] | None:
@@ -42,19 +46,22 @@ class HttpRequestHandler:
         self,
         *,
         index_html: Path | None,
+        page_messages: Callable[[], bytes],
         assets: HttpAssetRegistry,
         policy: HttpRequestPolicy,
         auth_guard: HttpPasswordGuard | None,
         viser_proxy: ViserProxy,
     ) -> None:
         self._index_html = index_html
+        self._page_messages = page_messages
         self._assets = assets
         self._policy = policy
         self._auth_guard = auth_guard
         self._viser_proxy = viser_proxy
-        # The client page and its gzip copy with their ETags, reread whenever the
-        # file changes so a rebuilt client is served without restarting Python.
-        self._index_identity: tuple[int, int] | None = None
+        # The client page and its gzip copy with their ETags, rebuilt whenever the
+        # file or the page messages change, so a rebuilt client is served without
+        # restarting Python and a page's ETag covers the messages it carries.
+        self._index_identity: tuple[int, int, bytes] | None = None
         self._index_versions: dict[bool, tuple[bytes, str]] = {}
 
     def prepare_headers(self, status: http.HTTPStatus, headers: Headers) -> None:
@@ -124,15 +131,16 @@ class HttpRequestHandler:
 
     def _index_response(self, request: Request, path: Path) -> Response:
         use_gzip = "gzip" in ",".join(request.headers.get_all("Accept-Encoding")).lower()
+        messages = self._page_messages()
         try:
             metadata = path.stat()
-            identity = (metadata.st_mtime_ns, metadata.st_size)
+            identity = (metadata.st_mtime_ns, metadata.st_size, messages)
             if identity != self._index_identity:
-                raw = path.read_bytes()
-                etag = hashlib.sha256(raw).hexdigest()[:32]
+                page = path.read_bytes().replace(_PAGE_MESSAGES % b"", _PAGE_MESSAGES % messages, 1)
+                etag = hashlib.sha256(page).hexdigest()[:32]
                 self._index_versions = {
-                    False: (raw, f'"{etag}"'),
-                    True: (gzip.compress(raw, mtime=0), f'"{etag}-gzip"'),
+                    False: (page, f'"{etag}"'),
+                    True: (gzip.compress(page, mtime=0), f'"{etag}-gzip"'),
                 }
                 self._index_identity = identity
         except OSError:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import MARK, Point, box, center, drag, open_leika, wait_until
+from .utils import MARK, NO_SOCKET, Point, box, center, drag, open_leika, wait_until
 
 # Conftest's viewport, and the panel's own width (ControlPanel/controlWidth.ts).
 VIEWPORT_W = 960.0
@@ -562,6 +562,58 @@ def test_a_collapsed_floating_panel_keeps_its_page_menu_in_its_header(leika_serv
 
     click_handle(page)
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+
+
+# An init script: what the first frame that has the panel shows.
+FIRST_PAINT = """new MutationObserver((_, observer) => {
+    const panel = document.querySelector('[data-testid="control-panel"]');
+    if (panel === null) return;
+    observer.disconnect();
+    window.firstPaint = {
+        placement: panel.dataset.leikaPlacement,
+        collapsed: panel.dataset.leikaCollapsed === "true",
+        dark: document.documentElement.classList.contains("dark"),
+    };
+}).observe(document, { childList: true, subtree: true });"""
+
+
+def test_the_first_frame_has_the_configured_placement_saved_arrangement_and_theme(
+    leika_server, page
+):
+    """The served page names the workspace and carries its theme, so none of
+    them waits for the connection's replay, which a slow link takes seconds
+    to deliver: a page whose socket never opens shows them from its first
+    frame."""
+    leika_server.gui.configure_theme(control_layout="right", theme="dark")
+    offline = page.context.new_page()
+    try:
+        offline.add_init_script(NO_SOCKET)
+        offline.add_init_script(FIRST_PAINT)
+
+        def first_paint(url: str) -> dict:
+            offline.goto(url)
+            return offline.wait_for_function("() => window.firstPaint").json_value()
+
+        # A first visit takes the configured placement and theme.
+        offline.emulate_media(color_scheme="light")
+        assert first_paint(leika_server.url) == {
+            "placement": "right",
+            "collapsed": False,
+            "dark": True,
+        }
+        open_leika(page, leika_server.url)
+        click_handle(page)
+        expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+        # A return visit takes the viewer's own arrangement.
+        assert first_paint(leika_server.url)["collapsed"] is True
+        # The served messages describe the server that served the page.
+        assert first_paint(leika_server.url + "/?websocket=ws://127.0.0.1:9") == {
+            "placement": "left",
+            "collapsed": False,
+            "dark": True,
+        }
+    finally:
+        offline.close()
 
 
 def test_the_arrangement_survives_a_reload_and_one_collapsed_state_spans_layouts(

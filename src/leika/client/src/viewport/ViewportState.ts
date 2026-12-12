@@ -13,6 +13,7 @@ import {
 } from "./layout";
 import { parseBoundedPersistedJson } from "../persistenceLimits";
 import { browserStorage, type PersistedStorage } from "../utils/persisted";
+import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import type { Message, ViewportPaneMessage } from "../WebsocketMessages";
 
 /** The pane kind each declaring or content-replacing message makes. */
@@ -306,16 +307,16 @@ export function createViewportState(
       /** Clear pane contents for a new connection; layouts stay. */
       resetPanes: clearPages,
 
-      /** Retain the displayed page while a connection replays its catalog. */
+      /** Retain the displayed page and the page catalog while a connection
+       * replays them. */
       reconnect: () => {
         const state = store.get();
         preferredPageId = state.activePageId ?? preferredPageId;
-        snapshot = null;
         // One snapshot stays on screen until a complete stream replaces it.
-        store.set({
-          ...initialState(state.interactionEpoch + 1, state.zoomedPanes),
-          activePageId: state.activePageId,
+        restart({
+          catalogReady: false,
           transitionPage: displayedViewportPage(state) ?? null,
+          warmPage: null,
         });
       },
 
@@ -343,7 +344,10 @@ export function createViewportState(
             ...state.pages,
             [pageId]: { pageId, name, isDefault, panes: paneRecord(), layout },
           },
-          pageOrder: [...state.pageOrder, pageId],
+          // A page a reconnect replays keeps its place.
+          pageOrder: state.pageOrder.includes(pageId)
+            ? state.pageOrder
+            : [...state.pageOrder, pageId],
           catalogReady: false,
         });
       },
@@ -366,6 +370,17 @@ export function createViewportState(
       },
 
       finishPageCatalog: (pageIds: readonly string[]) => {
+        const { pages, pageOrder } = store.get();
+        // The catalog lists the server's pages in order: any a reconnect kept
+        // that the server no longer has go.
+        const listed = pageIds.filter((pageId) => pages[pageId] !== undefined);
+        if (!shallowArrayEqual(listed, pageOrder))
+          store.set({
+            pages: Object.fromEntries(
+              listed.map((pageId) => [pageId, pages[pageId]]),
+            ),
+            pageOrder: listed,
+          });
         const state = store.get();
         const activePageId =
           [preferredPageId, state.activePageId].find(

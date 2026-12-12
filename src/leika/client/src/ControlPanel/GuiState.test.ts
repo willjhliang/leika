@@ -147,16 +147,54 @@ describe("createGuiState", () => {
     expect(gui.configStore.get("folder")).toBe(renamed);
   });
 
-  it("clears the connection's GUI and workspace namespace on reset", () => {
+  it("clears the connection's GUI on reset, keeping its workspace until another is named", () => {
     const gui = session(folder("folder"));
-    gui.store.set({ workspaceId: "previous-workspace" });
+    gui.store.set({ workspaceId: "workspace", replay: "complete" });
     gui.actions.resetGui();
-    expect(gui.store.get().workspaceId).toBeNull();
+    expect(gui.store.get()).toMatchObject({
+      workspaceId: "workspace",
+      replay: "streaming",
+    });
     expect(gui.children()).toBeUndefined();
     expect(gui.configStore.get("folder")).toBeUndefined();
     // Membership starts over: a recreated control is the only child.
     gui.actions.applyMessages([folder("again")]);
     expect(gui.children()).toEqual(["again"]);
+  });
+
+  it("keeps a retained GUI until the next connection's has all arrived, then shows that at once", () => {
+    const gui = session(folder("kept"), folder("removed"));
+    gui.actions.completeReplay();
+    gui.actions.retain();
+    // A connection that drops before its replay completes leaves nothing.
+    gui.actions.applyMessages([folder("stale")]);
+    gui.actions.retain();
+    gui.actions.applyMessages([folder("kept"), folder("added")]);
+    expect(gui.store.get().replay).toBe("retained");
+    expect(gui.children()).toEqual(["kept", "removed"]);
+    gui.actions.completeReplay();
+    expect(gui.store.get().replay).toBe("complete");
+    expect(gui.children()).toEqual(["kept", "added"]);
+    expect(gui.configStore.get("removed")).toBeUndefined();
+  });
+
+  it("shows another connection's GUI as it arrives once released", () => {
+    const gui = session(folder("old"));
+    gui.actions.completeReplay();
+    gui.actions.retain();
+    gui.actions.applyMessages([folder("new")]);
+    gui.actions.release();
+    expect(gui.store.get().replay).toBe("streaming");
+    expect(gui.children()).toEqual(["new"]);
+    gui.actions.applyMessages([folder("next")]);
+    expect(gui.children()).toEqual(["new", "next"]);
+  });
+
+  it("clears a GUI still streaming rather than retaining part of it", () => {
+    const gui = session(folder("partial"));
+    gui.actions.retain();
+    expect(gui.store.get().replay).toBe("streaming");
+    expect(gui.children()).toBeUndefined();
   });
 
   it("treats removal of an unknown component as idempotent", () => {

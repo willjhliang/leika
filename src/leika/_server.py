@@ -130,6 +130,12 @@ class Server:
             on_connect=self._on_connect,
             on_disconnect=self._on_disconnect,
             index_html=Path(__file__).resolve().parent / "client" / "build" / "index.html",
+            # So the first paint has the workspace's saved panel arrangement,
+            # its configured placement and its theme.
+            page_message_types=(
+                _messages.WorkspaceConfigurationMessage,
+                _messages.ThemeConfigurationMessage,
+            ),
             verbose=verbose,
             password=password,
             allowed_hosts=normalized_allowed_hosts,

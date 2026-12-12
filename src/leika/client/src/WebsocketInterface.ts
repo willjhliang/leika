@@ -10,6 +10,7 @@ import {
   type ViewerContextContents,
   warnDisconnectedSend,
 } from "./ViewerContext";
+import { isViewportPageReady } from "./viewport/ViewportState";
 import { LEIKA_PROTOCOL, type Message } from "./WebsocketMessages";
 
 const RETRY_INTERVAL_MS = 1000;
@@ -36,6 +37,19 @@ export function decodeHybridMessage(
   ) as Message[];
 }
 
+/** Apply the messages the server wrote into the page, which name its
+ * workspace and theme, so the first render already places the panel and
+ * picks the scheme as the connection's replay will. They describe the server
+ * that served the page, so a page told to connect elsewhere ignores them. */
+export function applyPageMessages(
+  viewer: ViewerContextContents,
+  pageUrl: string,
+): void {
+  if (new URL(pageUrl).searchParams.has("websocket")) return;
+  const element = document.getElementById("leika-page-messages");
+  handleMessages(viewer, JSON.parse(element?.textContent || "[]") as Message[]);
+}
+
 // Ready before the first socket opens, so frames decode synchronously, in
 // arrival order.
 const zstd = new ZSTDDecoder();
@@ -45,7 +59,8 @@ const zstdReady = zstd.init();
  * retry while the page is visible, decode frames, apply their messages once
  * per animation frame, and measure the connection while someone watches. */
 export function connectViewer(viewer: ViewerContextContents): () => void {
-  const { server, useGui, useViewport, viewportActions, mutable } = viewer;
+  const { server, useGui, guiActions, useViewport, viewportActions, mutable } =
+    viewer;
   viewportActions.setPersistenceServer(server);
   let active = true;
   let socket: WebSocket | null = null;
@@ -73,16 +88,27 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     cancelDrain();
     const messages = queue;
     queue = [];
+    const { workspaceId } = useGui.get();
     handleMessages(viewer, messages);
+    // Another workspace's GUI shows as it arrives, like its panes.
+    if (useGui.get().workspaceId !== workspaceId) guiActions.release();
+    // A page stream ends after all the GUI the server held when it began.
+    if (isViewportPageReady(useViewport.get())) guiActions.completeReplay();
   };
 
-  const resetConnection = (retainPanes: boolean) => {
+  /** End the connection's work. `retain` keeps the GUI and the displayed
+   * page on screen until the next connection's replace them. */
+  const resetConnection = (retain: boolean) => {
     requestedPageId = null;
     cancelDrain();
     queue = [];
-    viewer.guiActions.resetGui();
-    if (retainPanes) viewportActions.reconnect();
-    else viewportActions.resetPanes();
+    if (retain) {
+      guiActions.retain();
+      viewportActions.reconnect();
+    } else {
+      guiActions.resetGui();
+      viewportActions.resetPanes();
+    }
     mutable.current.downloads.reset();
     mutable.current.uploads.reset("The connection changed during the upload.");
     resetFilePreviewState();

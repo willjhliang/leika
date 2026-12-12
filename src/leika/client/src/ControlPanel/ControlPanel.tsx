@@ -26,15 +26,20 @@ import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
 /** Every page's generated GUI, with only the selected page's shown. The
  * others stay mounted, so a page switch keeps folders, tabs and half-typed
- * fields as they were. */
+ * fields as they were. A reconnect's retained GUI is inert. */
 export function ControlPanelContents() {
-  const { useViewport } = useViewer();
+  const { useGui, useViewport } = useViewer();
   const pageOrder = useViewport((state) => state.pageOrder);
   const selected = useViewport(selectedPageGuiRoot);
+  const retained = useGui((state) => state.replay === "retained");
   return (
     <div data-leika-generated-gui>
       {pageOrder.map((pageId) => (
-        <div key={pageId} hidden={pageGuiRoot(pageId) !== selected}>
+        <div
+          key={pageId}
+          hidden={pageGuiRoot(pageId) !== selected}
+          inert={retained}
+        >
           <GeneratedGuiContainer containerUuid={pageGuiRoot(pageId)} />
         </div>
       ))}

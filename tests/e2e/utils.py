@@ -12,6 +12,14 @@ VIDEOS = "[...document.querySelectorAll('video')]"
 # Leika's mark, which leads the panel header, shows the connection in its
 # look and title, and opens the connection popout.
 MARK = "[data-leika-connection-trigger]"
+# An init script: a WebSocket that never opens, so the page shows only what
+# it was served.
+NO_SOCKET = """window.WebSocket = class {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    readyState = 0;
+    close() {}
+};"""
 
 
 def find_free_port() -> int:

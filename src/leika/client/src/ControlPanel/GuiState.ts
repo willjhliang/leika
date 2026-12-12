@@ -22,7 +22,8 @@ import {
 
 export interface GuiState {
   theme: ThemeConfigurationMessage;
-  /** Server-provided namespace for browser-owned workspace state. */
+  /** Server-provided namespace for browser-owned workspace state, kept
+   * through a reconnect until the new connection names its own. */
   workspaceId: string | null;
   websocketState: "connected" | "reconnecting" | "inactive";
   /** A terminal connection error, which the connection popout shows.
@@ -49,6 +50,12 @@ export interface GuiState {
   commands: { [uuid: string]: RegisterCommandMessage };
   /** Video controls whose timeline Python asked for: UUID to sync group. */
   videoTimelines: { [uuid: string]: string };
+  /** Whether the connection's GUI has all arrived, which it has once its
+   * first page is ready. While "streaming", a page may have controls still
+   * to come. While "retained", a reconnect keeps the previous connection's
+   * GUI on screen, inert, and holds the new one's until it has all arrived,
+   * so it replaces the old one at once. */
+  replay: "streaming" | "retained" | "complete";
 }
 
 /** One tab of a tab group: the container it shows, and its label and icon. */
@@ -84,11 +91,8 @@ export const isGuiStateMessage = (
 ): message is GuiStateMessage =>
   GUI_STATE_TYPES.has(message.type) || isGuiComponentMessage(message);
 
-/** State that belongs to one connection and is cleared when it ends. The
- * workspace ID is among it so a new session cannot read or write the previous
- * workspace's layout before its own WorkspaceConfigurationMessage. */
+/** State that belongs to one connection and is cleared when it is replaced. */
 const connectionGuiState = {
-  workspaceId: null,
   childrenFromContainerUuid: {},
   modals: [],
   tabsFromGroupUuid: {},
@@ -96,7 +100,11 @@ const connectionGuiState = {
   uploadsInProgress: {},
   commands: {},
   videoTimelines: {},
-} satisfies Omit<GuiState, "theme" | "websocketState" | "connectionError">;
+  replay: "streaming",
+} satisfies Omit<
+  GuiState,
+  "theme" | "workspaceId" | "websocketState" | "connectionError"
+>;
 
 type EditableField =
   | "childrenFromContainerUuid"
@@ -161,6 +169,7 @@ export function createGuiState() {
     // frame rather than starting gray.
     websocketState: "reconnecting",
     connectionError: null,
+    workspaceId: null,
     ...connectionGuiState,
   });
   // Keyed by UUID so one component's update re-renders one component.
@@ -169,7 +178,7 @@ export function createGuiState() {
   // Membership in insertion order, which breaks ties between equal orders.
   const membersFromContainerUuid = new Map<string, Set<string>>();
 
-  const applyMessages = (messages: readonly GuiStateMessage[]) => {
+  const apply = (messages: readonly GuiStateMessage[]) => {
     if (messages.length === 0) return;
     const state = store.get();
     // A Map, so any UUID is a key, even `__proto__`.
@@ -318,20 +327,53 @@ export function createGuiState() {
     store.set(draft);
   };
 
+  /** The new connection's messages, while the previous one's GUI shows. */
+  let held: GuiStateMessage[] = [];
+  const reset = () => {
+    held = [];
+    store.set(connectionGuiState);
+    tabOwnerFromUuid.clear();
+    membersFromContainerUuid.clear();
+    configStore.clear();
+  };
+  /** Show the new connection's GUI in place of a retained one. */
+  const release = () => {
+    if (store.get().replay !== "retained") return;
+    const messages = held;
+    reset();
+    apply(messages);
+  };
+
   const actions = {
     setTheme: (theme: ThemeConfigurationMessage) => store.set({ theme }),
-    /** Apply server GUI messages in order as one state transaction. */
-    applyMessages,
+    /** Apply server GUI messages in order as one state transaction, or hold
+     * them while a retained GUI shows. */
+    applyMessages: (messages: readonly GuiStateMessage[]) => {
+      if (store.get().replay === "retained") held.push(...messages);
+      else apply(messages);
+    },
     /** Apply a local edit, ahead of the message that reports it to Python. */
     updateGuiProps: (uuid: string, updates: Record<string, unknown>) =>
-      applyMessages([{ type: "GuiUpdateMessage", uuid, updates }]),
-    /** Clear the connection's GUI, keeping the theme to avoid a flash. */
-    resetGui: () => {
-      store.set(connectionGuiState);
-      tabOwnerFromUuid.clear();
-      membersFromContainerUuid.clear();
-      configStore.clear();
+      apply([{ type: "GuiUpdateMessage", uuid, updates }]),
+    /** Keep the GUI on screen for the next connection's to replace. One still
+     * streaming is cleared instead, as the next connection streams it whole. */
+    retain: () => {
+      if (store.get().replay === "streaming") reset();
+      else {
+        held = [];
+        store.set({ replay: "retained" });
+      }
     },
+    /** Show the new connection's GUI now, though it may still be arriving. */
+    release,
+    /** Record that the connection's GUI has all arrived, showing it in place
+     * of a retained one. */
+    completeReplay: () => {
+      release();
+      store.set({ replay: "complete" });
+    },
+    /** Clear the connection's GUI, keeping the theme to avoid a flash. */
+    resetGui: reset,
     /** Record upload progress. A filename starts a new upload, superseding
      * the control's previous one; progress from a superseded transfer is
      * dropped. */
@@ -380,14 +422,16 @@ export const selectedPageGuiRoot = ({
 }: Pick<ViewportState, "activePageId">) =>
   activePageId === null ? null : pageGuiRoot(activePageId);
 
-/** Whether the selected page has controls: without them, either chrome of
- * the control panel is its header alone. */
+/** Whether the selected page has controls, taken to while they may still be
+ * on their way: without them, either chrome of the control panel is its
+ * header alone. */
 export function useSelectedPageHasGui(): boolean {
   const viewer = useViewer();
   const root = viewer.useViewport(selectedPageGuiRoot);
   return viewer.useGui(
     (state) =>
-      root !== null && state.childrenFromContainerUuid[root] !== undefined,
+      state.replay === "streaming" ||
+      (root !== null && state.childrenFromContainerUuid[root] !== undefined),
   );
 }
 

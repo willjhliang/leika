@@ -5,7 +5,9 @@ import gzip
 import hashlib
 import http.client
 import io
+import json
 import os
+import re
 import struct
 import warnings
 import zlib
@@ -18,6 +20,12 @@ from websockets.http11 import Request
 
 import leika._transport._http_assets as asset_impl
 import leika._transport._websocket as websocket_impl
+from leika._messages import (
+    PageCatalogMessage,
+    ThemeConfigurationMessage,
+    WorkspaceConfigurationMessage,
+)
+from leika._transport._http import _PAGE_MESSAGES as PAGE_MESSAGES
 from leika._transport._http_assets import HttpAsset, HttpAssetRegistry
 from leika._transport._http_security import HttpRequestPolicy, _parse_origin
 
@@ -60,6 +68,46 @@ def test_index_is_served_from_memory_with_etags_gzip_304_and_rebuilds(tmp_path: 
         _, third_headers, third = http_get(server._port, "/")
         assert third == b"SECOND BUNDLE"
         assert len({identity, second_headers["etag"], third_headers["etag"]}) == 3
+
+
+def test_the_page_carries_the_latest_page_messages_and_its_etag_covers_them(
+    tmp_path: Path,
+) -> None:
+    index = tmp_path / "index.html"
+    index.write_bytes(b"<body>%s</body>" % PAGE_MESSAGES % b"")
+    page_message_types = (WorkspaceConfigurationMessage, ThemeConfigurationMessage)
+
+    def served(port: int, etag: str = "") -> tuple[int, str, list]:
+        status, headers, body = http_get(port, "/", {"If-None-Match": etag})
+        script = re.fullmatch(b"<body>%s</body>" % PAGE_MESSAGES % b"(.*)", body, re.DOTALL)
+        return status, headers["etag"], json.loads(script.group(1) or "[]") if script else []
+
+    with serving(index_html=index, page_message_types=page_message_types) as server:
+        assert served(server._port)[0::2] == (200, [])
+        server.queue_message(WorkspaceConfigurationMessage("lab</script>"))
+        server.queue_messages_or_raise([ThemeConfigurationMessage("floating", None)])
+        server.queue_message(PageCatalogMessage(("default",)))
+        _, etag, messages = served(server._port)
+        assert messages == [
+            {"type": "WorkspaceConfigurationMessage", "workspace_id": "lab</script>"},
+            {"type": "ThemeConfigurationMessage", "control_layout": "floating", "theme": None},
+        ]
+        # Escaped, so a workspace cannot end the script element.
+        assert b"lab</script>" not in http_get(server._port, "/")[2]
+        assert served(server._port, etag)[0] == 304
+
+        # The latest message of a type takes the place of the last.
+        server.queue_message(ThemeConfigurationMessage("right", "dark"))
+        status, changed, messages = served(server._port, etag)
+        assert (status, messages[0]["type"], messages[1]) == (
+            200,
+            "WorkspaceConfigurationMessage",
+            {"type": "ThemeConfigurationMessage", "control_layout": "right", "theme": "dark"},
+        )
+        assert changed != etag
+    with serving(index_html=index) as server:
+        server.queue_message(WorkspaceConfigurationMessage("lab"))
+        assert served(server._port)[0::2] == (200, [])
 
 
 def test_only_the_index_routes_serve_the_client_page(tmp_path: Path) -> None:
