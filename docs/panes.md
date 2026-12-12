@@ -22,13 +22,14 @@ with leika.Server(workspace_id="run", label="Live signals") as server:
     analysis.gui.add_dropdown("Metric", options=("loss", "accuracy"))
 ```
 
-With more than one page, tabs across the top switch between them, by pointer or
-by arrow keys and then Enter or Space. A page's controls, commands and hotkeys apply only
-while it is selected; modals, notifications and `configure_theme` are
-workspace-wide. Each viewer selects pages independently and receives pane
-updates only for the page it shows. On selection the server replays the page's
-latest state, and the previous page stays on screen, inert, until it has.
-Selecting a page does not pause your own rendering.
+With more than one page, the control panel's header starts with the selected
+page's name, which opens a menu of the pages by pointer, or by arrow keys and
+then Enter. A page's controls, commands and hotkeys apply only while it is
+selected; modals, notifications and `configure_theme` are workspace-wide. Each
+viewer selects pages independently and receives pane updates only for the page
+it shows. On selection the server replays the page's latest state, and the
+previous page stays on screen, inert, until it has. Selecting a page does not
+pause your own rendering.
 
 Each browser saves a page's arrangement under the server URL, `workspace_id`
 and `page_id`, and finds its panes by `pane_id`, which is local to its page.

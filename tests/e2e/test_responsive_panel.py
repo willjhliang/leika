@@ -116,11 +116,12 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     expect(handle.locator("button")).to_have_count(0)
     expect(handle.locator("[data-leika-page-title]")).to_have_count(0)
     expect(content).to_have_attribute("id", handle.get_attribute("aria-controls") or "")
-    # The title lines up with the content's inset.
+    # The header starts with Leika's mark at the content's inset.
     inset = body.evaluate(
         "e => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)"
     )
-    assert abs(box(title)["x"] - inset) <= 0.5
+    assert abs(box(sheet.locator("[data-leika-logo]"))["x"] - inset) <= 0.5
+    expect(title).to_be_visible()
 
     # Folded and unfolded, the sheet keeps its state across a reload.
     for expanded in ("false", "true"):
@@ -301,6 +302,10 @@ def test_nested_sections_expand_and_collapse(gui, leika_page):
         expect(contents).to_have_attribute("aria-labelledby", trigger.get_attribute("id") or "")
         expect(trigger.locator('[data-slot="accordion-trigger-icon"]:visible')).to_have_count(1)
         assert contents.evaluate("el => getComputedStyle(el).borderLeftWidth") == "0px"
+        # The rows sit in a rounded outline, like a pane's.
+        frame = contents.locator("xpath=./div/div")
+        expect(frame).to_have_css("border-top-width", "1px")
+        expect(frame).to_have_css("border-top-left-radius", "10px")
 
     # Enter then Space on one section, Space then Enter on another.
     for name, keys in (

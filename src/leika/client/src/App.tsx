@@ -30,7 +30,6 @@ import { Toaster } from "./components/ui/toast";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useColorScheme, type ColorScheme } from "./hooks/useColorScheme";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { PageTabs } from "./PageTabs";
 import { VideoPlaybackRegistry } from "./viewport/videoPlayback";
 import { reportVideoTimelines } from "./viewport/videoTimeline";
 import { createViewportState } from "./viewport/ViewportState";
@@ -163,8 +162,8 @@ function AppLayout() {
   );
 }
 
-/** The page tabs and the workspace, clear of a docked panel. The workspace
- * comes in as children, so resizing the panel re-renders only this frame. */
+/** The workspace, clear of a docked panel. It comes in as children, so
+ * resizing the panel re-renders only this frame. */
 function CanvasInset({
   mobile,
   children,
@@ -172,22 +171,18 @@ function CanvasInset({
   mobile: boolean;
   children: React.ReactNode;
 }) {
-  const left = useDockedWidth("left", false, mobile);
-  const right = useDockedWidth("right", false, mobile);
+  const left = useDockedWidth("left", mobile);
+  const right = useDockedWidth("right", mobile);
   return (
-    <div className="absolute inset-y-0 flex flex-col" style={{ left, right }}>
-      <PageTabs
-        startInset={useDockedWidth("left", true, mobile)}
-        endInset={useDockedWidth("right", true, mobile)}
-      />
-      <div className="relative min-h-0 flex-1">{children}</div>
+    <div className="absolute inset-y-0" style={{ left, right }}>
+      {children}
     </div>
   );
 }
 
 /** Toasts sit on the left, clear of a left-docked panel. */
 function DockedToaster({ mobile }: { mobile: boolean }) {
-  const left = useDockedWidth("left", false, mobile);
+  const left = useDockedWidth("left", mobile);
   return (
     <Toaster
       limit={10}

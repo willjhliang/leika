@@ -134,16 +134,14 @@ export function useControlPanel(): ControlPanelSession {
   return session;
 }
 
-/** The desktop panel's width while it is docked at `edge` and collapsed or
- * not as asked, else 0. Expanded, the canvas gives up that width; collapsed,
- * the header keeps that much of the page tabs' row. */
+/** The width the canvas gives up to the desktop panel docked expanded at
+ * `edge`, else 0. */
 export function useDockedWidth(
   edge: "left" | "right",
-  collapsed: boolean,
   mobile: boolean,
 ): number {
   return useControlPanel().store((layout) =>
-    !mobile && layout.placement === edge && layout.collapsed === collapsed
+    !mobile && layout.placement === edge && !layout.collapsed
       ? layout.width
       : 0,
   );

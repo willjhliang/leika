@@ -9,19 +9,23 @@ import leika
 from .utils import box, find_gui_input, find_gui_row, open_leika, wait_until
 
 
-def tab(page: Page, name: str) -> Locator:
-    return page.get_by_role("tablist", name="Pages").get_by_role("tab", name=name, exact=True)
+def selector(page: Page) -> Locator:
+    return page.locator("[data-leika-page-selector]")
 
 
-def test_page_tabs_switch_scoped_panes_and_restore_the_active_page(leika_server, page):
-    """With nowhere to switch there is no bar, and the panel header names the
-    one page instead. Pages may reuse pane IDs without sharing content, and
-    the browser remembers which one it showed."""
+def choose_page(page: Page, name: str) -> None:
+    selector(page).click()
+    page.get_by_role("option", name=name, exact=True).click()
+    expect(selector(page)).to_have_attribute("aria-label", f"Page: {name}")
+
+
+def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_server, page):
+    """With nowhere to switch, the panel header names the one page; with more,
+    that name is a pill opening a menu of every page. Pages may reuse pane IDs
+    without sharing content, and the browser remembers which one it showed."""
     leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="shared", title="Main pane")
     open_leika(page, leika_server.url)
-    expect(page.locator("[data-leika-page-tabs]")).to_have_count(0)
-    expect(page.get_by_role("tablist", name="Pages")).to_have_count(0)
-    assert box(page.locator("[data-viewport-workspace]"))["y"] == 0.0
+    expect(selector(page)).to_have_count(0)
     title = page.get_by_test_id("control-panel").locator("[data-leika-page-title]")
     expect(title).to_be_visible()
     expect(title).to_have_text("Main")
@@ -32,45 +36,65 @@ def test_page_tabs_switch_scoped_panes_and_restore_the_active_page(leika_server,
     analysis.panes.add_image(white, pane_id="shared", title="Analysis pane")
     shared_title = page.locator('[data-viewport-pane-title="shared"]')
 
-    # One tab per page in the server's order, across the top of the canvas
-    # beside the docked panel.
-    bar = page.get_by_role("tablist", name="Pages")
-    expect(bar.get_by_role("tab")).to_have_text(["Main", "Analysis", "Rollouts"])
-    expect(tab(page, "Main")).to_have_attribute("aria-selected", "true")
-    expect(tab(page, "Analysis")).to_have_attribute("aria-selected", "false")
-    bar_box = box(bar)
-    assert bar_box["y"] == 0.0
-    assert box(page.locator("[data-viewport-workspace]"))["y"] == pytest.approx(
-        bar_box["height"], abs=0.5
-    )
-    panel = box(page.get_by_test_id("control-panel"))
-    assert bar_box["x"] == pytest.approx(panel["x"] + panel["width"], abs=0.5)
-    # The tabs name every page, so the header does not.
+    # The pill takes the title's place after Leika's mark at the start of the
+    # header row, level with the status pill and the settings button; the
+    # panes keep the canvas to its top.
+    trigger = selector(page)
+    expect(trigger).to_have_attribute("aria-label", "Page: Main")
     expect(page.locator("[data-leika-page-title]")).to_have_count(0)
+    header = box(page.locator("[data-leika-panel-header]"))
+    logo = box(page.locator("[data-leika-panel-header] > [data-leika-logo]"))
+    pill = box(trigger)
+    settings = box(page.get_by_role("button", name="Settings", exact=True))
+    assert logo["x"] == pytest.approx(header["x"], abs=0.5)
+    assert pill["x"] > logo["x"] + logo["width"]
+    assert pill["y"] + pill["height"] / 2 == pytest.approx(
+        settings["y"] + settings["height"] / 2, abs=0.5
+    )
+    assert pill["height"] == pytest.approx(settings["height"], abs=0.5)
+    assert box(page.locator("[data-viewport-workspace]"))["y"] == 0.0
     expect(shared_title).to_have_text("Main pane")
 
-    tab(page, "Analysis").click()
-    expect(tab(page, "Analysis")).to_have_attribute("aria-selected", "true")
-    expect(tab(page, "Main")).to_have_attribute("aria-selected", "false")
+    # The menu opens below the pill, whichever page is chosen, and lists the
+    # pages in the server's order.
+    trigger.click()
+    menu = page.locator('[data-slot="select-content"]')
+    expect(menu).to_have_attribute("data-side", "bottom")
+    expect(menu).to_have_attribute("data-align-trigger", "false")
+    expect(page.get_by_role("option")).to_have_text(["Main", "Analysis", "Rollouts"])
+    page.get_by_role("option", name="Analysis", exact=True).click()
+    expect(trigger).to_have_attribute("aria-label", "Page: Analysis")
+    expect(trigger).to_have_attribute("aria-expanded", "false")
     expect(page.locator('[data-viewport-pane="shared"]')).to_have_count(1)
     expect(shared_title).to_have_text("Analysis pane")
 
     # The choice returns after the replay, though the default page is declared first.
     page.reload()
-    expect(tab(page, "Analysis")).to_have_attribute("aria-selected", "true", timeout=10_000)
+    expect(trigger).to_have_attribute("aria-label", "Page: Analysis", timeout=10_000)
     expect(shared_title).to_have_text("Analysis pane")
 
-    # Arrow keys move focus without opening each tab they pass; Enter opens one.
-    tab(page, "Analysis").focus()
-    page.keyboard.press("ArrowLeft")
-    expect(tab(page, "Main")).to_be_focused()
-    expect(tab(page, "Analysis")).to_have_attribute("aria-selected", "true")
+    analysis.name = "Results"
+    expect(trigger).to_have_attribute("aria-label", "Page: Results")
+
+    # The keyboard opens the menu, moves through it, and chooses a page.
+    trigger.focus()
+    page.keyboard.press("ArrowDown")
+    expect(menu).to_be_visible()
+    page.keyboard.press("ArrowUp")
     page.keyboard.press("Enter")
-    expect(tab(page, "Main")).to_have_attribute("aria-selected", "true")
+    expect(trigger).to_have_attribute("aria-label", "Page: Main")
     expect(shared_title).to_have_text("Main pane")
 
-    analysis.name = "Results"
-    expect(tab(page, "Results")).to_be_visible()
+    # The phone's sheet keeps the pill in its header, and choosing a page
+    # there leaves a folded sheet folded.
+    page.set_viewport_size({"width": 420, "height": 700})
+    sheet = page.locator("[data-leika-bottom-panel]")
+    expect(sheet.locator("[data-leika-page-selector]")).to_have_count(1)
+    sheet.locator("[data-leika-bottom-panel-handle]").click()
+    expect(sheet.locator("[data-leika-panel-body]")).to_be_hidden()
+    choose_page(page, "Results")
+    expect(shared_title).to_have_text("Analysis pane")
+    expect(sheet.locator("[data-leika-panel-body]")).to_be_hidden()
 
 
 def palette_commands(page: Page) -> list[str]:
@@ -92,8 +116,8 @@ def press_unfocused(page: Page, *keys: str) -> None:
 
 
 def test_each_page_has_its_own_controls_and_commands(leika_server, page):
-    """A tab switches the panel's controls and the commands its palette and
-    hotkeys offer. Controls keep their values and folders across switches,
+    """Choosing a page switches the panel's controls and the commands its
+    palette and hotkeys offer. Controls keep their values and folders across switches,
     and a page without controls has a bare header."""
     analysis = leika_server.pages.add("Analysis", page_id="analysis")
     leika_server.pages.add("Notes", page_id="notes")
@@ -116,7 +140,7 @@ def test_each_page_has_its_own_controls_and_commands(leika_server, page):
     main_note.fill("typed here")
     assert palette_commands(page) == ["Save run"]
 
-    tab(page, "Analysis").click()
+    choose_page(page, "Analysis")
     optimizer = find_gui_input(page, "Optimizer")
     expect(optimizer).to_be_visible()
     expect(fit).to_be_visible()
@@ -131,60 +155,60 @@ def test_each_page_has_its_own_controls_and_commands(leika_server, page):
     fit.click()
     expect(optimizer).to_be_hidden()
 
-    tab(page, "Notes").click()
-    expect(tab(page, "Notes")).to_have_attribute("aria-selected", "true")
+    choose_page(page, "Notes")
     expect(panel.locator("[data-leika-panel-body]")).to_be_hidden()
     expect(panel.locator("[data-leika-command-palette-trigger]")).to_have_count(0)
     press_unfocused(page, "r", "Control+K")
     expect(page.locator("[data-leika-command-palette]")).to_have_count(0)
 
-    tab(page, "Main").click()
+    choose_page(page, "Main")
     expect(main_note).to_have_value("typed here")
     press_unfocused(page, "s")
     wait_until(lambda: triggered == ["refit", "save"])
 
     # The folder folded on Analysis stays folded.
-    tab(page, "Analysis").click()
+    choose_page(page, "Analysis")
     expect(fit).to_be_visible()
     expect(optimizer).to_be_hidden()
     fit.click()
     expect(optimizer).to_have_value("sgd")
 
 
-def test_many_page_tabs_scroll_sideways_and_ellipsize(leika_server, page):
-    """Tabs keep to one row: past the canvas's width the bar scrolls without a
-    scrollbar, and a long name ends in an ellipsis."""
-    leika_server.pages.add("A rather long page name that will not fit " * 3, page_id="long")
-    for index in range(12):
+def test_a_long_page_name_ellipsizes_and_a_long_page_list_scrolls(leika_server, page):
+    """A long page name ends in an ellipsis without crowding the status pill or
+    the settings button out of the header, and a list longer than the window
+    scrolls inside its menu."""
+    long_name = " ".join(["A rather long page name that will not fit"] * 3)
+    leika_server.pages.add(long_name, page_id="long")
+    for index in range(30):
         leika_server.pages.add(f"Page {index + 1}", page_id=f"page-{index + 1}")
     open_leika(page, leika_server.url)
 
-    bar = page.locator("[data-leika-page-tabs]")
-    metrics = bar.evaluate(
-        """bar => ({
-            clientWidth: bar.clientWidth,
-            clientHeight: bar.clientHeight,
-            scrollWidth: bar.scrollWidth,
-            offsetHeight: bar.offsetHeight,
-            rows: new Set([...bar.querySelectorAll('[role="tab"]')]
-                .map(tab => Math.round(tab.getBoundingClientRect().top))).size,
-        })"""
-    )
-    assert metrics["rows"] == 1, metrics
-    assert metrics["scrollWidth"] > metrics["clientWidth"], metrics
-    assert metrics["clientHeight"] == metrics["offsetHeight"], metrics
-    long_tab = bar.locator('[data-leika-page-tab="long"] [data-leika-hover-scroll-content]')
-    expect(long_tab).to_have_css("text-overflow", "ellipsis")
-    assert long_tab.evaluate("element => element.scrollWidth > element.clientWidth")
+    choose_page(page, long_name)
+    text = selector(page).locator("[data-leika-hover-scroll-content]")
+    expect(text).to_have_css("text-overflow", "ellipsis")
+    assert text.evaluate("element => element.scrollWidth > element.clientWidth")
+    header = box(page.locator("[data-leika-panel-header]"))
+    pill = box(selector(page))
+    for control in (
+        page.locator("[data-leika-connection-trigger]"),
+        page.get_by_role("button", name="Settings", exact=True),
+    ):
+        expect(control).to_be_visible()
+        control_box = box(control)
+        assert control_box["x"] >= pill["x"] + pill["width"]
+        assert control_box["x"] + control_box["width"] <= header["x"] + header["width"] + 0.5
+        assert control_box["y"] < pill["y"] + pill["height"]
 
-    # The last page is reachable from the keyboard and scrolls into view.
-    tab(page, "Main").focus()
-    page.keyboard.press("End")
-    last = tab(page, "Page 12")
-    expect(last).to_be_focused()
-    page.keyboard.press("Enter")
-    expect(last).to_have_attribute("aria-selected", "true")
-    expect(last).to_be_in_viewport()
+    selector(page).click()
+    menu = page.locator('[data-slot="select-content"]')
+    menu_box = box(menu)
+    assert menu_box["y"] + menu_box["height"] <= page.viewport_size["height"]
+    assert menu.evaluate("element => element.scrollHeight > element.clientHeight")
+    last = page.get_by_role("option", name="Page 30", exact=True)
+    last.scroll_into_view_if_needed()
+    last.click()
+    expect(selector(page)).to_have_attribute("aria-label", "Page: Page 30")
 
 
 def center_pixel(page: Page, pane_id: str) -> tuple[int, ...]:
@@ -235,7 +259,7 @@ def assert_page_refreshing(page: Page, refreshing: bool) -> None:
     padding = connection.evaluate(
         "e => [getComputedStyle(e).paddingLeft, getComputedStyle(e).paddingRight]"
     )
-    assert padding == ["4px", "8px"]
+    assert padding == ["10px", "12px"]
     expect(page.locator("[data-viewport-page-refreshing]")).to_have_count(0)
     expect(live_status).to_have_count(1)
     status, announcement = ("Loading", "Loading page") if refreshing else ("Connected", "")
@@ -287,9 +311,8 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
     def switch_with_replay_paused(name: str) -> None:
         watch_pane_hosts(page)
         with leika_server.atomic():
-            tab(page, name).click()
+            choose_page(page, name)
             page.wait_for_timeout(50)
-            expect(tab(page, name)).to_have_attribute("aria-selected", "true")
             expect(main_title).to_have_text("Main image")
             assert center_pixel(page, "main-image") == old_main_pixel
             assert_workspace_never_emptied(page)

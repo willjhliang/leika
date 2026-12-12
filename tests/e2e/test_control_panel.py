@@ -84,7 +84,7 @@ def click_handle(page: Page) -> None:
     if panel(page).get_attribute("data-leika-collapsed") == "true":
         panel(page).locator("[data-leika-connection-trigger]").hover()
     page.wait_for_timeout(450)
-    handle(page).click(position={"x": 120, "y": 20})
+    panel(page).locator("[data-leika-panel-drag-space]").click()
 
 
 @pytest.mark.parametrize("side", [None, "left", "right"])
@@ -101,6 +101,9 @@ def test_the_panel_docks_left_by_default_or_where_the_theme_puts_it(side, leika_
     assert canvas["x"] == pytest.approx(0.0 if side == "right" else CONTROL_WIDTH_PX, abs=0.5)
     assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX, abs=0.5)
     assert_docked_paint(page)
+    # The header row keeps the same margin above it as beside it.
+    row = box(panel(page).locator("[data-leika-panel-header]"))
+    assert row["y"] - docked["y"] == pytest.approx(row["x"] - docked["x"], abs=0.5)
     if side == "left":
         leika_server.gui.add_notification("Export finished", auto_close_seconds=None)
         toast = page.locator('[data-slot="toast"]')
@@ -203,7 +206,7 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
     drag(page, center(handle(page)), CANVAS, (320.0, 400.0))
     assert box(panel(page))["x"] != pytest.approx(home["x"], abs=1.0)
     page.wait_for_timeout(450)
-    handle(page).dblclick(position={"x": 120, "y": 20})
+    panel(page).locator("[data-leika-panel-drag-space]").dblclick()
     restored = box(panel(page))
     assert (restored["x"], restored["y"]) == pytest.approx((home["x"], home["y"]), abs=0.5)
     expect(body).to_be_visible()
@@ -215,7 +218,7 @@ HEADER_POPUPS = {
     "left": ("settings", "connection"),
     "right": ("settings", "connection"),
 }
-# Where a folded panel's header sits, with no page tabs to sit beside.
+# Where a folded panel's header sits.
 FOLDED_AT = {
     "floating": (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0),
     "left": (0.0, 0.0),
@@ -305,31 +308,40 @@ def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
             expect(card).to_have_attribute("data-leika-collapsed", "true")
 
 
-def test_a_collapsed_docked_panel_gives_back_the_canvas_beside_the_page_tabs(leika_server, page):
-    """Folded, a docked panel returns the canvas and keeps its header in the
-    row the page tabs take, on the chrome beside them."""
+def test_a_collapsed_panel_keeps_its_page_menu_in_its_header(leika_server, page):
+    """Folded, a docked panel returns the canvas and keeps its header, page
+    pill included, raised over the panes. Idle, the pill fades and lets the
+    pointer through with the rest of the header; shown, it switches pages
+    without unfolding the panel."""
     leika_server.pages.add("Analysis", page_id="analysis")
     open_app(page, leika_server, "left")
-    tabs = page.locator("[data-leika-page-tabs]")
-    first_tab = tabs.get_by_role("tab").first
-    assert box(first_tab)["x"] == pytest.approx(CONTROL_WIDTH_PX + 8.0, abs=0.5)
+    selector = panel(page).locator("[data-leika-page-selector]")
 
     click_handle(page)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
     assert canvas_x(page) == pytest.approx(0.0, abs=0.5)
-    bar = box(panel(page))
-    assert (bar["x"], bar["y"]) == (0.0, 0.0)
-    assert bar["height"] == pytest.approx(box(tabs)["height"], abs=0.5)
+    folded = box(panel(page))
+    assert (folded["x"], folded["y"]) == (0.0, 0.0)
+    assert folded["height"] == pytest.approx(box(handle(page))["height"], abs=0.5)
     paint = surface(page)
-    assert paint["background"] == paint["chrome"], paint
-    assert paint["shadow"] == "none", paint
-    assert box(first_tab)["x"] >= bar["x"] + bar["width"]
+    assert paint["background"] != paint["chrome"], paint
+    assert paint["shadow"] != "none", paint
 
     page.mouse.move(*CANVAS)
     expect(panel(page)).to_have_css("background-color", CLEAR)
-    analysis = tabs.get_by_role("tab", name="Analysis", exact=True)
-    analysis.click()
-    expect(analysis).to_have_attribute("aria-selected", "true")
+    # The header fades its direct children; the pill sits in one.
+    expect(selector.locator("xpath=..")).to_have_css("opacity", "0")
+    assert page.evaluate(
+        "point => document.elementFromPoint(...point).closest('[data-leika-page-selector]') === null",
+        list(center(selector)),
+    )
+
+    panel(page).locator("[data-leika-connection-trigger]").hover()
+    expect(selector.locator("xpath=..")).to_have_css("opacity", "1")
+    selector.click()
+    page.get_by_role("option", name="Analysis", exact=True).click()
+    expect(selector).to_have_attribute("aria-label", "Page: Analysis")
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
 
     click_handle(page)
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")

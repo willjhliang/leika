@@ -1,6 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
-import { Button } from "../components/ui/button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -9,9 +8,10 @@ import {
 import { cn } from "../lib/utils";
 import { ControlPanelContents, PanelHeader } from "./ControlPanel";
 import { useControlPanel } from "./controlPanelLayout";
+import { HeaderIconButton } from "./PanelPopouts";
 
-/** The phone's control panel: a sheet raised over the canvas, folding with
- * the desktop panel's collapsed state. */
+/** The phone's control panel: a sheet raised over the canvas, folding to its
+ * header with the desktop panel's collapsed state. */
 export default function BottomPanel() {
   const panel = useControlPanel();
   const expanded = !panel.store((layout) => layout.collapsed);
@@ -30,27 +30,26 @@ export default function BottomPanel() {
         onOpenChange={(open) => panel.save({ collapsed: !open })}
         className="contents"
       >
-        {/* The header holds buttons of its own, so it sits beside the fold
-            button rather than inside it. */}
-        <div className="flex h-10 shrink-0 items-center gap-1 px-3">
-          <PanelHeader />
-          <CollapsibleTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={label}
-                title={label}
-                data-leika-bottom-panel-handle
-              />
-            }
-          >
-            <Chevron className="size-3.5" />
-          </CollapsibleTrigger>
+        {/* The header holds buttons of its own, so the fold button is the
+            last of them rather than the header itself. */}
+        <div className="flex shrink-0 items-center p-3">
+          <PanelHeader>
+            <CollapsibleTrigger
+              render={
+                <HeaderIconButton
+                  aria-label={label}
+                  title={label}
+                  data-leika-bottom-panel-handle
+                />
+              }
+            >
+              <Chevron />
+            </CollapsibleTrigger>
+          </PanelHeader>
         </div>
         <CollapsibleContent className="flex min-h-0 flex-1 flex-col">
           <div
-            className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3"
+            className="min-h-0 flex-1 overflow-y-auto px-3 pb-3"
             data-leika-panel-body
           >
             <ControlPanelContents />

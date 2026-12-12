@@ -124,11 +124,13 @@ export default function FolderComponent({
         <AccordionTrigger data-leika-section-trigger className="min-w-0 py-2">
           <HoverScrollText>{label}</HoverScrollText>
         </AccordionTrigger>
-        {/* The 4px top padding is clearance: the section clips while it
-            animates, and a first row's slider thumb is drawn 4px above its
-            track. */}
-        <AccordionContent data-leika-section-contents className="pt-1 pb-2">
-          <GuiContainer containerUuid={uuid} />
+        {/* Outlined like a pane. Its padding is clearance too: the section
+            clips while it animates, and a first row's slider thumb is drawn
+            4px above its track. */}
+        <AccordionContent data-leika-section-contents className="pb-2">
+          <div className="rounded-(--leika-pane-radius) border border-(--leika-hairline) px-2.5 py-2">
+            <GuiContainer containerUuid={uuid} />
+          </div>
         </AccordionContent>
       </AccordionItem>
     </Accordion>

@@ -145,7 +145,6 @@
      shadcn's: the platform's face first (SF on Apple devices), Tailwind's
      weights, grayscale smoothing and tabular figures. */
   :is(
-    [data-leika-page-tabs],
     [data-leika-panel-header],
     [data-leika-bottom-panel-handle],
     [data-viewport-pane-header],

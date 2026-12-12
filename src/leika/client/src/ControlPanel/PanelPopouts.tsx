@@ -39,6 +39,7 @@ import { useViewer } from "../ViewerContext";
 import { isViewportPageReady } from "../viewport/ViewportState";
 import { LEIKA_PROTOCOL } from "../WebsocketMessages";
 import { POPOUT_WIDTH_CLASS } from "./controlWidth";
+import { HEADER_CONTROL_CLASS } from "./headerControl";
 
 /** A popout off the panel header, aligned to the header's end (the panel's
  * edge) rather than to its trigger, which may resize under it. */
@@ -153,7 +154,10 @@ export function ConnectionBadge() {
           <Status
             status={status}
             variant="secondary"
-            className="gap-1.5 pr-2 pl-1 font-normal text-muted-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] hover:text-foreground aria-expanded:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] aria-expanded:text-foreground"
+            className={cn(
+              HEADER_CONTROL_CLASS,
+              "gap-2 pr-3 pl-2.5 text-sm font-normal",
+            )}
             render={
               <button
                 type="button"
@@ -350,6 +354,24 @@ function SettingsRows() {
   );
 }
 
+/** A round icon button in the panel header. */
+export function HeaderIconButton({
+  className,
+  ...props
+}: React.ComponentProps<typeof Button>) {
+  return (
+    <Button
+      variant="ghost"
+      className={cn(
+        HEADER_CONTROL_CLASS,
+        "size-(--leika-header-control) px-0 [&_svg:not([class*='size-'])]:size-[calc(var(--leika-header-control)*0.57)]",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 /** The gear, and the popout of this browser's display preferences. */
 export function SettingsButton() {
   const connected = useViewer().useGui(
@@ -374,15 +396,13 @@ export function SettingsButton() {
         open={open}
         onOpenChange={setOpen}
         trigger={
-          <Button
-            variant="ghost"
-            size="icon-xs"
+          <HeaderIconButton
             aria-label="Settings"
             disabled={!connected}
             data-leika-settings-trigger
           >
-            <SettingsIcon className="size-3.5" />
-          </Button>
+            <SettingsIcon />
+          </HeaderIconButton>
         }
       >
         <SettingsRows />

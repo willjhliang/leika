@@ -82,9 +82,9 @@ python -m pip check
 
 Controls use the shadcn/ui Base/Nova preset on Base UI with its stock look.
 The app shell around them is styled after the Rex terminal app: grey window
-chrome with the pane workspace, the page tabs and the floating panel as
-rounded cards above it. `src/leika/client/components.json` pins the preset,
-the neutral base color and Lucide. The look lives in the theme tokens in
+chrome with the pane workspace and the floating panel as rounded cards above
+it. `src/leika/client/components.json` pins the preset, the neutral base color
+and Lucide. The look lives in the theme tokens in
 `src/leika/client/src/index.css`, where one base rule gives the shell its own
 radius, type and weights, and `--leika-pane-*` and `--leika-panel-radius` size
 its cards. The components in `src/leika/client/src/components/ui` are

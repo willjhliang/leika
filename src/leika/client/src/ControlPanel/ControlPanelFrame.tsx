@@ -1,8 +1,8 @@
 // The desktop control panel. Docked to an edge it is part of the window
 // chrome and the canvas gives up its width; dragged out by its header it
-// floats over the canvas. A header click collapses it, a double-click sends it
-// home, and its side edges resize it. A collapsed header away from the pointer
-// fades to its status badge.
+// floats over the canvas. A header click collapses it to its header, a
+// double-click sends it home, and its side edges resize it. Collapsed and away
+// from the pointer, it fades to its status badge.
 
 import React from "react";
 
@@ -72,15 +72,13 @@ function useIdle(
 export function ControlPanelFrame() {
   const panel = useControlPanel();
   const layout = panel.store();
-  const { useGui, useSettings, useViewport } = useViewer();
+  const { useGui, useViewport } = useViewer();
   // Without GUI on the selected page, the panel is its header alone.
   const root = useViewport(selectedPageGuiRoot);
   const hasGui = useGui(
     (state) =>
       root !== null && state.childrenFromContainerUuid[root] !== undefined,
   );
-  const compact = useSettings((state) => state.paneStyle === "compact");
-  const hasPageTabs = useViewport((state) => state.pageOrder.length > 1);
   const cardRef = React.useRef<HTMLDivElement>(null);
   const idle = useIdle(cardRef, layout.collapsed);
   const [dropEdge, setDropEdge] = React.useState<Edge | null>(null);
@@ -90,9 +88,8 @@ export function ControlPanelFrame() {
   React.useEffect(() => () => gesture.current?.(), []);
 
   const docked = layout.placement !== "floating";
-  // Collapsed in its docked corner, the header stays on the chrome when the
-  // page tabs' row is there to hold it; otherwise it is over the panes.
-  const raised = !docked || (layout.collapsed && !hasPageTabs);
+  // Collapsed in its docked corner, the header is over the panes.
+  const raised = !docked || layout.collapsed;
 
   /** Follow one pointer until it lifts, from the geometry it started on.
    * Escape or a lost pointer restores the layout it started from. */
@@ -250,10 +247,7 @@ export function ControlPanelFrame() {
       >
         <div
           data-testid="control-panel-handle"
-          className={cn(
-            "flex cursor-grab touch-none items-center px-3 select-none active:cursor-grabbing",
-            compact ? "h-8" : "h-10",
-          )}
+          className="flex cursor-grab touch-none items-center p-3 select-none active:cursor-grabbing"
           onPointerDown={onHeaderPointerDown}
         >
           <PanelHeader />
@@ -262,7 +256,7 @@ export function ControlPanelFrame() {
             collapse. */}
         <div
           hidden={!hasGui || layout.collapsed}
-          className="min-h-0 overflow-y-auto rounded-[inherit] px-3 pt-1 pb-3"
+          className="min-h-0 overflow-y-auto rounded-[inherit] px-3 pb-3"
           data-leika-panel-body
         >
           <ControlPanelContents />

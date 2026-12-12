@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import READY, box, open_leika, wait_for_scheme
+from .utils import READY, box, open_leika, wait_for_scheme, wait_until
 
 TRIGGER = "[data-leika-settings-trigger]"
 PANE = "[data-leika-settings-pane]"
@@ -55,7 +55,7 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     leika_server, gui, leika_page
 ):
     """The popout neither moves nor folds the panel under it, and lines up
-    with the panel's rows."""
+    with the panel's folders."""
     with gui.add_folder("Controls"):
         gui.add_checkbox("Enabled", initial_value=True)
     checkbox = leika_page.get_by_role("checkbox", name="Enabled", exact=True)
@@ -79,9 +79,12 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     assert abs(box(checkbox)["y"] - before_checkbox["y"]) < 1
     popover = leika_page.locator(POPOVER)
     expect(popover.get_by_text("Settings", exact=True)).to_be_visible()
-    popout, row = box(popover), box(leika_page.locator("[data-leika-gui-row]").first)
-    assert abs(popout["x"] - row["x"]) < 1.0, (popout, row)
-    assert abs(popout["x"] + popout["width"] - row["x"] - row["width"]) < 1.0, (popout, row)
+    popout, folder = box(popover), box(leika_page.locator('[data-leika-section="folder"]'))
+    assert abs(popout["x"] - folder["x"]) < 1.0, (popout, folder)
+    assert abs(popout["x"] + popout["width"] - folder["x"] - folder["width"]) < 1.0, (
+        popout,
+        folder,
+    )
     # Portaled out of the panel, on its own surface.
     expect(popover).to_have_attribute("data-slot", "popover-content")
     assert pane.evaluate("""pane => pane.closest('[data-testid="control-panel"]') === null""")
@@ -246,15 +249,19 @@ def test_accent_color_repaints_the_controls_that_use_it(gui, leika_page):
     expect(checkbox).to_have_css("background-color", stock_fill)
 
 
-def test_pane_style_switches_persists_and_shortens_the_page_tabs(leika_server, page):
-    """Compact survives a reload, and shortens the page tabs and the panel
-    header beside them."""
+def test_pane_style_switches_persists_and_shortens_the_panel_header(leika_server, page):
+    """Compact survives a reload, and shortens the panel header and the pills
+    and round buttons in it."""
     leika_server.pages.add("Analysis", page_id="analysis")
     open_leika(page, leika_server.url)
-    tabs = page.locator("[data-leika-page-tabs]")
-    main_tab = page.get_by_role("tab", name="Main", exact=True)
-    comfortable = box(tabs)["height"]
-    comfortable_tab = box(main_tab)["height"]
+    header = page.get_by_test_id("control-panel-handle")
+    controls = [
+        page.locator("[data-leika-page-selector]"),
+        page.locator("[data-leika-connection-trigger]"),
+        page.get_by_role("button", name="Settings", exact=True),
+    ]
+    comfortable_header = box(header)["height"]
+    comfortable = [box(control)["height"] for control in controls]
 
     pane = open_settings(page)
     style = pane.locator("#leika-settings-pane-style")
@@ -264,14 +271,10 @@ def test_pane_style_switches_persists_and_shortens_the_page_tabs(leika_server, p
     close_settings(page)
 
     def assert_compact() -> None:
-        page.wait_for_function(
-            "height => document.querySelector('[data-leika-page-tabs]')"
-            ".getBoundingClientRect().height < height",
-            arg=comfortable,
-        )
-        assert box(main_tab)["height"] < comfortable_tab
-        # The docked panel's header keeps to the same row as the tabs.
-        assert box(page.get_by_test_id("control-panel-handle"))["height"] == box(tabs)["height"]
+        wait_until(lambda: box(header)["height"] < comfortable_header)
+        heights = [box(control)["height"] for control in controls]
+        assert all(short < tall for short, tall in zip(heights, comfortable)), heights
+        assert len(set(heights)) == 1, heights
 
     assert_compact()
     page.reload()

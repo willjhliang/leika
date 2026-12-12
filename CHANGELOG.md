@@ -131,10 +131,11 @@ Items marked breaking need call sites updated.
   panel's frame follow the same style; the controls inside keep their look,
   and open dropdown menus widen to fit their longest option.
   Pane boundaries snap to a grid that aligns equal splits of two to six panes.
-- Pages: a server with more than one page shows a bar of page tabs across the
-  top of the canvas in place of the panel header's page menu, and the command
-  palette opens from a button in the panel header rather than from Settings.
-  Palette search ranks commands with cmdk's built-in matching.
+- Pages: a server with more than one page shows its pages as a row of tabs
+  under the control panel's header, in place of the header's page menu; a
+  collapsed panel keeps them with its header. The command palette opens from
+  a button in the panel header rather than from Settings. Palette search
+  ranks commands with cmdk's built-in matching.
 - Browser storage: display settings move to a new storage key, so each
   browser's saved theme, accent, image fit and pane-title choices reset once,
   as does the colour picker's remembered output format. Pane layouts saved by
