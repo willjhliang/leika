@@ -136,6 +136,10 @@ export function ConnectionBadge() {
     useViewport((state) => !isViewportPageReady(state)) &&
     websocketState === "connected";
   const { status, text } = CONNECTION_STATUS[websocketState];
+  // Connected, the status is its dot, or a spinner while a page replays,
+  // which leaves the header's room to the page menu and keeps it still; any
+  // other state spells itself out.
+  const quiet = websocketState === "connected";
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => (open ? connectionStats.watch() : undefined), [open]);
   const rows = useConnectionRows(websocketState === "connected" ? null : text);
@@ -156,7 +160,10 @@ export function ConnectionBadge() {
             variant="secondary"
             className={cn(
               HEADER_CONTROL_CLASS,
-              "gap-2 pr-3 pl-2.5 text-sm font-normal",
+              "gap-2 text-sm font-normal",
+              quiet
+                ? "w-(--leika-header-control) justify-center px-0"
+                : "pr-3 pl-2.5",
             )}
             render={
               <button
@@ -164,6 +171,7 @@ export function ConnectionBadge() {
                 // The header drags and folds the panel from `pointerdown`.
                 onPointerDown={(event) => event.stopPropagation()}
                 aria-label={`${refreshing ? "Loading page" : text}; connection details`}
+                title={quiet ? (refreshing ? "Loading page" : text) : undefined}
                 data-leika-connection-trigger
                 data-leika-page-refreshing={refreshing ? "true" : undefined}
               />
@@ -176,7 +184,11 @@ export function ConnectionBadge() {
                 <StatusIndicator />
               )}
             </span>
-            <StatusLabel className="text-current" data-leika-connection-label>
+            <StatusLabel
+              hidden={quiet}
+              className="text-current"
+              data-leika-connection-label
+            >
               {refreshing ? "Loading" : text}
             </StatusLabel>
           </Status>

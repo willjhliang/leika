@@ -187,7 +187,7 @@
   }
 }
 
-/* An idle collapsed desktop panel fades to its connection badge and becomes
+/* An idle collapsed floating panel fades to its connection status and becomes
    click-through. Focus-visible, not focus, keeps it shown: focus restored by a
    pointer dismissal must not keep it open. Open header popouts keep their
    anchor. Touch layouts keep the whole header. */

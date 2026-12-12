@@ -3,7 +3,10 @@ import { Maximize2, Minimize2 } from "lucide-react";
 import { Card } from "../components/ui/card";
 import { HoverScrollText } from "../components/HoverScrollText";
 import { Spinner } from "../components/ui/spinner";
-import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
+import {
+  HEADER_CONTROL_CLASS,
+  RAISED_CONTROL_CLASS,
+} from "../ControlPanel/headerControl";
 import { HeaderIconButton } from "../ControlPanel/PanelPopouts";
 import { cn } from "../lib/utils";
 import { useViewer } from "../ViewerContext";
@@ -25,11 +28,6 @@ const UNPLACED_STYLE: React.CSSProperties = {
   visibility: "hidden",
   pointerEvents: "none",
 };
-
-/** The title pill and zoom button: the shell's pill and round button,
- * raised on the card's surface so they read over any content. */
-const PANE_CHIP =
-  "pointer-events-auto bg-card shadow-(--leika-shadow-raised) outline-none hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_6%)] focus-visible:ring-2 focus-visible:ring-ring/50";
 
 /** One pane's card: its header, content and loading overlay, placed at
  * `rect`, or kept mounted out of sight while `rect` is null. */
@@ -177,7 +175,7 @@ export function ViewportPaneHost({
             onKeyDown={(event) => onHeaderKeyDown(event, paneId)}
             className={cn(
               HEADER_CONTROL_CLASS,
-              PANE_CHIP,
+              RAISED_CONTROL_CLASS,
               "flex min-w-0 items-center px-2.5 text-left text-sm font-medium text-foreground",
             )}
             style={{
@@ -196,7 +194,7 @@ export function ViewportPaneHost({
             <HoverScrollText>{title}</HoverScrollText>
           </button>
           <HeaderIconButton
-            className={cn(PANE_CHIP, "shrink-0")}
+            className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
             data-viewport-pane-zoom={paneId}
             aria-label={`Zoom ${title}`}
             aria-pressed={zoomed}

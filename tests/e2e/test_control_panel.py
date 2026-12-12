@@ -1,6 +1,7 @@
 """The desktop control panel: it docks left by default, floats, docks to
-either edge, resizes, and collapses to its header. The viewer's arrangement is
-remembered; `configure_theme(control_layout=...)` only sets where it starts."""
+either edge, and resizes. Docked, it collapses into its edge; floating, to its
+header. The viewer's arrangement is remembered;
+`configure_theme(control_layout=...)` only sets where it starts."""
 
 from __future__ import annotations
 
@@ -77,6 +78,17 @@ def assert_docked_paint(page: Page) -> None:
     assert paint["radius"] == "0px", paint
     # What the panel's contents hide things behind is the chrome it is on.
     assert paint["panelSurface"] != paint["card"], paint
+
+
+def reveal_button(page: Page) -> Locator:
+    return page.locator("[data-leika-panel-reveal]")
+
+
+def expand_docked(page: Page, edge: Point) -> None:
+    """Bring a docked panel back from the button its edge shows near the pointer."""
+    page.mouse.move(*edge)
+    reveal_button(page).click()
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
 
 
 def click_handle(page: Page) -> None:
@@ -186,8 +198,24 @@ def test_the_side_edges_resize_the_width(leika_server, page):
     assert box(panel(page))["width"] == pytest.approx(after["width"] + 40.0, abs=1.0)
     assert canvas_x(page) == pytest.approx(box(panel(page))["width"], abs=0.5)
     grip = center(page.get_by_test_id("control-panel-resize-right"))
-    drag(page, grip, (grip[0] - 400.0, grip[1]))
+    drag(page, grip, (150.0, grip[1]))
     assert box(panel(page))["width"] == pytest.approx(MIN_CONTROL_WIDTH_PX, abs=1.0)
+
+    # Dragged well past its narrowest, a docked panel collapses into its edge,
+    # unless the same drag comes back out or is cancelled; it returns at the
+    # width it had.
+    grip = center(page.get_by_test_id("control-panel-resize-right"))
+    drag(page, grip, (60.0, grip[1]), (300.0, grip[1]))
+    assert box(panel(page))["width"] == pytest.approx(300.0, abs=1.0)
+    grip = center(page.get_by_test_id("control-panel-resize-right"))
+    drag(page, grip, (60.0, grip[1]), cancel=True)
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+    drag(page, grip, (60.0, grip[1]))
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    expect(panel(page)).to_be_hidden()
+    assert canvas_x(page) == pytest.approx(0.0, abs=0.5)
+    expand_docked(page, LEFT_EDGE)
+    assert box(panel(page))["width"] == pytest.approx(300.0, abs=1.0)
 
 
 def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server, page):
@@ -202,6 +230,14 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
     click_handle(page)
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
     expect(body).to_be_visible()
+    # From the keyboard, the header's empty surface is the toggle.
+    fold = panel(page).locator("[data-leika-panel-drag-space]")
+    expect(fold).to_have_attribute("aria-label", "Collapse controls")
+    fold.press("Enter")
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    expect(fold).to_have_attribute("aria-label", "Expand controls")
+    fold.press(" ")
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
 
     drag(page, center(handle(page)), CANVAS, (320.0, 400.0))
     assert box(panel(page))["x"] != pytest.approx(home["x"], abs=1.0)
@@ -212,31 +248,64 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
     expect(body).to_be_visible()
 
 
-# Each header popup is opened from every placement that tests it.
-HEADER_POPUPS = {
-    "floating": ("settings",),
-    "left": ("settings", "connection"),
-    "right": ("settings", "connection"),
-}
-# Where a folded panel's header sits.
-FOLDED_AT = {
-    "floating": (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0),
-    "left": (0.0, 0.0),
-    "right": (VIEWPORT_W - CONTROL_WIDTH_PX, 0.0),
-}
-
-
-@pytest.mark.parametrize("placement", ["floating", "left", "right"])
-def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
-    placement, leika_server, page
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_back(
+    side, leika_server, page
 ):
-    open_app(page, leika_server, placement)
+    """Docked, a header click collapses the panel out of the window and the
+    canvas takes its width. A button centred on that edge shows while the
+    pointer is near it and brings the panel back at its width. From the
+    keyboard, focus passes between the header and that button."""
+    open_app(page, leika_server, side)
+    edge = LEFT_EDGE if side == "left" else RIGHT_EDGE
+    width = box(panel(page))["width"]
+    click_handle(page)
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    expect(panel(page)).to_be_hidden()
+    workspace = box(page.locator("[data-viewport-workspace]"))
+    assert (workspace["x"], workspace["width"]) == pytest.approx((0.0, VIEWPORT_W), abs=0.5)
+
+    # Shown as the panel goes, then only while the pointer is near the edge.
+    button = reveal_button(page)
+    expect(button).to_have_css("opacity", "1")
+    page.mouse.move(*CANVAS)
+    expect(button).to_have_css("opacity", "0")
+    page.mouse.move(*edge)
+    expect(button).to_have_css("opacity", "1")
+    shown = box(button)
+    assert shown["y"] + shown["height"] / 2 == pytest.approx(VIEWPORT_H / 2, abs=1.0)
+    inset = shown["x"] if side == "left" else VIEWPORT_W - shown["x"] - shown["width"]
+    assert inset == pytest.approx(8.0, abs=0.5)
+    button.click()
+    expect(panel(page)).to_be_visible()
+    expect(button).to_have_count(0)
+    assert box(panel(page))["width"] == pytest.approx(width, abs=0.5)
+
+    page.mouse.move(*CANVAS)
+    fold = panel(page).locator("[data-leika-panel-drag-space]")
+    fold.press("Enter")
+    expect(button).to_be_focused()
+    page.wait_for_timeout(1_100)
+    expect(button).to_have_css("opacity", "1")
+    page.keyboard.press("Enter")
+    expect(fold).to_be_focused()
+    expect(panel(page)).to_be_visible()
+
+
+# Where a collapsed floating panel's header sits.
+FOLDED_AT = (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0)
+
+
+def test_a_collapsed_floating_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
+    leika_server, page
+):
+    open_app(page, leika_server)
     click_handle(page)
     card = panel(page)
     badge = card.locator("[data-leika-connection-trigger]")
     gear = card.locator("[data-leika-settings-trigger]").locator("..")
     original = box(card)
-    assert (original["x"], original["y"]) == pytest.approx(FOLDED_AT[placement], abs=0.5)
+    assert (original["x"], original["y"]) == pytest.approx(FOLDED_AT, abs=0.5)
     assert original["height"] < 80.0
     workspace = box(page.locator("[data-viewport-workspace]"))
     assert (workspace["x"], workspace["width"]) == pytest.approx((0.0, VIEWPORT_W), abs=0.5)
@@ -280,7 +349,7 @@ def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
 
     # A header popup opens from the collapsed panel and keeps it visible.
     click_handle(page)
-    for popup in HEADER_POPUPS[placement]:
+    for popup in ("settings", "connection"):
         trigger = card.locator(f"[data-leika-{popup}-trigger]")
         content = page.locator(f"[data-leika-{popup}-popover]")
         for dismissal in ("pointer", "keyboard", "trigger"):
@@ -308,24 +377,17 @@ def test_a_collapsed_panel_autohides_until_its_badge_or_a_header_popup_needs_it(
             expect(card).to_have_attribute("data-leika-collapsed", "true")
 
 
-def test_a_collapsed_panel_keeps_its_page_menu_in_its_header(leika_server, page):
-    """Folded, a docked panel returns the canvas and keeps its header, page
-    pill included, raised over the panes. Idle, the pill fades and lets the
-    pointer through with the rest of the header; shown, it switches pages
-    without unfolding the panel."""
+def test_a_collapsed_floating_panel_keeps_its_page_menu_in_its_header(leika_server, page):
+    """Collapsed, a floating panel keeps its header, page pill included. Idle,
+    the pill fades and lets the pointer through with the rest of the header;
+    shown, it switches pages without expanding the panel."""
     leika_server.pages.add("Analysis", page_id="analysis")
-    open_app(page, leika_server, "left")
+    open_app(page, leika_server)
     selector = panel(page).locator("[data-leika-page-selector]")
 
     click_handle(page)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-    assert canvas_x(page) == pytest.approx(0.0, abs=0.5)
-    folded = box(panel(page))
-    assert (folded["x"], folded["y"]) == (0.0, 0.0)
-    assert folded["height"] == pytest.approx(box(handle(page))["height"], abs=0.5)
-    paint = surface(page)
-    assert paint["background"] != paint["chrome"], paint
-    assert paint["shadow"] != "none", paint
+    assert box(panel(page))["height"] == pytest.approx(box(handle(page))["height"], abs=0.5)
 
     page.mouse.move(*CANVAS)
     expect(panel(page)).to_have_css("background-color", CLEAR)
@@ -345,7 +407,6 @@ def test_a_collapsed_panel_keeps_its_page_menu_in_its_header(leika_server, page)
 
     click_handle(page)
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
-    assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
 
 
 def test_the_arrangement_survives_a_reload_and_one_collapsed_state_spans_layouts(
@@ -379,6 +440,5 @@ def test_the_arrangement_survives_a_reload_and_one_collapsed_state_spans_layouts
     page.reload()
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-    click_handle(page)
-    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
+    expand_docked(page, LEFT_EDGE)
     assert box(panel(page))["width"] == pytest.approx(width, abs=1.0)

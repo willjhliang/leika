@@ -256,10 +256,10 @@ def assert_page_refreshing(page: Page, refreshing: bool) -> None:
     live_status = page.locator('span[role="status"][aria-live="polite"][aria-atomic="true"]')
     workspace = page.locator("[data-viewport-workspace]")
     canvas = page.locator("[data-viewport-grid-canvas]")
-    padding = connection.evaluate(
-        "e => [getComputedStyle(e).paddingLeft, getComputedStyle(e).paddingRight]"
-    )
-    assert padding == ["10px", "12px"]
+    # Connected, it is a round dot whether or not the page is loading, so the
+    # header does not shift.
+    width, height = connection.evaluate("e => [e.offsetWidth, e.offsetHeight]")
+    assert width == height
     expect(page.locator("[data-viewport-page-refreshing]")).to_have_count(0)
     expect(live_status).to_have_count(1)
     status, announcement = ("Loading", "Loading page") if refreshing else ("Connected", "")
@@ -317,7 +317,7 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
             assert center_pixel(page, "main-image") == old_main_pixel
             assert_workspace_never_emptied(page)
             assert_page_refreshing(page, True)
-            assert box(badge)["width"] < settled_badge_width
+            assert box(badge)["width"] == settled_badge_width
 
     switch_with_replay_paused("Analysis")
     expect(page.locator('[data-viewport-pane-title="analysis-image"]')).to_have_text(

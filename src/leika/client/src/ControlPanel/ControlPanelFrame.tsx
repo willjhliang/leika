@@ -1,9 +1,12 @@
 // The desktop control panel. Docked to an edge it is part of the window
 // chrome and the canvas gives up its width; dragged out by its header it
-// floats over the canvas. A header click collapses it to its header, a
-// double-click sends it home, and its side edges resize it. Collapsed and away
-// from the pointer, it fades to its status badge.
+// floats over the canvas. Its side edges resize it, a header click collapses
+// it, and a double-click on a floating panel's header sends it home. Docked,
+// it collapses into its edge, as it also does when resized well past its
+// narrowest, and a button on that edge brings it back. Floating, it collapses
+// to its header, which away from the pointer fades to its connection status.
 
+import { PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import React from "react";
 
 import { motionExceedsThreshold } from "../dragUtils";
@@ -14,6 +17,8 @@ import { ControlPanelContents, PanelHeader } from "./ControlPanel";
 import { FLOATING_INSET_PX, useControlPanel } from "./controlPanelLayout";
 import { MAX_CONTROL_WIDTH_PX, MIN_CONTROL_WIDTH_PX } from "./controlWidth";
 import { selectedPageGuiRoot } from "./GuiState";
+import { RAISED_CONTROL_CLASS } from "./headerControl";
+import { HeaderIconButton } from "./PanelPopouts";
 
 type Edge = "left" | "right";
 type PointerDown = React.PointerEvent<HTMLElement>;
@@ -27,6 +32,12 @@ const KEEP_HEADER_PX = 40;
 const KEEP_CANVAS_PX = 100;
 /** A brief slip off the collapsed header should not hide its controls. */
 const AUTOHIDE_DELAY_MS = 1_000;
+/** A docked panel resized below this width collapses into its edge, as a
+ * sidebar does once dragged well past its narrowest. */
+const COLLAPSE_BELOW_PX = MIN_CONTROL_WIDTH_PX / 2;
+/** The pointer this near a collapsed docked panel's edge shows the button
+ * that brings it back. */
+const REVEAL_ZONE_PX = 48;
 
 const clamp = (value: number, low: number, high: number) =>
   Math.max(low, Math.min(high, value));
@@ -80,16 +91,28 @@ export function ControlPanelFrame() {
       root !== null && state.childrenFromContainerUuid[root] !== undefined,
   );
   const cardRef = React.useRef<HTMLDivElement>(null);
-  const idle = useIdle(cardRef, layout.collapsed);
+  const docked = layout.placement !== "floating";
+  // Collapsed, a docked panel is out of the window; a floating one keeps its
+  // header, which fades while idle.
+  const stowed = docked && layout.collapsed;
+  const idle = useIdle(cardRef, layout.collapsed && !docked);
+  // A keyboard toggle of a docked panel hands focus between the header and
+  // the edge's button, so it is not lost with whichever one hides.
+  const focusToggle = React.useRef(false);
+  const foldRef = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    if (!stowed && focusToggle.current) foldRef.current?.focus();
+    focusToggle.current = false;
+  }, [stowed]);
+  const toggle = (collapsed: boolean) => {
+    focusToggle.current = docked;
+    panel.save({ collapsed });
+  };
   const [dropEdge, setDropEdge] = React.useState<Edge | null>(null);
   const lastClick = React.useRef(Number.NEGATIVE_INFINITY);
   // The gesture in flight, cancelled if the panel unmounts under it.
   const gesture = React.useRef<(() => void) | null>(null);
   React.useEffect(() => () => gesture.current?.(), []);
-
-  const docked = layout.placement !== "floating";
-  // Collapsed in its docked corner, the header is over the panes.
-  const raised = !docked || layout.collapsed;
 
   /** Follow one pointer until it lifts, from the geometry it started on.
    * Escape or a lost pointer restores the layout it started from. */
@@ -184,6 +207,12 @@ export function ControlPanelFrame() {
       event,
       ({ clientX }, card, canvas) => {
         const delta = side === "left" ? pressedX - clientX : clientX - pressedX;
+        // Docked, dragging well past the narrowest width collapses the panel,
+        // keeping its width for its return; dragging back out restores it.
+        if (docked) {
+          const collapsed = before + delta < COLLAPSE_BELOW_PX;
+          if (collapsed) return panel.preview({ width: before, collapsed });
+        }
         const maxWidth = clamp(
           canvas.width - KEEP_CANVAS_PX,
           MIN_CONTROL_WIDTH_PX,
@@ -194,7 +223,7 @@ export function ControlPanelFrame() {
         if (side === "right" && !docked) {
           const right = canvas.right - card.right - (width - card.width);
           panel.preview({ width, right: Math.max(0, right) });
-        } else panel.preview({ width });
+        } else panel.preview(docked ? { width, collapsed: false } : { width });
       },
       () => panel.save(),
     );
@@ -214,25 +243,34 @@ export function ControlPanelFrame() {
           }}
         />
       )}
+      {stowed && (
+        <RevealButton
+          edge={layout.placement as Edge}
+          autoFocus={focusToggle.current}
+          onClick={() => toggle(false)}
+        />
+      )}
       <div
         ref={cardRef}
         data-testid="control-panel"
         data-leika-placement={layout.placement}
         data-leika-collapsed={layout.collapsed || undefined}
         data-leika-idle={(layout.collapsed && idle) || undefined}
+        // Hidden rather than unmounted, so half-typed values survive.
+        hidden={stowed}
         className={cn(
           // The body row scrolls within the panel's height, and the column
           // shrinks below its contents so long labels truncate.
           "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] text-sm text-foreground",
-          raised
-            ? "rounded-(--leika-panel-radius) bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]"
-            : "bg-background",
+          docked
+            ? "bg-background"
+            : "rounded-(--leika-panel-radius) bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]",
         )}
         style={
           docked
             ? {
                 top: 0,
-                bottom: layout.collapsed ? undefined : 0,
+                bottom: 0,
                 [layout.placement]: 0,
                 width: layout.width,
               }
@@ -250,7 +288,13 @@ export function ControlPanelFrame() {
           className="flex cursor-grab touch-none items-center p-3 select-none active:cursor-grabbing"
           onPointerDown={onHeaderPointerDown}
         >
-          <PanelHeader />
+          <PanelHeader
+            fold={{
+              collapsed: layout.collapsed,
+              onToggle: () => toggle(!layout.collapsed),
+              ref: foldRef,
+            }}
+          />
         </div>
         {/* Hidden rather than unmounted, so half-typed values survive a
             collapse. */}
@@ -276,5 +320,68 @@ export function ControlPanelFrame() {
           ))}
       </div>
     </>
+  );
+}
+
+/** The way back to a panel collapsed into its docked edge: a round button
+ * centred on that edge. It shows while the pointer is near the edge, has
+ * keyboard focus, or the panel has just collapsed, and always on a screen
+ * without hover. */
+function RevealButton({
+  edge,
+  autoFocus,
+  onClick,
+}: {
+  edge: Edge;
+  autoFocus: boolean;
+  onClick: () => void;
+}) {
+  const ref = React.useRef<HTMLButtonElement>(null);
+  const [near, setNear] = React.useState(false);
+  const [fresh, setFresh] = React.useState(true);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setFresh(false), AUTOHIDE_DELAY_MS);
+    const canvas = ref.current!.parentElement!;
+    const onMove = ({ clientX }: PointerEvent) => {
+      const bounds = canvas.getBoundingClientRect();
+      const inset =
+        edge === "left" ? clientX - bounds.left : bounds.right - clientX;
+      setNear(inset >= 0 && inset < REVEAL_ZONE_PX);
+    };
+    // Leaving the window, or entering a pane's frame, ends the moves.
+    const onOut = ({ relatedTarget }: PointerEvent) => {
+      if (relatedTarget === null || relatedTarget instanceof HTMLIFrameElement)
+        setNear(false);
+    };
+    const listening = new AbortController();
+    const { signal } = listening;
+    window.addEventListener("pointermove", onMove, { signal });
+    window.addEventListener("pointerout", onOut, { signal });
+    return () => {
+      window.clearTimeout(timer);
+      listening.abort();
+    };
+  }, [edge]);
+  const Icon = edge === "left" ? PanelLeftOpen : PanelRightOpen;
+  return (
+    <HeaderIconButton
+      ref={ref}
+      data-leika-panel-reveal={edge}
+      aria-label="Expand controls"
+      title="Expand controls"
+      autoFocus={autoFocus}
+      onClick={onClick}
+      className={cn(
+        RAISED_CONTROL_CLASS,
+        // Centred by its margins: the button's press nudge owns `translate`.
+        "absolute inset-y-0 z-10 my-auto transition-opacity duration-150",
+        edge === "left" ? "left-2" : "right-2",
+        near || fresh
+          ? "opacity-100"
+          : "opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+      )}
+    >
+      <Icon />
+    </HeaderIconButton>
   );
 }

@@ -111,12 +111,15 @@ Items marked breaking need call sites updated.
   sidebar by default: `configure_theme(control_layout=...)` now defaults to
   `"left"`, and `"floating"` restores the floating window. GUI tabs can no
   longer be torn out, reordered, stacked, or split; tab groups always render
-  inline. The panel still floats, docks to the left or right edge, resizes its
-  width, and collapses by clicking its header, which then fades to the
-  connection badge a second after the pointer leaves; the phone's bottom sheet
-  shares the same collapsed state. Each browser remembers the arrangement per
-  server and `workspace_id`, and `control_layout` places the panel until the
-  viewer moves it. Saved panel layouts reset once.
+  inline. The panel still floats, docks to the left or right edge, and resizes
+  its width. A header click collapses it. Docked, it collapses into its edge,
+  as dragging its inner edge well past its narrowest also does, and a button
+  on that edge brings it back. Floating, it collapses to its header, which
+  fades to the connection status a second after the pointer leaves. The
+  phone's bottom sheet shares the same collapsed state. Each browser
+  remembers the arrangement per server and `workspace_id`, and
+  `control_layout` places the panel until the viewer moves it. Saved panel
+  layouts reset once.
 - Transport (breaking): `leika.infra` is removed. The WebSocket and HTTP
   server is now private; use `leika.Server`. Custom message roots and
   low-level servers are no longer supported.
@@ -130,9 +133,9 @@ Items marked breaking need call sites updated.
   Settings gain a Pane style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines. The control panel's frame
   follows the same style, with equal margins on every side: its header leads
-  with Leika's mark and the page menu. Its page menu, connection status and
-  folder titles are pills, and icon buttons everywhere are circles, bare until
-  a round tint on hover; folders outline their contents like a pane. The other
+  with Leika's mark and the page menu. Its page menu and folder titles are
+  pills, the connection status is its dot alone while connected, and icon
+  buttons everywhere are circles, bare until a round tint on hover; folders outline their contents like a pane. The other
   controls keep their look, and open dropdown menus widen to fit their longest
   option. Pane boundaries snap to a grid that aligns
   equal splits of two to six panes, and only the resize cursor marks the gap

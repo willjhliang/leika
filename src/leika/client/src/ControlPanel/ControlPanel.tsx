@@ -148,7 +148,19 @@ function PageSelector() {
  * mark and the page selector, then the connection status and the round icon
  * buttons at the far end, then any of the chrome's own. Popouts align to its
  * end. */
-export function PanelHeader({ children }: { children?: React.ReactNode }) {
+export function PanelHeader({
+  fold,
+  children,
+}: {
+  /** The desktop panel's collapsed state, which a click on the header
+   * toggles; from the keyboard, its empty surface is a button. */
+  fold?: {
+    collapsed: boolean;
+    onToggle: () => void;
+    ref: React.Ref<HTMLSpanElement>;
+  };
+  children?: React.ReactNode;
+}) {
   const hasCommands = Object.keys(useSelectedPageCommands()).length > 0;
   return (
     <div
@@ -159,9 +171,24 @@ export function PanelHeader({ children }: { children?: React.ReactNode }) {
       <PageSelector />
       {/* Title-bar surface, so dragging and folding the panel need no aim. */}
       <span
-        className="min-w-2 flex-1 self-stretch"
-        aria-hidden="true"
+        className="min-w-2 flex-1 self-stretch rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         data-leika-panel-drag-space
+        {...(fold === undefined
+          ? { "aria-hidden": true }
+          : {
+              ref: fold.ref,
+              role: "button",
+              tabIndex: 0,
+              "aria-label": fold.collapsed
+                ? "Expand controls"
+                : "Collapse controls",
+              "aria-expanded": !fold.collapsed,
+              onKeyDown: (event: React.KeyboardEvent) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                fold.onToggle();
+              },
+            })}
       />
       <ConnectionBadge />
       {hasCommands && (

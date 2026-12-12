@@ -131,13 +131,11 @@ def test_loading_barrier_dock_collapse_and_membership_updates(leika_page, leika_
     assert abs(float(seek.input_value()) - time) < 0.02
     panes[2].loading = False
     page.wait_for_function(f"{VIDEOS}.every(v => !v.paused)")
-    header = page.get_by_test_id("control-panel").locator("[data-leika-panel-header]")
-    header.click(position={"x": 30, "y": 12})
+    page.locator("[data-leika-panel-drag-space]").click()
     expect(page.locator("[data-leika-collapsed]")).to_have_count(1)
     page.wait_for_timeout(200)
     assert page.evaluate(f"{VIDEOS}.every(v => !v.paused)")
-    page.wait_for_timeout(400)  # Outside the header double-click interval.
-    header.click(position={"x": 30, "y": 12})
+    page.locator("[data-leika-panel-reveal]").click()
     expect(page.locator("[data-leika-collapsed]")).to_have_count(0)
     panes[3].fps = 20
     expect(page.get_by_role("button", name="Next frame Playback", exact=True)).to_have_count(0)
