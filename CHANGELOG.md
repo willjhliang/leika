@@ -229,6 +229,10 @@ Items marked breaking need call sites updated.
   The sdist now carries the built client instead of its TypeScript sources,
   and no longer includes the documentation; change the client from a git
   checkout.
+- Examples: the showcase replays a recorded episode of Isaac Lab's in-hand
+  cube reorientation task: a Viser scene poses the Allegro hand's link meshes
+  and the textured cube from Isaac Sim's assets by their recorded poses,
+  follows three synced camera clips. It needs Viser 1.1.
 
 ### Fixed
 

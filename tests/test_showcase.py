@@ -1,103 +1,27 @@
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
-pytest.importorskip("matplotlib")
-pytest.importorskip("plotly")
-pytest.importorskip("viser")
-
+# The showcase draws with Viser 1.1's scene API, newer than the 0.2.11 floor.
+viser = pytest.importorskip("viser", minversion="1.1")
 showcase = pytest.importorskip("examples.showcase")
 
-
-class _SetupFailure(RuntimeError):
-    pass
+import leika  # noqa: E402
 
 
-class _LoopFailure(RuntimeError):
-    pass
-
-
-class _FakeService:
-    def __init__(
-        self,
-        name: str,
-        events: list[tuple[str, bool]],
-        stopping: Any,
-        *,
-        fail_stop: bool = False,
-    ) -> None:
-        self._name = name
-        self._events = events
-        self._stopping = stopping
-        self._fail_stop = fail_stop
-
-    def stop(self) -> None:
-        self._events.append((self._name, self._stopping.is_set()))
-        if self._fail_stop:
-            raise RuntimeError(f"{self._name} cleanup failed")
-
-
-def test_showcase_stops_leika_after_partial_setup_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[tuple[str, bool]] = []
-
-    def fail_during_viser_setup(lifetime: showcase._ShowcaseLifetime) -> None:
-        lifetime.own(
-            "Leika server",
-            _FakeService("leika", events, lifetime.stopping),
-        )
-        raise _SetupFailure("Viser setup failed")
-
-    monkeypatch.setattr(showcase, "_run_showcase", fail_during_viser_setup)
-
-    with pytest.raises(_SetupFailure, match="Viser setup failed"):
-        showcase.main()
-
-    assert events == [("leika", True)]
-
-
-def test_showcase_stops_both_services_without_masking_loop_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[tuple[str, bool]] = []
-
-    def fail_in_loop(lifetime: showcase._ShowcaseLifetime) -> None:
-        lifetime.own(
-            "Leika server",
-            _FakeService("leika", events, lifetime.stopping),
-        )
-        lifetime.own(
-            "Viser server",
-            _FakeService("viser", events, lifetime.stopping, fail_stop=True),
-        )
-        raise _LoopFailure("render loop failed")
-
-    monkeypatch.setattr(showcase, "_run_showcase", fail_in_loop)
-
-    with pytest.warns(RuntimeWarning, match="Failed to stop Viser server"):
-        with pytest.raises(_LoopFailure, match="render loop failed"):
-            showcase.main()
-
-    assert events == [("viser", True), ("leika", True)]
-
-
-def test_showcase_preserves_keyboard_interrupt_behavior(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[tuple[str, bool]] = []
-
-    def interrupt(lifetime: showcase._ShowcaseLifetime) -> None:
-        lifetime.own(
-            "Leika server",
-            _FakeService("leika", events, lifetime.stopping),
-        )
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(showcase, "_run_showcase", interrupt)
-
-    showcase.main()
-
-    assert events == [("leika", True)]
+def test_showcase_builds_its_page_and_poses_and_styles_the_episode() -> None:
+    viser_server = viser.ViserServer(host="127.0.0.1", port=8081, verbose=False)
+    try:
+        with leika.Server(host="127.0.0.1", port=0, label="Allegro Cube", verbose=False) as server:
+            showcase.build(server, viser_server)
+            assert [page.name for page in server.pages] == ["Allegro Cube"]
+        episode = showcase.Episode.load()
+        scene = showcase.HandScene(viser_server, episode)
+        for frame in (0, episode.frames // 2, episode.frames - 1):
+            scene.show(frame, goal=True)
+        scene.style("Wireframe", 0.5, (255, 0, 0))
+        assert scene.links["thumb_link_3"].color == (255, 0, 0)
+        assert scene.links["palm_link"].color != (255, 0, 0)
+        assert all(handle.wireframe and handle.opacity == 0.5 for handle in scene.links.values())
+    finally:
+        viser_server.stop()
