@@ -12,6 +12,7 @@ export function ViewportDivider({
   compact,
   geometryTransition,
   label,
+  valueText,
   onPointerDown,
   onKeyDown,
 }: {
@@ -20,6 +21,8 @@ export function ViewportDivider({
   compact: boolean;
   geometryTransition: string | undefined;
   label: string;
+  /** Each side's share of the split, which screen readers read as its value. */
+  valueText: string;
   onPointerDown: React.PointerEventHandler<HTMLElement>;
   onKeyDown: React.KeyboardEventHandler<HTMLElement>;
 }) {
@@ -43,11 +46,13 @@ export function ViewportDivider({
       aria-valuemin={divider.minimum}
       aria-valuemax={divider.maximum}
       aria-valuenow={divider.coordinate}
-      aria-valuetext={(vertical ? "column " : "row ") + divider.coordinate}
+      aria-valuetext={valueText}
       aria-keyshortcuts={`${back} ${forward} Shift+${back} Shift+${forward}`}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
-      className="group/divider z-30 flex items-center justify-center outline-none"
+      // A finger needs a wider strip than the gap; it overlaps the cards'
+      // edges, unseen.
+      className="group/divider z-30 flex items-center justify-center outline-none pointer-coarse:[--leika-divider-hit:24px]"
       style={{
         ...dividerStyle(divider, grid),
         cursor: vertical ? "col-resize" : "row-resize",

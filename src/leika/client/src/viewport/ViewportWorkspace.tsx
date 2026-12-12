@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal, flushSync } from "react-dom";
 import { LayoutGrid } from "lucide-react";
 import { useViewer } from "../ViewerContext";
 import { hotkeyMatches } from "../commandHotkeys";
@@ -18,6 +19,7 @@ import {
   EMPTY_LAYOUT,
   WORKSPACE_PADDING,
   cardStyle,
+  dividerShares,
   dropPane,
   dropTarget,
   gridFor,
@@ -29,7 +31,8 @@ import {
 import {
   displayedViewportPage,
   isViewportPageReady,
-  paneName,
+  paneNames,
+  samePaneNames,
   zoomedViewportPaneId,
 } from "./ViewportState";
 import { ViewportPaneHost } from "./ViewportPaneHost";
@@ -42,9 +45,17 @@ const ARROW_EDGES: Partial<Record<string, Edge>> = {
   ArrowUp: "top",
   ArrowDown: "bottom",
 };
+/** How a pane dropped on another's edge sits relative to it. */
+const RELATIONS: Record<Edge, string> = {
+  top: "above",
+  bottom: "below",
+  left: "left of",
+  right: "right of",
+};
 
 interface GestureStart {
   pointerId: number;
+  pointerType: string;
   grip: HTMLElement;
   /** Remove the gesture's window listeners. */
   detach: () => void;
@@ -87,11 +98,17 @@ type Gesture = GestureStart & GestureFields;
 
 /** The workspace root's content box, which the pane grid divides: whole-pixel
  * client size less padding, so cells land on whole pixels. The size keeps its
- * identity until it changes. */
-function useWorkspaceSize(root: React.RefObject<HTMLDivElement | null>): Size {
+ * identity until it changes. A change renders in the frame the workspace
+ * resized, and sets `snap`, so the panes land with the workspace instead of
+ * trailing it. */
+function useWorkspaceSize(
+  root: React.RefObject<HTMLDivElement | null>,
+  snap: React.RefObject<boolean>,
+): Size {
   const [size, setSize] = React.useState<Size>({ width: 0, height: 0 });
   React.useLayoutEffect(() => {
     const element = root.current!;
+    let current = { width: 0, height: 0 };
     const update = () => {
       const style = getComputedStyle(element);
       const padding = (a: string, b: string) =>
@@ -101,17 +118,16 @@ function useWorkspaceSize(root: React.RefObject<HTMLDivElement | null>): Size {
         element.clientWidth - padding("padding-left", "padding-right");
       const height =
         element.clientHeight - padding("padding-top", "padding-bottom");
-      setSize((current) =>
-        current.width === width && current.height === height
-          ? current
-          : { width, height },
-      );
+      if (width === current.width && height === current.height) return;
+      current = { width, height };
+      snap.current = true;
+      setSize(current);
     };
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(() => flushSync(update));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [root]);
+  }, [root, snap]);
   return size;
 }
 
@@ -132,19 +148,31 @@ function gridPoint(
 
 const geometryTransition = (ms: number) =>
   ["left", "top", "width", "height"]
-    .map((property) => `${property} ${ms}ms ease-out`)
+    .map(
+      (property) =>
+        `${property} ${ms}ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1))`,
+    )
     .join(", ");
 
-/** The axis a divider's grid line counts along, as announced. */
-const lineAxis = (divider: Divider) =>
-  divider.direction === "row" ? "column" : "row";
-
-/** The drag indicator beside the pointer, kept on screen: it is at most
- * 16rem wide (`max-w-64`) and a title pill tall. */
-const indicatorPosition = ({ clientX, clientY }: PointerPosition) => ({
-  left: `clamp(8px, ${clientX + 12}px, calc(100vw - 16rem - 8px))`,
-  top: `clamp(8px, ${clientY + 12}px, calc(100vh - var(--leika-header-control) - 8px))`,
-});
+/** The drag indicator beside a mouse pointer, or above a finger or pen that
+ * would cover it, kept on screen: it is at most 16rem wide (`max-w-64`) and
+ * a title pill tall. */
+const indicatorPosition = (
+  { clientX, clientY }: PointerPosition,
+  pointerType: string,
+) => {
+  const [left, top] =
+    pointerType === "mouse"
+      ? [`${clientX + 12}px`, `${clientY + 12}px`]
+      : [
+          `${clientX - 16}px`,
+          `calc(${clientY - 40}px - var(--leika-header-control))`,
+        ];
+  return {
+    left: `clamp(8px, ${left}, calc(100vw - 16rem - 8px))`,
+    top: `clamp(8px, ${top}, calc(100vh - var(--leika-header-control) - 8px))`,
+  };
+};
 type PointerPosition = { clientX: number; clientY: number };
 
 /** The pane a zoom hotkey means: after keyboard input, the one whose title
@@ -181,6 +209,10 @@ export function ViewportWorkspace() {
     (s) => Object.keys(displayedViewportPage(s)?.panes ?? {}),
     (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
   );
+  const names = useViewport(
+    (s) => paneNames(displayedViewportPage(s)),
+    samePaneNames,
+  );
   const interactive = useViewport(isViewportPageReady);
   const epoch = useViewport((s) => s.interactionEpoch);
   // Rearranging and resizing are off while a pane is zoomed: the tiled
@@ -190,14 +222,21 @@ export function ViewportWorkspace() {
   const compact = viewer.useSettings((s) => s.style === "compact");
   const rootRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
-  const size = useWorkspaceSize(rootRef);
+  // Set for the next render when it moves panes in answer to the keyboard or
+  // to a workspace resize: those land at once. Pointer rearranges, pointer
+  // zoom and server layouts ease.
+  const snapRef = React.useRef(false);
+  const size = useWorkspaceSize(rootRef, snapRef);
   const gestureRef = React.useRef<Gesture | null>(null);
   // A copy of the gesture for rendering, taken whenever what it shows changes.
   const [view, setView] = React.useState<Gesture | null>(null);
   const indicatorRef = React.useRef<HTMLDivElement>(null);
   const pointerRef = React.useRef<PointerPosition>({ clientX: 0, clientY: 0 });
   const [announcement, setAnnouncement] = React.useState("");
-  const motion = !prefersReducedMotion();
+  const motion = !prefersReducedMotion() && !snapRef.current;
+  React.useLayoutEffect(() => {
+    snapRef.current = false;
+  });
   const paneTransition = motion
     ? geometryTransition(view?.kind === "divider" ? 80 : 160)
     : undefined;
@@ -217,11 +256,25 @@ export function ViewportWorkspace() {
     [displayLayout.root, grid.columns, grid.rows],
   );
 
-  const name = (paneId: string) =>
-    paneName(displayedViewportPage(useViewport.get())?.panes[paneId]);
+  const name = (paneId: string) => names[paneId] ?? "Pane";
+  const handleDescription = React.useId();
 
-  const commit = (next: Layout, current: Layout, message: string) => {
+  /** What moving `divider` to grid line `line` announces. */
+  const resizeMessage = (divider: Divider, line: number) => {
+    const [before, after] = dividerShares(divider, line);
+    return `Resized ${name(divider.beforePaneId)} to ${before}% and ${name(divider.afterPaneId)} to ${after}%.`;
+  };
+
+  /** Commit and announce a layout the viewer made; one made with the keyboard
+   * lands at once. */
+  const commit = (
+    next: Layout,
+    current: Layout,
+    message: string,
+    keyboard = false,
+  ) => {
     if (sameLayout(next, current)) return;
+    if (keyboard) snapRef.current = true;
     actions.commitUserLayout(next);
     setAnnouncement(message);
   };
@@ -266,16 +319,18 @@ export function ViewportWorkspace() {
       return;
     }
     if (!gesture.dragging) {
-      if (
-        !motionExceedsThreshold(gesture.start, [event.clientX, event.clientY])
-      )
+      const end: [number, number] = [event.clientX, event.clientY];
+      if (!motionExceedsThreshold(gesture.start, end, gesture.pointerType))
         return;
       gesture.dragging = true;
       setView({ ...gesture });
     }
     pointerRef.current = { clientX: event.clientX, clientY: event.clientY };
     if (indicatorRef.current !== null)
-      Object.assign(indicatorRef.current.style, indicatorPosition(event));
+      Object.assign(
+        indicatorRef.current.style,
+        indicatorPosition(event, gesture.pointerType),
+      );
     if (point === null) return;
     const target = dropTarget(
       gesture.geometry.panes,
@@ -313,7 +368,7 @@ export function ViewportWorkspace() {
     clearGesture();
     // A press that never became a drag is a click.
     if (gesture.kind === "pane" && !gesture.dragging) return;
-    if (cancelled) return setAnnouncement("Viewport gesture cancelled.");
+    if (cancelled) return setAnnouncement("Drag cancelled.");
     // The page or layout the gesture started from may be gone.
     const state = useViewport.get();
     if (
@@ -324,8 +379,11 @@ export function ViewportWorkspace() {
       return;
     if (gesture.kind === "divider") {
       const { divider, gridLine } = gesture;
-      const message = `Moved viewport divider to ${lineAxis(divider)} ${gridLine}.`;
-      commit(gesture.layout, gesture.startLayout, message);
+      commit(
+        gesture.layout,
+        gesture.startLayout,
+        resizeMessage(divider, gridLine),
+      );
     } else if (gesture.hint !== null) {
       const { paneId, region, layout: next } = gesture.hint;
       const [source, target] = [name(gesture.paneId), name(paneId)];
@@ -334,7 +392,7 @@ export function ViewportWorkspace() {
         gesture.startLayout,
         region === "center"
           ? `Swapped ${source} with ${target}.`
-          : `Moved ${source} ${region} of ${target}.`,
+          : `Moved ${source} ${RELATIONS[region]} ${target}.`,
       );
     }
   };
@@ -362,6 +420,7 @@ export function ViewportWorkspace() {
     const gesture = {
       ...fields,
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       grip: event.currentTarget,
       detach: bindPointerGesture(moveGesture, endGesture, event.pointerId),
       startLayout: layout,
@@ -406,11 +465,11 @@ export function ViewportWorkspace() {
     event.stopPropagation();
     const line = divider.coordinate + step * (event.shiftKey ? 4 : 1);
     const resized = resizeAt(layout, divider, line);
-    const panes = `${name(divider.beforePaneId)} and ${name(divider.afterPaneId)}`;
     commit(
       resized.layout,
       layout,
-      `Resized ${panes} at ${lineAxis(divider)} ${resized.gridLine}.`,
+      resizeMessage(divider, resized.gridLine),
+      true,
     );
   };
 
@@ -434,17 +493,20 @@ export function ViewportWorkspace() {
       dropPane(layout, paneId, targetId, "center"),
       layout,
       `Swapped ${name(paneId)} with ${name(targetId)}.`,
+      true,
     );
   };
 
-  const toggleZoom = (paneId: string) => {
+  /** Zoom a pane, or restore it if zoomed; from the keyboard, at once. */
+  const toggleZoom = (paneId: string, keyboard: boolean) => {
     const zoomed = zoomedViewportPaneId(useViewport.get());
+    if (keyboard) snapRef.current = true;
     actions.setZoomedPane(zoomed === paneId ? null : paneId);
   };
 
-  // Mod+E zooms a pane and restores it, and Escape restores it. Like the
-  // command palette's hotkeys they listen on the window, and they skip keys
-  // typed into fields or already handled by a popup, menu or dialog.
+  // Mod+E zooms a pane and restores it, and Escape restores it, at once. Like
+  // the command palette's hotkeys they listen on the window, and they skip
+  // keys typed into fields or already handled by a popup, menu or dialog.
   React.useEffect(() => {
     // Whether the latest navigation input was the keyboard rather than the
     // pointer. Modifiers and the hotkeys themselves do not count.
@@ -473,6 +535,7 @@ export function ViewportWorkspace() {
         zoomed || !zoomKey ? null : zoomHotkeyTarget(root, keyboardLast);
       if (!zoomed && target === null) return;
       event.preventDefault();
+      snapRef.current = true;
       viewer.viewportActions.setZoomedPane(target);
     };
     const listening = new AbortController();
@@ -484,7 +547,7 @@ export function ViewportWorkspace() {
   }, [viewer]);
 
   const hint = view?.kind === "pane" ? view.hint : null;
-  const dragged = view?.kind === "pane" && view.dragging ? view.paneId : null;
+  const drag = view?.kind === "pane" && view.dragging ? view : null;
   return (
     <div
       ref={rootRef}
@@ -512,6 +575,8 @@ export function ViewportWorkspace() {
             key={`${pageId ?? "none"}:${paneId}`}
             pageId={pageId}
             paneId={paneId}
+            name={name(paneId)}
+            handleDescription={handleDescription}
             // The zoomed pane takes the whole grid; the rest keep their
             // slots, hidden.
             rect={
@@ -528,8 +593,8 @@ export function ViewportWorkspace() {
                   : "hidden"
             }
             geometryTransition={paneTransition}
-            isDragging={dragged === paneId}
-            onTitlePointerDown={(event, paneId) =>
+            isDragging={drag?.paneId === paneId}
+            onTitlePointerDown={(event) =>
               beginGesture(event, {
                 kind: "pane",
                 paneId,
@@ -539,24 +604,35 @@ export function ViewportWorkspace() {
                 hint: null,
               })
             }
-            onTitleKeyDown={swapWithKeyboard}
-            onToggleZoom={toggleZoom}
+            onTitleKeyDown={(event) => swapWithKeyboard(event, paneId)}
+            // A click with no pointer presses (detail 0) is the keyboard's.
+            onToggleZoom={(event) => toggleZoom(paneId, event.detail === 0)}
           />
         ))}
 
         {zoomedPaneId === null &&
-          geometry.dividers.map((divider) => (
-            <ViewportDivider
-              key={divider.key}
-              divider={divider}
-              grid={grid}
-              compact={compact}
-              geometryTransition={paneTransition}
-              label={`Resize ${name(divider.beforePaneId)} and ${name(divider.afterPaneId)}`}
-              onPointerDown={(event) => beginDividerDrag(event, divider)}
-              onKeyDown={(event) => resizeWithKeyboard(event, divider)}
-            />
-          ))}
+          geometry.dividers.map((divider) => {
+            const [before, after] = dividerShares(divider);
+            const [first, second] = [
+              name(divider.beforePaneId),
+              name(divider.afterPaneId),
+            ];
+            return (
+              <ViewportDivider
+                // Like the panes, a page's own: a page switch must not ease
+                // the previous page's divider into the next one's.
+                key={`${pageId ?? "none"}:${divider.key}`}
+                divider={divider}
+                grid={grid}
+                compact={compact}
+                geometryTransition={paneTransition}
+                label={`Resize ${first} and ${second}`}
+                valueText={`${first} ${before}%, ${second} ${after}%`}
+                onPointerDown={(event) => beginDividerDrag(event, divider)}
+                onKeyDown={(event) => resizeWithKeyboard(event, divider)}
+              />
+            );
+          })}
 
         {hint !== null && (
           // Shaped like the card the dragged pane would become.
@@ -583,21 +659,28 @@ export function ViewportWorkspace() {
         )}
       </div>
 
-      {dragged !== null && (
-        <div
-          ref={indicatorRef}
-          data-viewport-drag-indicator
-          aria-hidden="true"
-          className="pointer-events-none fixed z-1000 flex h-(--leika-header-control) w-max max-w-64 items-center rounded-full bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
-          style={{
-            ...indicatorPosition(pointerRef.current),
-            cursor: "grabbing",
-          }}
-        >
-          <span className="truncate">{name(dragged)}</span>
-        </div>
-      )}
+      {drag !== null &&
+        // On the body, so it shows over the control panel too.
+        createPortal(
+          <div
+            ref={indicatorRef}
+            data-viewport-drag-indicator
+            aria-hidden="true"
+            className="pointer-events-none fixed z-1000 flex h-(--leika-header-control) w-max max-w-64 items-center rounded-full bg-card px-2.5 text-sm font-medium text-foreground shadow-(--leika-shadow-floating)"
+            style={{
+              ...indicatorPosition(pointerRef.current, drag.pointerType),
+              cursor: "grabbing",
+            }}
+          >
+            <span className="truncate">{name(drag.paneId)}</span>
+          </div>,
+          document.body,
+        )}
 
+      <p id={handleDescription} hidden>
+        Drag onto another pane to swap with it, or onto its edge to split it.
+        Shift and an arrow key swap with the neighboring pane.
+      </p>
       <div aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </div>

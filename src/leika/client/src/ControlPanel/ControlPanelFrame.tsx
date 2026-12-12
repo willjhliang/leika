@@ -177,8 +177,11 @@ export function ControlPanelFrame() {
     let edge: Edge | null = null;
     follow(
       event,
-      ({ clientX, clientY }, card, canvas) => {
-        if (!dragging && !motionExceedsThreshold(pressed, [clientX, clientY]))
+      ({ clientX, clientY, pointerType }, card, canvas) => {
+        if (
+          !dragging &&
+          !motionExceedsThreshold(pressed, [clientX, clientY], pointerType)
+        )
           return;
         dragging = true;
         edge =

@@ -1,4 +1,5 @@
 import React from "react";
+import { CircleAlert } from "lucide-react";
 import { type ContentFit, OBJECT_FIT } from "../ClientSettings";
 import { cn } from "../lib/utils";
 import { MediaImage } from "../components/MediaImage";
@@ -12,44 +13,52 @@ import { PlotlyPlot } from "./PlotlyPlot";
 import { videoPlaybackKey } from "./videoPlayback";
 import {
   displayedViewportPage,
-  paneName,
   type ViewportPane,
   type ViewportVideoPane,
   zoomedViewportPaneId,
 } from "./ViewportState";
 
-/** A pane's loading overlay, hiding its content: a spinner, and what is
- * loading when that is known. */
-export function PaneLoading({
+/** A pane's status overlay, hiding its content: a spinner and what is
+ * loading, when that is known, or an alert icon and what failed. A live
+ * region reads its text, so a load with no message says "Loading…" to screen
+ * readers alone. */
+export function PaneStatus({
   message,
+  failed = false,
   className,
 }: {
   message: string | null;
+  failed?: boolean;
   className?: string;
 }) {
+  const Icon = failed ? CircleAlert : Spinner;
   return (
     <div
-      data-viewport-pane-loading
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      aria-label={message || "Loading"}
+      data-viewport-pane-loading={failed ? undefined : ""}
+      role={failed ? "alert" : "status"}
       className={cn(
         "absolute inset-0 flex items-center justify-center gap-2 bg-card p-4 text-center text-sm text-muted-foreground",
         className,
       )}
     >
-      <Spinner aria-hidden="true" className="size-3.5" />
-      {message && <span>{message}</span>}
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className={cn("min-w-0 wrap-anywhere", !message && "sr-only")}>
+        {message || "Loading…"}
+      </span>
     </div>
   );
 }
 
-/** What a pane holds, drawn to fill it. Content awaiting a refresh draws
- * nothing. */
-export function PaneContent({ pane }: { pane: ViewportPane }) {
+/** What a pane holds, drawn to fill it and labelled `name`. Content
+ * awaiting a refresh draws nothing. */
+export function PaneContent({
+  pane,
+  name,
+}: {
+  pane: ViewportPane;
+  name: string;
+}) {
   if (pane.refreshPending !== undefined) return null;
-  const name = paneName(pane);
   switch (pane.kind) {
     case "empty":
       return null;
@@ -87,6 +96,7 @@ export function PaneContent({ pane }: { pane: ViewportPane }) {
         <VideoPane
           key={JSON.stringify([pane.props._url, pane.props.sync_group])}
           pane={pane}
+          name={name}
         />
       );
     case "viser":
@@ -161,7 +171,7 @@ function ViserFrame({ src, title }: { src: string; title: string }) {
         onLoad={() => setLoaded(true)}
         className="absolute inset-0 block size-full border-0 bg-card"
       />
-      {!loaded && <PaneLoading message="Loading Viser…" />}
+      {!loaded && <PaneStatus message="Loading Viser…" />}
     </div>
   );
 }
@@ -169,8 +179,10 @@ function ViserFrame({ src, title }: { src: string; title: string }) {
 /** A video, kept in step with its group's clock, and a lone video's controls. */
 const VideoPane = React.memo(function VideoPane({
   pane,
+  name,
 }: {
   pane: ViewportVideoPane;
+  name: string;
 }) {
   const viewer = useViewer();
   const pageId = viewer.useViewport(
@@ -181,7 +193,6 @@ const VideoPane = React.memo(function VideoPane({
   const ref = React.useRef<HTMLVideoElement>(null);
   const [error, setError] = React.useState(false);
   const { paneId, props: options } = pane;
-  const name = paneName(pane);
   const objectFit = useObjectFit(options.fit);
   // A player hidden behind another pane's zoom pauses like an offscreen one,
   // and catches up when the zoom ends.
@@ -223,19 +234,22 @@ const VideoPane = React.memo(function VideoPane({
         className="block size-full bg-card"
         style={{ objectFit }}
       />
-      {/* A group's bar is its `add_video_controls` row in the panel. */}
-      {options.controls && options.sync_group === null && (
-        <PlaybackControls
-          playback={playback}
-          label={name}
-          overlay
-          className={cn(PANE_OVERLAY_ROW, "bottom-0 reveal-overlay")}
+      {error ? (
+        <PaneStatus
+          failed
+          message="Could not play this video. Check its URL and browser codec support."
         />
-      )}
-      {error && (
-        <p role="alert" className="absolute inset-3">
-          Could not play this video. Check its URL and browser codec support.
-        </p>
+      ) : (
+        // A group's bar is its `add_video_controls` row in the panel.
+        options.controls &&
+        options.sync_group === null && (
+          <PlaybackControls
+            playback={playback}
+            label={name}
+            overlay
+            className={cn(PANE_OVERLAY_ROW, "bottom-0 reveal-overlay")}
+          />
+        )
       )}
     </div>
   );

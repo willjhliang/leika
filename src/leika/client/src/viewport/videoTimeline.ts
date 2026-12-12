@@ -40,7 +40,7 @@ export function reportVideoTimeline(
     presented = frame.mediaTime;
     if (!seeked && !timelineSeek && now < due) return;
     const { fps } = playback.state.get();
-    const interval = fps === null ? 0 : 1000 / fps;
+    const interval = fps ? 1000 / fps : 0;
     // A quarter-frame of slack absorbs callback jitter; the steady rate
     // still stays at or below fps.
     due = Math.max(due + interval, now + 0.75 * interval);

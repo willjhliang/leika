@@ -107,10 +107,47 @@ export function displayedViewportPane(
   return page?.pageId === pageId ? page.panes[paneId] : undefined;
 }
 
-/** What labels and announcements call a pane: its title, or "pane" when it
- * has none or is gone. */
-export const paneName = (pane: ViewportPane | undefined): string =>
-  pane?.props.title || "pane";
+/** What an untitled pane of each kind is called, before its number: the
+ * Python API's default titles, and "Pane" for an empty pane. */
+const KIND_NAMES: Record<ViewportPane["kind"], string> = {
+  empty: "Pane",
+  image: "Image",
+  matplotlib: "Figure",
+  plotly: "Plotly",
+  video: "Video",
+  viser: "Viser",
+};
+
+/** A pane's title, or null when it is empty or only whitespace. */
+export const paneTitle = (pane: ViewportPane): string | null =>
+  pane.props.title.trim() || null;
+
+/** What labels and announcements call each pane of `page`: its title, or its
+ * kind and number among the page's panes of that kind, as "Image 2". */
+export function paneNames(
+  page: ViewportPageState | undefined,
+): Record<string, string> {
+  // Keyed by pane ID, so without a prototype like the panes themselves.
+  const names = Object.create(null) as Record<string, string>;
+  const counts = new Map<string, number>();
+  for (const [paneId, pane] of Object.entries(page?.panes ?? {})) {
+    const kind = KIND_NAMES[pane.kind];
+    const number = (counts.get(kind) ?? 0) + 1;
+    counts.set(kind, number);
+    names[paneId] = paneTitle(pane) ?? `${kind} ${number}`;
+  }
+  return names;
+}
+
+export const samePaneNames = (
+  a: Record<string, string>,
+  b: Record<string, string>,
+) => {
+  const ids = Object.keys(a);
+  return (
+    ids.length === Object.keys(b).length && ids.every((id) => a[id] === b[id])
+  );
+};
 
 /** The displayed page's zoomed pane, while it is still in that page's layout. */
 export function zoomedViewportPaneId(state: ViewportState): string | null {

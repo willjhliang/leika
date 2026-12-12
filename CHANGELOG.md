@@ -81,9 +81,13 @@ Items marked breaking need call sites updated.
   `ClientHandle.add_notification()` (use `.gui.add_notification()`), and
   `GuiFormHandle.actions`.
 - GUI (breaking): `precision` is no longer an argument or property of
-  `add_number()`, `add_vector()`, `add_slider()` and `add_multi_slider()`;
-  the decimals shown follow `step`. A control of ints refuses a fractional
-  value, step, min or max with `ValueError` instead of truncating it.
+  `add_number()`, `add_vector()`, `add_slider()` and `add_multi_slider()`. A
+  typed number commits exactly as typed, and only within `min` and `max`: out
+  of range, the field stays marked invalid and leaving it restores the last
+  value. Fields show up to 15 significant digits and slider end labels up to
+  6. When Python refuses a browser's value, it restates the current one to
+  every browser. A control of ints refuses a fractional value, step, min or
+  max with `ValueError` instead of truncating it.
 - GUI (breaking): a removed handle keeps its last state for reading and
   refuses updates and callbacks. Each property change is validated once and
   published in one message before it commits, and assigning a misspelled
@@ -91,10 +95,12 @@ Items marked breaking need call sites updated.
   a plain attribute. Programmatic callbacks run in the order the changes were
   made, without a queue cap. Slider `marks` and button and toggle `merge` are
   public properties.
-- Commands (breaking): `add_command` rejects the browser's own shortcuts as
-  hotkeys -- Cmd/Ctrl+K and Cmd/Ctrl+Shift+P open the palette, Cmd/Ctrl+E and
-  Escape zoom panes -- since one key press would have done both. Page hotkeys
-  also skip keys a popup or drag has already handled.
+- Commands (breaking): `add_command` rejects Leika's own shortcuts as
+  hotkeys, since one key press would have triggered both: Cmd/Ctrl+K and
+  Cmd/Ctrl+Shift+P open the palette, and Cmd/Ctrl+E and Escape zoom panes.
+  Page hotkeys also skip keys a popup or drag has already handled.
+- Pages and notifications (breaking): a page name, or a notification title,
+  that is empty or only whitespace raises `ValueError`.
 - Panes (breaking): `Panes`, rows, columns and grids share one set of `add_*`
   methods, which no longer take `placement` or `relative_to`, and
   `leika.Placement` is removed. A new pane splits off the latest visible pane.
@@ -149,7 +155,7 @@ Items marked breaking need call sites updated.
   connection. The page menu and folder titles are pills, and icon buttons
   everywhere are circles, bare until a round tint on hover. Folders outline
   their contents like a pane. The other controls keep their look, on
-  the colour of the surface they sit on, and open dropdown menus widen to fit
+  the color of the surface they sit on, and open dropdown menus widen to fit
   their longest option. Pane boundaries snap to a grid that aligns equal
   splits of two to six panes, and only the resize cursor marks the gap
   between two panes.
@@ -157,10 +163,61 @@ Items marked breaking need call sites updated.
   setting is now Content fit, which video panes follow too; `add_video()`,
   `set_video()` and `VideoPaneHandle.fit` take a `fit` as images do.
 - Command palette: it opens from a button in the panel header rather than
-  from Settings, and its search ranks commands with cmdk's built-in matching.
+  from Settings, opens and closes without animation, and its search ranks
+  commands with cmdk's built-in matching.
+- Control panel: it opens in its configured placement, with the saved
+  arrangement and theme, from the first frame rather than moving into place
+  once the connection opens. A reconnect keeps its controls and page menu on
+  screen, inert, until the server has sent them all again; the phone sheet
+  stays open while a page's controls arrive. Its icon buttons and pane zoom
+  name themselves in Leika's tooltip (zoom with its shortcut), header popouts
+  grow from their trigger, and the connection popout names a refused
+  connection's reason and formats byte sizes for the browser's language.
+- Motion: popups, menus, hints and dialogs open and close by one 100ms
+  transition on a strong ease-out curve, and folders by a height transition;
+  either turns back from where it is when reversed mid-way. Panes keep up with
+  the window and the control panel as they resize; keyboard rearranges,
+  divider keys and keyboard zoom land at once, while pointer zoom and
+  rearranges ease with each pane's content resized once. Under reduced motion
+  popups, hints and notifications only fade, and folders open at once.
+- Touch: pane and panel drags start after 10px (4px with a mouse), the pane
+  drag pill shows above the finger and over the panel, and the panel edge and
+  pane dividers have 24px touch targets. A finger can drag list entries and
+  the color area, and the slider takes clicks a little off its track.
+- Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
+  time and its frame steps hold their space before their content arrives, and
+  numbers in the panel use tabular figures, so nothing below or beside them
+  moves. A page switch no longer slides dividers into place.
+- Accessibility: the workspace and the panel are landmarks, with the panel
+  first in Tab order; each control's hint is its description; vector fields,
+  color channels, the color area, playback controls, list marks, mini-form
+  buttons and untitled panes ("Image 2") have names; divider values and pane
+  announcements are in percent; and the password page announces why it
+  refused.
+- Previews: a preview's title truncates in one row with its controls, ending
+  with Close; the table of contents shows only where the popup has room;
+  links that leave a document open in a new tab; closing with the keyboard
+  returns focus to its button; portrait videos open at their own shape; and a
+  preview button opens the right viewer before its file arrives. Notices say
+  what happened and what to do next.
+- Dropdowns: one with more than 100 options opens searchable and draws its
+  first 100 matches, so 10,000 options open in about 0.2s rather than 2s.
+- Video: a lone video's bar drops frame steps, speed, time and then loop as
+  its pane narrows, a video that cannot play says so in its pane, and speeds
+  show at most three significant digits.
+- Plotly: figures that set no margins get compact ones, so small plots are
+  mostly plot, and a pane's mode bar sits below its title row. A Plotly pane
+  lays out once a resize settles rather than every frame.
+- Notifications and modals: notifications swipe away down or left, keep line
+  breaks and can be selected; one shown with `with_close_button=False` cannot
+  be swiped or Escaped away. Dismissing a modal closes it at once, and a tall
+  modal scrolls under a fixed title.
+- Password page: it says why it refused (wrong password, too many attempts,
+  server unreachable), shows "Unlocking…" while it checks, and paints whole in
+  its own inlined fonts.
 - Browser storage: display settings move to a new storage key, so each
   browser's saved theme, accent, content fit and pane-title choices reset once,
-  as does the colour picker's remembered output format. Pane layouts saved by
+  as does the color picker's remembered output format. Pane layouts saved by
   Leika 0.3 (version 2) are no longer migrated, so such a default page starts
   once from its creation-time placement.
 - Ports: when the requested port is taken, the server tries the next ones and
@@ -277,11 +334,18 @@ Items marked breaking need call sites updated.
 - Markdown: an image inside the label of an unfinished image, as in
   `![a ![b](c.png)](`, now shows its local file.
 - Password page: it follows the light or dark theme a viewer chose in
-  Settings, in the app's current colours; it read an older storage key, so it
+  Settings, in the app's current colors; it read an older storage key, so it
   followed only the OS.
-- Buttons: `on_hold` fires while Space or Enter is held on a focused button.
-- Colours: a colour row's Reset restores the declared value after a hide and
-  show or a reload, and a disabled colour picker ignores arrow keys. Settings'
+- Buttons: `on_hold` fires while Space or Enter is held on a focused button,
+  and a held Enter presses a button once. An upload shows its progress bar
+  only once it takes 200ms, and its failures end with "Try again."
+- Text: dialog and notification titles with long paths wrap inside them, a
+  text field wider than its value ends in an ellipsis, right-to-left labels
+  scroll from their start, and Python's HTML stays within the panel.
+- The mouse wheel over a focused number field scrolls the panel instead of
+  changing the number.
+- Colors: a color row's Reset restores the declared value after a hide and
+  show or a reload, and a disabled color picker ignores arrow keys. Settings'
   accent Default swatch shows the theme's real accent in either scheme.
 - Command palette: it shows each command's description.
 

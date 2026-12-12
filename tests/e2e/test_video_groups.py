@@ -1,7 +1,9 @@
+import re
+
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, VIDEOS, box
+from .utils import CLIP, VIDEOS, box, open_leika
 
 
 def at_frame(frame: int) -> str:
@@ -64,15 +66,15 @@ def test_shared_dock_controls_seek_step_and_rate(leika_page, leika_server):
     wait_for_videos(page, 4, "v.currentTime > .1 && !v.paused")
     # Members have no bar of their own; the panel's controls drive them.
     expect(page.get_by_role("group", name="Camera 0 playback", exact=True)).to_have_count(0)
-    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    page.get_by_role("button", name="Pause", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
-    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    seek = page.get_by_role("slider", name="Seek", exact=True)
     seek_to_frame_5(page, seek)
-    page.get_by_role("button", name="Next frame Playback", exact=True).click()
+    page.get_by_role("button", name="Next frame", exact=True).click()
     page.wait_for_function(at_frame(6))
-    page.get_by_role("button", name="Previous frame Playback", exact=True).click()
+    page.get_by_role("button", name="Previous frame", exact=True).click()
     page.wait_for_function(at_frame(5))
-    page.get_by_role("combobox", name="Playback playback speed").click()
+    page.get_by_role("combobox", name="Playback speed", exact=True).click()
     page.get_by_role("option", name="2×", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.playbackRate === 2)")
     expect(seek).to_have_attribute("aria-valuenow", "0.5")
@@ -94,7 +96,7 @@ def test_group_visibility_replacement_loop_and_client_isolation(leika_page, leik
         Math.max(...{VIDEOS}.map(v => v.currentTime)) -
         Math.min(...{VIDEOS}.map(v => v.currentTime)) < .08""")
     controls.visible = True
-    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    page.get_by_role("button", name="Pause", exact=True).click()
     other = page.context.new_page()
     try:
         other.goto(leika_server.url)
@@ -107,15 +109,15 @@ def test_group_visibility_replacement_loop_and_client_isolation(leika_page, leik
     page.wait_for_function(
         f"{VIDEOS}.every(v => v.readyState >= 3 && v.paused && v.currentTime < .1)"
     )
-    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    seek = page.get_by_role("slider", name="Seek", exact=True)
     seek.focus()
     seek.press("End")
     seek.press("ArrowLeft")
-    page.get_by_role("button", name="Play Playback", exact=True).click()
+    page.get_by_role("button", name="Play", exact=True).click()
     page.wait_for_function(
         f"{VIDEOS}.every(v => v.currentTime > .15 && v.currentTime < .7 && !v.paused)"
     )
-    page.get_by_role("button", name="Loop Playback", exact=True).click()
+    page.get_by_role("button", name="Loop", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused && v.currentTime >= v.duration - .08)")
 
 
@@ -125,7 +127,7 @@ def test_loading_barrier_dock_collapse_and_membership_updates(leika_page, leika_
     wait_for_videos(page, 4, "!v.paused")
     panes[2].loading = "Preparing next camera"
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
-    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    seek = page.get_by_role("slider", name="Seek", exact=True)
     time = float(seek.input_value())
     page.wait_for_timeout(200)
     assert abs(float(seek.input_value()) - time) < 0.02
@@ -138,17 +140,17 @@ def test_loading_barrier_dock_collapse_and_membership_updates(leika_page, leika_
     page.locator("[data-leika-panel-reveal]").click()
     expect(page.locator("[data-leika-collapsed]")).to_have_count(0)
     panes[3].fps = 20
-    expect(page.get_by_role("button", name="Next frame Playback", exact=True)).to_have_count(0)
+    expect(page.get_by_role("button", name="Next frame", exact=True)).to_have_count(0)
     panes[3].sync_group = None
-    expect(page.get_by_role("button", name="Next frame Playback", exact=True)).to_have_count(1)
-    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    expect(page.get_by_role("button", name="Next frame", exact=True)).to_have_count(1)
+    page.get_by_role("button", name="Pause", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.slice(0,3).every(v => v.paused) && !{VIDEOS}[3].paused")
     for pane in panes:
         pane.remove()
     expect(page.locator("video")).to_have_count(0)
-    expect(page.get_by_role("button", name="Play Playback", exact=True)).to_be_disabled()
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_disabled()
     controls.remove()
-    expect(page.get_by_role("group", name="Playback playback", exact=True)).to_have_count(0)
+    expect(page.get_by_role("group", name="Playback", exact=True)).to_have_count(0)
 
 
 def test_dock_label_selects_standard_row_layout_without_resetting_playback(
@@ -158,14 +160,14 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     leika_server.gui.add_text("Reference", "x")
     page = leika_page
     wait_for_videos(page, 4, "v.readyState >= 3")
-    full = page.get_by_role("group", name="Playback playback", exact=True)
-    full.get_by_role("button", name="Pause Playback", exact=True).click()
+    full = page.get_by_role("group", name="Playback", exact=True)
+    full.get_by_role("button", name="Pause", exact=True).click()
     seek_to_frame_5(page, full.get_by_role("slider"))
     full.get_by_role("combobox").click()
     page.get_by_role("option", name="1.5×", exact=True).click()
-    full.get_by_role("button", name="Loop Playback", exact=True).click()
-    expect(full.locator("span.tabular-nums")).to_have_text("0:00")
-    expect(full.get_by_role("button", name="Next frame Playback", exact=True)).to_be_visible()
+    full.get_by_role("button", name="Loop", exact=True).click()
+    expect(full.locator("span.tabular-nums")).to_have_attribute("title", re.compile("^0:00 / "))
+    expect(full.get_by_role("button", name="Next frame", exact=True)).to_be_visible()
     assert box(full)["height"] == 32
 
     assert_fits(full)
@@ -187,7 +189,7 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused) && {at_frame(6)}")
 
     controls.label = None
-    expect(full.get_by_role("button", name="Next frame Playback", exact=True)).to_be_visible()
+    expect(full.get_by_role("button", name="Next frame", exact=True)).to_be_visible()
     expect(full.locator('[data-slot="select-value"]')).to_have_text("1.5×")
     expect(full.get_by_role("slider")).to_have_attribute("aria-valuenow", "0.6")
     assert box(full)["height"] == 32
@@ -210,13 +212,13 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(leika_page, l
     assert all(abs(e.time * 30 - round(e.time * 30)) < 0.01 for e in playing)
     assert events[0].changed and not any(e.changed for e in playing[1:])
     count = len(events)
-    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    page.get_by_role("button", name="Pause", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
     page.wait_for_timeout(200)
     # The pause is a change; settling the paused frame afterwards is not.
     paused = [e for e in events[count:] if not e.playing]
     assert paused[0].changed and not any(e.changed for e in paused[1:])
-    seek = page.get_by_role("slider", name="Seek Playback", exact=True)
+    seek = page.get_by_role("slider", name="Seek", exact=True)
     seek.focus()
     seek.press("Home")
     page.wait_for_timeout(200)
@@ -250,7 +252,7 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(leika_page, l
         };
         video.requestVideoFrameCallback(record);
     }""")
-    step = page.get_by_role("button", name="Next frame Playback", exact=True)
+    step = page.get_by_role("button", name="Next frame", exact=True)
     shown = []
     for _ in range(30):
         count = page.evaluate("window.presented.length")
@@ -260,3 +262,33 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(leika_page, l
         )
         shown.append(page.evaluate("window.presented.at(-1)"))
     assert shown == list(range(1, 31))
+
+
+def test_group_controls_hold_their_layout_while_the_page_loads(leika_server, page):
+    """Until the displayed page tells the panel's row its videos' frame rate,
+    the row holds the frame steps' places, disabled, so its seek bar never
+    shrinks when the rate arrives."""
+    row = leika_server.panes.add_row()
+    for index in range(2):
+        row.add_video(CLIP, title=f"Camera {index}", sync_group="episode", fps=10, autoplay=False)
+    leika_server.gui.add_video_controls(sync_group="episode")
+    page.add_init_script(
+        """addEventListener("DOMContentLoaded", () => {
+          const frames = (window.__leikaFrames = []);
+          const tick = () => {
+            if (window.__leikaFrames !== frames) return;
+            const row = document.querySelector('[role="group"][aria-label="Playback"]');
+            if (row !== null) frames.push([
+              row.querySelectorAll('button[title="Next frame"]').length,
+              row.querySelector('[data-slot="slider-track"]').getBoundingClientRect().width,
+            ]);
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        })"""
+    )
+    open_leika(page, leika_server.url)
+    expect(page.get_by_role("button", name="Next frame", exact=True)).to_be_enabled()
+    frames = page.evaluate("() => [window.__leikaFrames, (window.__leikaFrames = null)][0]")
+    assert len(frames) > 0
+    assert {tuple(frame) for frame in frames} == {tuple(frames[-1])}, frames

@@ -401,6 +401,12 @@
   cursor: grabbing !important;
 }
 
+/* A Plotly pane's mode bar hangs below the pane's title row, which would
+   otherwise cover its buttons; Plotly places the bar with an inline style. */
+[data-viewport-pane-renderer] .modebar-container {
+  top: calc(var(--leika-header-control) + 0.5rem) !important;
+}
+
 /* Hover-revealed overlays: a pane's title and zoom button, a lone video's
    bar, a list row's grip and remove, and media's expand button. Each shows
    while the pointer is over its region (`data-leika-reveal-region`), while

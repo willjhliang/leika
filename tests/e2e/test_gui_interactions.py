@@ -1026,24 +1026,29 @@ def test_images_and_plots_share_their_expand_chrome_and_plotly_failures_recover(
     plotly_mode("reject")
     handle.figure = go.Figure(go.Bar(y=[2, 3, 1]))
     render_error = page.get_by_role("status").filter(has_text="Plotly failed to render.")
-    expect(render_error).to_have_text("Plotly failed to render.")
+    expect(render_error).to_have_text(
+        "Plotly failed to render. See the browser console for details."
+    )
     expect(render_error).to_be_visible()
     plotly_mode("pass")
     handle.figure = go.Figure(go.Scatter(y=[3, 1, 2]))
     expect(render_error).to_have_count(0)
     expect(plot).to_be_visible(timeout=10_000)
 
-    # A superseded render's late rejection cannot cover the newer valid figure.
+    # A figure sent during a render waits for it, so the superseded render's
+    # late rejection cannot cover the newer valid figure, which then draws.
     plotly_mode("hold")
     handle.figure = go.Figure(go.Bar(y=[2, 1, 3]))
     page.wait_for_function("() => typeof plotlyTest.reject === 'function'")
     stale_reject = page.evaluate_handle("() => plotlyTest.reject")
     plotly_mode("pass")
     calls = page.evaluate("() => plotlyTest.calls")
-    handle.figure = go.Figure(go.Scatter(y=[1, 3, 2]))
-    page.wait_for_function("calls => plotlyTest.calls > calls", arg=calls)
+    handle.figure = go.Figure(go.Bar(y=[3, 2, 1]))
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => plotlyTest.calls") == calls
     stale_reject.evaluate("reject => reject(new Error('superseded Plotly test rejection'))")
-    page.wait_for_timeout(50)
+    page.wait_for_function("calls => plotlyTest.calls > calls", arg=calls)
+    expect(plot.locator(".barlayer .trace")).to_have_count(1)
     expect(render_error).to_have_count(0)
     expect(plot).to_be_visible()
 
@@ -1057,6 +1062,36 @@ def test_images_and_plots_share_their_expand_chrome_and_plotly_failures_recover(
     page.wait_for_function("() => plotlyTest.purges > 0")
     page.evaluate("() => plotlyTest.reject(new Error('late Plotly test rejection'))")
     page.wait_for_timeout(50)
+
+
+@pytest.mark.plotly
+def test_a_plot_with_an_aspect_holds_its_height_when_its_page_first_shows(leika_server, page):
+    """Measured only once shown, a plot on a hidden page already takes its
+    height from `aspect`, so the rows below it stay put while it draws."""
+    go = pytest.importorskip("plotly.graph_objects")
+    second = leika_server.pages.add("Second", page_id="second")
+    second.gui.add_plotly(go.Figure(go.Bar(y=[3, 1, 2])), aspect=1.4)
+    second.gui.add_slider("Below", min=0, max=10, step=1, initial_value=3)
+    page.goto(leika_server.url)
+    menu = page.locator("[data-leika-page-menu]")
+    expect(menu).to_be_visible(timeout=15_000)
+
+    record_frames(
+        page,
+        """() => {
+          const row = [...document.querySelectorAll('[data-leika-gui-row]')]
+            .find(row => row.textContent.includes('Below'));
+          return row && row.offsetParent ? row.getBoundingClientRect().top : null;
+        }""",
+    )
+    menu.click()
+    page.get_by_role("option", name="Second", exact=True).click()
+    expect(page.locator("[data-testid=control-panel] .js-plotly-plot")).to_be_visible(
+        timeout=15_000
+    )
+    page.wait_for_timeout(200)
+    tops = [top for top in recorded_frames(page) if top is not None]
+    assert tops and max(tops) - min(tops) < 0.5, tops
 
 
 @pytest.mark.parametrize("searchable", [False, True])

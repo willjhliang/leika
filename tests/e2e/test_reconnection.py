@@ -201,8 +201,9 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
         window.keptVideo = v; v.pause(); v.currentTime = .8; v.playbackRate = 1.5;
         window.keptFrame = document.querySelector('iframe');
     }""")
-    label = "Playback" if grouped else "Task"
-    page.get_by_role("button", name=f"Loop {label}", exact=True).click()
+    # A group's panel row is unlabelled; a lone video's bar names its pane.
+    subject = "" if grouped else " Task"
+    page.get_by_role("button", name=f"Loop{subject}", exact=True).click()
     frame = page.locator("iframe").element_handle().content_frame()
     frame.evaluate("window.reconnectMarker = 'kept'")
     old_clients = set(server.clients)
@@ -226,11 +227,11 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
         Math.floor(v.currentTime * 10) === 8 && v.playbackRate === 1.5""")
     assert page.evaluate("window.keptFrame === document.querySelector('iframe')")
     assert frame.evaluate("window.reconnectMarker") == "kept"
-    label = "Playback" if grouped else "Replayed video"
-    expect(page.get_by_role("button", name=f"Loop {label}", exact=True)).to_have_attribute(
+    subject = "" if grouped else " Replayed video"
+    expect(page.get_by_role("button", name=f"Loop{subject}", exact=True)).to_have_attribute(
         "aria-pressed", "false"
     )
-    page.get_by_role("button", name=f"Next frame {label}", exact=True).click()
+    page.get_by_role("button", name=f"Next frame{subject}", exact=True).click()
     page.wait_for_function('Math.floor(document.querySelector("video").currentTime * 10) === 9')
     wait_until(lambda: len(server.clients) == 1 and not old_clients & set(server.clients))
     # The preserved page subscribes again on the new connection.

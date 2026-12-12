@@ -23,8 +23,14 @@ export type PlotlyRenderRequest = {
   layout: Record<string, unknown>;
 };
 type Failure = { request: PlotlyRenderRequest; message: string };
-/** The child node Plotly draws in, and whether a `react()` on it is unsettled. */
-type PlotlyHost = { node: HTMLDivElement; plotly: Plotly; pending: boolean };
+/** The child node Plotly draws in, whether a `react()` on it is unsettled, and
+ * the draw of the latest request that waits for it. */
+type PlotlyHost = {
+  node: HTMLDivElement;
+  plotly: Plotly;
+  pending: boolean;
+  waiting: (() => void) | null;
+};
 
 function purge({ node, plotly }: PlotlyHost): void {
   try {
@@ -39,7 +45,9 @@ function purge({ node, plotly }: PlotlyHost): void {
 }
 
 /** Render `request` into the root's Plotly child once the runtime has loaded.
- * Returns the effect cleanup, after which the render reports no failure. */
+ * Plotly cannot cancel a render, so a request made while one is unsettled
+ * waits for it, and only the latest waiting request draws. Returns the effect
+ * cleanup, after which the render neither draws nor reports a failure. */
 export function renderPlotly(
   root: HTMLDivElement,
   host: { current: PlotlyHost | null },
@@ -47,42 +55,58 @@ export function renderPlotly(
   setFailure: (failure: Failure | null) => void,
 ): () => void {
   let current = true;
-  const loadTimeout = setTimeout(
-    () => setFailure({ request, message: "Plotly failed to load." }),
-    10_000,
-  );
+  const loadTimeout = setTimeout(() => {
+    console.error("Plotly's script has not arrived from the server in 10 s.");
+    setFailure({
+      request,
+      message: "Plotly failed to load. See the browser console for details.",
+    });
+  }, 10_000);
   void runtime.promise.then((plotly) => {
     clearTimeout(loadTimeout);
     if (!current) return;
     setFailure(null);
-    // Plotly cannot cancel a render, so a pending one keeps its node, detached
-    // and purged, while this render draws on a fresh node.
-    if (host.current === null || host.current.pending) {
-      if (host.current !== null) purge(host.current);
+    if (host.current === null) {
       host.current = {
         node: document.createElement("div"),
         plotly,
         pending: false,
+        waiting: null,
       };
       root.replaceChildren(host.current.node);
     }
     const target = host.current;
-    target.pending = true;
-    const { data, config } = request.figure;
-    void Promise.try(() =>
-      plotly.react(target.node, data, request.layout, config),
-    )
-      .catch((error: unknown) => {
-        purge(target);
-        if (!current) return;
-        console.error("Plotly render failed:", error);
-        setFailure({ request, message: "Plotly failed to render." });
-      })
-      .finally(() => {
-        target.pending = false;
-        // A superseded render may have drawn on its detached node until now.
-        if (host.current !== target) purge(target);
-      });
+    const draw = () => {
+      if (!current) return;
+      target.pending = true;
+      const { data, config } = request.figure;
+      void Promise.try(() =>
+        plotly.react(target.node, data, request.layout, config),
+      )
+        .catch((error: unknown) => {
+          purge(target);
+          if (!current) return;
+          console.error("Plotly render failed:", error);
+          setFailure({
+            request,
+            message:
+              "Plotly failed to render. See the browser console for details.",
+          });
+        })
+        .finally(() => {
+          target.pending = false;
+          // Unmounted meanwhile: the render may have drawn on the detached node.
+          if (host.current !== target) {
+            purge(target);
+            return;
+          }
+          const next = target.waiting;
+          target.waiting = null;
+          next?.();
+        });
+    };
+    if (target.pending) target.waiting = draw;
+    else draw();
   });
   return () => {
     current = false;

@@ -51,35 +51,61 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("keeps a superseded pending render off the newer plot", async () => {
+it("holds requests made during a render, then draws the latest on its node", async () => {
   const { renderPlotly, plotly, renders } = await loadWithRuntime();
   const root = fakeElement();
   const host = { current: null };
   const setFailure = vi.fn();
-  const render = async () => {
-    const cancel = renderPlotly(asDiv(root), host, request(), setFailure);
+  const render = async (next: PlotlyRenderRequest) => {
+    const cancel = renderPlotly(asDiv(root), host, next, setFailure);
     await flush();
     return cancel;
   };
 
-  (await render())();
-  const cancelNewer = await render();
-  const [stale, newer] = renders;
-  expect(newer.node).not.toBe(stale.node);
-  expect(root.children).toEqual([newer.node]);
+  (await render(request()))();
+  (await render(request()))();
+  const latest = { ...request(), layout: { latest: true } };
+  const cancelLatest = await render(latest);
+  expect(plotly.react).toHaveBeenCalledTimes(1);
 
-  stale.reject(new Error("superseded"));
-  newer.resolve();
+  renders[0].resolve();
   await flush();
-  expect(root.children).toEqual([newer.node]);
-  expect(plotly.purge).toHaveBeenCalledWith(stale.node);
-  expect(plotly.purge).not.toHaveBeenCalledWith(newer.node);
-  expect(setFailure.mock.calls).toEqual([[null], [null]]);
+  expect(plotly.react).toHaveBeenCalledTimes(2);
+  expect(plotly.react).toHaveBeenLastCalledWith(
+    renders[0].node,
+    [],
+    latest.layout,
+    {},
+  );
+  expect(renders[1].node).toBe(renders[0].node);
+  expect(root.children).toEqual([renders[0].node]);
+  renders[1].resolve();
+  await flush();
+  expect(plotly.purge).not.toHaveBeenCalled();
+  expect(setFailure.mock.calls).toEqual([[null], [null], [null]]);
 
-  // Once the last render settled, an update reuses its node.
-  cancelNewer();
-  await render();
-  expect(renders[2].node).toBe(newer.node);
+  // A request cancelled while it waits never draws.
+  cancelLatest();
+  const cancelWaiting = await render(request());
+  (await render(request()))();
+  cancelWaiting();
+  renders[2].resolve();
+  await flush();
+  expect(plotly.react).toHaveBeenCalledTimes(3);
+});
+
+it("purges a plot whose render settles after the plot is gone", async () => {
+  const { renderPlotly, plotly, renders } = await loadWithRuntime();
+  const host = {
+    current: null as Parameters<typeof renderPlotly>[1]["current"],
+  };
+  const cancel = renderPlotly(asDiv(fakeElement()), host, request(), vi.fn());
+  await flush();
+  cancel();
+  host.current = null;
+  renders[0].resolve();
+  await flush();
+  expect(plotly.purge).toHaveBeenCalledWith(renders[0].node);
 });
 
 it("reports a failure of the current render", async () => {
@@ -96,12 +122,13 @@ it("reports a failure of the current render", async () => {
 
   expect(setFailure).toHaveBeenLastCalledWith({
     request: current,
-    message: "Plotly failed to render.",
+    message: "Plotly failed to render. See the browser console for details.",
   });
 });
 
 it("reports a runtime missing after 10 s, then renders once a script installs it", async () => {
   const { runPlotlyBootstrap, renderPlotly } = await load();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.useFakeTimers();
   const root = fakeElement();
   const setFailure = vi.fn();
@@ -113,7 +140,7 @@ it("reports a runtime missing after 10 s, then renders once a script installs it
   vi.advanceTimersByTime(1);
   expect(setFailure).toHaveBeenCalledExactlyOnceWith({
     request: current,
-    message: "Plotly failed to load.",
+    message: "Plotly failed to load. See the browser console for details.",
   });
 
   vi.useRealTimers();

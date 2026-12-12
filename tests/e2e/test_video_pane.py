@@ -177,8 +177,59 @@ def test_video_touch_controls(leika_page, leika_server):
         context.close()
 
 
+def test_a_lone_video_that_cannot_play_says_so_in_place_of_its_bar(leika_page, leika_server):
+    """The pane's status overlay, as an alert, says why; the bar, which could
+    do nothing, is gone."""
+    leika_server.panes.add_video(
+        "http://127.0.0.1:9/missing.mp4", pane_id="broken", title="Broken", fps=10
+    )
+    pane = leika_page.locator('[data-viewport-pane="broken"]')
+    alert = pane.get_by_role("alert")
+    expect(alert).to_have_text(
+        "Could not play this video. Check its URL and browser codec support."
+    )
+    expect(leika_page.get_by_role("group", name="Broken playback")).to_have_count(0)
+    # It covers the pane, its message centred, clear of the title row.
+    card, text = box(pane), box(alert.locator("span"))
+    assert box(alert) == card
+    assert abs(text["y"] + text["height"] / 2 - card["y"] - card["height"] / 2) <= 1
+    title = box(pane.locator("[data-viewport-pane-title]"))
+    assert text["y"] > title["y"] + title["height"]
+
+
+def test_a_narrow_lone_video_bar_sheds_controls_it_has_no_room_for(leika_page, leika_server):
+    """As its pane narrows, the bar drops the duration, frame steps, speed, time
+    and loop in turn, so every control it keeps fits inside the pane."""
+    page = leika_page
+    leika_server.panes.add_video(CLIP, pane_id="video", title="Clip", fps=10, autoplay=False)
+    bar = page.get_by_role("group", name="Clip playback", exact=True)
+    expect(page.get_by_role("button", name="Next frame Clip", exact=True)).to_be_enabled()
+    content = page.locator('[data-viewport-pane-content="video"]')
+    controls = bar.locator("button, [role=combobox]")
+    clock = bar.locator('span[title*=" / "]')
+    kept = {}
+    for width in (320, 250, 230, 190, 140, 90):
+        # The bar's container queries read the content box's width.
+        content.evaluate("(element, width) => { element.style.width = `${width}px`; }", width)
+        shown = [control for control in controls.all() if control.is_visible()]
+        kept[width] = [control.get_attribute("title") for control in shown]
+        if clock.is_visible():
+            kept[width].append("time")
+        right = box(content)["x"] + width
+        assert all(box(control)["x"] + box(control)["width"] <= right for control in shown)
+    full = ["Play", "Previous frame", "Next frame", "Playback speed", "Loop", "time"]
+    assert kept == {
+        320: full,
+        250: full,
+        230: ["Play", "Playback speed", "Loop", "time"],
+        190: ["Play", "Loop", "time"],
+        140: ["Play", "Loop"],
+        90: ["Play"],
+    }
+
+
 @pytest.mark.parametrize("theme", ["light", "dark"])
-@pytest.mark.parametrize("width", [1080, 720])
+@pytest.mark.parametrize("width", [1440, 1080])
 def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
     page = leika_page
     leika_server.gui.configure_theme(theme=theme)

@@ -7,6 +7,9 @@ import {
   displayedViewportPage,
   displayedViewportPane,
   isViewportPageReady,
+  paneNames,
+  type ViewportPageState,
+  type ViewportPane,
   type ViewportPaneCreateMessage,
   type ViewportSession,
   viewportLayoutStorageKey,
@@ -256,6 +259,27 @@ describe("panes", () => {
     // An older revision no longer applies.
     update(5, 1, ["first"]);
     expect(pane("camera").props).toMatchObject({ _data: new Uint8Array([4]) });
+  });
+});
+
+it("names untitled panes by kind and number, and a blank title as none", () => {
+  const pane = (kind: ViewportPane["kind"], title = "") =>
+    ({ kind, paneId: "", props: { title } }) as unknown as ViewportPane;
+  const page = {
+    panes: {
+      a: pane("image"),
+      b: pane("plotly", "Loss"),
+      c: pane("image", "  "),
+      d: pane("empty"),
+      e: pane("image", " Camera "),
+    },
+  } as unknown as ViewportPageState;
+  expect({ ...paneNames(page) }).toEqual({
+    a: "Image 1",
+    b: "Loss",
+    c: "Image 2",
+    d: "Pane 1",
+    e: "Camera",
   });
 });
 

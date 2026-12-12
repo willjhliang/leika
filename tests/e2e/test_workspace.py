@@ -110,9 +110,13 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
     divider.hover()
     expect(divider).to_have_css("cursor", "col-resize" if direction == "row" else "row-resize")
     expect(mark).to_have_css("opacity", "0")
+    expect(divider).to_have_attribute("aria-valuetext", "First 50%, Second 50%")
     divider.focus()
     divider.press("ArrowRight" if direction == "row" else "ArrowDown")
     expect(divider).to_have_attribute("aria-valuenow", "31")
+    expect(divider).to_have_attribute("aria-valuetext", "First 52%, Second 48%")
+    announcement = page.locator("[data-viewport-workspace] > [aria-live]")
+    expect(announcement).to_have_text("Resized First to 52% and Second to 48%.")
     expect(mark).to_have_css("opacity", "1")
     assert abs(first_slot() - workspace[dimension] * 31 / 60) <= 1
     divider.press("Shift+ArrowLeft" if direction == "row" else "Shift+ArrowUp")
@@ -130,6 +134,7 @@ def test_dividers_snap_to_sixtieths_of_each_workspace_axis(
         start, target = (x, y + 2), (x, workspace["y"] + workspace["height"] * 0.75 + 2)
     drag(page, start, target, steps=8)
     expect(divider).to_have_attribute("aria-valuenow", "45")
+    expect(announcement).to_have_text("Resized First to 75% and Second to 25%.")
     assert abs(first_slot() - workspace[dimension] * 0.75) <= 1
 
 
@@ -177,6 +182,87 @@ def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_
     actual = box(pane(page, "first"))
     for key in ["x", "y", "width", "height"]:
         assert abs(actual[key] - preview[key]) <= 1
+    announcement = page.locator("[data-viewport-workspace] > [aria-live]")
+    expect(announcement).to_have_text("Moved First below Second.")
+
+    # Escape ends a drag where it started.
+    start, second = center(pane(page, "first", "-handle")), center(pane(page, "second"))
+    drag(page, start, second, cancel=True)
+    expect(announcement).to_have_text("Drag cancelled.")
+    assert box(pane(page, "first")) == actual
+
+
+TOUCH = """([type, x, y]) => {
+  const init = {pointerId: 7, pointerType: "touch", isPrimary: true, clientX: x,
+    clientY: y, bubbles: true, cancelable: true};
+  const target = type === "pointerdown"
+    ? document.querySelector('[data-viewport-pane-handle="first"]') : window;
+  target.dispatchEvent(new PointerEvent(type, init));
+}"""
+
+
+def test_the_drag_pill_shows_over_the_panel_and_above_a_finger(leika_server, leika_page):
+    """The pill naming a dragged pane shows over the control panel too. A
+    finger's drag starts past 10px, not a mouse's 4px, and its pill sits above
+    the touch point, which would otherwise cover it."""
+    page = leika_page
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="first", title="First")
+    row.add_pane(pane_id="second", title="Second")
+    expect(pane(page, "second")).to_be_visible()
+    pill = page.locator("[data-viewport-drag-indicator]")
+
+    panel = center(page.get_by_test_id("control-panel"))
+    page.mouse.move(*center(pane(page, "first", "-handle")))
+    page.mouse.down()
+    try:
+        page.mouse.move(*panel, steps=8)
+        expect(pill).to_be_visible()
+        # Hit-testable for a moment, the pill is what the panel shows there.
+        assert pill.evaluate(
+            """pill => {
+              pill.style.pointerEvents = "auto";
+              const {left, top, width, height} = pill.getBoundingClientRect();
+              const shown = document.elementFromPoint(left + width / 2, top + height / 2);
+              pill.style.pointerEvents = "";
+              return pill.contains(shown);
+            }"""
+        )
+    finally:
+        page.keyboard.press("Escape")
+        page.mouse.up()
+    expect(pill).to_have_count(0)
+
+    x, y = center(pane(page, "first", "-handle"))
+    page.evaluate(TOUCH, ["pointerdown", x, y])
+    page.evaluate(TOUCH, ["pointermove", x + 8, y + 8])
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    expect(pill).to_have_count(0)
+    page.evaluate(TOUCH, ["pointermove", x + 40, y + 120])
+    expect(pill).to_be_visible()
+    shown = box(pill)
+    assert shown["y"] + shown["height"] < y + 120 - 32
+    assert shown["x"] < x + 40 < shown["x"] + shown["width"]
+    page.evaluate(TOUCH, ["pointercancel", x + 40, y + 120])
+    expect(pill).to_have_count(0)
+
+
+def test_dividers_are_wider_to_grab_on_a_touch_screen(leika_server, page):
+    """A finger gets a 24px strip to grab a divider by, however thin the gap."""
+    context = page.context.browser.new_context(
+        viewport={"width": 1024, "height": 768}, has_touch=True
+    )
+    try:
+        tablet = open_leika(context.new_page(), leika_server.url)
+        row = leika_server.panes.add_row()
+        row.add_pane(pane_id="first", title="First")
+        row.add_pane(pane_id="second", title="Second")
+        divider = tablet.locator("[data-viewport-divider]")
+        expect(divider).to_have_count(1)
+        assert tablet.evaluate("matchMedia('(pointer: coarse)').matches")
+        assert box(divider)["width"] == 24
+    finally:
+        context.close()
 
 
 def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
@@ -322,44 +408,65 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     assert page.evaluate("document.activeElement.hasAttribute('data-viewport-pane-zoom')")
 
 
-def test_an_untitled_pane_is_called_pane(leika_server, leika_page):
+def test_untitled_panes_are_named_by_kind_and_number(leika_server, leika_page):
     """An untitled pane's drag handle is a round grip like its zoom button,
-    and every label and announcement calls it "pane"."""
+    and labels and announcements call it by its kind and number among the
+    page's panes of that kind; a blank title is no title. A handle's name is
+    the pane's, its instructions its description."""
     page = leika_page
     row = leika_server.panes.add_row()
     row.add_pane(pane_id="blank")
+    row.add_pane(pane_id="spaces", title="   ")
     row.add_pane(pane_id="second", title="Second")
     expect(pane(page, "second")).to_be_visible()
     handle, zoom = pane(page, "blank", "-handle"), pane(page, "blank", "-zoom")
-    expect(pane(page, "blank")).to_have_attribute("aria-label", "pane")
-    expect(zoom).to_have_attribute("aria-label", "Zoom pane")
-    expect(handle).to_have_attribute("aria-label", re.compile("^Drag pane onto another pane:"))
-    expect(handle.locator("svg")).to_have_count(1)
-    expect(handle).to_have_text("")
-    assert box(handle) | {"x": 0} == box(zoom) | {"x": 0}
-    expect(page.locator("[data-viewport-divider]")).to_have_attribute(
-        "aria-label", "Resize pane and Second"
+    expect(pane(page, "blank")).to_have_attribute("aria-label", "Pane 1")
+    expect(zoom).to_have_attribute("aria-label", "Zoom Pane 1")
+    expect(handle).to_have_accessible_name("Pane 1")
+    expect(handle).to_have_accessible_description(
+        "Drag onto another pane to swap with it, or onto its edge to split it."
+        " Shift and an arrow key swap with the neighboring pane."
     )
+    for grip in (handle, pane(page, "spaces", "-handle")):
+        expect(grip.locator("svg")).to_have_count(1)
+        expect(grip).to_have_text("")
+    assert box(handle) | {"x": 0} == box(zoom) | {"x": 0}
+    titled = pane(page, "second", "-handle")
+    expect(titled).to_have_accessible_name("Second")
+    assert titled.get_attribute("title") is None
+    divider = page.locator("[data-viewport-divider]").first
+    expect(divider).to_have_attribute("aria-label", "Resize Pane 1 and Pane 2")
+    expect(divider).to_have_attribute("aria-valuetext", "Pane 1 33%, Pane 2 33%")
     handle.focus()
     page.keyboard.press("Shift+ArrowRight")
     expect(page.locator("[data-viewport-workspace] > [aria-live]")).to_have_text(
-        "Swapped pane with Second."
+        "Swapped Pane 1 with Pane 2."
     )
 
 
 @pytest.mark.plotly
 def test_plotly_and_viser_renderers_survive_updates_and_zoom(leika_server, leika_page):
     """A Plotly update and a zoom that hides panes keep the plot and the Viser
-    iframe mounted."""
+    iframe mounted. The plot's mode bar hangs below the pane's title row."""
     go = pytest.importorskip("plotly.graph_objects")
     page = leika_page
     row = leika_server.panes.add_row()
-    plotly = row.add_plotly(go.Figure(go.Scatter(y=[1, 2, 1])), pane_id="plot", title="Plot")
+    title = "A plot title long enough to reach the mode bar"
+    plotly = row.add_plotly(go.Figure(go.Scatter(y=[1, 2, 1])), pane_id="plot", title=title)
     # Hermetic: a same-origin Viser target, whose window can carry a marker.
     row.add_viser(leika_server.url, pane_id="scene", title="Scene")
     row.add_pane(pane_id="other", title="Other")
     plot = pane(page, "plot").locator(".js-plotly-plot")
     expect(plot).to_be_visible(timeout=10_000)
+    title_row = box(pane(page, "plot", "-title"))
+    assert box(plot.locator(".modebar"))["y"] >= title_row["y"] + title_row["height"]
+    covered = plot.locator(".modebar-btn").evaluate_all(
+        """buttons => buttons.filter(button => {
+          const {left, top, width, height} = button.getBoundingClientRect();
+          return !button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        }).length"""
+    )
+    assert covered == 0
     plot.evaluate("element => { element.dataset.identity = 'kept'; }")
     iframe = pane(page, "scene", "-content").locator("iframe")
     expect(iframe).to_have_count(1)
@@ -424,3 +531,160 @@ def test_compact_panes_share_one_surface(leika_server, page):
     rect = box(pane(page, "left"))
     for key in ["x", "y", "width", "height"]:
         assert abs(rect[key] - area[key]) <= 1
+
+
+# Samples each frame as it is painted: the observer is made after the
+# workspace's own, so a frame in which the workspace resizes replaces its
+# sample once the panes have answered.
+RECORD_PAINTED_FRAMES = """sample => {
+  const root = document.querySelector("[data-viewport-workspace]");
+  const take = new Function("root", `return (${sample})(root)`);
+  const frames = (window.__leikaFrames = []);
+  const after = new ResizeObserver(() => {
+    if (frames.length > 0) frames[frames.length - 1] = take(root);
+  });
+  after.observe(root);
+  const tick = () => {
+    if (window.__leikaFrames !== frames) return after.disconnect();
+    frames.push(take(root));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}"""
+
+# How far the outermost cards sit inside the workspace's edges, less the gap
+# they keep from them: zero while the cards fill the workspace.
+CARD_INSETS = """root => {
+  const area = root.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(root).getPropertyValue("--leika-pane-gap"));
+  const cards = [...root.querySelectorAll("[data-viewport-pane]")]
+    .map(card => card.getBoundingClientRect());
+  return [
+    Math.round(Math.min(...cards.map(card => card.left)) - area.left - gap),
+    Math.round(area.right - gap - Math.max(...cards.map(card => card.right))),
+  ];
+}"""
+
+
+def record_painted_frames(page: Page, sample: str) -> None:
+    page.evaluate(RECORD_PAINTED_FRAMES, sample)
+    page.wait_for_function("() => window.__leikaFrames.length > 0")
+
+
+def painted_frames(page: Page) -> list:
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    return page.evaluate("() => [window.__leikaFrames, (window.__leikaFrames = null)][0]")
+
+
+def test_panes_change_size_with_the_workspace(leika_server, leika_page):
+    """With motion on, the cards fill the workspace in every frame while the
+    panel is resized, collapsed and expanded: a workspace resize never eases."""
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="left", title="Left")
+    row.add_pane(pane_id="right", title="Right")
+    expect(pane(page, "right")).to_be_visible()
+    panel = page.get_by_test_id("control-panel")
+    before = box(pane(page, "right"))["width"]
+
+    record_painted_frames(page, CARD_INSETS)
+    grip = center(page.get_by_test_id("control-panel-resize-right"))
+    drag(page, grip, (grip[0] + 120, grip[1]), steps=12)
+    page.wait_for_timeout(450)
+    panel.locator("[data-leika-panel-drag-space]").click()
+    expect(panel).to_have_attribute("data-leika-collapsed", "true")
+    page.wait_for_timeout(300)
+    page.mouse.move(2, 300)
+    page.locator("[data-leika-panel-reveal]").click()
+    expect(panel).not_to_have_attribute("data-leika-collapsed", "true")
+    page.wait_for_timeout(300)
+    frames = painted_frames(page)
+    assert len(frames) > 20
+    assert all(abs(left) <= 1 and abs(right) <= 1 for left, right in frames), frames
+    # The panel took the drag's width, so the cards did change size.
+    assert box(pane(page, "right"))["width"] < before - 50
+
+
+def test_pointer_zoom_eases_and_keyboard_moves_land_at_once(leika_server, leika_page):
+    """With motion on, a zoom from the pointer eases the card while its content
+    resizes once, to its new size; a zoom or a swap from the keyboard lands at
+    once."""
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="first", title="First")
+    row.add_pane(pane_id="second", title="Second")
+    expect(pane(page, "second")).to_be_visible()
+    tiled, zoomed = box(pane(page, "first"))["width"], canvas(page)["width"] - pane_gap(page)
+    widths = """root => [root.querySelector('[data-viewport-pane="first"]'),
+      root.querySelector('[data-viewport-pane-content="first"]')]
+      .map(element => Math.round(element.getBoundingClientRect().width))"""
+
+    def zoom_frames(toggle) -> list[list[int]]:
+        record_painted_frames(page, widths)
+        toggle()
+        page.wait_for_timeout(400)
+        return painted_frames(page)
+
+    # The pointer: the card passes through sizes between, and the content
+    # takes its new size in the first frame that changes.
+    zoom = pane(page, "first", "-zoom")
+    for target in (zoomed, tiled):
+        frames = zoom_frames(zoom.click)
+        changed = [frame for frame in frames if frame != frames[0]]
+        assert any(abs(card - tiled) > 2 and abs(card - zoomed) > 2 for card, _ in changed)
+        assert all(abs(content - target) <= 1 for _, content in changed), frames
+
+    # The keyboard: every frame shows the old size or the new one.
+    page.mouse.move(*center(pane(page, "first")))
+    for key, target in (("ControlOrMeta+e", zoomed), ("Escape", tiled)):
+        frames = zoom_frames(lambda key=key: page.keyboard.press(key))
+        assert {card for card, _ in frames[1:]} >= {round(target)}
+        assert all(abs(card - tiled) <= 1 or abs(card - zoomed) <= 1 for card, _ in frames), frames
+
+    left = box(pane(page, "first"))["x"]
+    record_painted_frames(
+        page,
+        """root => Math.round(root.querySelector('[data-viewport-pane="first"]')
+          .getBoundingClientRect().left)""",
+    )
+    pane(page, "first", "-handle").focus()
+    page.keyboard.press("Shift+ArrowRight")
+    expect(page.locator("[data-viewport-workspace] > [aria-live]")).to_have_text(
+        "Swapped First with Second."
+    )
+    page.wait_for_timeout(300)
+    frames = painted_frames(page)
+    moved = box(pane(page, "first"))["x"]
+    assert moved > left + 100
+    assert set(frames) <= {round(left), round(moved)}, frames
+
+
+def test_a_page_switch_shows_the_new_pages_dividers_in_place(leika_server, leika_page):
+    """With motion on, the next page's divider appears where it belongs rather
+    than easing over from the previous page's."""
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="left", title="Left")
+    row.add_pane(pane_id="right", title="Right")
+    column = leika_server.pages.add("Other", page_id="other").panes.add_column()
+    column.add_pane(pane_id="top", title="Top")
+    column.add_pane(pane_id="bottom", title="Bottom")
+    expect(page.locator('[data-viewport-divider-direction="row"]')).to_be_visible()
+    record_painted_frames(
+        page,
+        """root => {
+          const divider = root.querySelector("[data-viewport-divider]");
+          if (divider === null) return null;
+          const {x, y, width, height} = divider.getBoundingClientRect();
+          return [x, y, width, height].map(Math.round);
+        }""",
+    )
+    page.locator("[data-leika-page-menu]").click()
+    page.get_by_role("option", name="Other", exact=True).click()
+    expect(page.locator('[data-viewport-divider-direction="column"]')).to_be_visible()
+    page.wait_for_timeout(300)
+    frames = painted_frames(page)
+    assert len({tuple(frame) for frame in frames if frame is not None}) == 2, frames

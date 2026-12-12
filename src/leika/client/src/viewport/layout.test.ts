@@ -8,6 +8,7 @@ import {
   type Layout,
   type LayoutNode,
   cardStyle,
+  dividerShares,
   dividerStyle,
   dropPane,
   dropTarget,
@@ -366,9 +367,9 @@ describe("grid geometry", () => {
     // The root divider's strip runs the length of the cards beside it.
     const root = dividers.find((divider) => divider.path.length === 0)!;
     expect(dividerStyle(root, grid)).toMatchObject({
-      left: "calc(480px - max(var(--leika-pane-gap), 8px) / 2)",
+      left: "calc(480px - max(var(--leika-pane-gap), var(--leika-divider-hit, 8px)) / 2)",
       top: "calc(0px + var(--leika-pane-gap) / 2)",
-      width: "max(var(--leika-pane-gap), 8px)",
+      width: "max(var(--leika-pane-gap), var(--leika-divider-hit, 8px))",
       height: "calc(700px - var(--leika-pane-gap))",
     });
   });
@@ -392,6 +393,17 @@ describe("grid geometry", () => {
         expect.objectContaining({ weights: [0.25, 0.75] }),
       ],
     });
+  });
+
+  it("gives a divider's two sides as whole percent of their split", () => {
+    const { dividers } = measure(nested, 960, 576);
+    const [root, inner] = [0, 1].map((depth) =>
+      dividers.find((divider) => divider.path.length === depth)!,
+    );
+    expect(dividerShares(root)).toEqual([50, 50]);
+    expect(dividerShares(root, 20)).toEqual([33, 67]);
+    // A nested split's shares are of that split, not the workspace.
+    expect(dividerShares(inner, 15)).toEqual([25, 75]);
   });
 
   it("finds the pane under a drop, other than the dragged one, and its region", () => {
@@ -436,6 +448,7 @@ describe("ViewportDivider", () => {
         compact: true,
         geometryTransition: undefined,
         label: "Resize Before and After",
+        valueText: "Before 50%, After 50%",
         onPointerDown: () => {},
         onKeyDown: () => {},
       }),

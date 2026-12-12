@@ -601,13 +601,28 @@ export function resizeAt(
   return { layout: { version: 1, root }, gridLine };
 }
 
+/** The shares of their split, in whole percent, of the two children either
+ * side of `divider` with it at grid line `line`. */
+export function dividerShares(
+  divider: Divider,
+  line = divider.coordinate,
+): [number, number] {
+  const { nodeRect, spans, index } = divider;
+  const total = divider.direction === "row" ? nodeRect.width : nodeRect.height;
+  const before = spans[index] + line - divider.coordinate;
+  const percent = (span: number) => Math.round((100 * span) / total);
+  return [percent(before), percent(spans[index] + spans[index + 1] - before)];
+}
+
 // A grid line runs down the middle of each `--leika-pane-gap`: the workspace
 // pads the canvas by half a gap and each card sits half a gap inside its slot,
 // so equal splits make equal cards.
 export const WORKSPACE_PADDING = "calc(var(--leika-pane-gap) / 2)";
 const HALF_GAP = "var(--leika-pane-gap) / 2";
-/** A divider is at least this thick to grab, even where the gap is narrower. */
-const DIVIDER_HIT = "max(var(--leika-pane-gap), 8px)";
+/** A divider is at least this thick to grab, even where the gap is narrower:
+ * 8px, or more on a touch screen (`--leika-divider-hit`, which the divider
+ * sets for coarse pointers). */
+const DIVIDER_HIT = "max(var(--leika-pane-gap), var(--leika-divider-hit, 8px))";
 
 /** Where a grid line falls on screen: a whole pixel, so no edge blurs and two
  * panes sharing a line stay exactly one gap apart. */

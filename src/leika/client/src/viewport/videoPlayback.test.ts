@@ -215,6 +215,14 @@ it("freezes immediately on tab hiding and disables stepping for mixed frame rate
   expect(playback.state.get().time).toBe(time);
 });
 
+it("knows no frame rate until the displayed page shows its videos", () => {
+  expect(playback.state.get().fps).toBeUndefined();
+  configure(pane("a"), pane("b"));
+  expect(playback.state.get().fps).toBe(10);
+  configure();
+  expect(playback.state.get().fps).toBeUndefined();
+});
+
 it("keeps the latest seek when an earlier seek's events arrive late", async () => {
   const [a] = start(pane("a"));
   await frames(0, 0);

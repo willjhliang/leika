@@ -37,7 +37,7 @@ export class VideoPlayback {
     paused: true,
     rate: 1,
     loop: true,
-    fps: null,
+    fps: undefined,
     buffering: false,
     error: false,
     leader: null,
@@ -65,7 +65,8 @@ export class VideoPlayback {
       this.freeze();
       this.stop(...this.members.values());
     }
-    const fps = first?.props.fps ?? null;
+    // Unknown until the displayed page shows the clock's videos.
+    const fps = first?.props.fps;
     this.state.set({
       fps: [...panes.values()].every((p) => p.props.fps === fps) ? fps : null,
     });
@@ -123,7 +124,7 @@ export class VideoPlayback {
     if (this.state.get().time >= this.state.get().duration) this.seek(0);
     const { fps, paused, time, duration } = this.state.get();
     // Start from where paused media shows its frame, so starting needs no seek.
-    if (paused && fps !== null)
+    if (paused && fps)
       this.state.set({ time: Math.min(frameMiddle(time, fps), duration) });
     this.state.set({ paused: false });
     this.wake();
@@ -140,7 +141,7 @@ export class VideoPlayback {
   };
   step = (direction: number): void => {
     const { fps } = this.state.get();
-    if (fps === null) return;
+    if (!fps) return;
     this.pause();
     this.seek((frameAt(this.state.get().time, fps) + direction) / fps);
   };
@@ -202,7 +203,7 @@ export class VideoPlayback {
     if (video.readyState < 1 || !Number.isFinite(video.duration)) return;
     if (video.seeking) return;
     const { fps, paused } = this.state.get();
-    const shown = paused && fps !== null ? frameMiddle(time, fps) : time;
+    const shown = paused && fps ? frameMiddle(time, fps) : time;
     const target = Math.min(shown, video.duration);
     if (Math.abs(video.currentTime - target) > 0.0001) {
       member.automatic.seeking++;

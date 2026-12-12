@@ -7,7 +7,11 @@ import type {
   GuiPlaybackMessage,
   GuiVideoControlsMessage,
 } from "../WebsocketMessages";
-import { PlaybackControls } from "../viewport/PlaybackControls";
+import {
+  type PlaybackController,
+  type PlaybackState,
+  PlaybackControls,
+} from "../viewport/PlaybackControls";
 import { groupPlaybackKey } from "../viewport/videoPlayback";
 import { GuiInputRow } from "./common";
 
@@ -19,17 +23,19 @@ export function PlaybackComponent({ uuid, props }: GuiPlaybackMessage) {
       { type: "GuiPlaybackCommandMessage", uuid, action, value },
       { coalesce: false },
     );
-  const playback = {
-    state: () => ({
-      time: props.time,
-      duration: props.duration,
-      paused: !props.playing,
-      rate: props.speed,
-      loop: props.loop,
-      fps: props.fps,
-      buffering: props.buffering,
-      error: false,
-    }),
+  const state: PlaybackState = {
+    time: props.time,
+    duration: props.duration,
+    paused: !props.playing,
+    rate: props.speed,
+    loop: props.loop,
+    fps: props.fps,
+    buffering: props.buffering,
+    error: false,
+  };
+  const playback: PlaybackController = {
+    // Python's updates re-render this row, so a slice is read, not subscribed.
+    state: (select) => select(state),
     play: () => send("play"),
     pause: () => send("pause"),
     seek: (time: number) => send("seek", time),

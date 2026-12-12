@@ -103,8 +103,9 @@ A pane's title, in a pill, and a round zoom button sit over the top of its
 content; an untitled pane, such as an `add_pane` slot, has a round grip in
 place of the pill. The title and zoom button show while the pointer is over
 the pane, while keyboard focus is anywhere in it, and always on touch screens;
-the Pane titles setting keeps them shown. The Style setting chooses
-Comfortable, separate rounded cards, or Compact, one surface divided by
+the Pane titles setting keeps them shown. Screen readers call an untitled pane
+by its kind and number on the page, such as "Image 2". The Style setting
+chooses Comfortable, separate rounded cards, or Compact, one surface divided by
 hairlines with smaller titles.
 
 Drag a title onto the middle of another pane to swap the two, or onto one of
@@ -130,10 +131,12 @@ collections from a media server and pass their URLs.
 
 A lone video has a playback bar over the bottom of its pane, with play and
 pause, seek, speed and loop, plus previous and next frame when `fps=` gives the
-frame rate. Like the pane's title, it shows on hover, on keyboard focus and
-always on touch screens, and stays while its speed menu is open; the Pane
-titles setting does not keep it shown, and `controls=False` hides it. The same
-URL keeps the playback position; a different one starts a new player.
+frame rate; a narrow pane drops the frame steps, speed, time and then loop.
+Like the pane's title, it shows on hover, on keyboard focus and always on touch
+screens, and stays while its speed menu is open; the Pane titles setting does
+not keep it shown, and `controls=False` hides it. A video that cannot play says
+so in its pane in place of the bar. The same URL keeps the playback position; a
+different one starts a new player.
 
 ### Shared playback
 

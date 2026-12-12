@@ -1,5 +1,7 @@
 """Empty slots, loading states and renderer transitions preserve the browser workspace."""
 
+import re
+
 import numpy as np
 import pytest
 from playwright.sync_api import expect
@@ -25,7 +27,7 @@ def test_empty_slots_release_players_and_keep_layout_on_replay(
     panes = [grid.add_pane(pane_id=f"slot-{i}", title=f"Camera {i}") for i in range(4)]
     expect(page.locator("[data-viewport-pane]")).to_have_count(4)
     expect(page.locator("video")).to_have_count(0)
-    play = page.get_by_role("button", name="Play Playback", exact=True)
+    play = page.get_by_role("button", name="Play", exact=True)
     expect(play).to_be_disabled()
     baseline = geometry(page)
     assert baseline["slot-0"][1] == baseline["slot-1"][1]
@@ -38,7 +40,7 @@ def test_empty_slots_release_players_and_keep_layout_on_replay(
     empty = page.locator('[data-viewport-pane="slot-3"]')
     empty.hover()
     expect(empty.locator("[data-viewport-pane-renderer] > *")).to_have_count(0)
-    page.get_by_role("button", name="Pause Playback", exact=True).click()
+    page.get_by_role("button", name="Pause", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
     page.evaluate('window.retired = document.querySelector("video")')
     panes[0].clear()
@@ -111,7 +113,11 @@ def test_pane_loading_overlays_content_without_changing_layout_or_remounting(
     overlay = pane.locator("[data-viewport-pane-loading]")
     renderer = pane.locator("[data-viewport-pane-renderer]")
     expect(pane).to_have_attribute("aria-busy", "true")
-    expect(overlay).to_have_attribute("aria-label", "Loading")
+    # A live region reads its text: with no message, "Loading…" for screen
+    # readers alone.
+    expect(overlay).to_have_role("status")
+    expect(overlay).to_have_text("Loading…")
+    expect(overlay.get_by_text("Loading…")).to_have_class(re.compile(r"\bsr-only\b"))
     expect(image).to_have_count(1)
     before = box(pane)
     image.evaluate("element => { element.dataset.identity = 'kept'; }")
@@ -137,6 +143,12 @@ def test_pane_loading_overlays_content_without_changing_layout_or_remounting(
 
     handle.loading = "Indexing · 2,048 frames"
     expect(overlay).to_have_text("Indexing · 2,048 frames")
+    # A long message wraps, even within a path, inside the pane.
+    path = "/mnt/datasets/" + "episode_2025-09-14_IMG_183022_HDR_portrait_edited" * 6 + ".npz"
+    handle.loading = f"Loading {path}"
+    expect(overlay).to_contain_text(path)
+    assert overlay.evaluate("element => element.scrollWidth <= element.clientWidth")
+    assert box(overlay.locator("svg"))["width"] > 0
     handle.update(np.full((24, 32, 3), 127, dtype=np.uint8), loading=False)
     expect(overlay).to_have_count(0)
     expect(pane).not_to_have_attribute("aria-busy", "true")
