@@ -2,7 +2,6 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import {
   Tooltip,
   TooltipContent,
@@ -12,7 +11,6 @@ import { useLongPressTooltip } from "@/hooks/useLongPressTooltip";
 import { cn } from "@/lib/utils";
 import { HoverScrollText } from "./HoverScrollText";
 import { guiLabelClassName, guiRowGridClassName } from "./guiLabelStyles";
-import { finiteNumberOrNull, significant } from "./numberInputUtils";
 
 /** The id of a row's hint, read as the description of what the row's name
  * lands on; undefined without one. */
@@ -255,95 +253,5 @@ export function GuiButtonRow({
         </span>
       </span>
     </HintTooltip>
-  );
-}
-
-/** How long typing pauses before a number field commits what it reads. */
-const NUMBER_TYPING_PAUSE_MS = 500;
-
-/** A number field that keeps partial text such as "-" or "1e" as a draft.
- * Typed text commits once typing pauses, on Enter or on leaving the field,
- * and only while it reads as a finite number within `min` and `max`, so the
- * 1 on the way to 15 is never sent; the arrow keys commit each step at once.
- * Out of range, the draft is marked invalid until leaving the field shows the
- * value again. Values show 15 significant digits. */
-export function NumericInput({
-  value,
-  onValueChange,
-  min,
-  max,
-  onKeyDown,
-  onBlur,
-  ...props
-}: Omit<
-  React.ComponentProps<typeof Input>,
-  "value" | "onChange" | "type" | "min" | "max"
-> & {
-  value: number;
-  onValueChange: (value: number) => void;
-  min?: number;
-  max?: number;
-}) {
-  const shown = String(significant(value));
-  const [draft, setDraft] = React.useState(shown);
-  // A new value replaces the draft unless the draft already reads as it, as
-  // one being typed does; set while rendering, so a value commits once.
-  const [previous, setPrevious] = React.useState(value);
-  if (!Object.is(previous, value)) {
-    setPrevious(value);
-    if (!Object.is(finiteNumberOrNull(draft), value)) setDraft(shown);
-  }
-  const inRange = (number: number) =>
-    number >= (min ?? -Infinity) && number <= (max ?? Infinity);
-  const typed = finiteNumberOrNull(draft);
-
-  // The typing awaiting its pause, committed through the latest callback.
-  const pending = React.useRef<ReturnType<typeof setTimeout>>(undefined);
-  const change = React.useRef(onValueChange);
-  change.current = onValueChange;
-  React.useEffect(() => () => clearTimeout(pending.current), []);
-  const commit = (text: string) => {
-    clearTimeout(pending.current);
-    pending.current = undefined;
-    const number = finiteNumberOrNull(text);
-    if (number !== null && inRange(number)) change.current(number);
-  };
-  const stepping = React.useRef(false);
-
-  return (
-    <Input
-      {...props}
-      type="number"
-      min={min}
-      max={max}
-      value={draft}
-      aria-invalid={(typed !== null && !inRange(typed)) || undefined}
-      onKeyDown={(event) => {
-        stepping.current = event.key === "ArrowUp" || event.key === "ArrowDown";
-        if (event.key === "Enter" && pending.current !== undefined)
-          commit(event.currentTarget.value);
-        onKeyDown?.(event);
-      }}
-      onChange={(event) => {
-        const field = event.currentTarget;
-        const text = field.value;
-        setDraft(text);
-        clearTimeout(pending.current);
-        if (stepping.current) commit(text);
-        else
-          pending.current = setTimeout(
-            // Nothing, if a new value has replaced the text meanwhile.
-            () => commit(field.value === text ? text : ""),
-            NUMBER_TYPING_PAUSE_MS,
-          );
-      }}
-      // The wheel steps a focused number field; blurred, it scrolls the panel.
-      onWheel={(event) => event.currentTarget.blur()}
-      onBlur={(event) => {
-        if (pending.current !== undefined) commit(event.currentTarget.value);
-        setDraft(shown);
-        onBlur?.(event);
-      }}
-    />
   );
 }

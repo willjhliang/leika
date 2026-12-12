@@ -86,8 +86,14 @@ Items marked breaking need call sites updated.
   of range, the field stays marked invalid and leaving it restores the last
   value. It is sent once typing pauses for 500ms, on Enter or on leaving the
   field, never as a prefix of what is being typed; arrow keys step at once.
-  Fields show up to 15 significant digits and slider end labels up to
-  6. When Python refuses a browser's value, every browser shows the one it
+  Fields show up to 15 significant digits, or every digit of a whole number
+  up to 2**53 - 1, and slider end labels up to 6; a number too long for its
+  box drops digits after the point or switches to exponent notation (1.2e5)
+  rather than being cut off, and a focused field shows it whole. An int
+  value, min, max, step or `min_range` past ±(2**53 - 1), which a browser
+  would round, raises `ValueError` (pass a float to round it in Python), and
+  such a whole number from a browser is ignored. When Python refuses a
+  browser's value, every browser shows the one it
   keeps. A control of ints refuses a fractional value, step, min or
   max with `ValueError` instead of truncating it.
 - GUI (breaking): a removed handle keeps its last state for reading and
@@ -238,7 +244,9 @@ Items marked breaking need call sites updated.
   mode bar below it (however many rows a narrow pane wraps it to) and the
   figure's title, so none covers the plot. The mode bar leaves out Plotly's
   logo, and a Plotly pane lays out once a resize settles rather than every
-  frame.
+  frame. A pane too short for a usable plot under its mode bar leaves the bar
+  out, and a pane or GUI plot too small for any plot draws nothing until it
+  has room, rather than failing.
 - Notifications and modals: notifications swipe away down or left, keep line
   breaks and can be selected; one shown with `with_close_button=False` cannot
   be swiped or Escaped away. Dismissing a modal closes it at once and tells

@@ -206,8 +206,23 @@ def _reals(value: Any, length: int, name: str) -> tuple[Any, ...]:
     return items
 
 
+_EXACT_INT = 2**53 - 1
+"""The largest whole number a browser holds exactly, as JavaScript's numbers
+are doubles: ``Number.MAX_SAFE_INTEGER``."""
+
+
+def _exact(number: Any, name: str) -> Any:
+    """``number``, refused as an int a browser would round, past ±(2**53 - 1)."""
+    if isinstance(number, numbers.Integral) and abs(int(number)) > _EXACT_INT:
+        raise ValueError(
+            f"{name} {number} is past ±(2**53 - 1), the whole numbers a browser holds "
+            "exactly; pass a float to round it."
+        )
+    return number
+
+
 def _vector(value: Any, length: int, name: str = "value") -> tuple[float, ...]:
-    return tuple(float(item) for item in _reals(value, length, name))
+    return tuple(float(_exact(item, name)) for item in _reals(value, length, name))
 
 
 def _slider_marks(marks: Any) -> tuple[GuiSliderMark, ...] | None:
@@ -231,22 +246,22 @@ def _slider_marks(marks: Any) -> tuple[GuiSliderMark, ...] | None:
 
 
 def _number(value: Any, kind: type, name: str = "value") -> Any:
-    """A finite number as a control's type, which an int control keeps whole."""
-    number = _finite_number(value, name)
+    """A finite number as a control's type, which an int control keeps whole
+    and a browser holds exactly."""
+    number = _exact(_finite_number(value, name), name)
     if kind is int and not float(number).is_integer():
         raise ValueError(f"{name} must be a whole number for a control of ints; got {number}.")
-    return kind(number)
+    return _exact(kind(number), name)
 
 
 def _stepped(props: Any, step: float, kind: type) -> Any:
     """A numeric control's props with ``step``. An int control's step and
-    bounds are whole, so no browser edit makes a fraction."""
-    if kind is int:
-        for name, bound in (("step", step), ("min", props.min), ("max", props.max)):
-            if bound is not None and not float(bound).is_integer():
-                raise ValueError(
-                    f"{name} must be a whole number for a control of ints; got {bound}."
-                )
+    bounds are whole, so no browser edit makes a fraction, and every int
+    among them is one a browser holds exactly."""
+    for name, bound in (("step", step), ("min", props.min), ("max", props.max)):
+        if kind is int and bound is not None and not float(bound).is_integer():
+            raise ValueError(f"{name} must be a whole number for a control of ints; got {bound}.")
+        _exact(bound, name)
     return dataclasses.replace(props, step=step)
 
 
@@ -871,7 +886,7 @@ class GuiMultiSliderHandle(
         if any(gap < 0 for gap in gaps):
             raise ValueError("value entries must be in ascending order.")
         if props.min_range is not None:
-            if props.min_range < 0:
+            if _exact(props.min_range, "min_range") < 0:
                 raise ValueError("min_range must be non-negative.")
             if any(gap < props.min_range for gap in gaps):
                 raise ValueError("value entries are closer than min_range.")

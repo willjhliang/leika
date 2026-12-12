@@ -651,6 +651,37 @@ def test_a_typed_number_commits_as_typed_within_its_range(gui, leika_page):
         assert handle.value == kept
 
 
+def test_a_number_too_long_for_its_box_rounds_rather_than_being_cut_off(gui, leika_page):
+    """A field or slider end label too narrow for its number shows fewer
+    digits after the point, or exponent notation, rather than cutting digits
+    off; a whole number a browser holds exactly shows every digit where it
+    fits; a focused field shows the whole value, as typed."""
+    gui.add_number("Seed", 2**53 - 1)
+    gui.add_slider("Delay", 0, min=-1_000_000_000, max=1_000_000_000, step=1, show_value=True)
+    gui.add_slider("Tolerance", 1e-6, min=1e-9, max=1e-3, step=1e-9, show_value=True)
+    gui.add_vector("Position", (1e9, -1e-9, 123_456.789))
+    fits = "e => e.scrollWidth <= e.clientWidth"
+
+    expect(find_gui_input(leika_page, "Seed")).to_have_value("9007199254740991")
+    delay = find_gui_row(leika_page, "Delay").locator("[data-leika-slider-mark-label]")
+    expect(delay).to_have_text(["-1e9", "1e9"])
+    tolerance = find_gui_row(leika_page, "Tolerance")
+    expect(tolerance.get_by_label("Tolerance value")).to_have_value("1e-6")
+    position = find_gui_row(leika_page, "Position").locator("input")
+    expect(position.first).to_have_value("1e9")
+    rounded = position.last.input_value()  # Such as 123457 or 1.2e5.
+    assert rounded != "123456.789" and float(rounded) == pytest.approx(123_456.789, rel=0.05)
+    for label in ("Seed", "Delay", "Tolerance", "Position"):
+        row = find_gui_row(leika_page, label)
+        texts = row.locator("input[type=number], [data-leika-slider-mark-label]")
+        assert all(texts.nth(i).evaluate(fits) for i in range(texts.count())), label
+
+    position.last.focus()
+    expect(position.last).to_have_value("123456.789")
+    position.last.blur()
+    expect(position.last).to_have_value(rounded)
+
+
 def test_a_number_being_typed_commits_when_the_typing_stops(gui, leika_page):
     """Typing 15 into a field of 0 to 10 sends nothing, not even the 1 on the
     way: typed text commits once typing pauses, on Enter, or on leaving the

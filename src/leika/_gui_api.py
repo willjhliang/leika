@@ -1272,7 +1272,9 @@ class GuiApi:
     ) -> GuiNumberHandle[IntOrFloat]:
         """Add a number input. It holds ints when the initial value and any
         min, max and step given are ints, else floats; one of ints keeps its
-        step and bounds whole.
+        step and bounds whole. An int value, bound or step past
+        ±(2**53 - 1), here or in any numeric control, raises ``ValueError``:
+        a browser's numbers are doubles, which round larger ints.
 
         Args:
             step: Step size; inferred from the other numbers when unset.

@@ -868,7 +868,7 @@ def build_stress(page: leika.Page, stopping: threading.Event) -> None:
         gui.add_dropdown("Owner", (LONG_NAME, *SCRIPTS.values(), LONG_PATH, "J"))
 
     with gui.add_folder("Numbers"):
-        gui.add_number("Seed", 2**63 - 1)  # Past JavaScript's exact integers.
+        gui.add_number("Seed", 2**53 - 1)  # The largest whole number a browser holds exactly.
         gui.add_number("Parameters", 175_000_000_000)
         gui.add_number("Learning rate", 3e-7)
         gui.add_number("Balance", -12_345_678.901234)

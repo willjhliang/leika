@@ -10,7 +10,8 @@ import type {
   GuiProgressBarMessage,
   GuiVectorMessage,
 } from "../WebsocketMessages";
-import { GuiInputRow, NumericInput } from "./common";
+import { GuiInputRow } from "./common";
+import { NumericInput } from "./NumericInput";
 
 export function CheckboxComponent({
   uuid,

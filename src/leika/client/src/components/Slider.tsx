@@ -4,11 +4,14 @@ import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
 import { usePointerDrag } from "../hooks/usePointerDrag";
+import { contentWidth, textMeasure } from "../hooks/useTextFit";
 import type {
   GuiMultiSliderMessage,
   GuiSliderMessage,
 } from "../WebsocketMessages";
-import { GuiInputRow, NumericInput } from "./common";
+import { GuiInputRow } from "./common";
+import { NumericInput } from "./NumericInput";
+import { formatNumber } from "./numberInputUtils";
 import {
   defaultMarks,
   markLabelMaxWidths,
@@ -108,8 +111,16 @@ export default function SliderComponent(
   );
 }
 
+/** The most significant digits a number labeling a mark shows. */
+const MARK_DIGITS = 6;
+
+/** A label's whole text. */
+const labelText = (label: string | number) =>
+  typeof label === "number" ? formatNumber(label, MARK_DIGITS) : label;
+
 /** A tick per mark under the track, and its label, measured so neighboring
- * labels share the room between them. */
+ * labels share the room between them. A number then writes as many of its
+ * digits as fit its share; text that does not fit is cut short. */
 function SliderAnnotations({
   marks,
   min,
@@ -125,41 +136,56 @@ function SliderAnnotations({
       : Math.min(100, Math.max(0, ((mark.value - min) / (max - min)) * 100)),
   );
   const trackRef = React.useRef<HTMLDivElement>(null);
-  const labelRefs = React.useRef<(HTMLSpanElement | null)[]>([]);
-  // Null until measured, and the track's own cap until then.
-  const [widths, setWidths] = React.useState<number[] | null>(null);
 
   // Keyed by content: a parent may rebuild equal marks on every render, which
   // must not recreate the observer.
   const layout = JSON.stringify(
     marks.map((mark, index) => [positions[index], mark.label ?? null]),
   );
+  // Each label's room, as a percentage of the track, and its text, for the
+  // marks measured; until then, the whole track and the whole text.
+  const [measured, setMeasured] = React.useState<{
+    layout: string;
+    widths: number[];
+    texts: (string | null)[];
+  } | null>(null);
+  const fitted = measured?.layout === layout ? measured : null;
   React.useLayoutEffect(() => {
     const track = trackRef.current;
     if (track === null) return;
+    let mounted = true;
     const measure = () => {
-      if (track.clientWidth === 0) return;
-      // `scrollWidth` is the whole label even while truncated, so the
-      // measurement does not chase the cap it sets.
-      const next = markLabelMaxWidths(
-        positions,
-        positions.map(
-          (_, index) =>
-            ((labelRefs.current[index]?.scrollWidth ?? 0) / track.clientWidth) *
-            100,
-        ),
+      const room = contentWidth(track);
+      if (!mounted || room === 0) return;
+      const width = textMeasure(track);
+      const texts = marks.map(({ label }) =>
+        label == null ? null : labelText(label),
       );
-      setWidths((current) =>
-        current?.length === next.length &&
-        current.every((width, index) => Math.abs(width - next[index]) < 0.01)
-          ? current
-          : next,
+      const widths = markLabelMaxWidths(
+        positions,
+        texts.map((text) => (text === null ? 0 : (width(text) / room) * 100)),
+      );
+      marks.forEach(({ label }, index) => {
+        if (typeof label === "number")
+          texts[index] = formatNumber(
+            label,
+            MARK_DIGITS,
+            (text) => width(text) <= (widths[index] * room) / 100,
+          );
+      });
+      const next = { layout, widths, texts };
+      setMeasured((current) =>
+        JSON.stringify(current) === JSON.stringify(next) ? current : next,
       );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(track);
-    return () => observer.disconnect();
+    void document.fonts.ready.then(measure);
+    return () => {
+      mounted = false;
+      observer.disconnect();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
 
@@ -188,13 +214,13 @@ function SliderAnnotations({
             {mark.label == null ? null : (
               <span
                 className="absolute top-1 block truncate whitespace-nowrap"
-                style={{ ...style, maxWidth: `${widths?.[index] ?? 100}%` }}
-                ref={(element) => {
-                  labelRefs.current[index] = element;
+                style={{
+                  ...style,
+                  maxWidth: `${fitted?.widths[index] ?? 100}%`,
                 }}
                 data-leika-slider-mark-label
               >
-                {mark.label}
+                {fitted?.texts[index] ?? labelText(mark.label)}
               </span>
             )}
           </React.Fragment>

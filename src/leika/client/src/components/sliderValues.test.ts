@@ -26,10 +26,10 @@ describe("snapSliderValue", () => {
 });
 
 describe("defaultMarks", () => {
-  it("labels the ends to six significant digits", () => {
-    expect(defaultMarks(1e-8, 123456.789).map(({ label }) => label)).toEqual([
-      "1e-8",
-      "123457",
+  it("labels the ends with their values", () => {
+    expect(defaultMarks(1e-8, 123456.789)).toEqual([
+      { value: 1e-8, label: 1e-8 },
+      { value: 123456.789, label: 123456.789 },
     ]);
   });
 });

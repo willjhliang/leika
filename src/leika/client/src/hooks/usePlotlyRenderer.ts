@@ -120,7 +120,7 @@ export function renderPlotly(
 }
 
 /** Own one imperative Plotly host, reporting failures as `message`. While not
- * `ready` (no size to give Plotly) the last plot stays; unmount purges it. */
+ * `ready` (no room to lay a plot out) the last plot stays; unmount purges it. */
 export function usePlotlyRenderer({
   request,
   ready,

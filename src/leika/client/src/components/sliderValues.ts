@@ -1,17 +1,16 @@
 import { significant } from "./numberInputUtils";
 
-export type SliderMark = { value: number; label?: string | null };
+/** A mark on a slider's track, and its label: text, or a number that the
+ * label writes in as many digits as fit. */
+export type SliderMark = { value: number; label?: string | number | null };
 
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
 
-/** The range's own ends, for a slider whose caller named no marks, to 6
- * significant digits. */
+/** The range's own ends, for a slider whose caller named no marks, labeled
+ * with their values. */
 export function defaultMarks(min: number, max: number): SliderMark[] {
-  return [min, max].map((value) => ({
-    value,
-    label: String(significant(value, 6)),
-  }));
+  return [min, max].map((value) => ({ value, label: value }));
 }
 
 /** How wide each mark's label may be, as a percentage of the track.

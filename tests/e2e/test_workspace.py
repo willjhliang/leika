@@ -553,6 +553,41 @@ def test_plotly_pane_overlays_stay_off_the_plot(leika_server, page):
         phone.close()
 
 
+@pytest.mark.plotly
+def test_a_short_plotly_pane_leaves_out_its_mode_bar_then_waits_for_room(leika_server, page):
+    """A Plotly pane too short for a usable plot under its mode bar leaves the
+    bar out, and one too small for any plot draws nothing until it has room:
+    neither asks Plotly for a layout it cannot fit, so nothing fails."""
+    go = pytest.importorskip("plotly.graph_objects")
+    errors: list[str] = []
+    page.on("console", lambda message: message.type == "error" and errors.append(message.text))
+    leika_server.panes.add_plotly(go.Figure(go.Scatter(y=[1, 3, 2])), pane_id="plot", title="Plot")
+    plot = pane(page, "plot")
+
+    def overlays():
+        return [item for item in page.locator("body").evaluate(PLOT_OVERLAYS) if item["pane"]]
+
+    # The pane is 16px shorter than the window: 94px is no room for a plot.
+    page.set_viewport_size({"width": 960, "height": 110})
+    open_leika(page, leika_server.url)
+    expect(plot).to_be_visible()
+    page.wait_for_timeout(1_000)  # Time enough for a draw to fail.
+    expect(plot.locator(".nsewdrag")).to_have_count(0)
+    expect(plot.get_by_role("status")).to_have_count(0)
+
+    # 164px leaves a usable plot only without the mode bar's room.
+    page.set_viewport_size({"width": 960, "height": 180})
+    expect(plot.locator(".nsewdrag")).to_have_count(1, timeout=10_000)
+    expect(plot.locator(".modebar")).to_have_count(0)
+    assert box(plot.locator(".nsewdrag"))["height"] >= 64
+    assert [item["covering"] for item in overlays()] == [[]]
+
+    page.set_viewport_size({"width": 960, "height": 400})
+    expect(plot.locator(".modebar")).to_have_count(1, timeout=10_000)
+    wait_until(lambda: [item["covering"] for item in overlays()] == [[]], timeout=5)
+    assert errors == []
+
+
 def test_compact_panes_share_one_surface(leika_server, page):
     """Compact panes tile the canvas with no gap or inset; a hairline divider
     draws each seam, and zoom fills the whole canvas."""
