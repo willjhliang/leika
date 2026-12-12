@@ -76,7 +76,9 @@ describe("the document cache", () => {
     const drawn = markup(document.blocks[0].element);
     expect(document.headings).toEqual([]);
     expect(drawn).toContain('role="status"');
-    expect(drawn).toContain("1 MiB");
+    expect(drawn).toContain(
+      "This document is larger than 1 MiB, the most Leika renders as Markdown.",
+    );
   });
 
   test("documents and preview text share one bound on the source they hold", () => {

@@ -66,7 +66,7 @@ function ToastList() {
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <ToastPrimitive.Title
               data-slot="toast-title"
-              className="text-sm font-medium text-balance wrap-anywhere"
+              className="text-sm font-medium wrap-anywhere [text-wrap-style:balance]"
             />
             <ToastPrimitive.Description
               data-slot="toast-description"

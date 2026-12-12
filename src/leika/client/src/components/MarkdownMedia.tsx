@@ -125,10 +125,17 @@ function imageMemoryKey(src: string): string {
   return `markdown-image:${src.length.toString(36)}:${(hash >>> 0).toString(36)}`;
 }
 
+/** Content inside its link. A link out of the document opens in a new tab,
+ * since leaving would end the live session; one within it scrolls there
+ * (MarkdownRenderer). */
 function linked(content: React.ReactNode, link: AnchorProps | undefined) {
   if (link === undefined) return content;
   return (
-    <a {...link} rel="noreferrer noopener">
+    <a
+      {...link}
+      target={link.href?.startsWith("#") ? undefined : "_blank"}
+      rel="noreferrer noopener"
+    >
       {content}
     </a>
   );
@@ -136,9 +143,9 @@ function linked(content: React.ReactNode, link: AnchorProps | undefined) {
 
 /** An image made by Markdown, expandable when a controller owns it. */
 export function MarkdownImage({ linkedBy, ...props }: MarkdownImageProps) {
-  const openImage = React.useContext(OpenImageContext);
-  const insideLink = React.useContext(InsideLinkContext);
-  const streamed = React.useContext(PreviewImageSourcesContext);
+  const openImage = React.use(OpenImageContext);
+  const insideLink = React.use(InsideLinkContext);
+  const streamed = React.use(PreviewImageSourcesContext);
   const imageRef = React.useRef<HTMLImageElement | null>(null);
 
   // A streamed preview names figures relative to the document until the

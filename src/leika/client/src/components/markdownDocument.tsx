@@ -71,7 +71,8 @@ const OVERSIZED: RenderedDocument = {
       signature: "",
       element: (
         <p key="limit" role="status">
-          This document is over the 1 MiB in-browser markdown render limit.
+          This document is larger than 1 MiB, the most Leika renders as
+          Markdown.
         </p>
       ),
     },

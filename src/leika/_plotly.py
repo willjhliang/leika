@@ -60,7 +60,8 @@ def plotly_figure(source: str) -> go.Figure:
 def plotly_theme_templates() -> str:
     """Light and dark templates for figures that leave theming to the viewer:
     Plotly's white and dark ones, transparent so a figure sits on whatever shows
-    it, with mode bar colours set outright since Plotly derives them from the paper."""
+    it, with compact margins for each side a figure leaves unset, and mode bar
+    colours set outright since Plotly derives them from the paper."""
     import plotly.io as pio
     from plotly.utils import PlotlyJSONEncoder
 
@@ -69,6 +70,9 @@ def plotly_theme_templates() -> str:
         template["layout"].update(
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
+            # Plotly's 80/80/100/80 default leaves a small plot little room;
+            # the axes' automargin grows a side for labels that need more.
+            margin={"l": 48, "r": 16, "t": 40, "b": 40},
             modebar={
                 "bgcolor": "rgba(0,0,0,0)",
                 "color": f"rgba({ink},0.35)",

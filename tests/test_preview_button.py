@@ -161,6 +161,30 @@ def test_what_each_ask_sends(
     assert [event.client for event in calls] == ([client] if content == "function" and sent else [])
 
 
+def test_a_button_announces_the_file_it_knows_before_a_press(
+    server: leika.Server, tmp_path: Path
+) -> None:
+    """The name and guessed type ride in the button's props, so a press opens
+    the right viewer before the file arrives; a function's file without a
+    name given is known only once it runs."""
+    picture = tmp_path / "field.png"
+    handle = server.gui.add_preview_button("Look", picture)
+
+    def announced() -> tuple[str | None, str | None]:
+        return handle._preview_filename, handle._preview_mime_type
+
+    assert announced() == ("field.png", "image/png")
+    handle.filename = "notes.md"
+    assert announced() == ("notes.md", "text/markdown")
+    handle.content = lambda _: picture
+    assert announced() == ("notes.md", "text/markdown")
+    handle.filename = None
+    assert announced() == (None, None)
+    handle.content = picture
+    assert announced() == ("field.png", "image/png")
+    assert server.gui.add_download_button("Save", picture)._preview_filename is None
+
+
 def test_a_watch_resends_a_file_only_once_it_changes(server: leika.Server, tmp_path: Path) -> None:
     # A dialog left open asks once a second; an unchanged file costs nothing.
     document = tmp_path / "notes.txt"

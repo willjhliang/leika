@@ -72,8 +72,10 @@ export const DialogHeader = slotted(
 export const DialogTitle = slotted(
   DialogPrimitive.Title,
   "dialog-title",
-  // A path or id with no spaces wraps rather than widening the dialog.
-  "text-base leading-none font-medium text-balance wrap-anywhere",
+  // A path or id with no spaces wraps rather than widening the dialog. Balance
+  // is set by its longhand, which leaves wrapping itself to the title, so one
+  // that truncates still does.
+  "text-base leading-none font-medium wrap-anywhere [text-wrap-style:balance]",
 );
 
 export const DialogDescription = slotted(

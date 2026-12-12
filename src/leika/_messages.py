@@ -653,6 +653,11 @@ class GuiImageProps(GuiLayoutProps):
     _data: bytes
     """(Private) Encoded image bytes, in ``_format``."""
     _format: Literal["jpeg", "png"]
+    _width: int
+    """(Private) Pixel width, which with ``_height`` reserves the image's
+    shape before the browser decodes it."""
+    _height: int
+    """(Private) Pixel height."""
 
 
 GuiImageMessage = _component_message(GuiImageProps)
@@ -733,6 +738,11 @@ class GuiButtonProps(GuiBaseProps):
     view (``GuiPreviewWarmMessage``)."""
     _busy: bool = _default(False)
     """(Private) Whether a file button is producing its file; drawn as disabled."""
+    _preview_filename: Optional[str] = _default(None)
+    """(Private) A preview button's file name, when known before a press, so
+    the dialog a press opens has the file's viewer before the file arrives."""
+    _preview_mime_type: Optional[str] = _default(None)
+    """(Private) The MIME type guessed from ``_preview_filename``."""
 
 
 GuiButtonMessage = _component_message(GuiButtonProps)

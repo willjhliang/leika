@@ -7,25 +7,23 @@ import { guiLabelClassName } from "./guiLabelStyles";
 import { HoverScrollText } from "./HoverScrollText";
 import { MediaImage } from "./MediaImage";
 import { MediaPreview, MediaSurface } from "./MediaPreview";
-import {
-  mediaPreviewWidth,
-  previewMediaClassName,
-  type MediaSize,
-} from "./mediaPreviewSize";
+import { mediaPreviewWidth, previewMediaClassName } from "./mediaPreviewSize";
 import { usePreviewFullscreen } from "./previewFlags";
 import { useObjectUrl } from "./useObjectUrl";
 
-/** The panel's copy of an image, memoized: opening the preview or learning
- * the image's size does not render it again. */
+/** The panel's copy of an image, memoized: opening the preview does not
+ * render it again. */
 const InlineImage = React.memo(function InlineImage({
   src,
   label,
-  onSize,
+  width,
+  height,
   onExpand,
 }: {
   src: string;
   label: string | null;
-  onSize: (size: MediaSize) => void;
+  width: number;
+  height: number;
   onExpand: () => void;
 }) {
   return (
@@ -36,12 +34,14 @@ const InlineImage = React.memo(function InlineImage({
         </FieldLabel>
       )}
       <MediaSurface subject="image" onExpand={onExpand}>
-        {/* Spans the panel, upscaling a narrow image. */}
+        {/* Spans the panel, upscaling a narrow image; its size holds the
+            image's shape while it decodes. */}
         <MediaImage
           src={src}
           alt={label ?? ""}
+          width={width}
+          height={height}
           className="block h-auto w-full rounded-lg"
-          onSize={onSize}
         />
       </MediaSurface>
     </Field>
@@ -51,7 +51,7 @@ const InlineImage = React.memo(function InlineImage({
 /** An image that expands into a preview at its natural size. */
 export function ImageComponent({ uuid, props }: GuiImageMessage) {
   const src = useObjectUrl(props._data, `image/${props._format}`);
-  const [size, setSize] = React.useState<MediaSize | null>(null);
+  const { _width: width, _height: height } = props;
   const [opened, setOpened] = React.useState(false);
   const expand = React.useCallback(() => setOpened(true), []);
   const [fullscreen] = usePreviewFullscreen(uuid);
@@ -60,7 +60,8 @@ export function ImageComponent({ uuid, props }: GuiImageMessage) {
       <InlineImage
         src={src}
         label={props.label}
-        onSize={setSize}
+        width={width}
+        height={height}
         onExpand={expand}
       />
       <MediaPreview
@@ -68,11 +69,13 @@ export function ImageComponent({ uuid, props }: GuiImageMessage) {
         onOpenChange={setOpened}
         title={props.label ?? "Image"}
         rememberAs={uuid}
-        width={mediaPreviewWidth(size)}
+        width={mediaPreviewWidth({ width, height })}
       >
         <MediaImage
           src={src}
           alt={props.label ?? ""}
+          width={width}
+          height={height}
           className={previewMediaClassName(fullscreen)}
         />
       </MediaPreview>

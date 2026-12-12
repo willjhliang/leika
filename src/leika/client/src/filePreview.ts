@@ -237,10 +237,12 @@ export function closeFilePreview(id: string): void {
 }
 
 /** Open a preview-button press before the server prepares its file, named
- * from what its source left behind, or else the button's label. */
+ * from what its source left behind, or else the name and type the button
+ * announced, or else its label. */
 export function requestFilePreview(
   sourceUuid: string,
-  title: string,
+  label: string,
+  announced?: { filename: string | null; mimeType: string | null },
 ): { requestUuid: string; cachedKey: string | null } {
   const { lead, stream, warm } = sources.get(sourceUuid) ?? {};
   // Only a copy the server once confirmed is shown before its reply.
@@ -253,8 +255,10 @@ export function requestFilePreview(
     lead !== undefined && contents === null
       ? lead
       : {
-          filename: warm?.filename ?? title,
-          mimeType: contents?.blob.type ?? (warm?.blob.type || "text/plain"),
+          filename: warm?.filename ?? announced?.filename ?? label,
+          mimeType:
+            contents?.blob.type ??
+            (warm?.blob.type || announced?.mimeType || "text/plain"),
           sizeBytes: warm?.blob.size ?? 0,
         };
   const requestUuid = randomUuid();

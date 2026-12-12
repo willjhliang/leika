@@ -299,6 +299,8 @@ describe("createGuiState", () => {
         label: null,
         _data: oneByte as Uint8Array<ArrayBuffer>,
         _format: "png",
+        _width: 1,
+        _height: 1,
         visible: true,
       },
     });

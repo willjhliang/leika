@@ -20,6 +20,8 @@ export default function ButtonComponent({
     _hold_callback_freqs: holdFrequencies,
     _prefetch: prefetch,
     _busy: busy,
+    _preview_filename: filename,
+    _preview_mime_type: mimeType,
   },
 }: GuiButtonMessage) {
   const { messageSender } = useGuiComponent();
@@ -76,7 +78,10 @@ export default function ButtonComponent({
         aria-describedby={label === null ? hintIdOf(uuid, hint) : undefined}
         onClick={() => {
           if (prefetch) {
-            const { requestUuid, cachedKey } = requestFilePreview(uuid, text);
+            const { requestUuid, cachedKey } = requestFilePreview(uuid, text, {
+              filename,
+              mimeType,
+            });
             messageSender(
               {
                 type: "GuiPreviewOpenMessage",

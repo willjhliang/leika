@@ -1339,6 +1339,13 @@ def test_gui_image_state_is_private(server: leika.Server) -> None:
     assert image._format == "png"  # RGBA
 
 
+def test_an_image_announces_its_pixel_size(server: leika.Server) -> None:
+    image = server.gui.add_image(np.zeros((2, 3, 3), dtype=np.uint8))
+    assert (image._width, image._height) == (3, 2)
+    image.image = np.zeros((5, 7, 3), dtype=np.uint8)
+    assert (image._width, image._height) == (7, 5)
+
+
 def test_tabs_publish_before_their_children_and_remove_with_them(
     server: leika.Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:

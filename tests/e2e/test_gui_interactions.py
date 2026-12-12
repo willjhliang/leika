@@ -56,6 +56,12 @@ def test_core_controls_render_and_update(gui, leika_page):
     expect(page.get_by_role("heading", name="Heading")).to_be_visible(timeout=15_000)
     expect(page.locator("strong", has_text="bold")).to_be_visible()
     expect(page.get_by_text("runs/seed{3,6}")).to_be_visible()
+    # Code is a chip on the text box's own tint.
+    chip, tint = page.get_by_text("runs/seed{3,6}").evaluate(
+        """el => [el, el.closest('[data-leika-text-reading]')].map(
+             node => getComputedStyle(node).backgroundColor)"""
+    )
+    assert chip not in (tint, "rgba(0, 0, 0, 0)"), (chip, tint)
     expect(page.get_by_text("and sets like {3.0, 6.0}")).to_be_visible()
     expect(page.get_by_role("table")).to_be_visible()
     assert page.locator("td br").count() == 1
@@ -864,6 +870,25 @@ WATCH_IMAGE_CONTINUITY = """label => new Promise(resolve => {
 })"""
 
 
+def test_an_image_reserves_its_shape_before_it_decodes(gui, leika_page):
+    """The panel image carries its pixel size, so rows below it keep their
+    place while it decodes, and follows a replacement of another shape."""
+    image = gui.add_image(np.zeros((20, 30, 3), dtype=np.uint8), label="Frame")
+    inline = leika_page.locator('[data-leika-gui-container] img[alt="Frame"]')
+    expect(inline).to_be_visible(timeout=15_000)
+
+    def reserved() -> list[str]:
+        return inline.evaluate(
+            "img => [img.getAttribute('width'), img.getAttribute('height'),"
+            " getComputedStyle(img).aspectRatio]"
+        )
+
+    assert reserved() == ["30", "20", "auto 30 / 20"]
+    image.image = np.zeros((40, 10, 3), dtype=np.uint8)
+    expect(inline).to_have_attribute("width", "10")
+    assert reserved() == ["10", "40", "auto 10 / 40"]
+
+
 def test_live_image_keeps_last_frame_mounted_during_replacements(gui, leika_page):
     image = gui.add_image(np.zeros((18, 24, 3), dtype=np.uint8), label="Live preview", format="png")
     inline_image = leika_page.locator('[data-leika-gui-container] img[alt="Live preview"]')
@@ -915,6 +940,27 @@ CONTROL_PLOTLY = """() => {
 
 
 @pytest.mark.plotly
+def test_a_plot_without_its_own_margins_gets_compact_ones(gui, leika_page):
+    """Plotly's default margins would leave a panel plot mostly margin; a
+    figure's own margins stand."""
+    go = pytest.importorskip("plotly.graph_objects")
+    gui.add_plotly(go.Figure(go.Scatter(y=[0, 300, 100])), aspect=1.4)
+    own = go.Figure(go.Scatter(y=[0, 300, 100]))
+    own.update_layout(margin={"l": 60, "r": 60, "t": 60, "b": 60})
+    gui.add_plotly(own, aspect=1.4)
+
+    plots = leika_page.locator(".js-plotly-plot")
+    expect(plots).to_have_count(2, timeout=15_000)
+    leika_page.wait_for_function(
+        "() => [...document.querySelectorAll('.js-plotly-plot')].every(p => p._fullLayout?._size)"
+    )
+    margins = plots.evaluate_all(
+        "plots => plots.map(p => { const {l, r, t, b} = p._fullLayout._size;"
+        " return [l, r, t, b].map(Math.round); })"
+    )
+    assert margins == [[48, 16, 40, 40], [60, 60, 60, 60]]
+
+
 def test_images_and_plots_share_their_expand_chrome_and_plotly_failures_recover(gui, leika_page):
     """Both expand through the same control into a preview titled the same
     way; an image's stacked label is typographically a row label, and a

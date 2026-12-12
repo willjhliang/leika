@@ -113,8 +113,7 @@ function useCurrentSection(
 }
 
 /** The headings in a sticky column beside the document (a list over the
- * margin would overlap wide tables), shown only where the container has room
- * for it and a full measure. Screen readers get the "Contents" label. */
+ * margin would overlap wide tables). */
 function DocumentContents({ headings }: { headings: DocumentHeading[] }) {
   const navRef = React.useRef<HTMLElement>(null);
   const current = useCurrentSection(headings, navRef);
@@ -125,20 +124,21 @@ function DocumentContents({ headings }: { headings: DocumentHeading[] }) {
   return (
     <nav
       ref={navRef}
-      aria-label="Contents"
-      className="sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto overscroll-contain pt-1 no-scrollbar @min-[67rem]/document:col-start-2 @min-[67rem]/document:row-start-1 @min-[67rem]/document:block"
+      aria-label="Table of contents"
+      className="sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto overscroll-contain pt-1 no-scrollbar @min-[69.25rem]/preview:col-start-2 @min-[69.25rem]/preview:row-start-1 @min-[69.25rem]/preview:block"
       data-leika-document-contents
     >
       <ul className="text-sm">
         {headings.map(({ fragment, level, text }) => (
           <li key={fragment}>
             {/* Colour, not weight, marks it: a re-wrapping entry would move
-                the list. */}
+                the list. Focus is ringed as a document link is, inset so the
+                list's scroll edges do not clip it. */}
             <a
               href={`#${fragment}`}
-              aria-current={fragment === current ? "true" : undefined}
+              aria-current={fragment === current ? "location" : undefined}
               className={cn(
-                "block py-1 leading-snug transition-colors",
+                "block rounded-sm py-1 leading-snug [overflow-wrap:anywhere] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                 fragment === current
                   ? "text-primary"
                   : "text-muted-foreground hover:text-foreground",
@@ -158,7 +158,10 @@ function DocumentContents({ headings }: { headings: DocumentHeading[] }) {
 
 /** Draw a Markdown document, from its source or from a `document` a preview
  * already prepared. `contents` asks for the headings list beside it, which
- * appears only where there is room and enough headings. */
+ * appears only where there are enough headings and a preview popup has room
+ * for it beside a full measure: MediaPreview's `preview` container at 69.25rem,
+ * leaving the document 67rem. The preview's contents corner shows at the same
+ * width. */
 export function MarkdownRenderer({
   children = "",
   contents = false,
@@ -184,14 +187,11 @@ export function MarkdownRenderer({
   const showing = listed.length > 0;
   return (
     <MarkdownMediaController>
-      <div
-        className="@container/document"
-        onClick={(event) => followLinkWithinDocument(event, carryOwner)}
-      >
+      <div onClick={(event) => followLinkWithinDocument(event, carryOwner)}>
         <div
           className={cn(
             showing &&
-              "grid @min-[67rem]/document:grid-cols-[minmax(0,1fr)_10rem] @min-[67rem]/document:gap-x-6",
+              "@min-[69.25rem]/preview:grid @min-[69.25rem]/preview:grid-cols-[minmax(0,1fr)_10rem] @min-[69.25rem]/preview:gap-x-6",
           )}
         >
           {showing && <DocumentContents headings={listed} />}
@@ -199,7 +199,7 @@ export function MarkdownRenderer({
             className={cn(
               "typeset reading-measure",
               showing &&
-                "@min-[67rem]/document:col-start-1 @min-[67rem]/document:row-start-1 @min-[67rem]/document:min-w-0",
+                "@min-[69.25rem]/preview:col-start-1 @min-[69.25rem]/preview:row-start-1 @min-[69.25rem]/preview:min-w-0",
             )}
           >
             {blocks.map((block) => block.element)}

@@ -115,8 +115,8 @@ function UnsupportedPreview({ filename, mimeType, sizeBytes }: FilePreview) {
         </p>
       </div>
       <p className="text-muted-foreground max-w-sm text-xs">
-        There is no viewer for this kind of file. Download it, with the button
-        above, to open it in something that knows how.
+        Leika cannot preview this kind of file. Download it to open it in
+        another app.
       </p>
     </div>
   );
@@ -144,7 +144,6 @@ function ReloadCorner({
   return (
     <PreviewCorner
       hint="Reload"
-      offset="right-26"
       disabled={contents === null}
       onClick={() => {
         setAsked(contents);
@@ -190,16 +189,16 @@ function PreviewBody({
   text,
   document,
   showContents,
-  imageSize,
-  onImageSize,
+  mediaSize,
+  onMediaSize,
 }: {
   kind: PreviewKind;
   preview: FilePreview;
   text: string | null;
   document: RenderedDocument | null;
   showContents: boolean;
-  imageSize: MediaSize | null;
-  onImageSize: (size: MediaSize) => void;
+  mediaSize: MediaSize | null;
+  onMediaSize: (size: MediaSize) => void;
 }) {
   const url = preview.contents?.url;
   const [fullscreen] = usePreviewFullscreen(previewMemoryKey(preview));
@@ -210,14 +209,23 @@ function PreviewBody({
         <MediaImage
           src={url}
           alt={preview.filename}
-          width={imageSize?.width}
-          height={imageSize?.height}
+          width={mediaSize?.width}
+          height={mediaSize?.height}
           className={media}
-          onSize={onImageSize}
+          onSize={onMediaSize}
         />
       );
     case "video":
-      return <video src={url} controls className={media} />;
+      return (
+        <video
+          src={url}
+          controls
+          className={media}
+          onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) =>
+            onMediaSize({ width: videoWidth, height: videoHeight })
+          }
+        />
+      );
     case "audio":
       return <audio src={url} controls className="block w-full" />;
     case "pdf":
@@ -226,6 +234,7 @@ function PreviewBody({
         <object
           data={url}
           type="application/pdf"
+          aria-label={preview.filename}
           className="size-full rounded-lg"
         >
           <UnsupportedPreview {...preview} />
@@ -242,7 +251,7 @@ function PreviewBody({
       if (text === null) return <PendingBody />;
       return (
         <ReadingColumn>
-          <pre className="mx-auto max-w-[var(--measure)] font-mono text-[0.85em] leading-[1.5] whitespace-pre-wrap">
+          <pre className="mx-auto max-w-[var(--measure)] font-mono text-[0.85em] leading-[1.5] whitespace-pre-wrap [overflow-wrap:anywhere]">
             {text}
           </pre>
         </ReadingColumn>
@@ -324,7 +333,7 @@ function FilePreviewDialog({
   const media = kind === "image" || kind === "video" || kind === "audio";
   const reading = kind === "markdown" || kind === "prose";
   const textual = reading || kind === "text";
-  const [imageSize, setImageSize] = React.useState<MediaSize | null>(null);
+  const [mediaSize, setMediaSize] = React.useState<MediaSize | null>(null);
   const [fullscreen] = usePreviewFullscreen(memoryKey);
   const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
 
@@ -404,15 +413,15 @@ function FilePreviewDialog({
   );
   const limit =
     markdown && preview.sizeBytes > MARKDOWN_RENDER_MAX_SOURCE_BYTES
-      ? `${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB in-browser markdown render`
+      ? `${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB, the most Leika renders as Markdown`
       : textual && preview.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES
-        ? `${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB in-browser text preview`
+        ? `${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB, the most Leika previews as text`
         : null;
   const notice =
     limit !== null
-      ? `${preview.filename} is over the ${limit} limit. Download it with the button above to read the complete file.`
+      ? `${preview.filename} is larger than ${limit}. Download it to read the whole file.`
       : failed
-        ? "The Markdown preview could not be rendered. Download the file to read the rest."
+        ? "Leika could not render this Markdown. Download the file to read the rest."
         : null;
 
   const body =
@@ -427,8 +436,8 @@ function FilePreviewDialog({
             text={text}
             document={document}
             showContents={showContents}
-            imageSize={imageSize}
-            onImageSize={setImageSize}
+            mediaSize={mediaSize}
+            onMediaSize={setMediaSize}
           />
         </PreviewImageSourcesContext>
         {notice !== null && (
@@ -451,39 +460,48 @@ function FilePreviewDialog({
       }}
       title={preview.filename}
       rememberAs={memoryKey}
-      width={media ? mediaPreviewWidth(imageSize) : DOCUMENT_WIDTH}
+      width={media ? mediaPreviewWidth(mediaSize) : DOCUMENT_WIDTH}
       height={reading ? READING_HEIGHT : undefined}
+      // In place from the first paint, disabled until the complete file has
+      // arrived.
+      corners={
+        <>
+          {listed.length > 0 && (
+            <PreviewCorner
+              hint={
+                showContents
+                  ? "Hide table of contents"
+                  : "Show table of contents"
+              }
+              aria-label="Table of contents"
+              aria-pressed={showContents}
+              // Only where the list can appear (MarkdownRenderer).
+              className="hidden @min-[69.25rem]/preview:inline-flex"
+              onClick={() => setContentsWanted(!showContents)}
+            >
+              <TableOfContentsIcon />
+            </PreviewCorner>
+          )}
+          {onReload !== undefined && (
+            <ReloadCorner contents={preview.contents} onReload={onReload} />
+          )}
+          <PreviewCorner
+            hint="Download"
+            aria-label={`Download ${preview.filename}`}
+            disabled={url === null}
+            nativeButton={url === null}
+            role={url === null ? undefined : "link"}
+            render={
+              url === null ? undefined : (
+                <a href={url} download={preview.filename} />
+              )
+            }
+          >
+            <DownloadIcon />
+          </PreviewCorner>
+        </>
+      }
     >
-      {/* The corners are in place from the first paint, disabled until the
-          complete file has arrived. */}
-      {onReload !== undefined && (
-        <ReloadCorner contents={preview.contents} onReload={onReload} />
-      )}
-      {listed.length > 0 && (
-        <PreviewCorner
-          hint={showContents ? "Hide contents" : "Show contents"}
-          offset="right-34"
-          onClick={() => setContentsWanted(!showContents)}
-          aria-pressed={showContents}
-        >
-          <TableOfContentsIcon />
-        </PreviewCorner>
-      )}
-      <PreviewCorner
-        hint="Download"
-        offset="right-18"
-        aria-label={`Download ${preview.filename}`}
-        disabled={url === null}
-        nativeButton={url === null}
-        role={url === null ? undefined : "link"}
-        render={
-          url === null ? undefined : (
-            <a href={url} download={preview.filename} />
-          )
-        }
-      >
-        <DownloadIcon />
-      </PreviewCorner>
       {media ? (
         body
       ) : (

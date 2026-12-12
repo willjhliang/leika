@@ -72,7 +72,10 @@ export default function TextInputComponent({
                 // A path or URL has nowhere to break and would overflow.
                 "py-2 leading-snug break-words",
                 rows !== null && "overflow-y-auto",
-                !markdown && "whitespace-pre-wrap",
+                // Code chips stand out from the box's own tint.
+                markdown
+                  ? "[--typeset-code-bg:color-mix(in_oklab,var(--foreground)_7%,transparent)]"
+                  : "whitespace-pre-wrap",
               )
             : "flex h-6 items-center",
         )}
@@ -85,7 +88,12 @@ export default function TextInputComponent({
       >
         {markdown ? (
           <ErrorBoundary
-            fallback={<p className="text-center">Markdown failed to render</p>}
+            fallback={
+              <p className="text-center">
+                Leika could not render this Markdown. See the browser console
+                for details.
+              </p>
+            }
           >
             <MarkdownRenderer>{_source}</MarkdownRenderer>
           </ErrorBoundary>

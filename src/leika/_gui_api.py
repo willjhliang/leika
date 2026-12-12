@@ -62,6 +62,7 @@ from ._gui_handles import (
     GuiVideoControlsHandle,
     NotificationHandle,
     UploadedFile,
+    _announced_file,
     _file_content,
     _GuiHandle,
     _GuiHandleState,
@@ -873,6 +874,8 @@ class GuiApi:
             label=label,
             _data=data,
             _format=resolved_format,
+            _width=snapshot.shape[1],
+            _height=snapshot.shape[0],
             attributes={"_image": snapshot, "_jpeg_quality": jpeg_quality, "_user_format": format},
             **_options(kwargs, GuiOptions),
         )
@@ -1076,16 +1079,14 @@ class GuiApi:
                 told why.
         """
         _validate_nonnegative_integer(max_bytes, "max_bytes")
-        attributes = {
-            "_content": _file_content(content, filename, GuiPreviewButtonHandle._factory),
-            "_filename": filename,
-            "_max_bytes": max_bytes,
-        }
+        content = _file_content(content, filename, GuiPreviewButtonHandle._factory)
+        attributes = {"_content": content, "_filename": filename, "_max_bytes": max_bytes}
         return self._add_control(
             GuiPreviewButtonHandle,
             False,
             text=text,
             _prefetch=True,
+            **_announced_file(content, filename),
             attributes=attributes,
             **_options(kwargs, GuiButtonOptions),
         )

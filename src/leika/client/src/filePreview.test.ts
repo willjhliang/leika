@@ -180,6 +180,19 @@ describe("the preview store", () => {
     expect(shown()?.id).toBe("script");
   });
 
+  it("names a press from the file its button announced, else its label", () => {
+    const announced = { filename: "field.png", mimeType: "image/png" };
+    requestFilePreview("button", "Show field", announced);
+    expect(shown()).toMatchObject({ ...announced, contents: null });
+    closeFilePreview(shown()!.id);
+    const unknown = { filename: null, mimeType: null };
+    requestFilePreview("button", "Show field", unknown);
+    expect(shown()).toMatchObject({
+      filename: "Show field",
+      mimeType: "text/plain",
+    });
+  });
+
   it("names a press from a warmed file without showing unconfirmed bytes", () => {
     const blob = new Blob(["# cached"], { type: "text/markdown" });
     warmFilePreview("button", "notes.md", "old-version", blob);

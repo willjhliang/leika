@@ -386,11 +386,6 @@
   }
 }
 
-/* Sideways-scrolling blocks scroll by wheel and touch without a bar. */
-.typeset :is(pre, .typeset-scroll) {
-  @apply no-scrollbar;
-}
-
 /* The line length a surface sets for its document. Registered as a length so
    `ch` resolves once where it is set, not against each block's font size. */
 @property --measure {

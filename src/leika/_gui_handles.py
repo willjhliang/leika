@@ -45,6 +45,7 @@ from . import _messages
 from ._async_errors import callback_result_is_awaitable, print_async_errors, print_async_exception
 from ._file_transfer import (
     MARKDOWN_RENDER_MAX_BYTES,
+    guess_mime_type,
     is_markdown,
     iter_preview_text,
     validate_file_display_name,
@@ -1158,6 +1159,16 @@ def _file_content(content: object, filename: str | None, factory: str) -> FileCo
     return cast(FileContent, content)
 
 
+def _announced_file(content: FileContent, filename: str | None) -> dict[str, str | None]:
+    """A preview button's props naming its file before a press: the name
+    given, or else a path's own, and its guessed MIME type."""
+    if filename is None and isinstance(content, Path):
+        with contextlib.suppress(ValueError):  # A press reports a bad name.
+            filename = validate_file_display_name(content.name)
+    mime_type = None if filename is None else guess_mime_type(filename)
+    return {"_preview_filename": filename, "_preview_mime_type": mime_type}
+
+
 class _GuiFileButtonHandle(GuiButtonHandle):
     """A button that hands one file to the client that pressed it.
 
@@ -1181,6 +1192,7 @@ class _GuiFileButtonHandle(GuiButtonHandle):
         with self._impl.gui_api._lock:
             self._check_live()
             self._content = _file_content(content, self._filename, self._factory)
+            self._file_changed()
 
     @property
     def filename(self) -> str | None:
@@ -1194,6 +1206,10 @@ class _GuiFileButtonHandle(GuiButtonHandle):
             self._check_live()
             _file_content(self._content, filename, self._factory)
             self._filename = filename
+            self._file_changed()
+
+    def _file_changed(self) -> None:
+        """Called once the contents or name have changed."""
 
     def _resolve(self, event: GuiEvent[Any]) -> Tuple[str, bytes | Path]:
         """The name and contents to send for one press."""
@@ -1284,6 +1300,10 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     def __init__(self, impl: _GuiHandleState[bool]) -> None:
         super().__init__(impl)
         self._queues: dict[ClientId, _PreviewQueue] = {}
+
+    @override
+    def _file_changed(self) -> None:
+        self._update(_announced_file(self._content, self._filename))
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
@@ -1980,7 +2000,10 @@ class GuiImageHandle(_GuiHandle[None], GuiImageProps):
                 user_format = self._user_format
                 prepared = prepare_image(image, user_format, self._jpeg_quality)
             snapshot, resolved_format, data = prepared
-            self._update({"_format": resolved_format, "_data": data})
+            height, width = snapshot.shape[:2]
+            self._update(
+                {"_format": resolved_format, "_data": data, "_width": width, "_height": height}
+            )
             self._image, self._user_format = snapshot, user_format
 
 

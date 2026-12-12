@@ -93,6 +93,8 @@ export interface GuiImageMessage {
     label: string | null;
     _data: Uint8Array<ArrayBuffer>;
     _format: "jpeg" | "png";
+    _width: number;
+    _height: number;
   };
 }
 export interface GuiTabGroupMessage {
@@ -117,6 +119,8 @@ export interface GuiButtonMessage {
     _hold_callback_freqs: number[];
     _prefetch: boolean;
     _busy: boolean;
+    _preview_filename: string | null;
+    _preview_mime_type: string | null;
   };
 }
 export interface GuiUploadButtonMessage {
@@ -1113,4 +1117,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "b5bed4f3befb";
+export const LEIKA_PROTOCOL = "ab9c6a37d92a";
