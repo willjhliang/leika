@@ -1,5 +1,8 @@
 .PHONY: help install build-client generate check-generated test test-e2e lint typecheck client-test docs linkcheck docs-serve gallery package
 E2E_WORKERS ?= 4
+# Every target uses this checkout's package, even where another checkout is
+# the one installed, as in a git worktree.
+export PYTHONPATH := $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
 
 
 help: ## Show available development commands
