@@ -8,14 +8,13 @@ import { useViewer } from "../ViewerContext";
 import { GuiTabGroupMessage } from "../WebsocketMessages";
 import { IconHtml } from "./common";
 import { HoverScrollText } from "./HoverScrollText";
-import { SEGMENT_TRACK_CLASS } from "./segmentedStyles";
 
 const NO_TABS: GuiTab[] = [];
 
 /** A strip of tabs over their containers, every tab's contents kept mounted
- * so renderers and half-typed values survive a switch. The strip is the
- * segmented track and wraps rather than scrolls, so no tab hides behind an
- * edge; `h-auto!` beats the one-line height the tabs root sets. */
+ * so renderers and half-typed values survive a switch. The strip wraps rather
+ * than scrolls, so no tab hides behind an edge; `h-auto!` beats the one-line
+ * height the tabs root sets. */
 export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
   const { GuiContainer } = useGuiComponent();
   const tabs = useViewer().useGui(
@@ -31,7 +30,7 @@ export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
   return (
     <Tabs value={active} onValueChange={(next) => setSelected(String(next))}>
       <TabsList
-        className={cn(SEGMENT_TRACK_CLASS, "h-auto! w-full justify-start")}
+        className="h-auto! w-full min-w-0 flex-wrap justify-start"
         data-leika-tabs-list
       >
         {tabs.map((tab) => (
@@ -41,9 +40,7 @@ export default function TabGroupComponent({ uuid }: GuiTabGroupMessage) {
             title={tab.props.label}
             // A lone tab takes the row; in a crowd none hogs the strip.
             className={cn(
-              "h-6 min-w-0 flex-auto text-muted-foreground",
-              "data-active:bg-(--segment-on) data-active:shadow-(--leika-shadow-raised) group-data-[variant=default]/tabs-list:data-active:shadow-(--leika-shadow-raised)",
-              "dark:data-active:border-transparent dark:data-active:bg-(--segment-on)",
+              "min-w-0 flex-auto",
               tabs.length > 1 ? "max-w-[min(100%,14rem)]" : "max-w-full",
             )}
             data-leika-tab

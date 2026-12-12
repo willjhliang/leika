@@ -125,10 +125,11 @@ Items marked breaking need call sites updated.
   `allowed_hosts` names now collapse instead of raising.
 - Workspace: panes are cards in the style of the Rex terminal app, each with a
   header (an icon for its content, its title and a zoom button) that appears
-  on hover, or as a row above the content with the Pane titles setting. Settings gain a Pane style choice: Comfortable cards,
-  or Compact panes joined into one surface divided by hairlines. Controls
-  follow the same style, with segmented toggle and button rows and folders as
-  section headings, and open dropdown menus widen to fit their longest option.
+  on hover, or as a row above the content with the Pane titles setting.
+  Settings gain a Pane style choice: Comfortable cards, or Compact panes
+  joined into one surface divided by hairlines. The page tabs and the control
+  panel's frame follow the same style; the controls inside keep their look,
+  and open dropdown menus widen to fit their longest option.
   Pane boundaries snap to a grid that aligns equal splits of two to six panes.
 - Pages: a server with more than one page shows a bar of page tabs across the
   top of the canvas in place of the panel header's page menu, and the command

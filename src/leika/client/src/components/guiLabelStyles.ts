@@ -1,5 +1,6 @@
-/** Every GUI label's type, also worn by the settings rows: muted and normal
- * weight, so a panel of labels does not compete with the values. */
+/** Every GUI label's type, also worn by the settings rows and a media
+ * preview's title: muted and normal weight, so a panel of labels does not
+ * compete with the values. */
 export const guiLabelClassName =
   "text-muted-foreground font-normal leading-tight";
 

@@ -139,7 +139,7 @@ export function CommandPalette() {
                       (keycap, index) => (
                         <kbd
                           key={index}
-                          className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-[4px] bg-muted px-1 font-sans text-[10px] leading-none font-medium text-muted-foreground group-data-selected/command-item:bg-card group-data-selected/command-item:shadow-(--leika-shadow-raised)"
+                          className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-[4px] bg-muted px-1 text-[10px] leading-none font-medium text-muted-foreground group-data-selected/command-item:bg-card group-data-selected/command-item:shadow-(--leika-shadow-raised)"
                         >
                           {keycap}
                         </kbd>

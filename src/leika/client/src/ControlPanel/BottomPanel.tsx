@@ -20,7 +20,7 @@ export default function BottomPanel() {
   return (
     <div
       className={cn(
-        "fixed right-0 bottom-0 z-10 flex w-full max-w-80 flex-col rounded-t-xl bg-card text-sm text-card-foreground shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]",
+        "fixed right-0 bottom-0 z-10 flex w-full max-w-80 flex-col rounded-t-(--leika-panel-radius) bg-card text-sm text-card-foreground shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]",
         expanded && "h-[60vh]",
       )}
       data-leika-bottom-panel

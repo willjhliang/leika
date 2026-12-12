@@ -80,17 +80,19 @@ python -m pip check
 
 ## Client UI
 
-Controls and app chrome use the shadcn/ui Base/Nova preset on Base UI, styled
-after the Rex terminal app: grey window chrome with panes, tabs, menus and the
-floating panel as rounded cards above it. `src/leika/client/components.json`
-pins the preset, the neutral base color and Lucide, and the look lives in the
-theme tokens in `src/leika/client/src/index.css`. The components in
-`src/leika/client/src/components/ui` are generated, then trimmed to the
-variants and props the client uses; `slotted()` in
-`src/leika/client/src/lib/utils.ts` builds their plain wrappers. Compose them
-directly rather than through a wrapper layer. After `npm ci`, add one from the
-client directory with the pinned CLI, which runs the local package rather than
-downloading one, and trim it the same way:
+Controls use the shadcn/ui Base/Nova preset on Base UI with its stock look.
+The app shell around them is styled after the Rex terminal app: grey window
+chrome with the pane workspace, the page tabs and the floating panel as
+rounded cards above it. `src/leika/client/components.json` pins the preset,
+the neutral base color and Lucide. The look lives in the theme tokens in
+`src/leika/client/src/index.css`, where one base rule gives the shell its own
+radius, type and weights, and `--leika-pane-*` and `--leika-panel-radius` size
+its cards. The components in `src/leika/client/src/components/ui` are
+generated, then trimmed to the variants and props the client uses;
+`slotted()` in `src/leika/client/src/lib/utils.ts` builds their plain
+wrappers. Compose them directly rather than through a wrapper layer. After
+`npm ci`, add one from the client directory with the pinned CLI, which runs
+the local package rather than downloading one, and trim it the same way:
 
 ```bash
 npm exec -- shadcn add <component>

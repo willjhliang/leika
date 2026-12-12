@@ -10,9 +10,7 @@
 
 @theme inline {
   --font-heading: var(--font-sans);
-  /* SF on Apple devices, as Rex; elsewhere the bundled Geist, so other
-     platforms get one face rather than whatever `system-ui` is. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Geist Variable", sans-serif;
+  --font-sans: "Geist Variable", sans-serif;
   /* The two sizes the UI uses, each a pixel down from stock. */
   --text-xs: 0.6875rem; /* 11px */
   --text-sm: 0.8125rem; /* 13px */
@@ -44,10 +42,18 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Both weights a step lighter than Tailwind's: Geist is variable, so these are
+   real axis positions. Not inlined, so the shell can restate Tailwind's. */
+@theme {
+  --font-weight-normal: 300;
+  --font-weight-medium: 400;
+}
+
 /* shadcn's neutral palette on Rex's surfaces: the chrome (`background`) is
    what the canvas and docked sidebar sit on; panes, menus and the floating
-   panel are cards above it. A token equal to another in both themes points at
-   it, so `.dark` restates only the anchors. */
+   panel are cards above it. `muted` keeps its step from both surfaces, so it
+   moved with them. A token equal to another in both themes points at it, so
+   `.dark` restates only the anchors. */
 :root {
   --background: #f8f8f8;
   --foreground: oklch(0.145 0 0);
@@ -67,14 +73,16 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --radius: 0.5rem;
+  --radius: 0.25rem;
   /* What the control panel is painted on, for things inside it that must
      hide what is behind them. The panel sets it; this is the docked default. */
   --leika-panel-surface: var(--background);
   /* Image and video letterboxing matches the pane card they sit in. */
   --leika-media-background: var(--card);
-  /* The hairline is translucent so it reads on either surface. */
+  /* The shell's own radii, apart from the controls' `--radius`. The hairline
+     is translucent so it reads on either surface. */
   --leika-pane-radius: 10px;
+  --leika-panel-radius: 0.7rem;
   --leika-pane-gap: 8px;
   --leika-hairline: oklch(0 0 0 / 7%);
   /* Raised: active tabs, selected entries. Floating: whatever hovers over
@@ -130,9 +138,32 @@
   }
 
   body {
-    @apply overscroll-y-none bg-background font-normal text-foreground antialiased;
-    /* Readouts that change in place keep their width. */
+    @apply overscroll-y-none bg-background font-normal text-foreground;
+  }
+
+  /* The Rex shell keeps Rex's type and radius while the controls keep
+     shadcn's: the platform's face first (SF on Apple devices), Tailwind's
+     weights, grayscale smoothing and tabular figures. */
+  :is(
+    [data-leika-page-tabs],
+    [data-leika-panel-header],
+    [data-leika-bottom-panel-handle],
+    [data-viewport-pane-header],
+    [data-viewport-pane-loading],
+    [data-viewport-drag-indicator],
+    [data-viewport-empty],
+    [data-leika-command-palette] kbd
+  ) {
+    --radius: 0.5rem;
+    --radius-md: calc(var(--radius) * 0.8);
+    --font-weight-normal: 400;
+    --font-weight-medium: 500;
+    font-family:
+      -apple-system, BlinkMacSystemFont, "Geist Variable", sans-serif;
+    font-weight: var(--font-weight-normal);
     font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   /* Hover-only spinners read as flicker in a dense panel; arrow keys still
@@ -245,13 +276,6 @@
   & [data-slot="input"] {
     @apply py-0;
   }
-
-  /* A segment sits inside its track's 2px inset; the track takes the 24px. */
-  &
-    [data-leika-group-run]
-    > :is([data-slot="button"], [data-slot="toggle-group-item"]) {
-    @apply h-5;
-  }
 }
 
 /* A document's top-level blocks keep to the measure, centred. Tables take
@@ -325,6 +349,22 @@
     content-visibility: visible;
     contain-intrinsic-block-size: none;
   }
+}
+
+/* typeset's weights, a step down with the body's (`--font-weight-normal` is
+   300), so headings and bold leads keep their distance from the text rather
+   than reading as slabs. Ordered, not merged: h5 and h6 take the lighter
+   weight, and a link in a heading takes the heading's. */
+.typeset :is(h1, h2, h3, h4, h5, h6, strong, b) {
+  font-weight: 500;
+}
+
+.typeset :is(a, h5, h6, summary, kbd, dt, th) {
+  font-weight: 400;
+}
+
+.typeset :is(h1, h2, h3, h4, h5, h6) a {
+  font-weight: inherit;
 }
 
 /* A heading followed by a link keeps a gap above it. */

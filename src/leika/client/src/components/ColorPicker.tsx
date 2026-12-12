@@ -36,10 +36,11 @@ const formatPreference = persisted("leika.color-format.v1", (stored) =>
 const HUES = "linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)";
 const CHECKERBOARD =
   'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYGAQYcAP3uCTZhw1gGGYhAGBZIA/nYDCgBDAm9BGDWAAJyRCgLaBCAAgXwixzAS0pgAAAABJRU5ErkJggg==") left center';
-// A white ring lifted like a slider knob, so it reads over any color in either
-// theme. On the slider thumbs it replaces the knob's own fill and shadow.
+// A stock slider thumb's outline, 1px in `--input`, ringed in the page color
+// so it reads over any color. The selection pointer is a bare span, so it
+// spells the border out too.
 const POINTER =
-  "size-4 rounded-full border-2 border-white shadow-[0_0_0_1px_oklch(0_0_0/18%),0_1px_3px_oklch(0_0_0/25%)]";
+  "size-4 rounded-full border border-input shadow-[0_0_0_1px_var(--background)]";
 // The footer fits the eyedropper, format select and fields on one line.
 const FOOTER = "h-6 text-xs font-normal leading-none";
 const percent = (value: number) => Math.max(0, Math.min(100, value));
@@ -333,7 +334,7 @@ function ColorPicker({
             // `data-[size=sm]` outranks a plain height utility.
             className={cn(
               FOOTER,
-              "w-[4.5rem] shrink-0 px-2 data-[size=sm]:h-6",
+              "w-[4.5rem] shrink-0 rounded-lg px-2 data-[size=sm]:h-6",
             )}
             aria-label="Color format"
             data-leika-color-format

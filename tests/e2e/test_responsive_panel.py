@@ -239,6 +239,31 @@ def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, gui, pa
     last_option = group.get_by_role("button", name=options[-1], exact=True)
     expect(last_option).to_be_in_viewport()
     assert box(group)["height"] > box(last_option)["height"] * 1.5
+    # The wrapped run is one rounded block: only the buttons holding its
+    # corners round them, whichever line they landed on.
+    buttons = group.evaluate(
+        """element => [...element.querySelectorAll("[data-leika-button]")].map(button => {
+          const style = getComputedStyle(button);
+          return {
+            top: Math.round(button.getBoundingClientRect().top),
+            corners: [style.borderTopLeftRadius, style.borderTopRightRadius,
+                      style.borderBottomLeftRadius, style.borderBottomRightRadius]
+              .map(radius => radius !== "0px"),
+          };
+        })"""
+    )
+    tops = [button["top"] for button in buttons]
+    first_line_end = tops.count(tops[0]) - 1
+    last_line_start = tops.index(tops[-1])
+    assert last_line_start > 0, tops
+    for index, button in enumerate(buttons):
+        expected = [
+            index == 0,
+            index == first_line_end,
+            index == last_line_start,
+            index == len(buttons) - 1,
+        ]
+        assert button["corners"] == expected, (index, buttons)
     last_option.click()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 

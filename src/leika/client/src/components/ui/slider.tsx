@@ -38,12 +38,11 @@ export function Slider({
       {...props}
     >
       <SliderPrimitive.Control className="relative flex w-full touch-none items-center select-none data-disabled:opacity-50">
-        {/* A thin translucent track, so it reads on the chrome as well as on a card. */}
         <SliderPrimitive.Track
           data-slot="slider-track"
           style={trackStyle}
           className={cn(
-            "relative grow overflow-hidden rounded-full bg-foreground/10 select-none data-horizontal:h-1 data-horizontal:w-full",
+            "relative grow overflow-hidden rounded-full bg-muted select-none data-horizontal:h-1 data-horizontal:w-full",
             trackClassName,
           )}
         >
@@ -62,8 +61,8 @@ export function Slider({
               getAriaLabel={getThumbAriaLabel}
               style={thumbStyle}
               className={cn(
-                // A white macOS knob; the focus ring keys off the range input inside it.
-                "relative block size-3.5 shrink-0 rounded-full bg-white shadow-[var(--leika-shadow-raised),0_1px_3px_oklch(0_0_0/18%)] transition-shadow select-none after:absolute after:-inset-2 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/40 has-[:focus-visible]:outline-hidden disabled:pointer-events-none disabled:opacity-50",
+                // The focus border keys off the range input inside the thumb.
+                "relative block size-3 shrink-0 rounded-full border border-input bg-white transition-colors select-none after:absolute after:-inset-2 hover:border-ring has-[:focus-visible]:border-ring has-[:focus-visible]:outline-hidden active:border-ring disabled:pointer-events-none disabled:opacity-50",
                 thumbClassName,
               )}
             />

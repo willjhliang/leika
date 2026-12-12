@@ -143,11 +143,12 @@ export default function ListComponent({
               className={cn(
                 // Focused, the box draws its border over its neighbours'.
                 "relative h-6 w-full text-ellipsis focus-visible:z-10",
-                // Aloft it is a lifted box of its own, opaque at once (an
-                // eased fill is see-through for most of a drag); otherwise it
-                // squares the ends it shares with the rows it is drawn between.
+                // Aloft it is a box of its own, filled with the panel's surface
+                // at once (an eased fill is see-through for most of a drag);
+                // otherwise it squares the ends it shares with the rows it is
+                // drawn between.
                 aloft
-                  ? "pr-10 shadow-(--leika-shadow-floating) transition-none"
+                  ? "bg-(--leika-panel-surface) pr-10 transition-none"
                   : cn(
                       slot > 0 && "rounded-t-none",
                       slot < count - 1 && "rounded-b-none",

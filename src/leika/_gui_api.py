@@ -153,8 +153,8 @@ class GuiButtonOptions(GuiInputOptions, total=False):
     label: str | None
     """Row label. Without one, the button takes the panel's whole width."""
     color: ButtonColor
-    """``"default"``, raised off the panel, or ``"inverse"``, filled with the
-    accent for a panel's main action."""
+    """``"default"``, outlined, or ``"inverse"``, filled with the accent for a
+    panel's main action."""
     icon: IconName | None
     """Icon beside the text."""
 
@@ -954,12 +954,12 @@ class GuiApi:
                 per entry, whose value starts on the first.
             label: Optional row label. Without one, the button takes the
                 panel's whole width.
-            color: ``"default"`` is raised off the panel (in a merged row it
-                rests flat until hovered); ``"inverse"`` fills with the accent,
-                for a panel's main action. A row takes one role, or a sequence
-                with one per button.
-            merge: Whether neighbouring buttons in a row share one segmented
-                track. A row takes one bool, or a sequence with one per gap.
+            color: ``"default"`` outlines; ``"inverse"`` fills with the
+                accent, for a panel's main action. A row takes one role, or a
+                sequence with one per button.
+            merge: Whether neighbouring buttons in a row are joined into one
+                block, sharing an edge, or parted by a gap. A row takes one
+                bool, or a sequence with one per gap.
             icon: Optional icon, for a single button.
         """
         if isinstance(text, str):
@@ -1112,7 +1112,8 @@ class GuiApi:
             required: Whether one option must stay on. Unset, a single-choice
                 row requires one, like a radio group, and a ``multiple`` row
                 does not, like checkboxes.
-            merge: Whether neighbouring options share a track; see :meth:`add_button`.
+            merge: Whether neighbouring options are joined or parted; see
+                :meth:`add_button`.
         """
         if isinstance(text, str):
             raise ValueError(

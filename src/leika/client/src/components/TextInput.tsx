@@ -66,7 +66,7 @@ export default function TextInputComponent({
         // `bg-muted` is the panel's tone for what is not the viewer's to
         // work, as opposed to the disabled tone.
         className={cn(
-          "min-w-0 rounded-md bg-muted px-2.5 text-sm",
+          "min-w-0 rounded-lg bg-muted px-2.5 text-sm",
           stacked
             ? cn(
                 // A path or URL has nowhere to break and would overflow.

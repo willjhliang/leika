@@ -112,38 +112,22 @@ export default function FolderComponent({
         <GuiContainer containerUuid={uuid} />
       </GuiPopout>
     );
-  // A sidebar section in Rex's manner: a quiet heading over its rows, whose
-  // chevron stays hidden until hovered or focused (or on screens without
-  // hover), a step quieter when nested. It reaches 4px past the column, and
-  // its contents step back in, so the clip of the opening animation spares
-  // raised edges and focus rings.
+  // Header and contents run a step tighter than stock, in the rhythm of the
+  // rows they hold.
   return (
     <Accordion
       value={opened && !isEmpty ? [uuid] : []}
       onValueChange={(next) => setOpened(next.includes(uuid))}
-      className="-mx-1 w-auto pt-3 in-data-leika-section-contents:pt-1"
       data-leika-section="folder"
     >
       <AccordionItem value={uuid} disabled={isEmpty}>
-        <AccordionTrigger
-          data-leika-section-trigger
-          className={[
-            "min-w-0 items-center px-1 py-1 text-xs text-muted-foreground hover:text-foreground hover:no-underline",
-            "in-data-leika-section-contents:font-normal",
-            "**:data-[slot=accordion-trigger-icon]:transition-opacity",
-            "[@media(hover:hover)]:**:data-[slot=accordion-trigger-icon]:opacity-0",
-            "hover:**:data-[slot=accordion-trigger-icon]:opacity-100",
-            "focus-visible:**:data-[slot=accordion-trigger-icon]:opacity-100",
-          ].join(" ")}
-        >
+        <AccordionTrigger data-leika-section-trigger className="min-w-0 py-2">
           <HoverScrollText>{label}</HoverScrollText>
         </AccordionTrigger>
-        {/* The top padding also keeps a first row's slider knob and focus
-            ring clear of the clip. */}
-        <AccordionContent
-          data-leika-section-contents
-          className="px-1 pt-1.5 pb-1"
-        >
+        {/* The 4px top padding is clearance: the section clips while it
+            animates, and a first row's slider thumb is drawn 4px above its
+            track. */}
+        <AccordionContent data-leika-section-contents className="pt-1 pb-2">
           <GuiContainer containerUuid={uuid} />
         </AccordionContent>
       </AccordionItem>

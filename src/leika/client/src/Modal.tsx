@@ -36,7 +36,7 @@ function GeneratedModal({ conf }: { conf: GuiModalMessage }) {
           popups under it. */}
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-sm">{conf.title}</DialogTitle>
+          <DialogTitle>{conf.title}</DialogTitle>
         </DialogHeader>
         <GeneratedGuiContainer containerUuid={conf.uuid} />
       </DialogContent>

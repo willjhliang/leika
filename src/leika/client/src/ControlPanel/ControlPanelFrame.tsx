@@ -228,7 +228,7 @@ export function ControlPanelFrame() {
           // shrinks below its contents so long labels truncate.
           "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] text-sm text-foreground",
           raised
-            ? "rounded-xl bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]"
+            ? "rounded-(--leika-panel-radius) bg-card shadow-(--leika-shadow-floating) [--leika-panel-surface:var(--card)]"
             : "bg-background",
         )}
         style={

@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { HintTooltip } from "./common";
+import { guiLabelClassName } from "./guiLabelStyles";
 import { usePreviewFullscreen } from "./previewFlags";
 
 /** Media with a hover-revealed control that opens its preview; focus and
@@ -143,7 +144,11 @@ export function MediaPreview({
         data-preview-fullscreen={fullscreen ? "true" : undefined}
       >
         <DialogHeader>
-          <DialogTitle className="text-sm">{title}</DialogTitle>
+          {/* Quiet like a GUI label: a caption for what the popup shows, not
+              a heading competing with it. */}
+          <DialogTitle className={cn(guiLabelClassName, "text-sm")}>
+            {title}
+          </DialogTitle>
         </DialogHeader>
         <PreviewCorner
           hint={fullscreen ? "Exit full window" : "Fill the window"}
