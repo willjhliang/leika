@@ -747,8 +747,7 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
     assert frame.evaluate("el => el.scrollTop") > start
 
     # The figure opens larger, on top, and closing it keeps the reader's place.
-    reading_scroll = image.evaluate(_SCROLL_TO, frame.evaluate("el => el.clientHeight / 3"))
-    assert reading_scroll > 0
+    assert image.evaluate(_SCROLL_TO, frame.evaluate("el => el.clientHeight / 3")) > 0
     image.hover()
     expect(expand).to_have_css("opacity", "1")
     inline_box = image.bounding_box()
@@ -756,6 +755,9 @@ def test_a_markdown_figure_keeps_its_box_and_expands_in_a_nested_viewer(gui, lei
     # move and press races WebKit's tooltip mount under load.
     expand.hover()
     expect(leika_page.locator('[data-slot="tooltip-content"]')).to_be_visible()
+    # The place as the viewer opens: Chromium can still move a long jump's
+    # landing for a few frames while it re-renders the skipped blocks.
+    reading_scroll = frame.evaluate("el => el.scrollTop")
     expand.click()
     inner = leika_page.get_by_role("dialog", name="Validation curve", exact=True)
     expect(inner).to_be_visible()
@@ -1018,6 +1020,20 @@ def _opened_size(page: Page, label: str) -> tuple[int, int]:
     return (rect["width"], rect["height"])
 
 
+def test_every_file_opens_at_the_window_height(gui, leika_page):
+    """A PDF, writing or a file Leika cannot show opens as tall as the window
+    allows, so a browser's PDF viewer has as much room as writing."""
+    gui.add_preview_button("Show paper", b"%PDF-1.4\n%%EOF\n", filename="paper.pdf")
+    gui.add_preview_button("Show notes", b"# Hi\n", filename="notes.md")
+    gui.add_preview_button("Show data", b"\x00\x01", filename="data.bin")
+    viewport = leika_page.viewport_size
+    assert viewport is not None
+    labels = ("Show paper", "Show notes", "Show data")
+    sizes = {label: _opened_size(leika_page, label) for label in labels}
+    window = (viewport["width"] - 32, viewport["height"] - 32)
+    assert sizes == dict.fromkeys(sizes, window), sizes
+
+
 def test_a_preview_can_fill_the_window_and_remembers_it_per_file(gui, leika_page):
     """Full window is remembered per preview, across closing and reopening."""
     gui.add_preview_button("Show paper", b"%PDF-1.4\n%%EOF\n", filename="paper.pdf")
@@ -1115,48 +1131,65 @@ def test_a_keyboard_close_returns_focus_to_the_opener(gui, leika_page):
         expect(opener).not_to_be_focused()
 
 
-def test_the_file_sits_in_an_outline_below_the_title_row(gui, leika_page):
-    """Below the title row, the file sits in a hairline outline, as a folder's
-    rows do, with its contents clipped to the outline's rounded corners. The
-    row sits as far below the popup's top as above the outline."""
-    page = leika_page
-    gui.add_preview_button("Show notes", b"# Notes\n", filename="notes.md")
+@pytest.mark.parametrize("style", ["comfortable", "compact"])
+def test_the_file_sits_in_a_pane_below_the_title_row(leika_server, page, style):
+    """Below the title row, the file sits as a pane does in the workspace: the
+    popup is the window's chrome, and the body is filled, rounded and raised
+    as the workspace's panes are in either style, with its contents clipped to
+    its corners. The row sits as far below the popup's top as above the
+    body."""
+    if style == "compact":
+        page.add_init_script(
+            "localStorage.setItem('leika.settings.v4', JSON.stringify({style: 'compact'}))"
+        )
+    open_leika(page, leika_server.url)
+    leika_server.panes.add_row().add_pane(pane_id="notes", title="Notes")
+    leika_server.gui.add_preview_button("Show notes", b"# Notes\n", filename="notes.md")
+    workspace_pane = page.locator('[data-viewport-pane="notes"]')
+    expect(workspace_pane).to_be_visible()
+    expect(page.locator("html")).to_have_attribute("data-leika-style", style)
     page.get_by_role("button", name="Show notes", exact=True).click()
     dialog = _dialog(page)
     body = dialog.locator('[data-slot="preview-body"]')
     expect(_frame(page)).to_be_visible()
     paint = body.evaluate(
-        """body => {
-            const probe = document.createElement("div");
-            probe.style.border = "1px solid var(--leika-hairline)";
-            body.append(probe);
-            const hairline = getComputedStyle(probe).borderTopColor;
-            probe.remove();
-            const style = getComputedStyle(body);
-            return {
-                width: style.borderTopWidth,
-                style: style.borderTopStyle,
-                color: style.borderTopColor,
-                hairline,
-                radius: style.borderTopLeftRadius,
-                overflow: style.overflow,
+        """(body, pane) => {
+            // Tailwind composes empty shadow layers; only drawn ones count.
+            const look = (element) => {
+                const style = getComputedStyle(element);
+                return {
+                    fill: style.backgroundColor,
+                    radius: style.borderTopLeftRadius,
+                    shadow: style.boxShadow
+                        .split(/,(?![^(]*\\))/)
+                        .map((layer) => layer.trim())
+                        .filter((layer) => layer !== "none" && !layer.endsWith(" 0px 0px 0px 0px")),
+                };
             };
-        }"""
+            return {
+                body: look(body),
+                pane: look(pane),
+                popup: getComputedStyle(body.closest('[data-slot="dialog-content"]')).backgroundColor,
+                chrome: getComputedStyle(document.body).backgroundColor,
+                overflow: getComputedStyle(body).overflow,
+            };
+        }""",
+        workspace_pane.element_handle(),
     )
-    assert paint["width"] == "1px" and paint["style"] == "solid", paint
-    assert paint["color"] == paint["hairline"], paint
-    assert paint["radius"] != "0px" and paint["overflow"] == "clip", paint
+    assert paint["body"] == paint["pane"], paint
+    assert paint["popup"] == paint["chrome"] != paint["body"]["fill"], paint
+    assert paint["overflow"] == "clip", paint
+    if style == "compact":
+        assert paint["body"]["radius"] == "0px" and paint["body"]["shadow"] == [], paint
+    else:
+        assert paint["body"]["radius"] != "0px" and paint["body"]["shadow"] != [], paint
     title = dialog.locator('[data-slot="dialog-title"], h2').first
     row = title.locator("xpath=..").bounding_box()
     popup = dialog.bounding_box()
     outline = body.bounding_box()
-    frame = _frame(page).bounding_box()
-    assert row is not None and popup is not None and outline is not None and frame is not None
+    assert row is not None and popup is not None and outline is not None
     above, below = row["y"] - popup["y"], outline["y"] - (row["y"] + row["height"])
     assert below > 0 and abs(above - below) < 0.5, (above, below)
-    assert (
-        outline["x"] < frame["x"] and frame["x"] + frame["width"] < outline["x"] + outline["width"]
-    )
 
 
 def test_the_title_row_keeps_the_controls_together_in_reading_order(gui, leika_page):

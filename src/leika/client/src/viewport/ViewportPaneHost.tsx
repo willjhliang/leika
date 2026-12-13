@@ -80,7 +80,6 @@ export function ViewportPaneHost({
     displayedViewportPane(state, pageId, paneId),
   );
   const showTitles = viewer.useSettings((state) => state.showPaneTitles);
-  const compact = viewer.useSettings((state) => state.style === "compact");
   if (pane === undefined) return null;
 
   const placed = rect !== null;
@@ -97,12 +96,12 @@ export function ViewportPaneHost({
       aria-label={name}
       aria-hidden={!placed || undefined}
       aria-busy={loading !== false || undefined}
-      // Comfortable, a card on the chrome: rounded, outlined by the raised
-      // hairline, and clipping its content to its corners. Compact, part of
+      // A card on the chrome, clipping its content to its corners, drawn by
+      // the pane tokens: comfortable, rounded and raised; Compact, part of
       // one flat surface whose seams the dividers draw.
       className={cn(
         "isolate min-h-0 min-w-0 gap-0 overflow-hidden rounded-(--leika-pane-radius) py-0 ring-0",
-        placed && !compact && "shadow-(--leika-shadow-raised)",
+        placed && "shadow-(--leika-pane-shadow)",
       )}
       style={{
         ...box,

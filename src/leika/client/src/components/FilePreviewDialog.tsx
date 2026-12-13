@@ -34,7 +34,7 @@ import {
 } from "./markdownDocument";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { MediaPreview, PreviewCorner } from "./MediaPreview";
-import { usePreviewContents, usePreviewFullscreen } from "./previewFlags";
+import { usePreviewContents } from "./previewFlags";
 import { usePreviewMarkdown } from "./usePreviewMarkdown";
 
 const MIB = 1024 * 1024;
@@ -43,8 +43,8 @@ const RELOAD_GIVE_UP_MS = 10_000;
 /** How often an open preview asks whether its file changed. Asking from the
  * browser means a closed or crashed tab simply stops. */
 const WATCH_INTERVAL_MS = 1000;
-/** Writing and a page take the window's height, the frame filling what the
- * title leaves; a PDF or card gets a shorter fixed frame. */
+/** Every file takes the window's height, the frame filling what the title
+ * leaves, so a browser's PDF viewer has as much room as writing. */
 const READING_HEIGHT = "calc(100dvh - 2rem)";
 const DOCUMENT_WIDTH = "min(72rem, calc(100vw - 2rem))";
 
@@ -308,7 +308,6 @@ function FilePreviewDialog({
   const memoryKey = previewMemoryKey(preview);
   /** Read out of the file: writing, or a page's source. */
   const textual = kind === "markdown" || kind === "prose" || kind === "html";
-  const [fullscreen] = usePreviewFullscreen(memoryKey);
   const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
@@ -463,7 +462,7 @@ function FilePreviewDialog({
       title={preview.filename}
       rememberAs={memoryKey}
       width={DOCUMENT_WIDTH}
-      height={textual ? READING_HEIGHT : undefined}
+      height={READING_HEIGHT}
       // In place from the first paint, disabled until the complete file has
       // arrived.
       corners={
@@ -515,9 +514,8 @@ function FilePreviewDialog({
         className={cn(
           // `min-h-0` lets the frame scroll; `overscroll-contain` keeps the
           // end of the document from scrolling whatever is behind it.
-          "isolate min-h-0 overflow-auto overscroll-contain bg-popover",
-          fullscreen || textual ? "h-full" : "h-[70dvh]",
-          // A page or PDF scrolls itself and fills the outline; writing
+          "isolate h-full min-h-0 overflow-auto overscroll-contain bg-popover",
+          // A page or PDF scrolls itself and fills the pane; writing
           // keeps a gutter each side, so a scrollbar never shifts it.
           kind !== "html" &&
             kind !== "pdf" &&

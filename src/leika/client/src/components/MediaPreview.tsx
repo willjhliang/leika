@@ -118,8 +118,10 @@ export function MediaPreview({
           // the popup's width: an `auto` one grows to the widest content's
           // min-content, an unbroken line or the untruncated title. A
           // container, so a document can ask for room beside it. The title
-          // row sits as far above the outline as below the popup's top.
-          "isolate @container/preview grid-cols-[minmax(0,1fr)] gap-2 transition-none",
+          // row sits as far above the body as below the popup's top. The
+          // popup is the chrome, as the workspace is, so the body is a pane
+          // on it.
+          "isolate @container/preview grid-cols-[minmax(0,1fr)] gap-2 panel-surface-background transition-none",
           fullscreen
             ? "top-0 left-0 h-dvh max-w-none translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none shadow-none sm:max-w-none"
             : cn(
@@ -165,14 +167,13 @@ export function MediaPreview({
           </DialogPrimitive.Close>
         </div>
         {/* A plain block: full-window it gives the media and frame a height
-            to fill, where a grid sized its row to the media. Outlined as a
-            folder's rows are, apart from the title row, with its contents
-            clipped to the outline's corners; clipped rather than hidden, so
-            media taller than the window still scrolls the popup. */}
+            to fill, where a grid sized its row to the media. Drawn as a pane
+            is, with its contents clipped to its corners; clipped rather than
+            hidden, so media taller than the window still scrolls the popup. */}
         <div
           data-slot="preview-body"
           className={cn(
-            "overflow-clip rounded-(--leika-pane-radius) border border-(--leika-hairline)",
+            "overflow-clip rounded-(--leika-pane-radius) panel-surface-card shadow-(--leika-pane-shadow)",
             fullscreen && "h-full",
           )}
         >

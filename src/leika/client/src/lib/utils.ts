@@ -1,12 +1,16 @@
 import { clsx, type ClassValue } from "clsx";
 import { createElement, type ComponentProps, type ElementType } from "react";
-import { extendTailwindMerge } from "tailwind-merge";
+import { extendTailwindMerge, validators } from "tailwind-merge";
 
 /** Tailwind's merge, told that `field-edge` is a border color, so a caller's
- * `border-black/50` replaces it rather than losing to it. */
-const twMerge = extendTailwindMerge({
+ * `border-black/50` replaces it rather than losing to it, and that
+ * `panel-surface-*` is one surface, so a caller's replaces a primitive's. */
+const twMerge = extendTailwindMerge<"panel-surface">({
   extend: {
-    classGroups: { "border-color": ["field-edge", "field-edge-hover"] },
+    classGroups: {
+      "border-color": ["field-edge", "field-edge-hover"],
+      "panel-surface": [{ "panel-surface": [validators.isAny] }],
+    },
   },
 });
 

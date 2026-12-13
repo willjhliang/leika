@@ -323,7 +323,9 @@ Items marked breaking need call sites updated.
   password page announces why it refused.
 - Previews: a preview's title truncates in one row with its controls, ending
   with Close, evenly spaced between the popup's top and the file or media,
-  which sits in a hairline outline like a folder's;
+  which sits in a pane on the window's background, drawn as the workspace's
+  panes are in either style; every file opens at the window's height, so a
+  PDF has as much room as writing;
   the table of contents shows only where the popup has room;
   links that leave a document open in a new tab; closing with the keyboard
   returns focus to its button; and a preview button opens the right viewer

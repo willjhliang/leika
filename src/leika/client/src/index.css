@@ -161,16 +161,22 @@
   --leika-shadow-floating:
     0 0 0 1px var(--leika-hairline), 0 12px 32px -8px oklch(0 0 0 / 18%),
     0 2px 6px oklch(0 0 0 / 6%);
+  /* A pane is a card on the chrome at the pane radius, raised by this:
+     the workspace's panes, and a preview's body on its popup. */
+  --leika-pane-shadow: var(--leika-shadow-raised);
   /* How far an open dropdown may widen to fit its longest option. */
   --leika-menu-max-width: min(32rem, calc(100vw - 1rem));
 }
 
-/* Compact panes are one surface: no gap between them, no rounding, and
-   shorter pills. Set on the root, so everything that borrows the pane tokens,
-   such as folder outlines and the dock preview, follows it. */
+/* Compact panes are one surface: no gap between them, no rounding or raised
+   edge, and shorter pills. Set on the root, so everything that borrows the
+   pane tokens, such as folder outlines, the dock preview and a preview's
+   body, follows it. */
 [data-leika-style="compact"] {
   --leika-pane-gap: 0px;
   --leika-pane-radius: 0px;
+  /* Tailwind's empty shadow: `none` would void the composed `box-shadow`. */
+  --leika-pane-shadow: 0 0 #0000;
   --leika-header-control: 1.5rem;
 }
 
