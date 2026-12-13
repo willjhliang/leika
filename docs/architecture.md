@@ -99,6 +99,16 @@ the panes, in its own face. Then it applies the queued messages once per
 animation frame, so a burst renders once, or on a 100 ms timer while the tab is
 hidden.
 
+A connection that dies without its close reaching the browser, as a sleeping
+laptop's or a dropped tunnel's does, still looks open there, and a browser can
+neither send nor see WebSocket pings. So the server sends each connection an
+empty frame every 10 seconds, straight to the socket, past the buffers and the
+handlers, and the browser drops a socket that has carried nothing for 30
+seconds and reconnects. It measures that on the wall clock, which runs on
+while the machine sleeps, so a page waking from a longer sleep reconnects at
+once. The 30 seconds let an 8 MiB batch cross a link of about 2 Mbit/s; a
+slower link reconnects in the middle of one.
+
 After a retryable connection loss the browser keeps the displayed page while a
 fresh catalog and page stream replay. Panes whose IDs and sources match keep
 their mounted elements, including local video playback and Viser's iframe, but

@@ -33,7 +33,7 @@ from ._auth import HttpPasswordGuard
 from ._http import HttpRequestHandler
 from ._http_assets import HttpAsset, HttpAssetRegistry
 from ._http_security import HttpRequestPolicy
-from ._message_buffer import AsyncMessageBuffer, MessageWindow
+from ._message_buffer import AsyncMessageBuffer, QueuedMessage
 from ._typescript import protocol_fingerprint
 from ._viser_proxy import VISER_PROXY_PREFIX, ViserProxy
 
@@ -45,6 +45,11 @@ _SERVER_STOP_TIMEOUT_SECONDS = 10.0
 # How long a closing connection waits on the browser at each step of the
 # close; one that has gone silent is then cut off.
 _CLOSE_TIMEOUT_SECONDS = 0.5
+# How often each browser is sent an empty frame. The browser has no other way
+# to tell an idle connection from one that died without a close reaching it,
+# as a sleeping laptop's or a dropped tunnel's does: it reconnects once it has
+# heard nothing for three of these (`SILENCE_LIMIT_MS` in the client).
+_KEEPALIVE_INTERVAL_SECONDS = 10.0
 _INCOMING_MESSAGE_LIMIT_BYTES = 4 * 1024 * 1024
 _INCOMING_MESSAGE_QUEUE_LIMIT = 4
 _MAX_ACTIVE_CONNECTIONS = 128
@@ -447,9 +452,13 @@ class WebsockServer(WebsockMessageHandler):
             with self._client_buffers_lock:
                 self._client_buffers[client_id] = client_buffer
             # Peer close and server stop are siblings of the connection's
-            # work, so neither waits for an otherwise-live connection.
+            # work, so neither waits for an otherwise-live connection. So is
+            # the keepalive, which runs while connect callbacks do.
             await _run_connection_tasks(
-                run_open_connection(), connection.wait_closed(), stop_event.wait()
+                run_open_connection(),
+                _keepalive(connection),
+                connection.wait_closed(),
+                stop_event.wait(),
             )
         except websockets.exceptions.ConnectionClosed:
             pass
@@ -501,7 +510,7 @@ async def _message_producer(
     async with contextlib.aclosing(buffer.window_generator(client_id)) as windows:
         async for window in windows:
             try:
-                await websocket.send(_frame(compressor, window))
+                await websocket.send(_frame(compressor, window.messages))
                 await (await websocket.ping())
                 buffer.mark_messages_sent(client_id, window.last_message_id)
             finally:
@@ -510,9 +519,24 @@ async def _message_producer(
             del window
 
 
-def _frame(compressor: zstandard.ZstdCompressor, window: MessageWindow) -> bytes:
-    payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in window.messages])
+def _frame(compressor: zstandard.ZstdCompressor, messages: Sequence[QueuedMessage]) -> bytes:
+    payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in messages])
     return len(payload).to_bytes(8, "little") + compressor.compress(payload)
+
+
+_KEEPALIVE_FRAME = _frame(zstandard.ZstdCompressor(level=1), ())
+
+
+async def _keepalive(websocket: WebSocketServerProtocol) -> None:
+    """Send an empty frame every keepalive interval until the connection closes.
+
+    It goes straight to the socket, outside the buffers' windows and the
+    handlers' order, so neither a long callback nor a producer awaiting its
+    pong holds it back; only frames already on the link go first.
+    """
+    while True:
+        await asyncio.sleep(_KEEPALIVE_INTERVAL_SECONDS)
+        await websocket.send(_KEEPALIVE_FRAME)
 
 
 async def _message_consumer(

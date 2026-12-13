@@ -182,6 +182,32 @@ def test_peer_close_cancels_blocked_work_and_runs_disconnect(
     assert ("connect callback failed" in capsys.readouterr().err) == blocked.startswith("failing")
 
 
+@pytest.mark.parametrize("blocked", ["handler", "connect callback"])
+def test_keepalives_reach_a_browser_while_python_is_busy_with_it(
+    monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    """An empty frame every keepalive interval tells a browser its connection
+    lives, so one that hears nothing for longer knows it died. Neither a
+    handler nor a connect callback that is still running holds it back."""
+    monkeypatch.setattr(websocket_impl, "_KEEPALIVE_INTERVAL_SECONDS", 0.05)
+    started, cancelled = threading.Event(), threading.Event()
+
+    async def block(*_: object) -> None:
+        await _block(started, cancelled)
+
+    async def on_connect(_: WebsockClientConnection) -> None:
+        if blocked == "connect callback":
+            await block()
+
+    with serving(on_connect=on_connect) as server:
+        server.register_handler(_messages.ClientPingMessage, block)
+        with _connect(server) as websocket:
+            if blocked == "handler":
+                websocket.send(_ping())
+            assert started.wait(2)
+            assert [_decode_frame(websocket.recv(timeout=2)) for _ in range(3)] == [[]] * 3
+
+
 def test_server_stop_cancels_a_blocked_disconnect_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

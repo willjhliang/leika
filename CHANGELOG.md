@@ -477,6 +477,11 @@ Items marked breaking need call sites updated.
 - Server: `stop()` returns within about a second when a viewer's connection
   has gone silent (a dropped tunnel, a sleeping laptop), rather than raising
   after 10 seconds.
+- Reconnecting: a page comes back by itself after its laptop sleeps or its
+  tunnel drops, rather than showing a dead connection as connected until
+  reloaded. The server sends each browser a keepalive every 10 seconds, and a
+  page that hears nothing for 30 seconds reconnects, at once on waking from a
+  longer sleep.
 - Dropdowns and popovers close on a click over an embedded scene.
 - Markdown: an image inside the label of an unfinished image, as in
   `![a ![b](c.png)](`, now shows its local file.

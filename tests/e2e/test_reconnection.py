@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import select
+import socket
+import socketserver
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
 import pytest
 from playwright.sync_api import expect
 
@@ -36,6 +43,48 @@ RECORD_SOCKETS = """(() => {
         }
     };
 })();"""
+
+
+@contextmanager
+def sleepable_link(port: int) -> Iterator[tuple[str, Callable[[], None]]]:
+    """A URL relaying to `port`, and a function that cuts what it relays as a
+    laptop's sleep does: the server's end closes, as the server's pings drop a
+    peer that stopped answering, and the browser's end stays open but carries
+    nothing, since that close never reached the sleeping laptop. Connections
+    made afterwards relay normally."""
+    stop = threading.Event()
+    cuts: list[threading.Event] = []
+
+    class Relay(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            cut = threading.Event()
+            cuts.append(cut)
+            with socket.create_connection(("127.0.0.1", port)) as remote:
+                while not cut.is_set() and not stop.is_set():
+                    readable, _, _ = select.select((self.request, remote), (), (), 0.05)
+                    for source in readable:
+                        data = source.recv(65536)
+                        if not data:
+                            return
+                        (remote if source is self.request else self.request).sendall(data)
+            stop.wait()
+
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+
+    def sleep() -> None:
+        for cut in cuts:
+            cut.set()
+
+    with Server(("127.0.0.1", 0), Relay) as relay:
+        thread = threading.Thread(target=relay.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{relay.server_address[1]}", sleep
+        finally:
+            stop.set()
+            relay.shutdown()
+            thread.join(2)
 
 
 def return_to_view(page, server, background: bool) -> None:
@@ -109,6 +158,38 @@ def test_a_replaced_socket_cannot_disturb_its_successor(leika_server, page):
     expect(page.locator(MARK)).to_have_attribute("aria-label", mark_name("Connected"))
     assert page.evaluate("() => window.connectionTestSockets.length") == 2
     set_slider(page, slider, "Recovered gain")
+
+
+@pytest.mark.parametrize("lid_closed", [False, True])
+def test_a_connection_that_died_while_the_machine_slept_is_replaced_on_waking(
+    leika_server, page, lid_closed
+):
+    """A sleeping laptop misses the server's close, so on waking its socket
+    looks open but carries nothing. The page replaces it at once, or once it
+    shows again if the closed lid hid it, rather than wait for a reload."""
+    server = leika_server
+    slider = server.gui.add_slider("Gain", 0.5, min=0.0, max=1.0, step=0.1)
+    # The page's clock, so the sleep can pass in an instant.
+    page.clock.install()
+    with sleepable_link(server.port) as (url, sleep):
+        open_leika(page, url)
+        if lid_closed:
+            set_visibility(page, "hidden")
+        sleep()
+        wait_until(lambda: not server.clients)
+        slider.value = 0.2
+        # Timers fire once, overdue, as on waking.
+        page.clock.fast_forward("05:00")
+        if lid_closed:
+            # The dead socket goes at once; its successor waits for the page
+            # to show.
+            expect(page.locator(MARK)).to_have_attribute("aria-label", mark_name("Inactive"))
+            set_visibility(page, "visible")
+        expect(find_gui_input(page, "Gain")).to_have_value("0.2")
+        expect(page.locator(MARK)).to_have_attribute("aria-label", mark_name("Connected"))
+        expect(page.locator(READY)).to_be_visible()
+        assert len(server.clients) == 1
+        set_slider(page, slider, "Gain")
 
 
 @pytest.mark.parametrize("phone", [False, True])

@@ -16,6 +16,13 @@ import { LEIKA_PROTOCOL, type Message } from "./WebsocketMessages";
 const RETRY_INTERVAL_MS = 1000;
 /** A tunneled port can accept a connection that never opens. */
 const OPEN_TIMEOUT_MS = 5000;
+/** The server frames at least every 10 seconds (its keepalive), so a socket
+ * silent this long died without its close reaching this browser, as when the
+ * machine slept or a tunnel dropped. Long enough for a full frame to cross a
+ * slow link. */
+const SILENCE_LIMIT_MS = 30_000;
+/** How often an open socket's silence is checked. */
+const SILENCE_CHECK_MS = 1000;
 /** How often a watched connection is pinged and reported on. */
 const STATS_INTERVAL_MS = 1000;
 /** Round trips kept for the median: half a minute's worth. */
@@ -56,10 +63,10 @@ const zstd = new ZSTDDecoder();
 const zstdReady = zstd.init();
 
 /** Own the viewer's websocket until the returned function closes it: connect
- * once the page's typeface is ready, retry while the page is visible, decode
- * frames, apply their messages (each frame's at once while a page replays,
- * then once per animation frame), and measure the connection while someone
- * watches. */
+ * once the page's typeface is ready, retry while the page is visible, replace
+ * a socket that has gone silent, decode frames, apply their messages (each
+ * frame's at once while a page replays, then once per animation frame), and
+ * measure the connection while someone watches. */
 export function connectViewer(viewer: ViewerContextContents): () => void {
   const { server, useGui, guiActions, useViewport, viewportActions, mutable } =
     viewer;
@@ -77,6 +84,9 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   let connected = false;
   let retryAllowed = true;
   let retryTimer: ReturnType<typeof setInterval> | null = null;
+  // On the wall clock, which runs on while the machine sleeps; timers and
+  // `performance.now()` may not.
+  let lastFrameMs = 0;
   let requestedPageId: string | null = null;
   let pageGeneration = 0;
   // Counted for the life of the page, across reconnects.
@@ -149,11 +159,26 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
 
   const disconnected = (retry: boolean, error: string | null) => {
     connected = false;
+    counters.connectedSinceMs = null;
     retryAllowed = retry;
     resetConnection(active && retry);
     mutable.current.sendMessage = warnDisconnectedSend;
     useGui.set({ connectionError: error });
     updateRetries();
+  };
+
+  /** Close the socket without awaiting its close event, which its handlers
+   * then ignore: a peer that has gone holds a close handshake for a minute. */
+  const dropSocket = () => {
+    const dropped = socket;
+    socket = null;
+    dropped?.close();
+  };
+
+  const dropSilentSocket = () => {
+    if (!connected || Date.now() - lastFrameMs < SILENCE_LIMIT_MS) return;
+    dropSocket();
+    disconnected(true, null);
   };
 
   /** A sender belongs to one socket: work still holding it after a
@@ -186,6 +211,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
       counters.connectedSinceMs = performance.now();
       counters.reconnects = opened;
       opened += 1;
+      lastFrameMs = Date.now();
       connected = true;
       retryAllowed = true;
       resetConnection(true);
@@ -197,6 +223,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     ws.onmessage = (event: MessageEvent<ArrayBuffer>) => {
       if (ws !== socket) return;
       const receivedMs = performance.now();
+      lastFrameMs = Date.now();
       counters.bytesReceived += event.data.byteLength;
       const messages = decodeHybridMessage(event.data, zstd);
       counters.messagesReceived += messages.length;
@@ -209,6 +236,8 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
             counters.roundTripsMs.shift();
         }
       }
+      // A keepalive's frame is empty, and a pong's applies nothing.
+      if (queue.length === 0) return;
       if (!isViewportPageReady(useViewport.get())) return drain();
       if (drainFrame !== null) return;
       drainFrame = requestAnimationFrame(drain);
@@ -219,7 +248,6 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
       clearTimeout(timeout);
       if (ws !== socket) return;
       socket = null;
-      counters.connectedSinceMs = null;
       // 1002: the server refused this bundle's protocol.
       if (event.code !== 1002)
         return disconnected(true, useGui.get().connectionError);
@@ -278,20 +306,26 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   const unsubscribeStats = connectionStats.store.subscribe(updateWatching);
   updateWatching();
 
+  // After a sleep the check's overdue tick, or the page showing again, finds
+  // the socket silent since before it, and replaces it at once.
+  const silenceTimer = setInterval(dropSilentSocket, SILENCE_CHECK_MS);
+  const onVisibilityChange = () => {
+    dropSilentSocket();
+    updateRetries();
+  };
   void Promise.all([zstdReady, fontReady]).then(() => {
     if (!active) return;
-    document.addEventListener("visibilitychange", updateRetries);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     updateRetries();
   });
   return () => {
     active = false;
-    document.removeEventListener("visibilitychange", updateRetries);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    clearInterval(silenceTimer);
     if (statsTimer !== null) clearInterval(statsTimer);
     unsubscribePages();
     unsubscribeStats();
-    const closing = socket;
-    socket = null;
-    closing?.close();
+    dropSocket();
     connectionStats.forget();
     disconnected(false, null);
   };
