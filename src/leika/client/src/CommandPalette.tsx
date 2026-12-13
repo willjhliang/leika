@@ -9,7 +9,6 @@ import {
   type KeyModifier,
   useHotkeys,
 } from "./commandHotkeys";
-import { useSelectedPageCommands } from "./ControlPanel/GuiState";
 import { HoverScrollText } from "./components/HoverScrollText";
 import {
   Command,
@@ -21,8 +20,8 @@ import {
   CommandList,
   CommandShortcut,
 } from "./components/ui/command";
+import { usePaletteCommands } from "./paletteCommands";
 import { isMac } from "./utils/platform";
-import { useViewer } from "./ViewerContext";
 
 /** Modifier keycaps: symbols on a Mac, names elsewhere. */
 const KEYCAPS: Record<string, string> = isMac
@@ -36,15 +35,14 @@ const keycaps = (key: HotkeyKey, modifier: KeyModifier) =>
 const filterCommand = (_id: string, search: string, keywords?: string[]) =>
   defaultFilter(keywords?.join(" ") ?? "", search);
 
-/** The selected page's commands: searchable in a palette, and bound to their
- * hotkeys. */
+/** The command palette: what `usePaletteCommands` offers, searchable in a
+ * dialog and bound to their hotkeys. */
 export function CommandPalette() {
-  const viewer = useViewer();
-  const commands = useSelectedPageCommands();
+  const commands = usePaletteCommands();
   const opened = commandPalette.useOpen();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const hasCommands = Object.keys(commands).length > 0;
+  const hasCommands = commands.length > 0;
 
   useEffect(() => {
     if (!opened) return;
@@ -56,24 +54,22 @@ export function CommandPalette() {
     if (!hasCommands && opened) commandPalette.close();
   }, [hasCommands, opened]);
 
-  const hotkeys = useMemo((): HotkeyBinding[] => {
-    if (!hasCommands) return [];
-    const trigger = (uuid: string) => () =>
-      viewer.mutable.current.sendMessage({
-        type: "CommandTriggerMessage",
-        uuid,
-      });
-    return [
-      ["mod+k", commandPalette.open],
-      ["mod+shift+p", commandPalette.open],
-      ...Object.values(commands)
-        .filter(({ props }) => props.hotkey !== null && !props.disabled)
-        .map(({ uuid, props }): HotkeyBinding => [
-          commandHotkey(props.hotkey!, props.modifier),
-          trigger(uuid),
-        ]),
-    ];
-  }, [commands, hasCommands, viewer]);
+  const hotkeys = useMemo(
+    (): HotkeyBinding[] =>
+      hasCommands
+        ? [
+            ["mod+k", commandPalette.open],
+            ["mod+shift+p", commandPalette.open],
+            ...commands
+              .filter(({ props }) => props.hotkey !== null && !props.disabled)
+              .map(({ props, run }): HotkeyBinding => [
+                commandHotkey(props.hotkey!, props.modifier),
+                run,
+              ]),
+          ]
+        : [],
+    [commands, hasCommands],
+  );
   useHotkeys(hotkeys);
 
   if (!hasCommands) return null;
@@ -84,7 +80,7 @@ export function CommandPalette() {
         if (!open) commandPalette.close();
       }}
       title="Commands"
-      description="Search for a registered Leika command."
+      description="Search for a command to run."
     >
       <Command
         data-leika-command-palette
@@ -99,26 +95,28 @@ export function CommandPalette() {
           placeholder="Search commands…"
           onValueChange={setQuery}
         />
-        <CommandList id="leika-command-list" data-leika-command-list>
+        <CommandList
+          id="leika-command-list"
+          label="Commands"
+          data-leika-command-list
+        >
           <CommandEmpty>No commands found.</CommandEmpty>
-          {/* The group insets the items from the popup's edges, and its
-              heading spaces the list from the search box. */}
-          <CommandGroup heading="Commands">
-            {Object.values(commands).map(({ uuid, props }) => (
+          {/* The group's padding, with the search box's own, keeps the items
+              as far from the search box and the popup's edges as the search
+              box is from them. */}
+          <CommandGroup>
+            {commands.map(({ id, props, run }) => (
               <CommandItem
-                key={uuid}
-                id={"leika-command-" + uuid}
-                value={uuid}
+                key={id}
+                id={"leika-command-" + id}
+                value={id}
                 keywords={[props.label, props.description ?? ""]}
                 data-leika-command-action
                 disabled={props.disabled}
                 onSelect={() => {
                   if (props.disabled) return;
                   commandPalette.close();
-                  viewer.mutable.current.sendMessage({
-                    type: "CommandTriggerMessage",
-                    uuid,
-                  });
+                  run();
                 }}
               >
                 {props._icon_html && (

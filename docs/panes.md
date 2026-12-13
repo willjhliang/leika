@@ -97,7 +97,9 @@ grid.add_plotly(figure, pane_id="signal", title="Signal")
 ```
 
 These place panes only the first time; after that the viewer's saved
-arrangement wins.
+arrangement wins. Reset panes, in the command palette (⌘K or Ctrl+K), returns
+the selected page's panes to where Python placed them and restores a zoomed
+pane, in that browser alone.
 
 A pane's title, in a pill, and a round zoom button sit over the top of its
 content; an untitled pane, such as an `add_pane` slot, has a round grip in

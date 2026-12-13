@@ -36,6 +36,10 @@ Items marked breaking need call sites updated.
   keeps its renderer, so a Viser scene or a video keeps its state.
 - Workspace: zoom fills the page with one pane from its zoom button, a
   double-click on its title pill or ⌘E/Ctrl+E, and Escape restores the layout.
+- Workspace: Reset panes, in the command palette, returns the selected page's
+  panes to where Python placed them and restores a zoomed pane, in that
+  browser alone. The palette, its header button and ⌘K/Ctrl+K are there
+  whenever the page shows a pane, with or without commands of its own.
 - Dropdowns: `GuiDropdownHandle.on_open()` runs a callback when a viewer opens
   the menu, so it can refresh `options`; `remove_open_callback()` removes it.
 - Remote access: with `allowed_hosts=None`, `Server()` reads host names to
@@ -192,8 +196,9 @@ Items marked breaking need call sites updated.
   shows the card offering its download; show media in a pane or with
   `add_image()`, or send it with `add_download_button()`.
 - Command palette: it opens from a button in the panel header rather than
-  from Settings, opens and closes without animation, and its search ranks
-  commands with cmdk's built-in matching.
+  from Settings, opens and closes without animation, its search ranks
+  commands with cmdk's built-in matching, and no "Commands" heading sits over
+  its list.
 - Control panel: it opens in its configured placement, with the saved
   arrangement and theme, from the first frame rather than moving into place
   once the connection opens. A reconnect keeps its controls and page menu on

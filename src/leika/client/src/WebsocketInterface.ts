@@ -129,7 +129,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
       viewportActions.reconnect();
     } else {
       guiActions.resetGui();
-      viewportActions.resetPanes();
+      viewportActions.clearPages();
     }
     mutable.current.downloads.reset();
     mutable.current.uploads.reset(

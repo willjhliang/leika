@@ -11,16 +11,13 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { cn } from "../lib/utils";
+import { usePaletteCommands } from "../paletteCommands";
 import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import { isMac } from "../utils/platform";
 import { useViewer } from "../ViewerContext";
 import GeneratedGuiContainer from "./Generated";
 import { HEADER_CONTROL_CLASS, SHELL_FOCUS_RING } from "./headerControl";
-import {
-  pageGuiRoot,
-  selectedPageGuiRoot,
-  useSelectedPageCommands,
-} from "./GuiState";
+import { pageGuiRoot, selectedPageGuiRoot } from "./GuiState";
 import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
 /** Every page's generated GUI, with only the selected page's shown. The
@@ -137,7 +134,7 @@ export const PanelHeader = React.memo(function PanelHeader({
   };
   children?: React.ReactNode;
 }) {
-  const hasCommands = Object.keys(useSelectedPageCommands()).length > 0;
+  const hasCommands = usePaletteCommands().length > 0;
   return (
     <div
       className="flex min-w-0 flex-1 items-center gap-2 self-stretch"

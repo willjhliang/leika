@@ -52,7 +52,7 @@ export function CommandInput({
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+    <div data-slot="command-input-wrapper" className="p-1">
       <InputGroup className="h-8! rounded-[calc(var(--leika-panel-radius)-var(--spacing)*2)] border-transparent bg-(--leika-well) hover:border-transparent *:data-[slot=input-group-addon]:pl-2!">
         <CommandPrimitive.Input
           data-slot="command-input"
@@ -94,7 +94,7 @@ export const CommandEmpty = slotted(
 export const CommandGroup = slotted(
   CommandPrimitive.Group,
   "command-group",
-  "overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground",
+  "overflow-hidden p-1 text-foreground",
 );
 
 export function CommandItem({

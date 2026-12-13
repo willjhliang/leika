@@ -156,6 +156,12 @@ export function zoomedViewportPaneId(state: ViewportState): string | null {
   return paneId !== undefined && hasPane(page!.layout, paneId) ? paneId : null;
 }
 
+/** Whether the displayed page lays out a pane. The page a switch or reconnect
+ * keeps on screen counts, so what offers to reset the panes does not blink
+ * out while the next page streams. */
+export const showsViewportPanes = (state: ViewportState): boolean =>
+  (displayedViewportPage(state)?.layout.root ?? null) !== null;
+
 export const viewportLayoutStorageKey = (
   serverUrl: string,
   workspaceId: string,
@@ -225,6 +231,14 @@ export function createViewportState(
   let preferredPageId: string | null = null;
   /** The pane IDs of the active page's latest snapshot in this stream. */
   let snapshot: Set<string> | null = null;
+  /** The active page's pane declarations in this stream, in the order they
+   * came, which is the order the server created the panes in. */
+  const declarations = new Map<string, ViewportPaneMessage>();
+  /** Forget the active page's stream: its panes are about to start over. */
+  const forgetStream = () => {
+    snapshot = null;
+    declarations.clear();
+  };
 
   // Storage can be unavailable or full: persisted state is best-effort, and
   // the session keeps working in memory.
@@ -264,6 +278,23 @@ export function createViewportState(
     return sameLayout(next, layout) ? layout : next;
   };
 
+  /** `layout` with `paneId`, absent from it, where its declaration says, or
+   * without one right of the last pane. */
+  const placeDeclared = (
+    layout: Layout,
+    paneId: string,
+    declared?: ViewportPaneMessage,
+  ): Layout => {
+    const relativeTo = declared?.relative_to ?? null;
+    const placed = placePane(
+      layout,
+      paneId,
+      relativeTo,
+      declared?.placement ?? "right",
+    );
+    return equalizePanes(placed, [...(declared?.equalize_group ?? []), paneId]);
+  };
+
   /** `page`'s layout with `paneId` hidden, or shown: in place, at its saved
    * place, else where its declaration says. */
   const showPane = (
@@ -278,14 +309,22 @@ export function createViewportState(
     // browser before its panes do, so a saved place wins.
     const saved = readLayout(page.pageId);
     if (hasPane(saved, paneId)) return saved;
-    const relativeTo = declared?.relative_to ?? null;
-    const placed = placePane(
-      page.layout,
-      paneId,
-      relativeTo,
-      declared?.placement ?? "right",
-    );
-    return equalizePanes(placed, [...(declared?.equalize_group ?? []), paneId]);
+    return placeDeclared(page.layout, paneId, declared);
+  };
+
+  /** The active page's `panes` as a browser without a saved arrangement lays
+   * them out from the server's replay: each pane created visible where its
+   * declaration says, in creation order, then any other visible pane right of
+   * the last, as the update that shows it does; hidden panes leave. */
+  const declaredLayout = (panes: Record<string, ViewportPane>): Layout => {
+    let layout = EMPTY_LAYOUT;
+    for (const [paneId, declared] of declarations)
+      if (declared.props.visible)
+        layout = placeDeclared(layout, paneId, declared);
+    for (const [paneId, pane] of Object.entries(panes))
+      if (pane.props.visible && !hasPane(layout, paneId))
+        layout = placeDeclared(layout, paneId);
+    return reconcile(layout, panes);
   };
 
   /** Store a page, dropping its zoom once the zoomed pane leaves the layout. */
@@ -324,7 +363,7 @@ export function createViewportState(
     const pages = Object.create(null) as Record<string, ViewportPageState>;
     for (const [pageId, page] of Object.entries(state.pages))
       pages[pageId] = { ...page, panes: paneRecord() };
-    snapshot = null;
+    forgetStream();
     store.set({
       pages,
       stream: null,
@@ -334,15 +373,16 @@ export function createViewportState(
   };
 
   const clearPages = (): void => {
-    snapshot = null;
+    forgetStream();
     store.set(initialState(store.get().interactionEpoch + 1));
   };
 
   return {
     store,
     actions: {
-      /** Clear pane contents for a new connection; layouts stay. */
-      resetPanes: clearPages,
+      /** Clear the pages and their panes for a new connection; saved layouts
+       * stay. */
+      clearPages,
 
       /** Retain the displayed page and the page catalog while a connection
        * replays them. */
@@ -374,7 +414,7 @@ export function createViewportState(
 
       addPage: (pageId: string, name: string, isDefault: boolean) => {
         const state = store.get();
-        if (state.activePageId === pageId) snapshot = null;
+        if (state.activePageId === pageId) forgetStream();
         const layout = readLayout(pageId);
         store.set({
           pages: {
@@ -516,6 +556,7 @@ export function createViewportState(
         // layout lacks goes right of the last pane.
         const declared =
           message.type === "ViewportPaneMessage" ? message : undefined;
+        if (declared !== undefined) declarations.set(paneId, declared);
         const layout = showPane(page, paneId, pane.props.visible, declared);
         replacePage({ ...page, panes, layout: reconcile(layout, panes) });
       },
@@ -592,6 +633,7 @@ export function createViewportState(
         const panes = paneRecord(page.panes);
         delete panes[paneId];
         snapshot?.delete(paneId);
+        declarations.delete(paneId);
         const layout = reconcile(removePane(page.layout, paneId), panes);
         replacePage({ ...page, panes, layout });
       },
@@ -604,7 +646,10 @@ export function createViewportState(
         snapshot = ids;
         const panes = paneRecord(page.panes);
         for (const paneId of Object.keys(panes))
-          if (!ids.has(paneId)) delete panes[paneId];
+          if (!ids.has(paneId)) {
+            delete panes[paneId];
+            declarations.delete(paneId);
+          }
         const layout = reconcile(page.layout, panes);
         // A new page's empty first snapshot precedes its panes: keep the saved
         // arrangement for them. Later snapshots prune it after real removals.
@@ -621,6 +666,25 @@ export function createViewportState(
         if (sameLayout(layout, page.layout)) return;
         save(layoutKey(page.pageId), JSON.stringify(layout));
         replacePage({ ...page, layout });
+      },
+
+      /** Return the ready active page's panes to where a browser without a
+       * saved arrangement would put them, save that in place of the viewer's
+       * arrangement, and restore a zoomed pane. */
+      resetLayout: () => {
+        const state = store.get();
+        if (!isViewportPageReady(state)) return;
+        const page = state.pages[state.activePageId!];
+        const layout = declaredLayout(page.panes);
+        save(layoutKey(page.pageId), JSON.stringify(layout));
+        // A new epoch cancels any gesture in flight, as zoom's does.
+        store.set({
+          pages: sameLayout(layout, page.layout)
+            ? state.pages
+            : { ...state.pages, [page.pageId]: { ...page, layout } },
+          zoomedPanes: withZoom(state.zoomedPanes, page.pageId, null),
+          interactionEpoch: state.interactionEpoch + 1,
+        });
       },
 
       /** Zoom a pane of the ready active page, or restore it with `null`. */

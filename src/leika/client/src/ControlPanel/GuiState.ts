@@ -458,8 +458,9 @@ export function pageCommands(
   );
 }
 
-/** The selected page's commands: what the palette lists and the hotkeys
- * trigger. The same object until the commands or the page change. */
+/** The selected page's commands, which the palette lists before Leika's own
+ * and whose hotkeys it binds. The same object until the commands or the page
+ * change. */
 export function useSelectedPageCommands(): GuiState["commands"] {
   const viewer = useViewer();
   const root = viewer.useViewport(selectedPageGuiRoot);

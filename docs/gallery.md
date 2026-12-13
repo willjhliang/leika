@@ -46,8 +46,8 @@ Clicking the mark shows what this browser measures of its connection.
 
 After the mark comes the selected page's name, a menu of the pages when there
 are several. At the far end are a command palette button, while the page has
-commands (⌘K or Ctrl+K), and the settings button. Each browser keeps its
-settings per address rather than per workspace:
+commands or shows a pane (⌘K or Ctrl+K), and the settings button. Each
+browser keeps its settings per address rather than per workspace:
 
 - Theme: Auto, Light or Dark
 - Style: Comfortable or Compact

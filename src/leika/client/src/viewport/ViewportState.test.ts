@@ -8,10 +8,12 @@ import {
   displayedViewportPane,
   isViewportPageReady,
   paneNames,
+  showsViewportPanes,
   type ViewportPageState,
   type ViewportPane,
   type ViewportPaneCreateMessage,
   type ViewportSession,
+  type ViewportState,
   viewportLayoutStorageKey,
   zoomedViewportPaneId,
 } from "./ViewportState";
@@ -48,6 +50,24 @@ const image = (
     fit: "fit",
     ...props,
   },
+});
+
+/** Pane `paneId`'s declaration: at `placement` of `relativeTo`, dividing its
+ * share equally with `equalize`. */
+const declare = (
+  paneId: string,
+  placement: Message<"ViewportPaneMessage">["placement"] = "right",
+  relativeTo: string | null = null,
+  equalize: string[] = [],
+  visible = true,
+): Message<"ViewportPaneMessage"> => ({
+  type: "ViewportPaneMessage",
+  page_id: MAIN,
+  pane_id: paneId,
+  placement,
+  relative_to: relativeTo,
+  equalize_group: equalize,
+  props: { title: paneId, visible, loading: false },
 });
 
 /** A workspace whose finished catalog lists `pageIds`. */
@@ -612,4 +632,85 @@ describe("pane zoom", () => {
       }
     },
   );
+});
+
+describe("layout reset", () => {
+  const layout = (state: () => ViewportState, pageId = MAIN) =>
+    state().pages[pageId].layout;
+
+  it("returns the panes to where a browser without a saved arrangement puts them", () => {
+    const storage = memoryStorage();
+    const { actions, state } = openPages([MAIN], storage);
+    const declared = [
+      declare("a"),
+      declare("b", "bottom", "a"),
+      declare("c", "right", "b", ["b"]),
+    ];
+    stream(actions, MAIN, 1, [], false);
+    for (const message of declared) actions.addPane(message);
+    actions.finishPageStream(MAIN, 1);
+    actions.commitUserLayout(dropPane(layout(state), "a", "c", "center"));
+    actions.setZoomedPane("b");
+    // Added after the viewer's rearrangement: one beside its anchor there,
+    // and one created hidden, then shown.
+    const added = [
+      declare("d", "left", "c"),
+      declare("e", "right", "d", [], false),
+    ];
+    for (const message of added) actions.addPane(message);
+    actions.updatePane(MAIN, "e", { visible: true });
+
+    // What the server replays to a browser that never saw the page: the
+    // declarations in creation order, then the later update.
+    const fresh = openPages();
+    stream(fresh.actions, MAIN, 1, [], false);
+    for (const message of [...declared, ...added])
+      fresh.actions.addPane(message);
+    fresh.actions.updatePane(MAIN, "e", { visible: true });
+    fresh.actions.finishPageStream(MAIN, 1);
+    expect(layout(state)).not.toEqual(layout(fresh.state));
+
+    const epoch = state().interactionEpoch;
+    actions.resetLayout();
+    expect(layout(state)).toEqual(layout(fresh.state));
+    expect(state().zoomedPanes).toEqual({});
+    expect(state().interactionEpoch).toBe(epoch + 1);
+    // It is the arrangement saved, so a reload keeps it.
+    expect(layout(openPages([MAIN], storage).state)).toEqual(layout(state));
+  });
+
+  it("is offered while the page on screen shows a pane", () => {
+    const { actions, state } = openPages([MAIN, "empty"]);
+    expect(showsViewportPanes(state())).toBe(false);
+    stream(actions, MAIN, 1, ["a"]);
+    expect(showsViewportPanes(state())).toBe(true);
+    // The page switched from stays on screen until the next one is ready.
+    actions.setActivePage("empty");
+    stream(actions, "empty", 2, [], false);
+    expect(showsViewportPanes(state())).toBe(true);
+    actions.finishPageStream("empty", 2);
+    expect(showsViewportPanes(state())).toBe(false);
+  });
+
+  it("resets only the shown page's visible panes, once it is ready", () => {
+    const { actions, state, paneIds } = openPages([MAIN, "analysis"]);
+    stream(actions, MAIN, 1, ["a", "b", "hidden"]);
+    actions.updatePane(MAIN, "hidden", { visible: false });
+    actions.commitUserLayout(dropPane(layout(state), "a", "b", "center"));
+    expect(paneIds()).toEqual(["b", "a"]);
+    actions.resetLayout();
+    expect(paneIds()).toEqual(["a", "b"]);
+
+    actions.setActivePage("analysis");
+    stream(actions, "analysis", 2, ["x", "y"], false);
+    const before = state();
+    actions.resetLayout();
+    expect(state()).toBe(before);
+    actions.finishPageStream("analysis", 2);
+    actions.commitUserLayout(
+      dropPane(layout(state, "analysis"), "x", "y", "center"),
+    );
+    actions.resetLayout();
+    expect(paneIds("analysis")).toEqual(["x", "y"]);
+  });
 });
