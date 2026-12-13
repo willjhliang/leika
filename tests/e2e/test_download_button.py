@@ -42,12 +42,16 @@ def test_a_press_downloads_bytes_or_a_streamed_file_under_its_name(gui, leika_pa
         assert download_info.value.suggested_filename == filename
         assert Path(download_info.value.path()).read_bytes() == expected
 
+    # Pressed from the keyboard, it keeps focus while it is busy.
     later = leika_page.get_by_role("button", name="Export later")
-    later.click()
+    later.focus()
+    leika_page.keyboard.press("Enter")
     expect(later).to_be_disabled()
+    expect(later).to_be_focused()
     with leika_page.expect_download():
         release.set()
     expect(later).to_be_enabled()
+    expect(later).to_be_focused()
 
     leika_page.get_by_role("button", name="Offer").click()
     link = leika_page.locator('[data-slot="toast"] a[download]')

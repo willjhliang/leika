@@ -7,7 +7,14 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import assert_dialog_on_top, box, open_leika, slow_transitions, wait_until
+from .utils import (
+    assert_dialog_on_top,
+    box,
+    open_leika,
+    slow_transitions,
+    wait_for_scheme,
+    wait_until,
+)
 
 PATH = (
     "/mnt/datasets/allegro/episodes/2025-09-14/IMG_20250914_183022_HDR_portrait_edited_edited.npz"
@@ -88,6 +95,29 @@ def test_a_modal_python_closes_plays_its_exit_with_its_controls(leika_server, le
     expect(dialog(page)).to_have_attribute("data-ending-style", "")
     expect(dialog(page).get_by_role("slider")).to_be_visible()
     expect(dialog(page)).to_have_count(0)
+
+
+def test_a_scheme_change_restyles_at_once_and_lets_a_closing_modal_leave(leika_server, leika_page):
+    """A scheme change starts no transitions, but one already running plays
+    out: cut short, a closing modal's exit would never end, leaving its
+    backdrop over the page."""
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference", color_scheme="light")
+    modal = open_modal(leika_server, page)
+    slow_transitions(page, '[data-slot="dialog-content"]', "1s")
+    expect(dialog(page)).to_have_css("opacity", "1")
+    modal.close()
+    expect(dialog(page)).to_have_attribute("data-ending-style", "")
+    page.emulate_media(color_scheme="dark")
+    wait_for_scheme(page, "dark")
+    started = page.evaluate(
+        """() => document.getAnimations()
+            .filter(a => a instanceof CSSTransition && /color/.test(a.transitionProperty))
+            .map(a => a.transitionProperty)"""
+    )
+    assert started == []
+    expect(dialog(page)).to_have_count(0)
+    expect(page.locator('[data-slot="dialog-overlay"]')).to_have_count(0)
 
 
 def test_a_long_modal_scrolls_its_controls_under_a_fixed_title(gui, leika_page):

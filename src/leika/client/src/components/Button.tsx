@@ -129,6 +129,9 @@ export default function ButtonComponent({
           }}
           onBlur={stopHolding}
           disabled={disabled}
+          // Busy is the press's own passing state: the button keeps focus
+          // through it, so a key press or a closed preview carries on from it.
+          focusableWhenDisabled={busy}
         >
           {iconHtml === null ? null : <IconHtml html={iconHtml} />}
           <HoverScrollText>{text}</HoverScrollText>

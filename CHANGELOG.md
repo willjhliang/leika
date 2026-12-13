@@ -131,16 +131,17 @@ Items marked breaking need call sites updated.
   so a viewer's own choice stays. The default `theme=None` leaves each
   viewer's setting as it is; **Auto** follows the OS.
 - Control panel (breaking): the panel docks to the left edge as a full-height
-  sidebar by default, a card like the floating panel:
+  sidebar by default, a card like the floating panel's, inset by the panes'
+  8px gap and raised as they are:
   `configure_theme(control_layout=...)` now defaults to `"left"`, and
   `"floating"` restores the floating window. The panel still floats, docks to
   the left or right edge, and resizes its width from a side edge, by dragging
   or with the arrow keys. A header click collapses it. Docked, it collapses
   into its edge, as dragging its inner edge well past its narrowest also
   does; the pointer resting within 32px of either edge, off a control, slides
-  it in over the canvas from there until the pointer leaves, and a header
-  click on it docks it on that side. Keyboard focus and touch screens get a
-  button on its own edge instead. Floating, it collapses to its header, which
+  the card in over the canvas, to where it would dock on that side, until
+  the pointer leaves, and a header click on it docks it there. Keyboard
+  focus and touch screens get a button on its own edge instead. Floating, it collapses to its header, which
   fades to Leika's mark a second after the pointer leaves unless one of its
   menus is open. The phone's bottom sheet shares the same collapsed state
   and, on a page without controls, shows only its header. Each browser
@@ -511,6 +512,12 @@ Items marked breaking need call sites updated.
 - Previews: a watched file caught empty or partly written while it is
   rewritten in place no longer loses the reader's place; the preview returns
   to it once the file is long enough again.
+- Theme: switching between light and dark while a dialog or popup closes no
+  longer leaves its invisible backdrop over the page, blocking every click;
+  the page still restyles at once.
+- Download and preview buttons keep keyboard focus while they make their
+  file, so a key press, or a preview closed with Escape, carries on from the
+  button rather than from the top of the page.
 
 ## 0.4.0 — 2026-08-19
 

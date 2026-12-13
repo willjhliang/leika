@@ -30,6 +30,8 @@ VIEWPORT_W = 960.0
 VIEWPORT_H = 700.0
 CONTROL_WIDTH_PX = 320.0
 MIN_CONTROL_WIDTH_PX = 220.0
+# A docked or peeking card's margin (DOCKED_INSET_PX in controlPanelLayout.ts).
+DOCKED_INSET = 8.0
 # Clear of both edge zones.
 CANVAS: Point = (480.0, 360.0)
 LEFT_EDGE: Point = (16.0, 300.0)
@@ -77,6 +79,15 @@ def surface(page: Page) -> dict[str, str]:
                 chrome: getComputedStyle(document.body).backgroundColor,
                 card: getComputedStyle(document.documentElement)
                     .getPropertyValue("--card").trim(),
+                // The panes' raised edge, resolved through the same utility.
+                raised: (() => {
+                    const probe = document.createElement("div");
+                    probe.className = "shadow-(--leika-shadow-raised)";
+                    panel.parentElement.append(probe);
+                    const shadow = getComputedStyle(probe).boxShadow;
+                    probe.remove();
+                    return shadow;
+                })(),
             };
         }"""
     )
@@ -84,11 +95,11 @@ def surface(page: Page) -> dict[str, str]:
 
 def assert_docked_paint(page: Page) -> None:
     """Docked, the panel is the card it is floating or peeking, off the window
-    chrome, but flat and square against its edge."""
+    chrome with its rounded corners, raised as the panes beside it are."""
     paint = surface(page)
     assert paint["background"] != paint["chrome"], paint
-    assert paint["shadow"] == "none", paint
-    assert paint["radius"] == "0px", paint
+    assert paint["shadow"] == paint["raised"], paint
+    assert paint["radius"] != "0px", paint
     # What the panel's contents hide things behind is that card.
     assert paint["panelSurface"] == paint["card"], paint
 
@@ -107,17 +118,23 @@ def click_handle(page: Page) -> None:
 
 @pytest.mark.parametrize("side", [None, "left", "right"])
 def test_the_panel_docks_left_by_default_or_where_the_theme_puts_it(side, leika_server, page):
-    """A Rex sidebar: full height, a card on the window's edge, with the
-    canvas beside it. Toasts, anchored bottom-left, clear a panel docked there."""
+    """A Rex sidebar: a full-height card 8px in from the window's edges, the
+    panes' gap, with the canvas beside it. Toasts, anchored bottom-left, clear
+    a panel docked there."""
     open_app(page, leika_server, side)
     docked = box(panel(page))
-    assert docked["x"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX if side == "right" else 0.0)
-    assert docked["y"] == 0.0
+    assert docked["x"] == pytest.approx(
+        VIEWPORT_W - DOCKED_INSET - CONTROL_WIDTH_PX if side == "right" else DOCKED_INSET
+    )
+    assert docked["y"] == DOCKED_INSET
     assert docked["width"] == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
-    assert docked["height"] == pytest.approx(VIEWPORT_H, abs=0.5)
+    assert docked["height"] == pytest.approx(VIEWPORT_H - 2 * DOCKED_INSET, abs=0.5)
+    # The canvas starts past the card and its margin; its own gap then sets
+    # the panes off from the card.
+    taken = CONTROL_WIDTH_PX + DOCKED_INSET
     canvas = box(page.locator("[data-viewport-workspace]"))
-    assert canvas["x"] == pytest.approx(0.0 if side == "right" else CONTROL_WIDTH_PX, abs=0.5)
-    assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX, abs=0.5)
+    assert canvas["x"] == pytest.approx(0.0 if side == "right" else taken, abs=0.5)
+    assert canvas["width"] == pytest.approx(VIEWPORT_W - taken, abs=0.5)
     assert_docked_paint(page)
     # The header row keeps the same margin above it as beside it.
     row = box(panel(page).locator("[data-leika-panel-header]"))
@@ -154,18 +171,20 @@ def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(leika_server
     preview = page.locator('[data-leika-dock-preview="left"]')
     expect(preview).to_be_visible()
     expect(preview).not_to_have_css("border-radius", "0px")
+    slot = box(preview)
     page.mouse.up()
     expect(preview).to_have_count(0)
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
     docked = box(panel(page))
-    assert (docked["x"], docked["y"]) == (0.0, 0.0)
-    assert docked["height"] == pytest.approx(VIEWPORT_H, abs=0.5)
-    assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
+    assert docked == pytest.approx(slot, abs=0.5)
+    assert (docked["x"], docked["y"]) == (DOCKED_INSET, DOCKED_INSET)
+    assert docked["height"] == pytest.approx(VIEWPORT_H - 2 * DOCKED_INSET, abs=0.5)
+    assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX + DOCKED_INSET, abs=0.5)
     assert_docked_paint(page)
     # Escape abandons a drag.
     drag(page, center(handle(page)), CANVAS, RIGHT_EDGE, cancel=True)
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
-    assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX, abs=0.5)
+    assert canvas_x(page) == pytest.approx(CONTROL_WIDTH_PX + DOCKED_INSET, abs=0.5)
 
     # Out onto the canvas it floats again, under the cursor that carried it.
     drag(page, center(handle(page)), (500.0, 250.0), (620.0, 260.0))
@@ -178,7 +197,7 @@ def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(leika_server
     expect(panel(page)).to_have_attribute("data-leika-placement", "right")
     canvas = box(page.locator("[data-viewport-workspace]"))
     assert canvas["x"] == pytest.approx(0.0, abs=0.5)
-    assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX, abs=0.5)
+    assert canvas["width"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX - DOCKED_INSET, abs=0.5)
     # Once the viewer has placed it, the viewer's arrangement wins.
     leika_server.gui.configure_theme(control_layout="left", theme="dark")
     page.wait_for_timeout(400)
@@ -202,7 +221,7 @@ def test_the_side_edges_resize_the_width(leika_server, page):
     grip = center(page.get_by_test_id("control-panel-resize-right"))
     drag(page, grip, (grip[0] + 40.0, grip[1]))
     assert box(panel(page))["width"] == pytest.approx(after["width"] + 40.0, abs=1.0)
-    assert canvas_x(page) == pytest.approx(box(panel(page))["width"], abs=0.5)
+    assert canvas_x(page) == pytest.approx(box(panel(page))["width"] + DOCKED_INSET, abs=0.5)
     grip = center(page.get_by_test_id("control-panel-resize-right"))
     drag(page, grip, (150.0, grip[1]))
     assert box(panel(page))["width"] == pytest.approx(MIN_CONTROL_WIDTH_PX, abs=1.0)
@@ -211,8 +230,9 @@ def test_the_side_edges_resize_the_width(leika_server, page):
     # unless the same drag comes back out or is cancelled; it returns at the
     # width it had.
     grip = center(page.get_by_test_id("control-panel-resize-right"))
+    # The inner edge follows the pointer, past the card's inset.
     drag(page, grip, (60.0, grip[1]), (300.0, grip[1]))
-    assert box(panel(page))["width"] == pytest.approx(300.0, abs=1.0)
+    assert box(panel(page))["width"] == pytest.approx(300.0 - DOCKED_INSET, abs=1.0)
     grip = center(page.get_by_test_id("control-panel-resize-right"))
     drag(page, grip, (60.0, grip[1]), cancel=True)
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
@@ -221,7 +241,7 @@ def test_the_side_edges_resize_the_width(leika_server, page):
     expect(panel(page)).to_be_hidden()
     assert canvas_x(page) == pytest.approx(0.0, abs=0.5)
     expand_docked_panel(page)
-    assert box(panel(page))["width"] == pytest.approx(300.0, abs=1.0)
+    assert box(panel(page))["width"] == pytest.approx(300.0 - DOCKED_INSET, abs=1.0)
 
 
 def test_the_side_edges_resize_from_the_keyboard(leika_server, page):
@@ -257,7 +277,7 @@ def test_the_side_edges_resize_from_the_keyboard(leika_server, page):
     right.focus()
     page.keyboard.press("Shift+ArrowRight")
     wait_until(lambda: width() == before["width"] + 80)
-    assert canvas_x(page) == pytest.approx(width(), abs=0.5)
+    assert canvas_x(page) == pytest.approx(width() + DOCKED_INSET, abs=0.5)
     while width() > MIN_CONTROL_WIDTH_PX:
         page.keyboard.press("ArrowLeft")
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
@@ -349,12 +369,12 @@ def test_a_coarse_pointer_gets_a_wider_resize_edge(leika_server, page):
 def test_a_docked_panel_collapses_into_its_edge_and_peeks_from_it(side, leika_server, page):
     """Docked, a header click collapses the panel out of the window and the
     canvas takes its width. The pointer resting within 32px of that edge
-    slides the panel in over the canvas, as a floating card; leaving lets it
-    go, and a header click docks it again at its width. From the keyboard,
-    focus passes between the header and a button centered on that edge, shown
-    only while focused."""
+    slides the card in over the canvas to where it docks, now floating;
+    leaving lets it go, and a header click docks it again where it is. From
+    the keyboard, focus passes between the header and a button centered on
+    that edge, shown only while focused."""
     open_app(page, leika_server, side)
-    width = box(panel(page))["width"]
+    home = box(panel(page))
     click_handle(page)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
     expect(panel(page)).to_be_hidden()
@@ -372,23 +392,18 @@ def test_a_docked_panel_collapses_into_its_edge_and_peeks_from_it(side, leika_se
     peek_docked_panel(page)
     expect(panel(page)).to_be_visible()
     page.wait_for_timeout(300)
-    card = box(panel(page))
-    inset = card["x"] if side == "left" else VIEWPORT_W - card["x"] - card["width"]
-    assert (inset, card["y"], card["width"]) == pytest.approx((15.0, 15.0, width), abs=0.5)
+    assert box(panel(page)) == pytest.approx(home, abs=0.5)
     assert box(page.locator("[data-viewport-workspace]"))["width"] == pytest.approx(
         VIEWPORT_W, abs=0.5
     )
     expect(button).to_have_css("opacity", "0")
 
-    # Leaving lets it go; a header click on a peek docks it at its width.
+    # Leaving lets it go; a header click on a peek docks it where it is.
     page.mouse.move(*CANVAS)
     expect(panel(page)).not_to_have_attribute("data-leika-peek", side)
     expect(panel(page)).to_be_hidden()
     expand_docked_panel(page)
-    docked = box(panel(page))
-    assert (docked["x"], docked["width"]) == pytest.approx(
-        (0.0 if side == "left" else VIEWPORT_W - width, width), abs=0.5
-    )
+    assert box(panel(page)) == pytest.approx(home, abs=0.5)
 
     page.mouse.move(*CANVAS)
     fold = panel(page).locator("[data-leika-panel-drag-space]")
@@ -426,11 +441,11 @@ def test_a_collapsed_docked_panel_peeks_from_either_edge_and_docks_where_it_peek
     page.wait_for_timeout(300)
     card = box(panel(page))
     assert (VIEWPORT_W - card["x"] - card["width"], card["y"]) == pytest.approx(
-        (15.0, 15.0), abs=0.5
+        (DOCKED_INSET, DOCKED_INSET), abs=0.5
     )
     expand_docked_panel(page, "right")
-    docked = box(panel(page))
-    assert (docked["x"], docked["width"]) == pytest.approx((VIEWPORT_W - width, width), abs=0.5)
+    assert box(panel(page)) == pytest.approx(card, abs=0.5)
+    assert box(panel(page))["width"] == pytest.approx(width, abs=0.5)
     assert_docked_paint(page)
 
 

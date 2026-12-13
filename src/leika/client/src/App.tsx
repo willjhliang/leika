@@ -138,10 +138,13 @@ function useDocumentTheme(
 /** Restyle the page at once rather than animating every transition through
  * the change. Children's layout effects may already have computed the old
  * styles, as on the first render, so the new ones are computed while
- * transitions are off. */
+ * transitions take no time. Zero durations start no transitions but leave
+ * running ones to finish: a popup closing through the change unmounts only
+ * when its fade ends, and a cancelled fade would leave it on the page. */
 function withoutTransitions(change: () => void): void {
   const pause = document.createElement("style");
-  pause.textContent = "*,*::before,*::after{transition:none!important}";
+  pause.textContent =
+    "*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important}";
   document.head.appendChild(pause);
   change();
   void document.body.offsetHeight;

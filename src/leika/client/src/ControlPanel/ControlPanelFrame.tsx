@@ -1,6 +1,6 @@
-// The desktop control panel. Docked to an edge it is part of the window
-// chrome and the canvas gives up its width; dragged out by its header it
-// floats over the canvas. Its side edges resize it, dragged or focused and
+// The desktop control panel, a card. Docked to an edge it sits in an 8px
+// margin there and the canvas gives up that room; dragged out by its header
+// it floats over the canvas. Its side edges resize it, dragged or focused and
 // moved with the arrow keys; a header click collapses it, and a double-click
 // on a floating panel's header sends it home. Docked, it collapses into its
 // edge, as it also does when resized well past its narrowest; the pointer
@@ -20,6 +20,7 @@ import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { ControlPanelContents, PanelHeader } from "./ControlPanel";
 import {
   type ControlPanelLayout,
+  DOCKED_INSET_PX,
   FLOATING_INSET_PX,
   useControlPanel,
 } from "./controlPanelLayout";
@@ -417,14 +418,16 @@ export function ControlPanelFrame() {
   return (
     <>
       {dropEdge !== null && (
-        // Where the panel docks if released here.
+        // Where the panel docks if released here: the docked card's box.
         <div
           aria-hidden="true"
           data-leika-dock-preview={dropEdge}
-          className="pointer-events-none absolute inset-y-(--leika-pane-gap) z-5 rounded-(--leika-pane-radius) bg-foreground/5 ring-1 ring-(--leika-hairline) ring-inset motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150"
+          className="pointer-events-none absolute z-5 rounded-(--leika-panel-radius) bg-foreground/5 ring-1 ring-(--leika-hairline) ring-inset motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150"
           style={{
-            [dropEdge]: "var(--leika-pane-gap)",
-            width: `calc(${layout.width}px - 2 * var(--leika-pane-gap))`,
+            top: DOCKED_INSET_PX,
+            bottom: DOCKED_INSET_PX,
+            [dropEdge]: DOCKED_INSET_PX,
+            width: layout.width,
           }}
         />
       )}
@@ -446,12 +449,15 @@ export function ControlPanelFrame() {
         className={cn(
           // The body row scrolls within the panel's height, and the column
           // shrinks below its contents so long labels truncate. Docked,
-          // floating or peeking, it is a card.
+          // floating or peeking, it is the same card: docked, beside the
+          // panes and raised as they are; otherwise above the canvas.
           "leika-control-panel absolute z-10 grid max-w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] panel-surface-card text-sm text-foreground",
-          (!docked || stowed) && FLOATING_SURFACE,
+          docked && !stowed
+            ? "rounded-(--leika-panel-radius) shadow-(--leika-shadow-raised)"
+            : FLOATING_SURFACE,
           // Stowed, it waits past an edge, invisible but mounted so
           // half-typed values survive; peeking, it slides in over the canvas
-          // as a floating card. Reduced motion fades it instead.
+          // to where it would dock. Reduced motion fades it instead.
           stowed &&
             "transition-[translate,opacity,visibility] duration-200 ease-out",
           stowed &&
@@ -463,28 +469,21 @@ export function ControlPanelFrame() {
             ],
         )}
         style={
-          stowed
+          docked
             ? {
-                top: FLOATING_INSET_PX,
-                bottom: FLOATING_INSET_PX,
-                [peek.side]: FLOATING_INSET_PX,
+                top: DOCKED_INSET_PX,
+                bottom: DOCKED_INSET_PX,
+                [stowed ? peek.side : home]: DOCKED_INSET_PX,
                 width: layout.width,
               }
-            : docked
-              ? {
-                  top: 0,
-                  bottom: 0,
-                  [layout.placement]: 0,
-                  width: layout.width,
-                }
-              : {
-                  // A shrinking window pulls a saved position into view.
-                  right: `clamp(0px, ${layout.right}px, calc(100% - ${layout.width}px))`,
-                  top: floatingTop,
-                  width: layout.width,
-                  // Its body scrolls within the window, under a whole header.
-                  maxHeight: `max(var(--leika-panel-header), calc(100% - ${floatingTop} - ${FLOATING_INSET_PX}px))`,
-                }
+            : {
+                // A shrinking window pulls a saved position into view.
+                right: `clamp(0px, ${layout.right}px, calc(100% - ${layout.width}px))`,
+                top: floatingTop,
+                width: layout.width,
+                // Its body scrolls within the window, under a whole header.
+                maxHeight: `max(var(--leika-panel-header), calc(100% - ${floatingTop} - ${FLOATING_INSET_PX}px))`,
+              }
         }
       >
         <div

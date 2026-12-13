@@ -34,6 +34,9 @@ export interface ControlPanelLayout {
 
 /** The gap a floating panel keeps from the canvas edges it starts against. */
 export const FLOATING_INSET_PX = 15;
+/** The margin around a docked panel's card, the panes' own gap, so its top
+ * and bottom line up with theirs. The canvas's gap sets it off from them. */
+export const DOCKED_INSET_PX = 8;
 
 const configuredLayout = (placement: ControlPlacement): ControlPanelLayout => ({
   placement,
@@ -136,14 +139,14 @@ export function useControlPanel(): ControlPanelSession {
 }
 
 /** The width the canvas gives up to the desktop panel docked expanded at
- * `edge`, else 0. */
+ * `edge`, its card and the margin outside it, else 0. */
 export function useDockedWidth(
   edge: "left" | "right",
   mobile: boolean,
 ): number {
   return useControlPanel().store((layout) =>
     !mobile && layout.placement === edge && !layout.collapsed
-      ? layout.width
+      ? layout.width + DOCKED_INSET_PX
       : 0,
   );
 }
