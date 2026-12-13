@@ -133,7 +133,7 @@ export default function FolderComponent({
           data-leika-section-trigger
           className={cn(
             HEADER_CONTROL_CLASS,
-            "my-1 max-w-full min-w-0 flex-none items-center gap-1.5 px-2.5 py-0 text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
+            "my-1 max-w-full min-w-0 flex-none items-center gap-1.5 px-2.5 py-0 font-normal text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
           )}
         >
           <HoverScrollText>{label}</HoverScrollText>

@@ -47,23 +47,31 @@
   --font-weight-medium: 400;
 }
 
-/* Leika's mark turns while it connects or a page replays, calm at a turn
-   every 1.5s. An iteration is half a turn, after which the bloom looks the
-   same, so a turn that stops as an iteration ends does not jump. */
+/* Leika's mark turns while it connects or a page replays, half a turn a
+   beat: a swing on the strong ease-in-out, then a rest, so it breathes
+   rather than whirs. After half a turn the bloom looks the same, so a turn
+   that stops as a beat ends, at rest, does not jump. The curve is set on the
+   animation, since a keyframe's timing function ignores `var()`. */
 @theme {
-  --animate-mark-turn: mark-turn 750ms linear infinite;
+  --animate-mark-turn: mark-turn 900ms var(--ease-in-out) infinite;
 
   @keyframes mark-turn {
+    from {
+      transform: rotate(0deg);
+    }
+    67%,
     to {
       transform: rotate(180deg);
     }
   }
 }
 
-/* Leika's one motion curve, behind `ease-out`: a strong ease-out, so what
-   opens moves at once and settles gently. */
+/* Leika's motion curves: behind `ease-out`, a strong ease-out, so what opens
+   moves at once and settles gently; behind `ease-in-out`, a strong
+   ease-in-out for what moves in place, as the mark's turn. */
 @theme {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 /* A container this wide, as a file preview's popup, has room for a
@@ -238,10 +246,9 @@
 
   /* The Rex shell keeps Rex's type while the controls keep shadcn's: Geist
      like everything else, at Tailwind's weights, with grayscale smoothing and
-     tabular figures. A pane's title is set like a control's label. */
+     tabular figures. Titles are set like a control's label: a pane's, a
+     folder's and the page's name in the panel header. */
   :is(
-    [data-leika-panel-header],
-    [data-leika-section-trigger],
     [data-viewport-pane-loading],
     [data-viewport-empty],
     [data-leika-command-palette] kbd

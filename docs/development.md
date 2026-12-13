@@ -95,7 +95,7 @@ python -m pip check
 The app is styled after the Rex terminal app: gray window chrome with the pane
 workspace and the floating panel as rounded cards above it, pills and round
 buttons `--leika-header-control` tall, and a folder's title a pill above its
-outlined rows. Menus, popovers, dialogs and toasts float as the panel does,
+outlined rows. Folder titles and the page's name take a label's weight. Menus, popovers, dialogs and toasts float as the panel does,
 with its corners and floating shadow (`FLOATING_SURFACE` in
 `src/leika/client/src/components/ui/popup.ts`); tooltips keep shadcn's.
 

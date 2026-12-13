@@ -161,11 +161,12 @@ Items marked breaking need call sites updated.
   joined into one surface divided by hairlines, which also squares folder
   outlines and shrinks the header controls. The control panel has equal
   margins on every side, and its header leads with Leika's mark and, 12px
-  on, the page's name or menu. The mark shows the connection, and opens its details: it stands still
-  while connected with the page ready, turns while it connects or a page
-  replays (pulsing instead under reduced motion), and grays without a
-  connection. The page menu and folder titles are pills, and icon buttons
-  everywhere are circles, bare until a round tint on hover. Folders outline
+  on, the page's name or menu. The mark shows the connection, and opens its
+  details: it stands still while connected with the page ready, turns while
+  it connects or a page replays, half a turn a beat, a swing then a rest
+  (pulsing instead under reduced motion), and grays without a connection. The page menu and folder titles are pills in a
+  label's weight, and icon buttons everywhere are circles, bare until a round
+  tint on hover. Folders outline
   their contents like a pane, and open dropdown menus widen to fit their
   longest option. Pane boundaries snap to a grid that aligns equal
   splits of two to six panes, and only the resize cursor marks the gap

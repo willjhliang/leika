@@ -73,7 +73,7 @@ function PageMenu() {
       <HoverScrollText
         className={cn(
           PAGE_TITLE_PLACE,
-          "pl-2 text-sm font-medium text-foreground",
+          "pl-2 text-sm font-normal text-foreground",
         )}
         data-leika-page-title
       >
@@ -100,7 +100,7 @@ function PageMenu() {
           variant="ghost"
           className={cn(
             HEADER_CONTROL_CLASS,
-            "max-w-full min-w-0 gap-1.5 px-2 font-medium text-foreground",
+            "max-w-full min-w-0 gap-1.5 px-2 font-normal text-foreground",
           )}
           data-leika-page-menu
         >

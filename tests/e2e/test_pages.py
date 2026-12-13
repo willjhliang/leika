@@ -43,6 +43,9 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     mark_image = page.locator(f"[data-leika-panel-header] > {MARK} img")
     mark_right = box(mark_image)["x"] + box(mark_image)["width"]
     assert box(title)["x"] == pytest.approx(mark_right + 4, abs=0.5)
+    # In a label's weight, as folder titles are.
+    label = page.locator('[data-slot="field-label"]', has_text="Main control")
+    expect(title).to_have_css("font-weight", label.evaluate("e => getComputedStyle(e).fontWeight"))
 
     analysis = leika_server.pages.add("Analysis", page_id="analysis")
     leika_server.pages.add("Rollouts", page_id="rollouts")

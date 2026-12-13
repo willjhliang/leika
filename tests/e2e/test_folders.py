@@ -42,8 +42,8 @@ def outline_left(pill: Locator) -> float:
 
 
 def test_a_folder_title_is_a_shell_pill_flush_with_its_outline(leika_server, leika_page):
-    """A folder's title is drawn like the header's page menu: its height and
-    weight, bare until hovered. Its left edge is its outline's, at the top
+    """A folder's title is drawn like the header's page menu: its height, bare
+    until hovered, and both take a label's weight. Its left edge is its outline's, at the top
     level and inside another folder, so it keeps the panel's margin and its
     name lines up with the labels inside."""
     page, gui = leika_page, leika_server.gui
@@ -56,12 +56,13 @@ def test_a_folder_title_is_a_shell_pill_flush_with_its_outline(leika_server, lei
     expect(find_gui_row(page, "Deep")).to_be_visible()
 
     menu = page.locator("[data-leika-page-menu]")
+    label = find_gui_row(page, "Gain").locator('[data-slot="field-label"]')
+    weight = label.evaluate("e => getComputedStyle(e).fontWeight")
+    expect(menu).to_have_css("font-weight", weight)
     for name in ("Outer", "Inner"):
         pill = title(page, name)
         assert box(pill)["height"] == box(menu)["height"]
-        expect(pill).to_have_css(
-            "font-weight", menu.evaluate("e => getComputedStyle(e).fontWeight")
-        )
+        expect(pill).to_have_css("font-weight", weight)
         expect(pill).to_have_css("background-color", "rgba(0, 0, 0, 0)")
         assert abs(box(pill)["x"] - outline_left(pill)) < 0.5, name
 
