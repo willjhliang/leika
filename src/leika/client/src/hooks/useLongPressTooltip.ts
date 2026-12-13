@@ -13,9 +13,9 @@ const LINGER_MS = 1500;
  * screen, beside hover and keyboard focus, which open it as before. The press
  * neither selects text, calls up the system's menu, nor presses the trigger;
  * a finger that moves first, as a scroll's does, is no press. With
- * `onPress`, only a press opens the tooltip, and only where `onPress` says
- * there is something to show. Spread `root` on the `Tooltip` and `trigger`
- * on its `TooltipTrigger`. */
+ * `onPress`, a press opens the tooltip only where `onPress` says there is
+ * something to show. Spread `root` on the `Tooltip` and `trigger` on its
+ * `TooltipTrigger`. */
 export function useLongPressTooltip(
   onPress?: (trigger: HTMLElement) => boolean,
 ) {
@@ -32,12 +32,7 @@ export function useLongPressTooltip(
     },
     [],
   );
-  const root = {
-    open,
-    onOpenChange: (next: boolean) => {
-      if (!next || onPress === undefined) setOpen(next);
-    },
-  };
+  const root = { open, onOpenChange: (next: boolean) => setOpen(next) };
   const trigger = {
     "data-leika-long-press": "",
     onPointerDown(event: React.PointerEvent<HTMLElement>) {

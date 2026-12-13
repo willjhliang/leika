@@ -198,16 +198,19 @@ def test_a_long_press_on_an_icon_button_shows_its_hint_without_pressing_it(
     expect(zoom).to_have_attribute("aria-pressed", "true")
 
 
-def test_a_mouse_still_reads_hints_by_hovering_the_controls_not_the_label(gui, leika_page):
-    """Nothing changes for a mouse: the label scrolls on hover and opens no
-    tooltip, its right-click menu is the browser's, and a press on it is a
-    click at once."""
+def test_a_mouse_on_a_cut_off_label_reads_its_hint_as_the_label_scrolls(gui, leika_page):
+    """A mouse hovering the label finds the tooltip a long press shows while
+    the label scrolls, its right-click menu is the browser's, and a press on
+    it is a click at once. A cut-off label without a hint scrolls alone."""
     page = leika_page
     shadows = gui.add_checkbox(LONG_LABEL, True, hint="Slower on large scenes.")
-    label = page.locator("label", has_text="Shadows from").first
-    label.hover()
+    gui.add_text("Output directory for rendered frames", "/tmp/frames")
+    page.locator("label", has_text="Output directory").hover()
     page.wait_for_timeout(900)
     expect(page.locator(TOOLTIP)).to_have_count(0)
+    label = page.locator("label", has_text="Shadows from").first
+    label.hover()
+    expect(page.locator(TOOLTIP)).to_have_text(f"{LONG_LABEL}Slower on large scenes.")
     expect(label.locator("[data-leika-hover-scroll-active]")).to_have_count(1)
     prevented = label.evaluate(
         """label => {

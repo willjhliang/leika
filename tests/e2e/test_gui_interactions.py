@@ -1772,6 +1772,65 @@ def test_a_rows_icon_buttons_say_what_they_do_in_the_shared_tooltip(gui, leika_p
     expect(popover.locator("[title]")).to_have_count(0)
 
 
+def test_a_labeled_rows_hint_opens_at_its_label(gui, leika_page):
+    """A labeled row's hint is its label's: hovering the control opens none,
+    while hovering the label, or keyboard focus on the control, opens it above
+    the label with its arrow on the label's words. A click into a text field
+    opens none, and a control in the row with a tooltip of its own, as a
+    color's reset, shows only that one."""
+    page = leika_page
+    gui.add_checkbox("Animate", True, hint="Animate the scene")
+    gui.add_text("Title", "Untitled", hint="Shown above the plot")
+    tint = gui.add_color("Tint", (40, 120, 200), hint="Overlay color")
+    tint.value = (0, 0, 0)
+    tooltip = page.locator('[data-slot="tooltip-content"][data-open]')
+    checkbox = page.get_by_role("checkbox", name="Animate")
+
+    def at_label(row: str, hint: str) -> None:
+        expect(tooltip).to_have_text(hint)
+        arrow = tooltip.locator(":scope > [data-side]")
+        expect(tooltip).to_have_attribute("data-side", "top")
+        expect(arrow).to_have_attribute("data-side", "top")
+        label = find_gui_row(page, row).locator("label")
+        words = box(label.locator("[data-leika-hover-scroll-content] > span"))
+        tip, point = box(tooltip), box(arrow)
+        assert tip["y"] + tip["height"] <= box(label)["y"], (tip, box(label))
+        tip_x = point["x"] + point["width"] / 2
+        assert words["x"] <= tip_x <= words["x"] + words["width"], (point, words)
+        assert 0 <= words["y"] - (point["y"] + point["height"]) <= 10, (point, words)
+
+    checkbox.hover()
+    page.wait_for_timeout(900)
+    expect(tooltip).to_have_count(0)
+    find_gui_row(page, "Animate").locator("label").hover()
+    at_label("Animate", "Animate the scene")
+
+    # Keyboard focus shows the same tooltip; focus placed without a key
+    # shows none.
+    page.mouse.move(800, 650)
+    expect(tooltip).to_have_count(0)
+    checkbox.focus()
+    page.wait_for_timeout(300)
+    expect(tooltip).to_have_count(0)
+    page.keyboard.press("Tab")
+    expect(find_gui_input(page, "Title")).to_be_focused()
+    at_label("Title", "Shown above the plot")
+    page.keyboard.press("Shift+Tab")
+    at_label("Animate", "Animate the scene")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    at_label("Tint", "Overlay color")
+    page.keyboard.press("Tab")
+    expect(page.locator("[data-leika-color-reset]")).to_be_focused()
+    expect(tooltip).to_have_text(["Reset Tint"])
+    page.keyboard.press("Escape")
+    expect(tooltip).to_have_count(0)
+
+    find_gui_input(page, "Title").click()
+    page.wait_for_timeout(900)
+    expect(tooltip).to_have_count(0)
+
+
 def test_a_right_to_left_value_lays_out_from_its_start(gui, leika_page):
     """Text fields, the textarea and list entries take their direction from
     their value, so Hebrew or Arabic starts at the right and is cut short at
@@ -1909,7 +1968,7 @@ def test_long_and_blank_text_fits_its_row(gui, leika_page):
 
     expect(find_gui_row(leika_page, "Top level").locator("label[title]")).to_have_count(0)
 
-    leika_page.get_by_role("checkbox", name="Top level").hover()
+    find_gui_row(leika_page, "Top level").locator("label").hover()
     tooltip = leika_page.locator('[data-slot="tooltip-content"]', has_text=path)
     expect(tooltip).to_be_visible()
     assert tooltip.evaluate("element => element.scrollWidth <= element.clientWidth")

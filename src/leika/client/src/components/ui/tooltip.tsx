@@ -2,41 +2,21 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
+import { keyboardFocusOpensHint, noteKeys } from "@/components/ui/hintFocus";
 import { POPUP_MOTION } from "@/components/ui/popup";
 
-/** Keys that act rather than move focus. Focus that moves after one is a
- * closing popup or dialog handing it back to its trigger, or an action
- * placing it, and the hint it would open covers what the key just showed and
- * takes the next Escape. */
-const ACTING_KEYS = new Set(["Escape", "Enter", " "]);
-let acted = false;
-
-/** The tooltips' provider, which also notes whether the latest key acted. */
+/** The tooltips' provider, which also notes the latest key. */
 export function TooltipProvider(props: TooltipPrimitive.Provider.Props) {
   React.useEffect(() => {
     const listening = new AbortController();
-    const options = { capture: true, signal: listening.signal };
-    window.addEventListener(
-      "keydown",
-      (event) => {
-        acted = ACTING_KEYS.has(event.key);
-      },
-      options,
-    );
-    window.addEventListener(
-      "pointerdown",
-      () => {
-        acted = false;
-      },
-      options,
-    );
+    noteKeys(listening.signal);
     return () => listening.abort();
   }, []);
   return <TooltipPrimitive.Provider {...props} />;
 }
 
-/** A tooltip that keyboard focus opens, unless Escape, Enter or Space moved
- * that focus. */
+/** A tooltip that keyboard focus on its trigger opens, as
+ * `keyboardFocusOpensHint` says. */
 export function Tooltip({
   onOpenChange,
   ...props
@@ -44,7 +24,11 @@ export function Tooltip({
   return (
     <TooltipPrimitive.Root
       onOpenChange={(open, details) => {
-        if (open && acted && details.reason === "trigger-focus")
+        if (
+          open &&
+          details.reason === "trigger-focus" &&
+          !keyboardFocusOpensHint(details.event.target as Element)
+        )
           return details.cancel();
         onOpenChange?.(open, details);
       }}
@@ -56,16 +40,25 @@ export function Tooltip({
  * `data-slot`. */
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
+/** A tooltip's popup, above its trigger, or with `anchor` above that. */
 export function TooltipContent({
   className,
   children,
+  anchor,
+  align,
   ...props
-}: TooltipPrimitive.Popup.Props) {
+}: TooltipPrimitive.Popup.Props &
+  Pick<TooltipPrimitive.Positioner.Props, "anchor" | "align">) {
   return (
     <TooltipPrimitive.Portal>
       {/* Far enough out that the arrow's tip clears the 3px focus ring of
           the control it names. */}
-      <TooltipPrimitive.Positioner sideOffset={9} className="isolate z-50">
+      <TooltipPrimitive.Positioner
+        sideOffset={9}
+        anchor={anchor}
+        align={align}
+        className="isolate z-50"
+      >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(

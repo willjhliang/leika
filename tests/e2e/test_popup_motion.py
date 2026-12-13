@@ -115,9 +115,9 @@ def test_a_follow_up_hint_opens_and_the_last_one_closes_at_once(gui, leika_page)
     gui.add_checkbox("Second", initial_value=False, hint="Second hint")
     slow_transitions(page, TOOLTIP)
     tips = page.locator(TOOLTIP)
-    page.get_by_role("checkbox", name="First").hover()
+    find_gui_row(page, "First").locator("label").hover()
     expect(tips).to_have_text(["First hint"])
-    page.get_by_role("checkbox", name="Second").hover()
+    find_gui_row(page, "Second").locator("label").hover()
     expect(tips).to_have_text(["Second hint"], timeout=1_000)
     state = tips.evaluate(
         "tip => [tip.dataset.instant, tip.getAnimations().length, getComputedStyle(tip).opacity]"

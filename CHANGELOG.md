@@ -211,6 +211,12 @@ Items marked breaking need call sites updated.
   divider keys and keyboard zoom land at once, while pointer zoom and
   rearranges ease with each pane's content resized once. Under reduced motion
   popups, hints and notifications only fade, and folders open at once.
+- Hints: a labeled control's hint opens at its label rather than over the
+  control. Hovering the label opens it above the label, its arrow on the
+  label's words, with the whole label first when the panel cuts it short;
+  keyboard focus on the control opens the same tooltip, and hovering the
+  control opens none. A control without a label, such as a button that names
+  itself, keeps its hint over itself.
 - Touch: pane and panel drags start after 10px (4px with a mouse), and the
   panel edge and pane dividers have 24px touch targets. A finger can drag
   list entries and the color area. A slider takes a finger only once it

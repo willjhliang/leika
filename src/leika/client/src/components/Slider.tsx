@@ -3,7 +3,6 @@ import * as React from "react";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { useGuiComponent } from "../ControlPanel/GuiComponentContext";
-import { usePointerDrag } from "../hooks/usePointerDrag";
 import { contentWidth, textMeasure } from "../hooks/useTextFit";
 import type {
   GuiMultiSliderMessage,
@@ -28,7 +27,6 @@ export default function SliderComponent(
   const { label, hint, disabled, min, max, step } = props;
   const multi = message.type === "GuiMultiSliderMessage" ? message.props : null;
   const { setValue } = useGuiComponent();
-  const [dragging, startDrag] = usePointerDrag();
   // Stable while the value is, like the thumb labels: a drag renders the
   // slider for the value it moves and nothing else.
   const values = React.useMemo(() => [value].flat(), [value]);
@@ -58,7 +56,7 @@ export default function SliderComponent(
   };
 
   return (
-    <GuiInputRow {...{ uuid, hint, label, disabled }} hintDisabled={dragging}>
+    <GuiInputRow {...{ uuid, hint, label, disabled }}>
       {({ id, "aria-describedby": describedBy }) => (
         <div className="flex items-center gap-2">
           <div
@@ -83,7 +81,6 @@ export default function SliderComponent(
               }
               thumbCollisionBehavior="none"
               disabled={disabled}
-              onPointerDown={startDrag}
               onValueChange={update}
             />
             <SliderAnnotations

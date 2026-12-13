@@ -26,10 +26,12 @@ The panel starts docked to the left edge, or where
 header, resize it by its side edges (or focus one and use the arrow keys, with
 Shift for bigger steps) and collapse it with a click on its header, and each
 browser remembers the result for the workspace. On a phone the panel is a
-bottom sheet: drag its header to fold or raise it, or tap the header. On a
-touch screen, a long press on a control's label or on a button shows the
-tooltip a mouse finds by hovering, with the whole label when the panel cuts
-it short.
+bottom sheet: drag its header to fold or raise it, or tap the header. A
+control's hint shows in a tooltip above its label while the pointer rests on
+the label or the control has keyboard focus; a control without a label, such
+as a button that names itself, shows its hint over itself. On a touch screen,
+a long press on a control's label or on a button shows the same tooltip, with
+the whole label when the panel cuts it short.
 
 Docked, the panel collapses into its edge, as it does when resized well past
 its narrowest, and a button that appears on that edge as the pointer nears it

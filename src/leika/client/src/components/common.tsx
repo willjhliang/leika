@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
+import { keyboardFocusOpensHint } from "@/components/ui/hintFocus";
 import {
   Tooltip,
   TooltipContent,
@@ -25,62 +26,103 @@ export type GuiControlProps = { id: string; "aria-describedby"?: string };
 const HINT_CLASS = "max-w-60 whitespace-normal [overflow-wrap:anywhere]";
 
 /** A tooltip around `children`, or `children` alone without a hint, opened
- * by hover, keyboard focus and, on a touch screen, a long press. Kept mounted
- * while disabled, so a remount never interrupts a drag on the child. */
+ * by hover, keyboard focus and, on a touch screen, a long press. For a
+ * control that its own face names, as an icon button or a row without a
+ * label; a labeled row's hint is its label's (`LabeledRow`). */
 export function HintTooltip({
   hint,
-  disabled = false,
   longPress = true,
   children,
 }: {
   hint?: string | null;
-  disabled?: boolean;
-  /** Off where a long press is the child's own, as on a row's controls,
-   * whose label takes it instead. */
+  /** Off where a long press is the child's own, as on a row's controls. */
   longPress?: boolean;
   children: React.ReactElement;
 }) {
   const press = useLongPressTooltip();
   if (hint == null) return children;
   return (
-    <Tooltip disabled={disabled} {...press.root}>
+    <Tooltip {...press.root}>
       <TooltipTrigger render={children} {...(longPress ? press.trigger : {})} />
       <TooltipContent className={HINT_CLASS}>{hint}</TooltipContent>
     </Tooltip>
   );
 }
 
-/** A row's label, ellipsized to its column. A long press on it shows a
- * touch screen what hover finds on the controls, the hint, under the whole
- * label if the column cuts it short; hover scrolls the label instead. */
-function RowLabel({
-  id,
+/** A row's label column beside its controls, the label ellipsized to the
+ * column, with the row's tooltip above the label, its arrow on the label's
+ * words. The tooltip holds the hint, under the whole label when the column
+ * cuts the label short. Hovering the label opens it, as does keyboard focus
+ * on the row's controls, but only for a hint, since hover also scrolls a
+ * cut-off label; on a touch screen, which neither hovers nor scrolls, a long
+ * press on the label opens it for a cut-off label too. */
+function LabeledRow({
   label,
   hint,
+  labelProps: { id, ...labelProps },
+  children,
   ...props
-}: React.ComponentProps<typeof FieldLabel> & {
+}: React.ComponentProps<typeof Field> & {
   label: string;
   hint?: string | null;
+  labelProps: React.ComponentProps<typeof FieldLabel>;
 }) {
+  const labelRef = React.useRef<HTMLLabelElement>(null);
+  const wordsRef = React.useRef<HTMLSpanElement>(null);
   const [cut, setCut] = React.useState(false);
-  const press = useLongPressTooltip((trigger) => {
+  /** Note, as the tooltip opens, whether the column cuts the label short. */
+  const measure = () => {
     const clipped =
-      trigger.querySelector("[data-leika-hover-scroll-overflow]") !== null;
+      labelRef.current?.querySelector("[data-leika-hover-scroll-overflow]") !=
+      null;
     setCut(clipped);
-    return clipped || hint != null;
-  });
+    return clipped;
+  };
+  const press = useLongPressTooltip(() => measure() || hint != null);
+  const show = (open: boolean) => {
+    if (open && hint == null) return;
+    if (open) measure();
+    press.root.onOpenChange(open);
+  };
   return (
-    <Tooltip {...press.root}>
-      {/* The trigger takes the id, which it would otherwise replace. */}
-      <TooltipTrigger
-        id={id}
-        render={<FieldLabel {...props} />}
-        {...press.trigger}
+    <Tooltip open={press.root.open} onOpenChange={show}>
+      <Field
+        {...props}
+        onFocus={(event) => {
+          const target = event.target;
+          // Focus in a popup the row portals out is not the row's, and a
+          // control with a tooltip of its own, as a color's reset, shows it.
+          if (event.currentTarget.contains(target))
+            show(
+              keyboardFocusOpensHint(target) &&
+                target.closest("[data-base-ui-tooltip-trigger]") === null,
+            );
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) show(false);
+        }}
       >
-        {/* `text-overflow` does nothing on the flex label itself. */}
-        <HoverScrollText className="w-full">{label}</HoverScrollText>
-      </TooltipTrigger>
-      <TooltipContent className={cn(HINT_CLASS, "flex-col items-start")}>
+        {/* The trigger takes the id, which it would otherwise replace. */}
+        <TooltipTrigger
+          id={id}
+          render={<FieldLabel ref={labelRef} {...labelProps} />}
+          {...press.trigger}
+        >
+          {/* `text-overflow` does nothing on the flex label itself. */}
+          <HoverScrollText className="w-full">
+            <span ref={wordsRef}>{label}</span>
+          </HoverScrollText>
+        </TooltipTrigger>
+        {children}
+      </Field>
+      {/* Above the label, so it covers the row before rather than this
+          row's controls, and from the label's start over the panel rather
+          than out past its edge. Words the column cuts short fill it. */}
+      <TooltipContent
+        anchor={cut ? labelRef : wordsRef}
+        align="start"
+        className={cn(HINT_CLASS, "flex-col items-start")}
+      >
         {cut && <span className="font-medium">{label}</span>}
         {hint}
       </TooltipContent>
@@ -91,12 +133,12 @@ function RowLabel({
 /** A GUI row: a fixed label column beside the controls, or without a label
  * the controls across the whole row. A label that names the control hands
  * `children` the control's id and hint (`GuiControlProps`) to put on it; one
- * that cannot names the row, which carries the hint too. */
+ * that cannot names the row, which carries the hint too. The hint shows at
+ * the label (`LabeledRow`), or without one on the controls. */
 export function GuiInputRow({
   uuid,
   label,
   hint,
-  hintDisabled,
   disabled = false,
   associateLabel = true,
   alignLabelToFirstRow = false,
@@ -105,7 +147,6 @@ export function GuiInputRow({
   uuid: string;
   label?: string | null;
   hint?: string | null;
-  hintDisabled?: boolean;
   disabled?: boolean;
   /** Put the label beside the first row of a stacked control rather than
    * centered against all of it. */
@@ -140,7 +181,7 @@ export function GuiInputRow({
   );
   if (label == null)
     return (
-      <HintTooltip hint={hint} disabled={hintDisabled} longPress={false}>
+      <HintTooltip hint={hint} longPress={false}>
         <Field {...state}>
           {controls}
           {description}
@@ -148,7 +189,7 @@ export function GuiInputRow({
       </HintTooltip>
     );
   return (
-    <Field
+    <LabeledRow
       orientation="horizontal"
       // Field's horizontal variant top-aligns a row holding a FieldContent.
       className={cn(
@@ -159,25 +200,23 @@ export function GuiInputRow({
       )}
       {...state}
       data-leika-gui-row
-    >
-      <RowLabel
-        id={labelId}
-        htmlFor={associateLabel ? uuid : undefined}
-        className={cn(
+      label={label}
+      hint={hint}
+      labelProps={{
+        id: labelId,
+        htmlFor: associateLabel ? uuid : undefined,
+        className: cn(
           "w-full min-w-0",
           alignLabelToFirstRow && "flex min-h-6 items-center",
           guiLabelClassName,
-        )}
-        label={label}
-        hint={hint}
-      />
-      <HintTooltip hint={hint} disabled={hintDisabled} longPress={false}>
-        <FieldContent className="gui-row-controls min-w-0">
-          {controls}
-        </FieldContent>
-      </HintTooltip>
+        ),
+      }}
+    >
+      <FieldContent className="gui-row-controls min-w-0">
+        {controls}
+      </FieldContent>
       {description}
-    </Field>
+    </LabeledRow>
   );
 }
 
