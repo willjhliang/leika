@@ -468,8 +468,10 @@ Items marked breaking need call sites updated.
 - Examples: the showcase replays a recorded episode of Isaac Lab's in-hand
   cube reorientation task: a Viser scene poses the Allegro hand's link meshes
   and the textured cube from Isaac Sim's assets by their recorded poses,
-  follows three synced camera clips. It needs Viser 1.1. `all_features.py` uses every pane type,
-  control and feature across four pages, with a Stress page of worst-case
+  follows three synced 896 px camera clips, and has controls that show the
+  cubes' axes and restyle the hand. It needs Viser 1.1. The README shows it
+  in light and dark. `all_features.py` uses every pane type, control and
+  feature across four pages, with a Stress page of worst-case
   data: long, unbroken, right-to-left and emoji text, extreme numbers, 10,000
   options, hundreds of list rows, many panes, a 60 Hz control, a burst of
   notifications, a slow callback and a long modal.

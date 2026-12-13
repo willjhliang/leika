@@ -14,7 +14,16 @@ videos and Viser 3D scenes) beside a panel of controls, and every browser that
 connects to it shows them live. Leika displays the visualizations you make; it
 does not replace libraries such as Matplotlib or Plotly.
 
-![A Leika workspace open in the browser](https://github.com/user-attachments/assets/7ca2ffec-db3e-4341-834d-393a1e4572e7)
+<picture>
+  <source
+    media="(prefers-color-scheme: dark)"
+    srcset="https://raw.githubusercontent.com/willjhliang/leika/main/docs/_static/showcase-dark.png"
+  />
+  <img
+    src="https://raw.githubusercontent.com/willjhliang/leika/main/docs/_static/showcase-light.png"
+    alt="Leika's showcase: a 3D scene of a robot hand turning a cube, its three camera clips and the control panel"
+  />
+</picture>
 
 ## Quickstart
 
