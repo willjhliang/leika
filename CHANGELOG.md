@@ -156,8 +156,10 @@ Items marked breaking need call sites updated.
 - Workspace: panes are cards in the style of the Rex terminal app. A pane's
   title is a pill that drags the pane, or a round grip when it has no title,
   with a round zoom button beside it; the title is set like a control label
-  and darkens on hover, as the button does. A lone video's playback bar is
-  raised the same way at its foot. These, a list row's grip and remove, and a
+  and darkens on hover, as the button does. A drag carries the title or grip
+  from where the pointer took it, over the control panel too, with a mouse
+  or a finger. A lone video's playback bar is raised the same way at its
+  foot. These, a list row's grip and remove, and a
   media preview's expand button show while the pointer is over their pane, row
   or preview, while keyboard focus is in it or one of its menus is open, and
   always on touch screens; the Pane titles setting keeps pane titles shown.
@@ -201,10 +203,10 @@ Items marked breaking need call sites updated.
   divider keys and keyboard zoom land at once, while pointer zoom and
   rearranges ease with each pane's content resized once. Under reduced motion
   popups, hints and notifications only fade, and folders open at once.
-- Touch: pane and panel drags start after 10px (4px with a mouse), the pane
-  drag pill shows above the finger and over the panel, and the panel edge and
-  pane dividers have 24px touch targets. A finger can drag list entries and
-  the color area. A slider takes a finger only once it moves sideways, so a
+- Touch: pane and panel drags start after 10px (4px with a mouse), and the
+  panel edge and pane dividers have 24px touch targets. A finger can drag
+  list entries and the color area. A slider takes a finger only once it
+  moves sideways, so a
   vertical swipe across one scrolls the phone sheet and a tap sets it on
   release; it takes mouse and pen clicks a little off its track. Text fields
   use 16px text on touch screens, so phones do not zoom in on them. A long

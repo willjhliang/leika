@@ -212,7 +212,9 @@ const PaneTitleRow = React.memo(function PaneTitleRow({
   const ZoomIcon = zoomed ? Minimize2 : Maximize2;
   const toggleZoom = (event: React.MouseEvent<HTMLElement>) =>
     handlers.toggleZoom(paneId, event);
-  /** The drag handle's behavior and name, whichever shape it takes. */
+  /** The drag handle's behavior and name, whichever shape it takes. A press
+   * leaves it in place; the workspace then moves it with the pointer, until
+   * the drag preview takes its place. */
   const handle = {
     "data-viewport-pane-handle": paneId,
     onPointerDown: (event: React.PointerEvent<HTMLElement>) =>
@@ -259,7 +261,12 @@ const PaneTitleRow = React.memo(function PaneTitleRow({
       ) : (
         <HeaderIconButton
           {...handle}
-          className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
+          // Unlike a button, a handle neither sinks under a press nor eases
+          // after the pointer.
+          className={cn(
+            RAISED_CONTROL_CLASS,
+            "shrink-0 transition-colors active:not-aria-[haspopup]:translate-y-0",
+          )}
         >
           <GripVertical />
         </HeaderIconButton>

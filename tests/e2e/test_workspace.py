@@ -192,6 +192,48 @@ def test_pane_drop_preview_matches_committed_vertical_split(leika_server, leika_
     assert box(pane(page, "first")) == actual
 
 
+@pytest.mark.parametrize("motion", ["reduce", "no-preference"])
+def test_a_dragged_handle_stays_where_the_pointer_took_it(leika_server, leika_page, motion):
+    """A press moves nothing. From the first move, the pointer carries the
+    handle, and then the drag preview in its place and size, at the offset it
+    had at the press: a title cut short in its pane, an untitled pane's grip,
+    and past the window's edges."""
+    page = leika_page
+    page.emulate_media(reduced_motion=motion)
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="long", title="A title long enough to be cut short in its pane")
+    row.add_pane(pane_id="grip")
+    row.add_pane(pane_id="last", title="Last")
+    expect(pane(page, "last")).to_be_visible()
+    preview = page.locator("[data-viewport-drag-indicator]")
+    width = page.viewport_size["width"]
+
+    for pane_id, grab in (("long", 0.9), ("grip", 0.5), ("last", 0.7)):
+        handle = pane(page, pane_id, "-handle")
+        start = box(handle)
+        x, y = start["x"] + start["width"] * grab, start["y"] + start["height"] * 0.3
+        # The press, up to and past the 4px that make it a drag, across the
+        # panes, then to the window's left and right edges.
+        moves = [(0, 0), (1, 0), (2, 1), (3, 2), (4, 3), (5, 3), (8, 6), (200, 150)]
+        moves += [(2 - x, 300), (width - 2 - x, 200)]
+        page.mouse.move(x, y)
+        page.mouse.down()
+        try:
+            for dx, dy in moves:
+                if (dx, dy) != (0, 0):
+                    page.mouse.move(x + dx, y + dy)
+                page.evaluate("() => new Promise(requestAnimationFrame)")
+                shown = box(preview if preview.count() else handle)
+                expected = {**start, "x": start["x"] + dx, "y": start["y"] + dy}
+                assert shown == pytest.approx(expected, abs=1), (pane_id, dx, dy)
+            expect(preview).to_be_visible()
+        finally:
+            page.keyboard.press("Escape")
+            page.mouse.up()
+        expect(preview).to_have_count(0)
+        assert box(handle) == pytest.approx(start, abs=0.5)
+
+
 TOUCH = """([type, x, y]) => {
   const init = {pointerId: 7, pointerType: "touch", isPrimary: true, clientX: x,
     clientY: y, bubbles: true, cancelable: true};
@@ -201,10 +243,10 @@ TOUCH = """([type, x, y]) => {
 }"""
 
 
-def test_the_drag_pill_shows_over_the_panel_and_above_a_finger(leika_server, leika_page):
-    """The pill naming a dragged pane shows over the control panel too. A
-    finger's drag starts past 10px, not a mouse's 4px, and its pill sits above
-    the touch point, which would otherwise cover it."""
+def test_the_drag_preview_shows_over_the_panel_and_follows_a_finger(leika_server, leika_page):
+    """A dragged pane's title shows over the control panel too. A finger's
+    drag starts past 10px, not a mouse's 4px, and the finger carries the
+    title from where it took it, as a mouse does."""
     page = leika_page
     row = leika_server.panes.add_row()
     row.add_pane(pane_id="first", title="First")
@@ -233,18 +275,22 @@ def test_the_drag_pill_shows_over_the_panel_and_above_a_finger(leika_server, lei
         page.mouse.up()
     expect(pill).to_have_count(0)
 
-    x, y = center(pane(page, "first", "-handle"))
+    handle = pane(page, "first", "-handle")
+    start = box(handle)
+    x, y = center(handle)
     page.evaluate(TOUCH, ["pointerdown", x, y])
     page.evaluate(TOUCH, ["pointermove", x + 8, y + 8])
     page.evaluate("() => new Promise(requestAnimationFrame)")
     expect(pill).to_have_count(0)
+    moved = {**start, "x": start["x"] + 8, "y": start["y"] + 8}
+    assert box(handle) == pytest.approx(moved, abs=0.5)
     page.evaluate(TOUCH, ["pointermove", x + 40, y + 120])
     expect(pill).to_be_visible()
-    shown = box(pill)
-    assert shown["y"] + shown["height"] < y + 120 - 32
-    assert shown["x"] < x + 40 < shown["x"] + shown["width"]
+    moved = {**start, "x": start["x"] + 40, "y": start["y"] + 120}
+    assert box(pill) == pytest.approx(moved, abs=0.5)
     page.evaluate(TOUCH, ["pointercancel", x + 40, y + 120])
     expect(pill).to_have_count(0)
+    assert box(handle) == pytest.approx(start, abs=0.5)
 
 
 def test_dividers_are_wider_to_grab_on_a_touch_screen(leika_server, page):

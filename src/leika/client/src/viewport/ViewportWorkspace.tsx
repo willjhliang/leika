@@ -1,9 +1,10 @@
 import React from "react";
 import { createPortal, flushSync } from "react-dom";
-import { LayoutGrid } from "lucide-react";
+import { GripVertical, LayoutGrid } from "lucide-react";
 import { useViewer } from "../ViewerContext";
 import { hotkeyMatches } from "../commandHotkeys";
 import { motionExceedsThreshold } from "../dragUtils";
+import { cn } from "../lib/utils";
 import { isFormElement } from "../utils/isFormElement";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { prefersReducedMotion } from "../utils/motion";
@@ -30,8 +31,10 @@ import {
 } from "./layout";
 import {
   displayedViewportPage,
+  displayedViewportPane,
   isViewportPageReady,
   paneNames,
+  paneTitle,
   samePaneNames,
   zoomedViewportPaneId,
 } from "./ViewportState";
@@ -79,8 +82,13 @@ type GestureFields =
   | {
       kind: "pane";
       paneId: string;
+      /** What the handle shows, which the drag preview repeats: the pane's
+       * title, or a grip when it has none. */
+      title: string | null;
       geometry: Geometry;
       start: [number, number];
+      /** The handle's box at the press, which the drag preview takes. */
+      handle: DOMRect;
       /** The pointer has moved far enough for the press to be a drag. */
       dragging: boolean;
       hint: DropHint | null;
@@ -151,27 +159,6 @@ const geometryTransition = (ms: number) =>
     .map((property) => `${property} ${ms}ms var(--ease-out)`)
     .join(", ");
 
-/** The drag indicator beside a mouse pointer, or above a finger or pen that
- * would cover it, kept on screen: it is at most 16rem wide (`max-w-64`) and
- * a title pill tall. */
-const indicatorPosition = (
-  { clientX, clientY }: PointerPosition,
-  pointerType: string,
-) => {
-  const [left, top] =
-    pointerType === "mouse"
-      ? [`${clientX + 12}px`, `${clientY + 12}px`]
-      : [
-          `${clientX - 16}px`,
-          `calc(${clientY - 40}px - var(--leika-header-control))`,
-        ];
-  return {
-    left: `clamp(8px, ${left}, calc(100vw - 16rem - 8px))`,
-    top: `clamp(8px, ${top}, calc(100vh - var(--leika-header-control) - 8px))`,
-  };
-};
-type PointerPosition = { clientX: number; clientY: number };
-
 /** The pane a zoom hotkey means: after keyboard input, the one whose title
  * row has focus; after pointer input, the one under the pointer. Either
  * falls back to the other. */
@@ -228,7 +215,8 @@ export function ViewportWorkspace() {
   // A copy of the gesture for rendering, taken whenever what it shows changes.
   const [view, setView] = React.useState<Gesture | null>(null);
   const indicatorRef = React.useRef<HTMLDivElement>(null);
-  const pointerRef = React.useRef<PointerPosition>({ clientX: 0, clientY: 0 });
+  // How far a pane gesture's pointer is from its press, as a CSS `translate`.
+  const carryRef = React.useRef("0px 0px");
   const [announcement, setAnnouncement] = React.useState("");
   const motion = !prefersReducedMotion() && !snapRef.current;
   React.useLayoutEffect(() => {
@@ -283,6 +271,9 @@ export function ViewportWorkspace() {
     if (gesture === null) return;
     gesture.detach();
     tryRelease(gesture.grip, gesture.pointerId);
+    // A handle carried short of a drag goes back; after a drag it is hidden
+    // until this clears.
+    if (gesture.kind === "pane") gesture.grip.style.translate = "";
   }, []);
 
   // A topology change or workspace resize invalidates in-flight paths and
@@ -301,7 +292,7 @@ export function ViewportWorkspace() {
 
   React.useEffect(() => clearGesture, [clearGesture]);
 
-  const moveGesture = (event: PointerPosition) => {
+  const moveGesture = (event: PointerEvent) => {
     const gesture = gestureRef.current;
     if (gesture === null) return;
     const point = gridPoint(canvasRef.current, gesture.grid, event);
@@ -315,19 +306,17 @@ export function ViewportWorkspace() {
       setView({ ...gesture });
       return;
     }
+    // The pointer carries the handle from its first move, and the drag
+    // preview that takes its place, by the point where it grabbed it.
+    const end: [number, number] = [event.clientX, event.clientY];
+    carryRef.current = `${end[0] - gesture.start[0]}px ${end[1] - gesture.start[1]}px`;
+    (indicatorRef.current ?? gesture.grip).style.translate = carryRef.current;
     if (!gesture.dragging) {
-      const end: [number, number] = [event.clientX, event.clientY];
       if (!motionExceedsThreshold(gesture.start, end, gesture.pointerType))
         return;
       gesture.dragging = true;
       setView({ ...gesture });
     }
-    pointerRef.current = { clientX: event.clientX, clientY: event.clientY };
-    if (indicatorRef.current !== null)
-      Object.assign(
-        indicatorRef.current.style,
-        indicatorPosition(event, gesture.pointerType),
-      );
     if (point === null) return;
     const target = dropTarget(
       gesture.geometry.panes,
@@ -510,8 +499,12 @@ export function ViewportWorkspace() {
         beginGesture(event, {
           kind: "pane",
           paneId,
+          title: paneTitle(
+            displayedViewportPane(useViewport.get(), pageId, paneId)!,
+          ),
           geometry,
           start: [event.clientX, event.clientY],
+          handle: event.currentTarget.getBoundingClientRect(),
           dragging: false,
           hint: null,
         }),
@@ -670,19 +663,34 @@ export function ViewportWorkspace() {
       </div>
 
       {drag !== null &&
-        // On the body, so it shows over the control panel too.
+        // The handle lifted off its pane: in its box, carried as far as the
+        // pointer has moved, and on the body, so it shows over the control
+        // panel too.
         createPortal(
           <div
             ref={indicatorRef}
             data-viewport-drag-indicator
             aria-hidden="true"
-            className="pointer-events-none fixed z-1000 flex h-(--leika-header-control) w-max max-w-64 items-center rounded-full bg-card px-2.5 text-sm text-foreground shadow-(--leika-shadow-floating)"
+            className={cn(
+              "pointer-events-none fixed z-1000 flex items-center rounded-full bg-card text-sm text-foreground shadow-(--leika-shadow-floating)",
+              drag.title === null ? "justify-center corner-round" : "px-2.5",
+            )}
             style={{
-              ...indicatorPosition(pointerRef.current, drag.pointerType),
+              left: drag.handle.left,
+              top: drag.handle.top,
+              width: drag.handle.width,
+              height: drag.handle.height,
+              translate: carryRef.current,
               cursor: "grabbing",
             }}
           >
-            <span className="truncate">{name(drag.paneId)}</span>
+            {drag.title === null ? (
+              <GripVertical className="size-[calc(var(--leika-header-control)*0.57)]" />
+            ) : (
+              <span dir="auto" className="truncate">
+                {drag.title}
+              </span>
+            )}
           </div>,
           document.body,
         )}
