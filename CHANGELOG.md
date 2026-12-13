@@ -500,6 +500,9 @@ Items marked breaking need call sites updated.
   send button ends where their fields end. A row's label column is sized from
   the folder, popout or dialog it is in rather than from the row, so every
   row there shares one label column and one field column.
+- Previews: a watched file caught empty or partly written while it is
+  rewritten in place no longer loses the reader's place; the preview returns
+  to it once the file is long enough again.
 
 ## 0.4.0 — 2026-08-19
 

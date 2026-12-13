@@ -1206,7 +1206,8 @@ def test_a_wide_table_or_code_block_shows_its_scrollbar(gui, leika_page):
 
 
 def test_a_watched_file_is_shown_again_in_place_when_rewritten(gui, leika_page, tmp_path):
-    """A preview follows its file unprompted, in the same dialog and at the reader's place."""
+    """A preview follows its file unprompted, in the same dialog and at the
+    reader's place, which outlasts a watch that finds the file mid-rewrite."""
     log = tmp_path / "log.txt"
     steps = "\n".join(f"step {index:04d}  loss=0.5" for index in range(400))
     log.write_text(f"status: running\n{steps}")
@@ -1222,7 +1223,16 @@ def test_a_watched_file_is_shown_again_in_place_when_rewritten(gui, leika_page, 
     expect(dialog).not_to_contain_text("status: running")
     expect(dialog).to_contain_text("step 0400")
     expect(dialog).to_have_count(1)
-    assert frame.evaluate("el => el.scrollTop") == 600
+    expect(frame).to_have_js_property("scrollTop", 600)
+
+    # Rewriting in place empties the file first. Held empty, a watch shows it
+    # so, which pulls the frame to the top; the whole file restores the place.
+    with log.open("w") as rewriting:
+        expect(dialog).not_to_contain_text("step 0399")
+        expect(frame).to_have_js_property("scrollTop", 0)
+        rewriting.write(f"status: finished\n{steps}")
+    expect(dialog).to_contain_text("status: finished")
+    expect(frame).to_have_js_property("scrollTop", 600)
 
 
 def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(gui, leika_page):

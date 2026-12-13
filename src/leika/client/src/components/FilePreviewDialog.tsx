@@ -342,18 +342,45 @@ function FilePreviewDialog({
     // listener per gesture keeps scroll frames out of JavaScript.
     if (frame === null || !Reflect.has(frame, "onscrollend")) return;
     const id = preview.id;
-    const start = () => beginFilePreviewScroll(id);
+    // The reader's place is where their last scroll stopped. Contents too
+    // short to reach it, such as a file caught empty while it is rewritten in
+    // place, clamp the frame to their end; until the reader scrolls, contents
+    // that grow again return it to the place. Only a clamp is undone, so a
+    // jump within a document and the browser's scroll anchoring stand.
+    let place = frame.scrollTop;
+    let clamped = false;
+    let scrolling = false;
+    const start = () => {
+      scrolling = true;
+      beginFilePreviewScroll(id);
+    };
     const listen = () =>
       frame.addEventListener("scroll", start, { once: true, passive: true });
     const finish = () => {
+      scrolling = false;
+      const end = frame.scrollHeight - frame.clientHeight;
+      clamped = frame.scrollTop < place && frame.scrollTop >= end - 1;
+      if (!clamped) place = frame.scrollTop;
       finishFilePreviewScroll(id);
       listen();
     };
+    const resized = new ResizeObserver(() => {
+      if (clamped && !scrolling) frame.scrollTop = place;
+    });
+    const observeContents = () => {
+      resized.disconnect();
+      for (const child of frame.children) resized.observe(child);
+    };
+    const replaced = new MutationObserver(observeContents);
+    replaced.observe(frame, { childList: true });
+    observeContents();
     listen();
     frame.addEventListener("scrollend", finish);
     return () => {
       frame.removeEventListener("scroll", start);
       frame.removeEventListener("scrollend", finish);
+      resized.disconnect();
+      replaced.disconnect();
     };
   }, [preview.id, frame]);
 
