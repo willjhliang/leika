@@ -161,12 +161,12 @@ leaves it intact, but editing the file in place can change bytes not yet read,
 so pass `bytes` to fix a snapshot.
 
 Runtime HTTP assets are at most 64 MiB each and share 128 MiB, beyond which the
-oldest are evicted and their URLs answer 404. Previews render text up to 16 MiB
-and Markdown up to 1 MiB, to bound parsing and DOM growth; a larger file can
-still be downloaded. Path-backed Markdown streams its text first, then
-publishes its images' URLs in document order as each becomes ready, at most
-128 early per stream, and a stale stream cannot update a newer preview.
-Documents mount in batches of 96 blocks.
+oldest are evicted and their URLs answer 404. Previews render plain text and
+HTML up to 16 MiB and Markdown up to 1 MiB, to bound parsing and DOM growth; a
+larger file can still be downloaded. Path-backed Markdown streams its text
+first, then publishes its images' URLs in document order as each becomes
+ready, at most 128 early per stream, and a stale stream cannot update a newer
+preview. Documents mount in batches of 96 blocks.
 
 The browser decodes every image itself; one it cannot decode shows its ordinary
 broken-image state. Local Markdown image paths resolve from the document's

@@ -49,9 +49,8 @@ and a pane of any content on **Analysis**, and a point cloud on **3D scene**.
 | Button | What it does |
 | --- | --- |
 | Download signal CSV | Saves the chart's samples as a file |
-| Preview signal CSV | Shows the same rows here instead |
-| Preview the field | The frame the pane is showing, as a PNG |
-| Watch a camera | A clip read off disk |
+| Preview signal report | Shows them here, as a web page |
+| Preview signal PDF | Draws them with Matplotlib, as a PDF |
 """
 
 HEIGHT, WIDTH = 300, 480
@@ -124,9 +123,36 @@ def signal_window(time_s: float, trail: float) -> tuple[np.ndarray, np.ndarray]:
     return times, np.sin(RATE * times) * np.cos(0.37 * times)
 
 
-def png_bytes(frame: np.ndarray) -> bytes:
+def signal_page(times: np.ndarray, values: np.ndarray) -> bytes:
+    """The chart's samples as a self-contained web page: a line and a summary."""
+    x = 480 * (times - times[0]) / max(times[-1] - times[0], 1e-9)
+    points = " ".join(f"{a:.1f},{60 - 50 * b:.1f}" for a, b in zip(x, values))
+    summary = "".join(
+        f"<tr><th>{name}</th><td>{value:.4f}</td></tr>"
+        for name, value in (("Mean", values.mean()), ("Min", values.min()), ("Max", values.max()))
+    )
+    return f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Signal report</title>
+<style>
+  body {{ font: 15px system-ui, sans-serif; margin: 2rem; }}
+  svg {{ max-width: 100%; height: auto; }}
+  th {{ text-align: left; }}
+</style>
+<h1>Signal report</h1>
+<p>{len(values)} samples from t = {times[0]:.1f} s to {times[-1]:.1f} s.</p>
+<svg viewBox="0 0 480 120" width="480"><polyline points="{points}" fill="none"
+  stroke="#1f6feb" stroke-width="2"/></svg>
+<table>{summary}</table>
+""".encode()
+
+
+def signal_pdf(times: np.ndarray, values: np.ndarray) -> bytes:
+    """The chart's samples drawn with Matplotlib, as a PDF."""
+    figure = Figure(figsize=(6, 3), layout="constrained")
+    axes = figure.add_subplot(xlabel="time (s)", ylabel="signal")
+    axes.plot(times, values)
     buffer = io.BytesIO()
-    Image.fromarray(frame).save(buffer, format="PNG")
+    figure.savefig(buffer, format="pdf")
     return buffer.getvalue()
 
 
@@ -303,18 +329,20 @@ def build_signals(
             "Download the cube texture", ASSETS / "cube.png", icon=leika.Icon.DOWNLOAD
         )
         gui.add_preview_button(
-            "Preview signal CSV", signal_csv, filename="signal.csv", icon=leika.Icon.EYE
+            "Preview signal report",
+            lambda _: signal_page(*signal_window(timeline.state.time, trail.value)),
+            filename="signal.html",
+            icon=leika.Icon.EYE,
+        )
+        gui.add_preview_button(
+            "Preview signal PDF",
+            lambda _: signal_pdf(*signal_window(timeline.state.time, trail.value)),
+            filename="signal.pdf",
+            icon=leika.Icon.FILE_CHART_LINE,
         )
         gui.add_preview_button(
             "Read the notes", NOTES_MD.encode(), filename="notes.md", icon=leika.Icon.BOOK_OPEN
         )
-        gui.add_preview_button(
-            "Preview the field",
-            lambda _: png_bytes(field_pane.image),
-            filename="field.png",
-            icon=leika.Icon.IMAGE,
-        )
-        gui.add_preview_button("Watch a camera", ASSETS / "front_left.mp4", icon=leika.Icon.FILM)
         gui.add_divider()
 
         with gui.add_form(label="Annotation") as annotation:
@@ -903,7 +931,10 @@ def build_stress(page: leika.Page, stopping: threading.Event) -> None:
         report = sweep_report(40)
         gui.add_text(None, report, editable=False, markdown=True)
         gui.add_preview_button("Read the report", report.encode(), filename="report.md")
-        gui.add_preview_button("Preview a large file", ASSETS / "front_left.mp4", max_bytes=100_000)
+        gui.add_preview_button("Read it as plain text", report.encode(), filename="report.txt")
+        gui.add_preview_button(
+            "Preview past its size limit", report.encode(), filename="report.md", max_bytes=1_000
+        )
 
     with gui.add_folder("Load"):
         fast = gui.add_checkbox("Update at 60 Hz", False)

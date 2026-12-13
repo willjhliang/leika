@@ -13,6 +13,7 @@ import {
   openFilePreview,
   previewKindFor,
   previewMemoryKey,
+  previewPageSource,
   receiveFilePreviewImage,
   receiveFilePreviewPart,
   receiveFilePreviewReady,
@@ -121,33 +122,60 @@ afterEach(() => {
 
 describe("previewKindFor", () => {
   it.each([
-    // Media gets players.
-    ["image/png", "field.png", "image"],
-    ["IMAGE/PNG", "FIELD.PNG", "image"],
-    ["video/mp4", "clip.mp4", "video"],
-    ["audio/mpeg", "take.mp3", "audio"],
-    ["application/pdf", "paper.pdf", "pdf"],
-    // `text/plain` is writing; typed text is records.
+    // Documents: writing, pages and PDFs.
+    ["text/markdown", "README.md", "markdown"],
     ["text/plain", "notes.txt", "prose"],
     ["text/plain; charset=utf-8", "notes.txt", "prose"],
-    ["application/octet-stream", "notes.txt", "prose"],
-    ["text/csv", "readings.csv", "text"],
-    ["application/json", "tsconfig.json", "text"],
-    ["application/ld+json", "meta.jsonld", "text"],
-    ["application/octet-stream", "app.log", "text"],
-    ["application/octet-stream", "pyproject.toml", "text"],
-    // The extension decides markdown whatever the MIME table says.
-    ["text/markdown", "README.md", "markdown"],
+    ["text/html", "report.html", "html"],
+    ["TEXT/HTML", "REPORT.HTM", "html"],
+    ["application/pdf", "paper.pdf", "pdf"],
+    // The extension decides whatever the MIME table says.
     ["text/plain", "README.md", "markdown"],
     ["application/octet-stream", "notes.markdown", "markdown"],
-    // SVG can carry script, so it is shown as source.
-    ["image/svg+xml", "logo.svg", "text"],
+    ["application/octet-stream", "notes.txt", "prose"],
+    ["application/octet-stream", "report.htm", "html"],
+    ["application/octet-stream", "paper.pdf", "pdf"],
+    // Any other file, media and data included, is offered as a download.
+    ["image/png", "field.png", "unsupported"],
+    ["image/svg+xml", "logo.svg", "unsupported"],
+    ["video/mp4", "clip.mp4", "unsupported"],
+    ["audio/mpeg", "take.mp3", "unsupported"],
+    ["text/csv", "readings.csv", "unsupported"],
+    ["application/json", "tsconfig.json", "unsupported"],
+    ["application/yaml", "config.yaml", "unsupported"],
+    ["application/octet-stream", "app.log", "unsupported"],
+    ["application/xhtml+xml", "page.xhtml", "unsupported"],
     ["application/zip", "bundle.zip", "unsupported"],
-    ["application/octet-stream", "weights.bin", "unsupported"],
     // A leading dot names the file; it is not an extension.
-    ["application/octet-stream", ".gitignore", "unsupported"],
+    ["application/octet-stream", ".txt", "unsupported"],
   ])("%s %s is %s", (mimeType, filename, kind) => {
     expect(previewKindFor(mimeType, filename)).toBe(kind);
+  });
+});
+
+describe("previewPageSource", () => {
+  const PRELUDE = '<base href="about:srcdoc"><script>';
+  it.each([
+    // After the doctype, which must come first to keep standards mode.
+    ["<!DOCTYPE html><p>Hi", "<!DOCTYPE html>"],
+    [
+      "\n<!-- built -->\n<!doctype html>\n<p>Hi",
+      "\n<!-- built -->\n<!doctype html>",
+    ],
+    ["<p>No doctype", ""],
+    // A doctype later than the start is not the document's.
+    ["<p>Hi</p><!DOCTYPE html>", ""],
+  ])("puts the prelude after the doctype of %j", (source, head) => {
+    const page = previewPageSource(source);
+    expect(page.startsWith(head + PRELUDE)).toBe(true);
+    expect(page.endsWith(source.slice(head.length))).toBe(true);
+  });
+
+  it("finds no doctype past many comments without backtracking long", () => {
+    const source = "<!-- a -->".repeat(10_000) + "<p>Hi";
+    const started = performance.now();
+    expect(previewPageSource(source).startsWith(PRELUDE)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 
@@ -181,14 +209,14 @@ describe("the preview store", () => {
   });
 
   it("names a press from the file its button announced, else its label", () => {
-    const announced = { filename: "field.png", mimeType: "image/png" };
-    requestFilePreview("button", "Show field", announced);
+    const announced = { filename: "paper.pdf", mimeType: "application/pdf" };
+    requestFilePreview("button", "Show paper", announced);
     expect(shown()).toMatchObject({ ...announced, contents: null });
     closeFilePreview(shown()!.id);
     const unknown = { filename: null, mimeType: null };
-    requestFilePreview("button", "Show field", unknown);
+    requestFilePreview("button", "Show paper", unknown);
     expect(shown()).toMatchObject({
-      filename: "Show field",
+      filename: "Show paper",
       mimeType: "text/plain",
     });
   });
@@ -460,6 +488,15 @@ describe("streamed text", () => {
     expect(shown()!.textLead).toBe("a".repeat(8191));
     firstPart("transfer", "Replacement");
     expect(shown()!.textLead).toHaveLength(8191);
+  });
+
+  it.each([
+    ["a page, drawn whole", "report.html", "text/html"],
+    ["a file offered as a download", "readings.csv", "text/csv"],
+  ])("takes no first screen from %s", (_, filename, mimeType) => {
+    openFilePreview({ ...metadata("transfer", null), filename, mimeType });
+    firstPart("transfer", "<p>First part");
+    expect(shown()!.textLead).toBeUndefined();
   });
 
   it("keeps ready figures with their stream and ignores stale streams", () => {

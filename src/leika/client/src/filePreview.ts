@@ -10,17 +10,10 @@ import type {
 // The file preview's state, held outside React so the message handler can
 // open and update a dialog the way it raises a toast.
 
-/** The viewers a preview dialog can put a file in. `markdown` and `prose`
- * are writing, set in a reading column; in `text` a line is a record. */
-export type PreviewKind =
-  | "markdown"
-  | "prose"
-  | "text"
-  | "image"
-  | "video"
-  | "audio"
-  | "pdf"
-  | "unsupported";
+/** The viewers a preview dialog can put a document in: `markdown` and
+ * `prose` are writing, set in a reading column, and `html` a page. Any other
+ * file is `unsupported`, a card offering its download. */
+export type PreviewKind = "markdown" | "prose" | "html" | "pdf" | "unsupported";
 
 /** Decoding larger files to JS strings can multiply retained memory. The Blob
  * remains available through the preview's download control. */
@@ -28,15 +21,8 @@ export const FILE_PREVIEW_LEAD_CHARS = 8192;
 
 export const FILE_TEXT_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
 
-/** Text by definition, though the server's `mimetypes` often calls these
- * octet-stream, and a wrong guess renders mojibake. */
-const TEXT_EXTENSION =
-  /^(cfg|conf|csv|diff|ini|lock|log|patch|properties|rst|tex|toml|tsv|ya?ml)$/;
-const TEXT_MIME_TYPE =
-  /^application\/(javascript|json|x-ndjson|x-sh|xml|yaml)$|\+(json|xml|yaml)$/;
-
-/** The name decides markdown first and text last, so `.md` renders whatever
- * the MIME table says while a declared `text/*` type beats a guess. */
+/** The name decides before the type, so `.md` renders whatever the MIME table
+ * says. */
 export function previewKindFor(
   mimeType: string,
   filename: string,
@@ -47,22 +33,36 @@ export function previewKindFor(
   const type = mimeType.split(";")[0].trim().toLowerCase();
 
   if (extension === "md" || extension === "markdown") return "markdown";
+  if (extension === "html" || extension === "htm") return "html";
+  if (extension === "pdf") return "pdf";
+  if (extension === "txt") return "prose";
   if (type === "text/markdown") return "markdown";
-  // SVG can carry script, so it is shown as its source.
-  if (type === "image/svg+xml") return "text";
-  if (type.startsWith("image/")) return "image";
-  if (type.startsWith("video/")) return "video";
-  if (type.startsWith("audio/")) return "audio";
+  if (type === "text/html") return "html";
   if (type === "application/pdf") return "pdf";
   // `text/plain` is the one textual type that claims no structure: writing.
-  if (type === "text/plain" || extension === "txt") return "prose";
-  if (
-    type.startsWith("text/") ||
-    TEXT_MIME_TYPE.test(type) ||
-    TEXT_EXTENSION.test(extension)
-  )
-    return "text";
+  if (type === "text/plain") return "prose";
   return "unsupported";
+}
+
+/** What a previewed page runs before its own markup. References resolve
+ * against the page rather than Leika's address, so `#section` scrolls the
+ * page and a relative path, with no file beside it to name, loads nothing;
+ * any other link opens in a new tab rather than inside the preview. */
+const PAGE_PRELUDE =
+  '<base href="about:srcdoc"><script>addEventListener("click",(event)=>{' +
+  'const link=event.target.closest?.("a[href]");' +
+  'if(link&&!link.getAttribute("href").startsWith("#"))' +
+  'link.setAttribute("target","_blank")},true)</script>';
+
+/** A page's source as its preview frame loads it: the prelude goes after any
+ * doctype, which keeps the page out of quirks mode. */
+export function previewPageSource(source: string): string {
+  // Each comment ends at its first `-->`, so a miss cannot backtrack long.
+  const doctype = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<!doctype[^>]*>/i.exec(
+    source,
+  );
+  const at = doctype?.[0].length ?? 0;
+  return source.slice(0, at) + PAGE_PRELUDE + source.slice(at);
 }
 
 export interface FileContents {
@@ -361,7 +361,7 @@ export function receiveFilePreviewPart(
   const preview = previewOfTransfer(transferId);
   if (preview === null || preview.textLead !== undefined) return;
   const kind = previewKindFor(preview.mimeType, preview.filename);
-  if (kind !== "markdown" && kind !== "text" && kind !== "prose") return;
+  if (kind !== "markdown" && kind !== "prose") return;
   const lead = bytes.subarray(0, FILE_PREVIEW_LEAD_CHARS);
   const stream = lead.length < preview.sizeBytes;
   update({ textLead: new TextDecoder().decode(lead, { stream }) });

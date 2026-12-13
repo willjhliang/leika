@@ -167,22 +167,22 @@ def test_a_button_announces_the_file_it_knows_before_a_press(
     """The name and guessed type ride in the button's props, so a press opens
     the right viewer before the file arrives; a function's file without a
     name given is known only once it runs."""
-    picture = tmp_path / "field.png"
-    handle = server.gui.add_preview_button("Look", picture)
+    page = tmp_path / "report.html"
+    handle = server.gui.add_preview_button("Look", page)
 
     def announced() -> tuple[str | None, str | None]:
         return handle._preview_filename, handle._preview_mime_type
 
-    assert announced() == ("field.png", "image/png")
+    assert announced() == ("report.html", "text/html")
     handle.filename = "notes.md"
     assert announced() == ("notes.md", "text/markdown")
-    handle.content = lambda _: picture
+    handle.content = lambda _: page
     assert announced() == ("notes.md", "text/markdown")
     handle.filename = None
     assert announced() == (None, None)
-    handle.content = picture
-    assert announced() == ("field.png", "image/png")
-    assert server.gui.add_download_button("Save", picture)._preview_filename is None
+    handle.content = page
+    assert announced() == ("report.html", "text/html")
+    assert server.gui.add_download_button("Save", page)._preview_filename is None
 
 
 def test_a_watch_resends_a_file_only_once_it_changes(server: leika.Server, tmp_path: Path) -> None:
@@ -405,9 +405,27 @@ def test_streamed_text_is_complete_ordered_and_utf8_safe(tmp_path: Path, from_pa
     assert parts[0][3] == "a" * 8191
     assert "".join(part[3] for part in parts) == content.decode()
     assert [part[4] for part in parts] == [False] * (len(parts) - 1) + [True]
-    # Nothing for a file over the limit, or one that is not text.
+    # Nothing for a file over the limit.
     assert list(iter_preview_text("streamed.md", source, len(content) - 1)) == []
-    assert list(iter_preview_text("image.png", source, len(content))) == []
+
+
+@pytest.mark.parametrize(
+    ("filename", "streamed"),
+    [
+        ("notes.md", True),
+        ("notes.txt", True),
+        # A page is drawn only once complete, and any other file is offered
+        # as a download, so neither is read ahead.
+        ("report.html", False),
+        ("readings.csv", False),
+        ("app.log", False),
+        ("config.json", False),
+        ("field.png", False),
+    ],
+)
+def test_only_writing_streams_its_text_ahead(filename: str, streamed: bool) -> None:
+    parts = list(iter_preview_text(filename, b"# Notes\n", 64))
+    assert [part[3] for part in parts] == (["# Notes\n"] if streamed else [])
 
 
 def _open(server: leika.Server, handle: GuiPreviewButtonHandle, cached_key: str | None) -> _Client:

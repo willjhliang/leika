@@ -1057,12 +1057,16 @@ class GuiApi:
         """Add a button that shows a file in a dialog on the client that
         presses it.
 
-        The viewer follows the type of ``filename``: text, Markdown (rendered
-        as GitHub renders it, with a table of contents when wide enough),
-        images, audio, video, PDF, or else a card offering a download. Local
-        Markdown images resolve relative to the document's directory. A path's
-        dialog follows the file as it changes on disk, keeping its place; the
-        dialog's reload button fetches bytes or a function's result again.
+        The dialog shows documents, by the type of ``filename``: Markdown
+        (``.md``, rendered as GitHub renders it, with a table of contents when
+        wide enough), plain text (``.txt``), HTML (``.html``) and PDF. Any
+        other file, such as an image, a video or a CSV table, shows as a card
+        offering a download. Local Markdown images resolve relative to the
+        document's directory. An HTML page runs in a sandboxed frame: its
+        scripts run, but cannot reach the Leika page, and its links open in a
+        new tab. A path's dialog follows the file as it changes on disk,
+        keeping the reader's place in Markdown and plain text; the dialog's
+        reload button fetches bytes or a function's result again.
 
         Args:
             text: Text on the button.

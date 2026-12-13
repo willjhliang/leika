@@ -16,20 +16,12 @@ from ._validation import validate_positive_integer
 
 PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 """Default size past which a preview is not sent. The browser still applies
-lower renderer-specific limits (1 MiB Markdown and 16 MiB plain text)."""
+lower renderer-specific limits (1 MiB Markdown, 16 MiB plain text and HTML)."""
 
 MARKDOWN_RENDER_MAX_BYTES = 1024 * 1024
 """The bundled browser's Markdown render limit, which previews are measured against."""
 
 PREVIEW_TEXT_LEAD_BYTES = 8192
-_TEXT_EXTENSIONS = frozenset(
-    ".md .markdown .cfg .conf .csv .diff .ini .log .lock .patch .properties "
-    ".rst .tex .toml .tsv .txt .yaml .yml".split()
-)
-_TEXT_MIME_TYPES = frozenset(
-    "application/javascript application/json application/x-ndjson application/x-sh "
-    "application/xml application/yaml image/svg+xml".split()
-)
 
 _FILE_DISPLAY_NAME_MAX_CHARS = 255
 _FILE_DISPLAY_NAME_MAX_UTF8_BYTES = 1024
@@ -133,20 +125,16 @@ def file_parts(content: bytes | Path, chunk_size: int) -> Iterator[tuple[int, It
 def iter_preview_text(
     filename: str, content: bytes | Path, max_bytes: int
 ) -> Iterator[tuple[str, int, int, str, bool]]:
-    """Stream a text file as ``(mime, size, index, text, done)`` parts, read
-    ahead of the file's own transfer: a small first part, then larger ones.
+    """Stream writing, a Markdown or plain-text file, as ``(mime, size, index,
+    text, done)`` parts, read ahead of the file's own transfer: a small first
+    part, then larger ones.
 
-    Nothing for a file that is not text or is over ``max_bytes``, and only the
-    first part of one over the browser's render limit.
+    Nothing for any other file, which the browser shows only once complete, or
+    one over ``max_bytes``, and only the first part of one over the browser's
+    render limit.
     """
     mime = guess_mime_type(filename)
-    extension = Path(filename).suffix.lower()
-    if not (
-        mime.startswith("text/")
-        or mime in _TEXT_MIME_TYPES
-        or mime.endswith(("+json", "+xml", "+yaml"))
-        or extension in _TEXT_EXTENSIONS
-    ):
+    if not (is_markdown(filename) or mime == "text/plain"):
         return
     render_limit = MARKDOWN_RENDER_MAX_BYTES if is_markdown(filename) else 16 * 1024 * 1024
     with open(content, "rb") if isinstance(content, Path) else io.BytesIO(content) as stream:

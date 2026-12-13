@@ -124,17 +124,18 @@ class ClientHandle:
     ) -> None:
         """Open a file in a dialog on this client.
 
-        Text and Markdown show as such, media in players, PDFs in a frame, and
-        other files as a card offering a download.
+        Markdown, plain text, HTML and PDF documents show as
+        :meth:`GuiApi.add_preview_button` describes, and any other file as a
+        card offering a download.
 
         Args:
             filename: Name of the file, whose type picks the viewer.
             content: The bytes, or a path; see :meth:`send_file_download`.
             chunk_size: Positive part size, at most 8 MiB.
             max_bytes: Size above which the file is not sent and the client is
-                told why; 64 MiB by default. The browser renders text only up
-                to 16 MiB and Markdown up to 1 MiB, offering larger files as
-                downloads.
+                told why; 64 MiB by default. The browser renders plain text
+                and HTML only up to 16 MiB and Markdown up to 1 MiB, offering
+                larger files as downloads.
         """
         send_previews((self,), filename, content, chunk_size, max_bytes)
 

@@ -20,6 +20,7 @@ import {
   PreviewImageSourcesContext,
   previewKindFor,
   previewMemoryKey,
+  previewPageSource,
   reloadIsOnItsWay,
   type FileContents,
   type FilePreview,
@@ -32,13 +33,7 @@ import {
   type RenderedDocument,
 } from "./markdownDocument";
 import { MarkdownRenderer } from "./MarkdownRenderer";
-import { MediaImage } from "./MediaImage";
 import { MediaPreview, PreviewCorner } from "./MediaPreview";
-import {
-  mediaPreviewWidth,
-  previewMediaClassName,
-  type MediaSize,
-} from "./mediaPreviewSize";
 import { usePreviewContents, usePreviewFullscreen } from "./previewFlags";
 import { usePreviewMarkdown } from "./usePreviewMarkdown";
 
@@ -48,8 +43,8 @@ const RELOAD_GIVE_UP_MS = 10_000;
 /** How often an open preview asks whether its file changed. Asking from the
  * browser means a closed or crashed tab simply stops. */
 const WATCH_INTERVAL_MS = 1000;
-/** Writing takes the window's height, the frame filling what the title
- * leaves; a PDF or card gets a shorter fixed frame, and media none. */
+/** Writing and a page take the window's height, the frame filling what the
+ * title leaves; a PDF or card gets a shorter fixed frame. */
 const READING_HEIGHT = "calc(100dvh - 2rem)";
 const DOCUMENT_WIDTH = "min(72rem, calc(100vw - 2rem))";
 
@@ -182,6 +177,22 @@ function ReadingColumn({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A page in a sandboxed frame: its scripts run, but in an origin of their
+ * own, so they cannot reach Leika's page, its storage or its connection. A
+ * tab it opens, as its links do, is an ordinary one outside the sandbox. */
+function PagePreview({ source, title }: { source: string; title: string }) {
+  const page = React.useMemo(() => previewPageSource(source), [source]);
+  return (
+    <iframe
+      srcDoc={page}
+      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+      title={title}
+      // A page that sets no background expects paper.
+      className="block size-full rounded-lg bg-white"
+    />
+  );
+}
+
 /** The file, in the viewer its kind calls for. */
 function PreviewBody({
   kind,
@@ -189,50 +200,19 @@ function PreviewBody({
   text,
   document,
   showContents,
-  mediaSize,
-  onMediaSize,
 }: {
   kind: PreviewKind;
   preview: FilePreview;
   text: string | null;
   document: RenderedDocument | null;
   showContents: boolean;
-  mediaSize: MediaSize | null;
-  onMediaSize: (size: MediaSize) => void;
 }) {
-  const url = preview.contents?.url;
-  const [fullscreen] = usePreviewFullscreen(previewMemoryKey(preview));
-  const media = previewMediaClassName(fullscreen);
   switch (kind) {
-    case "image":
-      return (
-        <MediaImage
-          src={url}
-          alt={preview.filename}
-          width={mediaSize?.width}
-          height={mediaSize?.height}
-          className={media}
-          onSize={onMediaSize}
-        />
-      );
-    case "video":
-      return (
-        <video
-          src={url}
-          controls
-          className={media}
-          onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) =>
-            onMediaSize({ width: videoWidth, height: videoHeight })
-          }
-        />
-      );
-    case "audio":
-      return <audio src={url} controls className="block w-full" />;
     case "pdf":
       // Browsers without a PDF viewer render the fallback children.
       return (
         <object
-          data={url}
+          data={preview.contents?.url}
           type="application/pdf"
           aria-label={preview.filename}
           className="size-full rounded-lg"
@@ -240,6 +220,9 @@ function PreviewBody({
           <UnsupportedPreview {...preview} />
         </object>
       );
+    case "html":
+      if (text === null) return <PendingBody />;
+      return <PagePreview source={text} title={preview.filename} />;
     case "markdown":
       if (document === null) return <PendingBody />;
       return (
@@ -255,14 +238,6 @@ function PreviewBody({
             {text}
           </pre>
         </ReadingColumn>
-      );
-    case "text":
-      if (text === null) return <PendingBody />;
-      // Data and source keep their lines, scrolling sideways.
-      return (
-        <pre className="bg-muted/40 min-h-full w-full overflow-x-auto rounded-lg p-4 font-mono text-xs whitespace-pre">
-          {text}
-        </pre>
       );
     case "unsupported":
       return <UnsupportedPreview {...preview} />;
@@ -315,9 +290,9 @@ export function FilePreviewHost() {
   );
 }
 
-/** A file in the popup its kind calls for: media at its own size, anything
- * else in a scrolling frame. The kind is known from the first message, so the
- * popup has its final shape from the click. */
+/** A file in a scrolling frame in the popup, in the viewer its kind calls
+ * for. The kind is known from the first message, so the popup has its final
+ * shape from the click. */
 function FilePreviewDialog({
   preview,
   onClose,
@@ -330,10 +305,8 @@ function FilePreviewDialog({
 }) {
   const kind = previewKindFor(preview.mimeType, preview.filename);
   const memoryKey = previewMemoryKey(preview);
-  const media = kind === "image" || kind === "video" || kind === "audio";
-  const reading = kind === "markdown" || kind === "prose";
-  const textual = reading || kind === "text";
-  const [mediaSize, setMediaSize] = React.useState<MediaSize | null>(null);
+  /** Read out of the file: writing, or a page's source. */
+  const textual = kind === "markdown" || kind === "prose" || kind === "html";
   const [fullscreen] = usePreviewFullscreen(memoryKey);
   const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
 
@@ -442,7 +415,7 @@ function FilePreviewDialog({
     markdown && preview.sizeBytes > MARKDOWN_RENDER_MAX_SOURCE_BYTES
       ? `${MARKDOWN_RENDER_MAX_SOURCE_BYTES / MIB} MiB, the most Leika renders as Markdown`
       : textual && preview.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES
-        ? `${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB, the most Leika previews as text`
+        ? `${FILE_TEXT_PREVIEW_MAX_BYTES / MIB} MiB, the most Leika previews as ${kind === "html" ? "a page" : "text"}`
         : null;
   const notice =
     limit !== null
@@ -456,17 +429,18 @@ function FilePreviewDialog({
       <PendingBody />
     ) : (
       <>
-        <PreviewImageSourcesContext value={imageContext}>
-          <PreviewBody
-            kind={kind}
-            preview={preview}
-            text={text}
-            document={document}
-            showContents={showContents}
-            mediaSize={mediaSize}
-            onMediaSize={setMediaSize}
-          />
-        </PreviewImageSourcesContext>
+        {/* Past its limit, a file shows what was read of it, if anything. */}
+        {(limit === null || text !== null) && (
+          <PreviewImageSourcesContext value={imageContext}>
+            <PreviewBody
+              kind={kind}
+              preview={preview}
+              text={text}
+              document={document}
+              showContents={showContents}
+            />
+          </PreviewImageSourcesContext>
+        )}
         {notice !== null && (
           <div
             role="status"
@@ -487,8 +461,8 @@ function FilePreviewDialog({
       }}
       title={preview.filename}
       rememberAs={memoryKey}
-      width={media ? mediaPreviewWidth(mediaSize) : DOCUMENT_WIDTH}
-      height={reading ? READING_HEIGHT : undefined}
+      width={DOCUMENT_WIDTH}
+      height={textual ? READING_HEIGHT : undefined}
       // In place from the first paint, disabled until the complete file has
       // arrived.
       corners={
@@ -529,27 +503,23 @@ function FilePreviewDialog({
         </>
       }
     >
-      {media ? (
-        body
-      ) : (
-        <div
-          ref={setFrame}
-          data-slot="file-preview-reading-frame"
-          onClickCapture={(event) => {
-            const target = event.target;
-            if (target instanceof Element && target.closest('a[href^="#"]'))
-              finishMounting();
-          }}
-          className={cn(
-            // `min-h-0` lets the frame scroll; `overscroll-contain` keeps the
-            // end of the document from scrolling whatever is behind it.
-            "isolate min-h-0 overflow-auto overscroll-contain bg-popover [scrollbar-gutter:stable_both-edges]",
-            fullscreen || reading ? "h-full" : "h-[70dvh]",
-          )}
-        >
-          {body}
-        </div>
-      )}
+      <div
+        ref={setFrame}
+        data-slot="file-preview-reading-frame"
+        onClickCapture={(event) => {
+          const target = event.target;
+          if (target instanceof Element && target.closest('a[href^="#"]'))
+            finishMounting();
+        }}
+        className={cn(
+          // `min-h-0` lets the frame scroll; `overscroll-contain` keeps the
+          // end of the document from scrolling whatever is behind it.
+          "isolate min-h-0 overflow-auto overscroll-contain bg-popover [scrollbar-gutter:stable_both-edges]",
+          fullscreen || textual ? "h-full" : "h-[70dvh]",
+        )}
+      >
+        {body}
+      </div>
     </MediaPreview>
   );
 }

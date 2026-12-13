@@ -7,9 +7,8 @@ import struct
 import threading
 import time
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -106,32 +105,43 @@ def _hold(
 
 
 def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
-    """Each viewer, the download corner, and one Escape closing the dialog."""
+    """Each viewer, the download corner, and one Escape closing the dialog.
+    Only documents are shown: media and data get the card offering a download."""
     readings = tmp_path / "readings.csv"
     readings.write_bytes(b"time,signal\n0,0.5\n")
     field = tmp_path / "field.png"
     field.write_bytes(_png(8, 6))
     # Hinted openers: a focused tooltip trigger would swallow the next Escape.
-    gui.add_preview_button("Show field", field, hint="A picture")
-    gui.add_preview_button("Show readings", readings, hint="A table")
     notes = b"# Heading\n\nSome **bold** prose.\n"
     gui.add_preview_button("Show notes", notes, filename="notes.md", hint="Docs")
-    gui.add_preview_button("Show weights", bytes(range(4)), filename="weights.bin", hint="Weights")
+    gui.add_preview_button("Show log", b"step 1: done\n", filename="log.txt", hint="Log")
+    page = b"<!doctype html><h1>A page</h1>"
+    gui.add_preview_button("Show page", page, filename="page.html", hint="Page")
     gui.add_preview_button("Show paper", b"%PDF-1.4\n%%EOF\n", filename="paper.pdf", hint="Paper")
+    gui.add_preview_button("Show field", field, hint="A picture")
+    gui.add_preview_button("Show readings", readings, hint="A table")
+    gui.add_preview_button("Show weights", bytes(range(4)), filename="weights.bin", hint="Weights")
     gui.add_button("Send it", hint="Sends").on_click(
         lambda event: event.client.send_file_preview("sent.md", b"# Sent\n")
     )
     dialog = _dialog(leika_page)
 
-    def image() -> None:
-        image = dialog.locator("img")
-        expect(image).to_have_attribute("width", "8")
-        expect(image).to_have_attribute("height", "6")
-        # Decoded: a broken object URL still renders an <img>.
-        expect(image).to_have_js_property("naturalWidth", 8)
+    def prose() -> None:
+        expect(dialog.locator("pre")).to_have_text("step 1: done")
 
-    def text() -> None:
-        expect(dialog.locator("pre")).to_contain_text("time,signal")
+    def html() -> None:
+        heading = dialog.frame_locator("iframe").get_by_role("heading", name="A page")
+        expect(heading).to_be_visible()
+
+    def card(size: str) -> Callable[[], None]:
+        def check() -> None:
+            expect(dialog).to_contain_text(
+                "Leika cannot preview this kind of file. Download it to open it in another app."
+            )
+            expect(dialog).to_contain_text(size)
+            expect(dialog.locator("img, pre, iframe")).to_have_count(0)
+
+        return check
 
     def markdown() -> None:
         heading = dialog.get_by_role("heading", name="Heading")
@@ -142,12 +152,6 @@ def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
         assert heading.evaluate(wrap) == "balance"
         assert dialog.locator(".typeset p").evaluate(wrap) == "pretty"
 
-    def unsupported() -> None:
-        expect(dialog).to_contain_text(
-            "Leika cannot preview this kind of file. Download it to open it in another app."
-        )
-        expect(dialog).to_contain_text("4 bytes")
-
     def pdf() -> None:
         expect(dialog.locator("object")).to_have_attribute("aria-label", "paper.pdf")
 
@@ -157,11 +161,13 @@ def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
         expect(dialog.get_by_role("button", name="Reload")).to_have_count(0)
 
     for label, filename, check in (
-        ("Show field", "field.png", image),
-        ("Show readings", "readings.csv", text),
         ("Show notes", "notes.md", markdown),
-        ("Show weights", "weights.bin", unsupported),
+        ("Show log", "log.txt", prose),
+        ("Show page", "page.html", html),
         ("Show paper", "paper.pdf", pdf),
+        ("Show field", "field.png", card(f"{len(_png(8, 6))} bytes")),
+        ("Show readings", "readings.csv", card("18 bytes")),
+        ("Show weights", "weights.bin", card("4 bytes")),
         ("Send it", "sent.md", sent),
     ):
         _press(leika_page, label)
@@ -186,7 +192,6 @@ def test_previews_work_on_an_http_hostname(browser_type):
     documents = [
         ("Markdown", "notes.md", b"# HTTP preview", "h1"),
         ("Plain text", "notes.txt", b"HTTP preview", "pre"),
-        ("CSV", "notes.csv", b"HTTP preview", "pre"),
     ]
     with leika.Server(
         host="127.0.0.1", port=find_free_port(), allowed_hosts=["preview.test"], verbose=False
@@ -304,27 +309,6 @@ def test_popup_opens_before_the_server_prepares_the_file(gui, leika_page):
     assert _download(dialog, "report.md").bounding_box() == download_box
     assert calls == 1
     assert dialog.evaluate("element => element === window.loadingPopup")
-
-
-def test_a_pressed_picture_opens_as_a_picture_before_it_arrives(gui, leika_page):
-    """The button announces its file's type too, so the popup is a
-    picture's from the first frame, not a document's reading frame."""
-    release = threading.Event()
-
-    def prepare(_: leika.GuiEvent) -> bytes:
-        assert release.wait(timeout=10), "test did not release file preparation"
-        return _png(600, 200)
-
-    gui.add_preview_button("Prepare picture", prepare, filename="field.png")
-    dialog = _dialog(leika_page)
-    try:
-        _press(leika_page, "Prepare picture")
-        expect(dialog.get_by_role("status", name="Loading")).to_be_visible()
-        expect(dialog.locator('[data-slot="dialog-title"]')).to_have_text("field.png")
-        expect(_frame(leika_page)).to_have_count(0)
-    finally:
-        release.set()
-    expect(dialog.locator("img")).to_have_js_property("naturalWidth", 600)
 
 
 @pytest.mark.parametrize("size_bytes", [32 * 1024, 512 * 1024, 8 * 1024 * 1024])
@@ -527,6 +511,60 @@ def test_a_link_out_of_a_document_opens_in_a_new_tab(gui, leika_page):
     expect(dialog).to_be_visible()
     _close(page)
     follow(page.get_by_role("link", name="the paper"), "https://example.com/paper")
+
+
+_PAGE = """<!doctype html>
+<title>Run report</title>
+<h1>{heading}</h1>
+<p id="checks"></p>
+<p><a href="#results">Jump to results</a> or read <a href="https://example.com/docs">the docs</a>.</p>
+<div style="height: 4000px"></div>
+<h2 id="results">Results</h2>
+<script>
+  let reached = "reached";
+  try {{ void window.parent.document.title; }} catch {{ reached = "kept out"; }}
+  document.getElementById("checks").textContent = [document.compatMode, origin, reached].join(" ");
+</script>
+"""
+
+
+def test_a_page_runs_sandboxed_and_follows_its_file(gui, leika_page, tmp_path):
+    """An HTML file runs its scripts in a frame of its own origin, which cannot
+    reach the Leika page, and keeps standards mode. A link within the page
+    scrolls it, any other opens a new tab, and a rewrite of the file shows."""
+    page = leika_page
+    page.context.route(
+        "https://example.com/**",
+        lambda route: route.fulfill(body="Elsewhere", content_type="text/plain"),
+    )
+    report = tmp_path / "report.html"
+    report.write_text(_PAGE.format(heading="First run"))
+    gui.add_preview_button("Show report", report)
+    address = page.url
+
+    dialog = _press(page, "Show report")
+    iframe = dialog.locator("iframe")
+    sandbox = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    expect(iframe).to_have_attribute("sandbox", sandbox)
+    frame = dialog.frame_locator("iframe")
+    expect(frame.get_by_role("heading", name="First run")).to_be_visible()
+    expect(frame.locator("#checks")).to_have_text("CSS1Compat null kept out")
+
+    content = iframe.element_handle().content_frame()
+    assert content is not None
+    frame.get_by_role("link", name="Jump to results").click()
+    content.wait_for_function("scrollY > 1000")
+    assert page.url == address
+
+    with page.context.expect_page() as opened:
+        frame.get_by_role("link", name="the docs").click()
+    opened.value.wait_for_url("https://example.com/docs")
+    opened.value.close()
+    assert page.url == address
+
+    report.write_text(_PAGE.format(heading="Second run"))
+    expect(frame.get_by_role("heading", name="Second run")).to_be_visible(timeout=5_000)
+    expect(dialog).to_have_count(1)
 
 
 def test_a_link_to_a_heading_finishes_flush_after_deferred_blocks_expand(gui, leika_page):
@@ -980,25 +1018,17 @@ def _opened_size(page: Page, label: str) -> tuple[int, int]:
     return (rect["width"], rect["height"])
 
 
-def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
+def test_a_preview_can_fill_the_window_and_remembers_it_per_file(gui, leika_page):
     """Full window is remembered per preview, across closing and reopening."""
-    gui.add_preview_button("Show wide", _png(600, 200), filename="wide.png")
-    gui.add_preview_button("Show tall", _png(200, 600), filename="tall.png")
+    gui.add_preview_button("Show paper", b"%PDF-1.4\n%%EOF\n", filename="paper.pdf")
     gui.add_preview_button("Show notes", b"# Hi\n", filename="notes.md")
     dialog = _dialog(leika_page)
     viewport = leika_page.viewport_size
     assert viewport is not None
+    paper = _opened_size(leika_page, "Show paper")
 
-    # A picture opens at its own shape, not the fixed frame a document gets.
-    wide = _opened_size(leika_page, "Show wide")
-    tall = _opened_size(leika_page, "Show tall")
-    document = _opened_size(leika_page, "Show notes")
-    assert tall[0] < wide[0] and tall[1] > wide[1], (wide, tall)
-    assert document[0] not in (wide[0], tall[0]), (wide, tall, document)
-    assert tall[0] < viewport["width"]
-
-    _press(leika_page, "Show tall")
-    expect(dialog.locator("img")).to_be_visible()
+    _press(leika_page, "Show paper")
+    expect(_download(dialog, "paper.pdf")).to_be_visible()
     # Left to right: the two things to do with the file, the popup, then leaving.
     corners = dialog.evaluate(
         """el => [...el.querySelectorAll('a, button')].map(node => ({
@@ -1019,13 +1049,6 @@ def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
     assert full == {"x": 0, "y": 0, "width": viewport["width"], "height": viewport["height"]}
     # Square-cornered, where a windowed preview takes the floating panel's corners.
     expect(dialog).to_have_css("border-radius", "0px")
-    # The picture is fitted to the window's shape, not cropped or overflowed.
-    assert dialog.locator("img").evaluate(
-        """el => {
-          const box = el.getBoundingClientRect();
-          return box.height <= window.innerHeight + 1 && box.width <= window.innerWidth + 1;
-        }"""
-    )
 
     # Another preview is untouched, and this one opens the way it was left.
     _close(leika_page)
@@ -1033,25 +1056,12 @@ def test_media_opens_at_its_own_shape_and_can_fill_the_window(gui, leika_page):
     expect(dialog).to_be_visible()
     expect(dialog).not_to_have_attribute("data-leika-preview-fullscreen", "true")
     _close(leika_page)
-    _press(leika_page, "Show tall")
+    _press(leika_page, "Show paper")
     expect(dialog).to_have_attribute("data-leika-preview-fullscreen", "true")
     full_window.click()
     expect(dialog).not_to_have_attribute("data-leika-preview-fullscreen", "true")
     _close(leika_page)
-    assert _opened_size(leika_page, "Show tall") == tall
-
-
-def test_a_portrait_video_opens_at_its_own_shape(gui, leika_page):
-    """A video measures itself as a picture does, so a tall one fits the
-    window with its controls on screen."""
-    portrait = Path(__file__).parent / "assets" / "portrait.mp4"
-    gui.add_preview_button("Show clip", portrait)
-    dialog = _press(leika_page, "Show clip")
-    video = dialog.locator("video")
-    video.evaluate("el => el.readyState >= 1 || new Promise(r => el.onloadedmetadata = r)")
-    rect = _settled_rect(leika_page)
-    assert rect["width"] < rect["height"], rect
-    assert video.evaluate("el => el.getBoundingClientRect().bottom <= window.innerHeight")
+    assert _opened_size(leika_page, "Show paper") == paper
 
 
 def test_only_the_document_scrolls_not_the_dialog_around_it(gui, leika_page):
@@ -1151,14 +1161,14 @@ def test_the_title_row_keeps_the_controls_together_in_reading_order(gui, leika_p
 
 
 def test_long_lines_stay_inside_a_narrow_popup(gui, leika_page):
-    """Nothing widens the popup past the window: an unbroken line in prose
-    wraps, a data line scrolls inside its frame, and a contents list turned
-    on in a wide window leaves a narrow one's document a single column."""
+    """Nothing widens the popup past the window: an unbroken line in prose or
+    a file name on the download card wraps, and a contents list turned on in a
+    wide window leaves a narrow one's document a single column."""
     page = leika_page
     # No space, hyphen or slash to break at.
     path = "/mnt/runs/" + "checkpoint_with_a_long_name_" * 8 + "model.safetensors"
     gui.add_preview_button("Show notes", f"Saved to {path}\n".encode(), filename="notes.txt")
-    gui.add_preview_button("Show data", f"path,step\n{path},1\n".encode(), filename="data.csv")
+    gui.add_preview_button("Show weights", b"\0" * 8, filename=path.rsplit("/", 1)[1])
     heading = path.replace("/", "_")
     report = f"# {heading}\n\n{_FILLER}## Results\n\n{_FILLER}".encode()
     gui.add_preview_button("Show report", report, filename="report.md")
@@ -1173,7 +1183,7 @@ def test_long_lines_stay_inside_a_narrow_popup(gui, leika_page):
     page.set_viewport_size({"width": 390, "height": 800})
     for label, text in (
         ("Show notes", "Saved to"),
-        ("Show data", "path,step"),
+        ("Show weights", "Leika cannot preview this kind of file."),
         ("Show report", "Results"),
     ):
         _press(page, label)
@@ -1445,7 +1455,7 @@ def test_the_contents_mark_stays_on_screen_without_taking_the_lists_scroll(gui, 
     short = b"# Report\n\nOne paragraph.\n\n## Files\n\nAnd one more.\n"
     gui.add_preview_button("Show short", short, filename="short.md")
     gui.add_preview_button("Show flat", CONTENTS_DOCUMENT.replace(b"#", b""), filename="flat.md")
-    gui.add_preview_button("Show shot", _png(200, 120), filename="shot.png")
+    gui.add_preview_button("Show plain", CONTENTS_DOCUMENT, filename="plain.txt")
     dialog = _dialog(leika_page)
 
     # A list longer than the window has its own scroll, which the mark moves
@@ -1493,11 +1503,11 @@ def test_the_contents_mark_stays_on_screen_without_taking_the_lists_scroll(gui, 
     assert _marked(leika_page) == ["Report"]
     _close(leika_page)
 
-    # With nothing to list, nothing is offered: no headings, or no writing.
+    # With nothing to list, nothing is offered: no headings, or no Markdown.
     _press(leika_page, "Show flat")
     expect(dialog).to_contain_text("Training report")
     expect(_contents_toggle(leika_page)).to_have_count(0)
     _close(leika_page)
-    _press(leika_page, "Show shot")
-    expect(dialog.locator("img")).to_be_visible()
+    _press(leika_page, "Show plain")
+    expect(dialog.locator("pre")).to_contain_text("# Training report")
     expect(_contents_toggle(leika_page)).to_have_count(0)

@@ -151,7 +151,9 @@ What it cannot promise:
   run JavaScript and render HTML in the page. Open only servers whose operator
   and program you trust: a password controls who reaches a server, not what it
   does in the browser. Plotly figures and `add_html` markup render as given and
-  may load external content, so sanitize untrusted input first.
+  may load external content, so sanitize untrusted input first. An HTML file in
+  a preview runs in a sandboxed frame of its own origin, so its scripts cannot
+  reach the Leika page, though it too may load external content.
 - **Embedded Viser pages are unsandboxed** iframes, since Viser needs scripts,
   workers and storage. They send no referrer, but a same-origin target has the
   Leika page's authority, so embed only trusted Viser clients and URLs.

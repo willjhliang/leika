@@ -183,6 +183,13 @@ Items marked breaking need call sites updated.
 - Panes (breaking): `ImageFit` is renamed `ContentFit`, and the Image fit
   setting is now Content fit, which video panes follow too; `add_video()`,
   `set_video()` and `VideoPaneHandle.fit` take a `fit` as images do.
+- Previews (breaking): `add_preview_button()` and `send_file_preview()` show
+  documents only: Markdown, plain text (`.txt`), PDF and, new, HTML (`.html`,
+  `.htm`). A page runs in a sandboxed frame, where its scripts run but cannot
+  reach the Leika page, and its links open in a new tab. Every other file,
+  images, video, audio, CSV, JSON, YAML, logs and source code included, now
+  shows the card offering its download; show media in a pane or with
+  `add_image()`, or send it with `add_download_button()`.
 - Command palette: it opens from a button in the panel header rather than
   from Settings, opens and closes without animation, and its search ranks
   commands with cmdk's built-in matching.
@@ -297,9 +304,8 @@ Items marked breaking need call sites updated.
 - Previews: a preview's title truncates in one row with its controls, ending
   with Close; the table of contents shows only where the popup has room;
   links that leave a document open in a new tab; closing with the keyboard
-  returns focus to its button; portrait videos open at their own shape; and a
-  preview button opens the right viewer before its file arrives. Notices say
-  what happened and what to do next.
+  returns focus to its button; and a preview button opens the right viewer
+  before its file arrives. Notices say what happened and what to do next.
 - Dropdowns: one with more than 100 options opens searchable and draws its
   first 100 matches, so 10,000 options open in about 0.2s rather than 2s.
   Typing at a searchable dropdown opens its search with what was typed and
@@ -388,8 +394,8 @@ Items marked breaking need call sites updated.
   encodes with Pillow, even when OpenCV is installed, using fast PNG
   compression (level 1) as OpenCV did, and accepts `numpy.ndarray`
   subclasses. The browser decodes every image itself; one it cannot decode
-  (including formats such as TIFF in a file preview) shows its ordinary
-  broken-image state instead of a Leika status and download button.
+  shows its ordinary broken-image state instead of a Leika status and download
+  button.
 - Markdown: local images resolve with ordinary filesystem semantics from the
   document's directory or `image_root`, so that directory no longer confines
   which local images a document can show. Previews reuse recent completed
