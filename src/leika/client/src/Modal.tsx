@@ -71,7 +71,7 @@ function GeneratedModal({ conf }: { conf: GuiModal }) {
           <DialogTitle>{conf.title}</DialogTitle>
         </DialogHeader>
         {/* Tabular figures, as in the panel. */}
-        <div className="-mx-4 -mb-4 min-h-0 scroll-py-1.5 overflow-y-auto overscroll-contain px-4 pb-4 tabular-nums">
+        <div className="-mx-4 -mb-4 min-h-0 scroll-py-2 overflow-y-auto overscroll-contain px-4 pb-4 tabular-nums">
           <GeneratedGuiContainer containerUuid={conf.uuid} />
         </div>
       </DialogContent>

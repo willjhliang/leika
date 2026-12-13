@@ -7,6 +7,7 @@ import ButtonGroupComponent, {
 import ColorComponent from "../components/Color";
 import DropdownComponent from "../components/Dropdown";
 import FolderComponent, { FormComponent } from "../components/Folder";
+import { guiRowStackClassName } from "../components/guiLabelStyles";
 import ListComponent from "../components/List";
 import { ImageComponent, PlotlyComponent } from "../components/Media";
 import {
@@ -100,10 +101,7 @@ const GuiContainer = React.memo(function GuiContainer({
     .map((uuid) => <GeneratedInput key={uuid} guiUuid={uuid} />);
   if (unwrapped) return <>{children}</>;
   return (
-    <div
-      className="flex w-full min-w-0 flex-col gap-2"
-      data-leika-gui-container
-    >
+    <div className={guiRowStackClassName} data-leika-gui-container>
       {children}
     </div>
   );

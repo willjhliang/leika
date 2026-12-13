@@ -113,7 +113,7 @@ off. A row's buttons and toggles are each their own control, apart. Boxes,
 radios, switches and slider thumbs take the field's edge too, so every
 control has one outline. Every control, the shell's included, marks keyboard
 focus with one ring (`focus-ring`), and the panel's scrollers keep it in view
-(`scroll-py-1.5`). Corners follow `--radius`. Every rounded corner is a squircle
+(`scroll-py-2`). Corners follow `--radius`. Every rounded corner is a squircle
 (`corner-shape`, in Chromium), its radius scaled by `--leika-corner-scale` to
 keep a round corner's softness, so pills are continuous capsules; circles
 (round buttons, radios, thumbs, the color pointer) take `corner-round`.
@@ -123,6 +123,19 @@ rules give every corner its shape and the shell Rex's type weights and tabular
 figures, `--leika-pane-*` and `--leika-panel-radius` size its cards, and
 `--leika-field`, `--leika-field-edge`, `--leika-well` and `--leika-raised` are
 the controls' materials.
+
+A row sets its label in a column beside its controls: 6rem, or 35% of a
+stack of rows too narrow to leave the controls room. The column is sized from
+the stack, a size container (`guiRowStackClassName` in
+`src/leika/client/src/components/guiLabelStyles.ts`), not from the row, so
+every row in a folder, popout or dialog starts and ends its controls at the
+same edges, a mini form's row beside its send button included.
+
+The shell's spacing sits on a 4px grid: 8px steps for layout and 4px for fine
+steps. The panel has 12px margins; folder outlines and popouts set their rows
+8px in; rows, a label and its controls, and the header's controls are 8px
+apart; a row's buttons and toggles, and a send or reset button beside its
+field, 4px. Inside a control, shadcn's own insets stay.
 
 `src/leika/client/components.json` pins the preset, the neutral base color and
 Lucide. The components in `src/leika/client/src/components/ui` are generated,

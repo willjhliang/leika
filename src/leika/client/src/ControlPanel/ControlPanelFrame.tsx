@@ -353,7 +353,7 @@ export function ControlPanelFrame() {
             collapse. */}
         <div
           hidden={!hasGui || layout.collapsed}
-          className="min-h-0 scroll-py-1.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] px-3 pb-3"
+          className="min-h-0 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] px-3 pb-3"
           data-leika-panel-body
         >
           <ControlPanelContents />

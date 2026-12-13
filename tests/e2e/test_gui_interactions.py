@@ -1881,7 +1881,8 @@ def test_a_change_from_python_ends_a_list_drag_without_a_drop(gui, leika_page, c
 
 
 def test_long_and_blank_text_fits_its_row(gui, leika_page):
-    """A narrow row gives its label at most 35% of its width; a long hint wraps
+    """A narrow stack of rows gives their labels at most 35% of its width, which
+    these full-width rows share; a long hint wraps
     inside its tooltip; a blank folder label is no folder; labels carry no
     native tooltip repeating their own text; color codes are not
     spellchecked or autofilled."""

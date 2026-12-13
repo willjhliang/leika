@@ -49,10 +49,9 @@ export const ControlPanelContents = React.memo(function ControlPanelContents() {
   );
 });
 
-/** Set close to Leika's mark, as a title is to its app's: no header gap, so
- * the name sits the mark's 4px inset plus its own 8px, 12px, from the mark,
- * and the page menu's pill 4px from it. */
-const PAGE_TITLE_PLACE = "-ml-1.5 min-w-0 shrink";
+/** Set close to Leika's mark, as a title is to its app's: 4px from the mark's
+ * round button, so the name, after its own 8px, sits 16px from the mark. */
+const PAGE_TITLE_PLACE = "-ml-1 min-w-0 shrink";
 
 /** The active page: its name while it is the only page, or a pill that opens
  * the list of pages. Choosing one replays it from the server. */
@@ -123,8 +122,8 @@ function PageMenu() {
 
 /** The header row of both panel chromes, after Rex's title bar: Leika's
  * mark, which shows the connection, and the page menu, then the round icon
- * buttons at the far end, then any of the chrome's own. Popouts align to its
- * edge on their trigger's side. */
+ * buttons at the far end, 8px apart, then any of the chrome's own. Popouts
+ * align to its edge on their trigger's side. */
 export const PanelHeader = React.memo(function PanelHeader({
   fold,
   children,
@@ -141,7 +140,7 @@ export const PanelHeader = React.memo(function PanelHeader({
   const hasCommands = Object.keys(useSelectedPageCommands()).length > 0;
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch"
+      className="flex min-w-0 flex-1 items-center gap-2 self-stretch"
       data-leika-panel-header
     >
       <LeikaMark />

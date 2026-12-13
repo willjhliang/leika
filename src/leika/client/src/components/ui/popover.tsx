@@ -23,7 +23,8 @@ export function PopoverContent({
   return (
     <PopoverPrimitive.Portal>
       {/* Pass `anchor` where the trigger resizes with state, or the popup
-          slides with the edge it aligns to. */}
+          slides with the edge it aligns to. Its contents sit 8px in and
+          8px apart, as a folder's rows do. */}
       <PopoverPrimitive.Positioner
         align={align}
         sideOffset={4}
@@ -33,7 +34,7 @@ export function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 panel-surface-popover p-2.5 text-sm text-popover-foreground outline-hidden",
+            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2 panel-surface-popover p-2 text-sm text-popover-foreground outline-hidden",
             FLOATING_SURFACE,
             POPUP_MOTION,
             className,

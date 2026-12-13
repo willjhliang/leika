@@ -51,6 +51,43 @@ def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_serve
         ), value
 
 
+def test_rows_in_a_stack_share_one_label_column_and_one_field_column(gui, leika_page):
+    """Every labeled row in a stack starts its field at one edge and ends it
+    at another; a mini form's row, narrower for its send button, starts its
+    field there too, and the button ends where its neighbors' fields end."""
+    with gui.add_folder("Workspace"):
+        gui.add_text("Viewers", "No browsers", editable=False)
+        gui.add_toggle(("Left", "Right", "Floating"), label="Panel")
+        gui.add_dropdown("Theme", ("Auto", "Light", "Dark"))
+        with gui.add_form(mini=True):
+            gui.add_text("Page name", "Live signals")
+        gui.add_button(("Notes", "Texture link"), label="Send all")
+    send = leika_page.locator("[data-leika-form-send]")
+    expect(send).to_be_visible()
+
+    fields = leika_page.locator("[data-leika-section] [data-leika-gui-container]").evaluate(
+        """stack => [...stack.querySelectorAll("[data-leika-gui-row]")]
+            .filter(row => row.parentElement.closest("[data-leika-gui-container]") === stack)
+            .map(row => {
+              const {left, right} = row.children[1].getBoundingClientRect();
+              return {label: row.children[0].textContent, left, right};
+            })"""
+    )
+    assert [field["label"] for field in fields] == [
+        "Viewers",
+        "Panel",
+        "Theme",
+        "Page name",
+        "Send all",
+    ]
+    lefts = [field["left"] for field in fields]
+    assert max(lefts) - min(lefts) < 0.5, fields
+    rights = [field["right"] for field in fields if field["label"] != "Page name"]
+    assert max(rights) - min(rights) < 0.5, fields
+    edge = box(send)
+    assert edge["x"] + edge["width"] == pytest.approx(rights[0], abs=0.5), (edge, fields)
+
+
 def shown_height(page: Page, sheet: Locator) -> float:
     """How much of the phone sheet is in the window: it folds by sliding
     down, keeping its height."""

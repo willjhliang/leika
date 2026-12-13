@@ -219,6 +219,11 @@ Items marked breaking need call sites updated.
   its own, raised while on; read-only values sit in a muted well;
   checkboxes, radios, switches and slider thumbs take the fields' edge, so
   every control has one outline; and slider and switch thumbs are raised.
+- Spacing: the control panel's spacing sits on a 4px grid. Folder outlines
+  and popouts set their rows 8px in (from 10px), with a folder's title 8px
+  into its pill to match; the header's controls are 8px apart (from 6px);
+  and a control scrolled into view by the keyboard stays 8px from the
+  scroller's edge.
 - Focus ring: keyboard focus is one 2px ring on every control and the shell,
   filled buttons and the password page's Unlock included, at 3:1 or more in
   both themes, and neither scrolling nor tooltips cover it. Unselected
@@ -484,6 +489,10 @@ Items marked breaking need call sites updated.
 - Modals: while a reconnect holds the previous GUI, its modals are inert like
   the panel, and a modal Python still has open shows open once the new
   connection's GUI arrives.
+- Rows: a mini form's field starts where its neighbors' fields start, and its
+  send button ends where their fields end. A row's label column is sized from
+  the folder, popout or dialog it is in rather than from the row, so every
+  row there shares one label column and one field column.
 
 ## 0.4.0 — 2026-08-19
 

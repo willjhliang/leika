@@ -10,6 +10,7 @@ import { HintTooltip } from "../components/common";
 import {
   guiLabelClassName,
   guiRowGridClassName,
+  guiRowStackClassName,
 } from "../components/guiLabelStyles";
 import { HoverScrollText } from "../components/HoverScrollText";
 import { Button } from "../components/ui/button";
@@ -103,7 +104,8 @@ function HeaderPopout({
   );
 }
 
-/** A labeled row on the generated GUI's label column. */
+/** A labeled row on the generated GUI's label column, in a stack of rows
+ * (`guiRowStackClassName`). */
 function PanelRow({
   label,
   htmlFor,
@@ -111,7 +113,7 @@ function PanelRow({
   ...props
 }: React.ComponentProps<"div"> & { label: string; htmlFor?: string }) {
   return (
-    <div className={cn(guiRowGridClassName, "gap-2")} {...props}>
+    <div className={guiRowGridClassName} {...props}>
       <Label
         htmlFor={htmlFor}
         className={cn("w-full min-w-0", guiLabelClassName)}
@@ -124,7 +126,8 @@ function PanelRow({
 }
 
 /** What a bug report needs, selectable to copy: aligned with the rows
- * above it, or centered under them as a credit line. */
+ * above it, or centered under them as a credit line, 4px further from them
+ * than they are from each other. */
 function Footnote({
   centered = false,
   children,
@@ -135,7 +138,7 @@ function Footnote({
   return (
     <div
       className={cn(
-        "pt-0.5 text-xs break-all text-muted-foreground select-text",
+        "pt-1 text-xs break-all text-muted-foreground select-text",
         centered && "text-center",
       )}
     >
@@ -229,7 +232,7 @@ export function LeikaMark() {
           </HeaderIconButton>
         }
       >
-        <div className="flex flex-col gap-2">
+        <div className={guiRowStackClassName}>
           {connectionError !== null && (
             <p className="text-xs text-destructive" role="alert">
               {connectionError}
@@ -354,7 +357,7 @@ function SettingsRows() {
     if (stock) setStockAccent(themeAccent());
   }, [stock, scheme]);
   return (
-    <div className="flex flex-col gap-2" data-leika-settings-pane>
+    <div className={guiRowStackClassName} data-leika-settings-pane>
       <SelectRow
         name="theme"
         label="Theme"

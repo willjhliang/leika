@@ -39,9 +39,9 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     title = page.get_by_test_id("control-panel").locator("[data-leika-page-title]")
     expect(title).to_be_visible()
     expect(title).to_have_text("Main")
-    # The name's 8px padding starts 4px from Leika's mark: 12px between them.
-    mark_image = page.locator(f"[data-leika-panel-header] > {MARK} img")
-    mark_right = box(mark_image)["x"] + box(mark_image)["width"]
+    # The name's 8px padding starts 4px from the mark's round button.
+    mark = box(page.locator(f"[data-leika-panel-header] > {MARK}"))
+    mark_right = mark["x"] + mark["width"]
     assert box(title)["x"] == pytest.approx(mark_right + 4, abs=0.5)
     # In a label's weight, as folder titles are.
     label = page.locator('[data-slot="field-label"]', has_text="Main control")
@@ -61,7 +61,6 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     expect(trigger).to_have_attribute("aria-label", "Page: Main")
     expect(page.locator("[data-leika-page-title]")).to_have_count(0)
     header = box(page.locator("[data-leika-panel-header]"))
-    mark = box(page.locator(f"[data-leika-panel-header] > {MARK}"))
     pill = box(trigger)
     settings = box(page.get_by_role("button", name="Settings", exact=True))
     assert mark["x"] == pytest.approx(header["x"], abs=0.5)

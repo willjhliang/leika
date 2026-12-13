@@ -23,6 +23,7 @@ import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
 import { useViewer } from "../ViewerContext";
 import type { GuiFolderMessage, GuiFormMessage } from "../WebsocketMessages";
 import { GuiButton, GuiButtonRow, HintTooltip } from "./common";
+import { guiRowStackClassName } from "./guiLabelStyles";
 import { HoverScrollText } from "./HoverScrollText";
 
 /** A boolean selector, so adding or reordering the children of a container
@@ -128,21 +129,21 @@ export default function FolderComponent({
       <AccordionItem value={uuid} disabled={isEmpty}>
         {/* A pill of its name and chevron, like the panel header's page
             menu: bare until hovered, and flush with the outline below it, so
-            its name lines up with the labels inside. */}
+            its name, 8px in, lines up with the labels inside. */}
         <AccordionTrigger
           data-leika-section-trigger
           className={cn(
             HEADER_CONTROL_CLASS,
-            "my-1 max-w-full min-w-0 flex-none items-center gap-1.5 px-2.5 py-0 font-normal text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
+            "my-1 max-w-full min-w-0 flex-none items-center gap-1.5 px-2 py-0 font-normal text-foreground hover:no-underline **:data-[slot=accordion-trigger-icon]:ml-0",
           )}
         >
           <HoverScrollText>{label}</HoverScrollText>
         </AccordionTrigger>
-        {/* Outlined like a pane. Its padding is clearance too: the section
-            clips while it animates, and a first row's slider thumb is drawn
-            4px above its track. */}
+        {/* Outlined like a pane, its rows 8px in. Its padding is clearance
+            too: the section clips while it animates, and a first row's slider
+            thumb is drawn 4px above its track. */}
         <AccordionContent data-leika-section-contents className="pb-2">
-          <div className="rounded-(--leika-pane-radius) border border-(--leika-hairline) px-2.5 py-2">
+          <div className="rounded-(--leika-pane-radius) border border-(--leika-hairline) p-2">
             <GuiContainer containerUuid={uuid} />
           </div>
         </AccordionContent>
@@ -182,7 +183,7 @@ export function FormComponent({
       description="Fill in the fields, then submit them together."
       closedBy={submits}
     >
-      <form className="flex w-full min-w-0 flex-col gap-2" onSubmit={submit}>
+      <form className={guiRowStackClassName} onSubmit={submit}>
         <GuiContainer containerUuid={uuid} unwrapped />
         {/* Set below the fields; opposite moves, so parted, with the accent
             on Submit alone. */}
@@ -204,7 +205,9 @@ export function FormComponent({
 }
 
 /** A mini form: its one field's row and a send button, shown with the field
- * and enabled while the field takes input, as the server judges it. */
+ * and enabled while the field takes input, as the server judges it. The row
+ * takes its label column from the stack around the form, so its field starts
+ * where its neighbors' do and the button ends where theirs end. */
 function MiniForm({
   uuid,
   onSubmit,

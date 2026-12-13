@@ -187,7 +187,7 @@ export default function BottomPanel({
         ref={bodyRef}
         id={bodyId}
         className={cn(
-          "min-h-0 flex-1 scroll-py-1.5 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3",
+          "min-h-0 flex-1 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3",
           !open &&
             "invisible transition-[visibility] duration-500 in-data-leika-sheet-held:visible motion-reduce:transition-none",
         )}
