@@ -125,23 +125,11 @@ function PanelRow({
   );
 }
 
-/** What a bug report needs, selectable to copy: aligned with the rows
- * above it, or centered under them as a credit line, 4px further from them
- * than they are from each other. */
-function Footnote({
-  centered = false,
-  children,
-}: {
-  centered?: boolean;
-  children: React.ReactNode;
-}) {
+/** What a bug report needs, selectable to copy, centered under the rows as
+ * a credit line, 4px further from them than they are from each other. */
+function Footnote({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className={cn(
-        "pt-1 text-xs break-all text-muted-foreground select-text",
-        centered && "text-center",
-      )}
-    >
+    <div className="pt-1 text-center text-xs break-all text-muted-foreground select-text">
       {children}
     </div>
   );
@@ -154,10 +142,10 @@ const CONNECTION_STATUS = {
   inactive: "Inactive",
 } as const;
 
-/** Whether the mark turns: from when `busy` starts until the end of the
- * iteration it ends in, half a turn (after which the bloom looks the same) or
- * the pulse reduced motion draws instead, so it stops without a jump. Spread
- * the rest onto the turning element. */
+/** Whether the mark turns: from when `busy` starts, or `spin` asks for one
+ * beat, until the end of the iteration it ends in, half a turn (after which
+ * the bloom looks the same) or the pulse reduced motion draws instead, so it
+ * stops without a jump. Spread the rest onto the turning element. */
 function useTurn(busy: boolean) {
   const ref = React.useRef<HTMLImageElement>(null);
   const [turning, setTurning] = React.useState(busy);
@@ -172,14 +160,16 @@ function useTurn(busy: boolean) {
   const onAnimationIteration = () => {
     if (!busy) setTurning(false);
   };
-  return [turning, { ref, onAnimationIteration }] as const;
+  const spin = () => setTurning(true);
+  return [turning, { ref, onAnimationIteration }, spin] as const;
 }
 
 /** Leika's mark, the page's favicon so the bloom has one copy, shows the
  * connection: still while connected with the selected page ready, turning
- * while it connects or a page replays, and gray without a connection. It
- * opens the popout of what this browser measures of its link. Measuring
- * costs a ping a second, so it runs only while open. */
+ * while it connects or a page replays, and gray without a connection. A
+ * click turns it once and opens the popout of what this browser measures of
+ * its link, signed with Leika's version. Measuring costs a ping a second, so
+ * it runs only while open. */
 export function LeikaMark() {
   const { useGui, useViewport, server } = useViewer();
   const websocketState = useGui((state) => state.websocketState);
@@ -191,7 +181,7 @@ export function LeikaMark() {
   const text = CONNECTION_STATUS[websocketState];
   // A refused connection, which no retry mends, names its reason.
   const status = refreshing ? "Loading page" : (connectionError ?? text);
-  const [turning, turn] = useTurn(
+  const [turning, turn, spin] = useTurn(
     refreshing || websocketState === "reconnecting",
   );
   const [open, setOpen] = React.useState(false);
@@ -214,6 +204,7 @@ export function LeikaMark() {
             // A reason is a sentence; the name goes on past its period.
             aria-label={`${status.replace(/\.$/, "")}; connection details`}
             data-leika-connection-trigger
+            onClick={spin}
           >
             {/* Reduced motion pulses rather than turns. */}
             <img
@@ -248,8 +239,27 @@ export function LeikaMark() {
               </HoverScrollText>
             </PanelRow>
           ))}
+          {/* The client's version is the server's: the server refuses any
+              other. */}
           <Footnote>
-            {server} (Protocol {LEIKA_PROTOCOL}).
+            <p data-leika-server-address>
+              {server} (Protocol {LEIKA_PROTOCOL}).
+            </p>
+            <p data-leika-version>
+              Leika v{LEIKA_VERSION}.{" "}
+              <FooterLink href="https://github.com/willjhliang/leika">
+                Source
+              </FooterLink>
+              ,{" "}
+              <FooterLink href="https://willjhliang.github.io/leika/">
+                docs
+              </FooterLink>
+              , and{" "}
+              <FooterLink href="https://github.com/willjhliang/leika/tree/main/examples">
+                examples
+              </FooterLink>
+              .
+            </p>
           </Footnote>
         </div>
       </HeaderPopout>
@@ -403,22 +413,6 @@ function SettingsRows() {
         value={settings.contentFit}
         onChange={(contentFit) => set({ contentFit })}
       />
-      {/* The client's version is the server's: the server refuses any other. */}
-      <Footnote centered>
-        Leika v{LEIKA_VERSION}.{" "}
-        <FooterLink href="https://github.com/willjhliang/leika">
-          Source
-        </FooterLink>
-        ,{" "}
-        <FooterLink href="https://willjhliang.github.io/leika/">
-          docs
-        </FooterLink>
-        , and{" "}
-        <FooterLink href="https://github.com/willjhliang/leika/tree/main/examples">
-          examples
-        </FooterLink>
-        .
-      </Footnote>
     </div>
   );
 }

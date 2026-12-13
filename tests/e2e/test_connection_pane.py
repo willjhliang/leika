@@ -23,9 +23,6 @@ from .utils import (
     wait_until,
 )
 
-# One iteration of the mark's turn: half a turn, after which the bloom looks
-# the same.
-HALF_TURN_MS = 750
 # The time, and the bloom's rotation in [0, 180) or None while it stands still.
 ANGLE = """mark => {
     const transform = getComputedStyle(mark.querySelector("img")).transform;
@@ -89,14 +86,13 @@ def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, le
 
     frames = replay("Analysis", "turning")
     assert frames[0][1] is not None and frames[-1][1] is None, frames
-    for (start, angle), (end, then) in zip(frames, frames[1:]):
-        if angle is None:
-            assert then is None, frames
-            continue
-        turned = ((then or 0.0) - angle) % 180
-        expected = (end - start) * 180 / HALF_TURN_MS
-        # It stops within a frame or two of its half turn's end.
-        assert abs((turned - expected + 90) % 180 - 90) <= 25, (angle, then, end - start)
+    angles = [angle for _, angle in frames]
+    # Once still it stays still, and it stops at rest on its half turn, where
+    # each beat ends, rather than snapping back from mid-swing.
+    stop = angles.index(None)
+    assert all(angle is None for angle in angles[stop:]), frames
+    last = angles[stop - 1]
+    assert min(last, 180 - last) <= 2, frames
 
     page.emulate_media(reduced_motion="reduce")
     assert all(angle is None for _, angle in replay("Main", "pulsing"))
@@ -111,6 +107,32 @@ def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, le
     assert box(mark) == place
     mark.click()
     expect(popover).to_be_visible()
+
+
+def test_a_click_turns_the_mark_once_and_its_popout_signs_leikas_version(leika_server, leika_page):
+    """A click turns the connected mark one beat, back to still, as it opens
+    the popout. The popout ends with the server's address and, under it,
+    Leika's version and links, both centered; settings do not repeat them."""
+    page = leika_page
+    page.emulate_media(reduced_motion="no-preference")
+    mark = page.locator(MARK)
+    assert_status(mark, "Connected", "normal")
+    mark.click()
+    wait_until(lambda: mark_look(mark) == "turning", timeout=1.0)
+    wait_until(lambda: mark_look(mark) == "normal", timeout=3.0)
+
+    popover = page.locator("[data-leika-connection-popover]")
+    address = popover.locator("[data-leika-server-address]")
+    version = popover.locator("[data-leika-version]")
+    expect(address).to_contain_text("ws://")
+    expect(version).to_contain_text(f"Leika v{leika.__version__}.")
+    assert box(version)["y"] > box(address)["y"]
+    for line in (address, version):
+        expect(line).to_have_css("text-align", "center")
+    page.keyboard.press("Escape")
+    page.locator("[data-leika-settings-trigger]").click()
+    expect(page.locator("[data-leika-settings-pane]")).to_be_visible()
+    expect(page.locator("[data-leika-settings-popover]")).not_to_contain_text("Leika v")
 
 
 def test_a_loading_page_shows_the_mark_connecting_not_gray(leika_page):

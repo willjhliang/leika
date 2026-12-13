@@ -164,13 +164,16 @@ Items marked breaking need call sites updated.
   Settings gain a Style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines, which also squares folder
   outlines and shrinks the header controls. The control panel has equal
-  margins on every side, and its header leads with Leika's mark and, 12px
-  on, the page's name or menu. The mark shows the connection, and opens its
-  details: it stands still while connected with the page ready, turns while
-  it connects or a page replays, half a turn a beat, a swing then a rest
-  (pulsing instead under reduced motion), and grays without a connection. The page menu and folder titles are pills in a
-  label's weight, and icon buttons everywhere are circles, bare until a round
-  tint on hover. Folders outline
+  margins on every side, and its header leads with Leika's mark and, 4px
+  past its round button, the page's name or menu. The mark shows the connection: it stands
+  still while connected with the page ready, turns while it connects or a
+  page replays, half a turn a beat, a swing then a rest (pulsing instead
+  under reduced motion), and grays without a connection. A click turns it
+  once and opens its details, which end with the server's address and,
+  under it, Leika's version and links, both centered; settings no longer
+  carry the version. The page menu and folder titles are pills in a label's
+  weight, and icon buttons everywhere are circles, bare until a round tint
+  on hover. Folders outline
   their contents like a pane, and open dropdown menus widen to fit their
   longest option. Pane boundaries snap to a grid that aligns equal
   splits of two to six panes, and only the resize cursor marks the gap
