@@ -61,8 +61,12 @@ function GuiPopout({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <GuiButtonRow uuid={uuid} label={label} hint={null}>
-        {(button) => (
+        {({ id, ...button }) => (
+          // The id goes on the trigger itself: Base UI knows which trigger
+          // opened the popout by it, which `aria-expanded` and
+          // `data-popup-open` report.
           <PopoverTrigger
+            id={id}
             render={
               <GuiButton
                 {...button}

@@ -1,7 +1,7 @@
 // Where the control panel sits, remembered per server and workspace. Until
 // the viewer moves, resizes or collapses it, it follows the theme's
-// `control_layout`; after that the viewer's arrangement wins until a
-// double-click on the header resets it.
+// `control_layout`; after that the viewer's arrangement wins until a press
+// held still on the header resets it.
 
 import React from "react";
 

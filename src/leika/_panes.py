@@ -1004,7 +1004,9 @@ class _PaneAdder:
         ``127.0.0.1``, since password-protected workspaces refuse one listening
         elsewhere. Viser's own share requests are blocked, and you still own and
         stop the Viser server. A URL target is embedded directly, under its own
-        access policy; browsers block ``http://`` embeds in an ``https://`` page.
+        access policy; browsers block ``http://`` embeds in an ``https://`` page,
+        and hide the pointer over one from another origin, where a collapsed
+        control panel therefore cannot peek.
         Build controls with ``server.gui`` and change the scene in their callbacks::
 
             viser_server = viser.ViserServer(host="127.0.0.1")

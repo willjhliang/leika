@@ -2,7 +2,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
-import { keyboardFocusOpensHint } from "@/components/ui/hintFocus";
+import { keyboardMovedFocus } from "@/components/ui/keyboardFocus";
 import {
   Tooltip,
   TooltipContent,
@@ -94,7 +94,7 @@ function LabeledRow({
           // control with a tooltip of its own, as a color's reset, shows it.
           if (event.currentTarget.contains(target))
             show(
-              keyboardFocusOpensHint(target) &&
+              keyboardMovedFocus(target) &&
                 target.closest("[data-base-ui-tooltip-trigger]") === null,
             );
         }}

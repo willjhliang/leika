@@ -2,7 +2,7 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
-import { keyboardFocusOpensHint, noteKeys } from "@/components/ui/hintFocus";
+import { keyboardMovedFocus, noteKeys } from "@/components/ui/keyboardFocus";
 import { POPUP_MOTION } from "@/components/ui/popup";
 
 /** The tooltips' provider, which also notes the latest key. */
@@ -16,7 +16,7 @@ export function TooltipProvider(props: TooltipPrimitive.Provider.Props) {
 }
 
 /** A tooltip that keyboard focus on its trigger opens, as
- * `keyboardFocusOpensHint` says. */
+ * `keyboardMovedFocus` says. */
 export function Tooltip({
   onOpenChange,
   ...props
@@ -27,7 +27,7 @@ export function Tooltip({
         if (
           open &&
           details.reason === "trigger-focus" &&
-          !keyboardFocusOpensHint(details.event.target as Element)
+          !keyboardMovedFocus(details.event.target as Element)
         )
           return details.cancel();
         onOpenChange?.(open, details);

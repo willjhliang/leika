@@ -25,5 +25,5 @@ export function mediaPreviewWidth(size: MediaSize | null): string {
 export function previewMediaClassName(fullscreen: boolean): string {
   return fullscreen
     ? "block h-full w-full object-contain"
-    : "mx-auto block h-auto w-full rounded-lg";
+    : "mx-auto block h-auto w-full";
 }

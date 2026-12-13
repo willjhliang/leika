@@ -1,22 +1,27 @@
 // The desktop control panel, a card. Docked to an edge it sits in an 8px
 // margin there and the canvas gives up that room; dragged out by its header
-// it floats over the canvas. Its side edges resize it, dragged or focused and
-// moved with the arrow keys; a header click collapses it, and a double-click
-// on a floating panel's header sends it home. Docked, it collapses into its
-// edge, as it also does when resized well past its narrowest; the pointer
-// resting near either edge slides it in over the canvas from there, where a
-// header click docks it on that side, and keyboard and touch get a button on
-// its own edge instead. Floating, it collapses to its header, which away from
-// the pointer fades to Leika's mark, the connection status.
+// it floats over the canvas. Its side edges resize it by a pane divider's
+// ticks, dragged or focused and moved with the arrow keys; a header click
+// collapses it, and a press held still on the header sends it home at its
+// first width. Docked, it collapses into its edge, as it also does when
+// resized well past its narrowest. The pointer nearing either edge slides a
+// sliver of it into view there, and resting at the edge slides it in over
+// the canvas, where a header click docks it on that side; keyboard and touch
+// get a button on its own edge instead. Floating, it collapses to its
+// header, which away from the pointer fades to Leika's mark, the connection
+// status.
 
 import { PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import React from "react";
 import { flushSync } from "react-dom";
 
 import { motionExceedsThreshold } from "../dragUtils";
+import { keyboardMovedFocus } from "../components/ui/keyboardFocus";
 import { FLOATING_SURFACE } from "../components/ui/popup";
 import { cn } from "../lib/utils";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
+import { isFormElement } from "../utils/isFormElement";
+import { GRID_DIVISIONS } from "../viewport/layout";
 import { ControlPanelContents, PanelHeader } from "./ControlPanel";
 import {
   type ControlPanelLayout,
@@ -34,7 +39,9 @@ type PointerDown = React.PointerEvent<HTMLElement>;
 
 /** A drag released this close to a canvas edge docks the panel there. */
 const EDGE_ZONE_PX = 48;
-const DOUBLE_CLICK_MS = 400;
+/** How long a press on the header held still resets the panel, as a long
+ * press does. */
+const RESET_HOLD_MS = 500;
 /** A floating panel keeps this much of its header on the canvas. */
 const KEEP_HEADER_PX = 40;
 /** A resize always leaves this much of the canvas visible. */
@@ -44,20 +51,38 @@ const AUTOHIDE_DELAY_MS = 1_000;
 /** A docked panel resized below this width collapses into its edge, as a
  * sidebar does once dragged well past its narrowest. */
 const COLLAPSE_BELOW_PX = MIN_CONTROL_WIDTH_PX / 2;
-/** One arrow key's resize step; Shift takes four. */
-const RESIZE_STEP_PX = 16;
+/** The panel's width steps by one of the pane grid's columns of the canvas,
+ * the ticks a pane divider moves by, dragged or by an arrow key; Shift and
+ * an arrow key take four, as on a divider. */
+const widthStep = (canvas: DOMRect) => canvas.width / GRID_DIVISIONS;
 /** The band along either side of the canvas where the pointer, resting while
  * the docked panel is collapsed, slides the panel in from that side: the pane
- * gap and a pane's outer 24px. */
-const PEEK_ZONE_PX = 32;
-/** How long the pointer rests in that band first, so one crossing the edge
+ * gap and a pane's outer 120px. */
+const PEEK_ZONE_PX = 128;
+/** The wider band, around that one, where the pointer nearing the edge
+ * slides a sliver of the collapsed card into view there, a hint of where it
+ * waits; the sliver is the card's inner 16px. */
+const HINT_ZONE_PX = 256;
+/** How long the pointer rests in either band first, so one crossing the edge
  * on its way out of the window does not bring the panel. */
 const PEEK_DELAY_MS = 100;
 /** How long the pointer may stray from a peeking panel before it goes. */
 const UNPEEK_DELAY_MS = 300;
-/** A peeking panel that keyboard focus is in, or whose control has a popup
- * open, stays. */
-const HELD = ":has(:focus-visible, [aria-haspopup][aria-expanded='true'])";
+/** Whether something is open over a peeking card, which freezes the peek
+ * until it closes: a popup one of its controls opened, a hint included, a
+ * dialog such as a preview, or a system picker the window has handed focus
+ * to, such as an upload's file chooser. Once it closes, the pointer decides
+ * as though nothing had opened. */
+const covered = (card: Element) =>
+  card.matches(":has([data-popup-open])") ||
+  document.querySelector('[data-slot="dialog-content"]') !== null ||
+  !document.hasFocus();
+/** Whether focus landing on `target` in a peeking card holds the peek while
+ * it stays: focus the keyboard moved there, or a field to type in. Focus a
+ * closing popup or dialog hands back to its opener holds nothing. */
+const holdsFocus = (target: EventTarget | null) =>
+  isFormElement(target) ||
+  (target instanceof Element && keyboardMovedFocus(target));
 /** Controls in the band, such as an edge pane's title and zoom, keep the
  * pointer's rest for themselves. */
 const CONTROL =
@@ -104,53 +129,95 @@ function useIdle(
   return idle;
 }
 
-/** The side of `canvas` whose peek band a pointer rests in, if any: a mouse
- * or pen with no button held, off the band's controls. */
-function peekBand(event: PointerEvent, canvas: Element): Edge | null {
-  if (event.pointerType === "touch" || event.buttons !== 0) return null;
-  if (event.target instanceof Element && event.target.closest(CONTROL))
-    return null;
-  const { left, right } = canvas.getBoundingClientRect();
-  if (event.clientX - left < PEEK_ZONE_PX) return "left";
-  if (right - event.clientX < PEEK_ZONE_PX) return "right";
-  return null;
+/** Where across the window a pointer event is, one in a frame on the page
+ * included, whose own coordinates start at the frame's corner. */
+function windowX(event: PointerEvent) {
+  const frame = event.view === window ? null : event.view?.frameElement;
+  return (frame?.getBoundingClientRect().left ?? 0) + event.clientX;
 }
 
-/** Where a collapsed docked panel waits, off the side it last peeked from or
- * else its own, and whether it peeks over the canvas from there: from when
- * the pointer has rested in either side's band for a moment until it has
- * been off both that band and the card for a moment. Keyboard focus in the
- * card, or a popup one of its controls has open, holds it there. To peek from
- * the other side, it crosses there unseen first. */
+/** The side of `canvas` a pointer nears within its hint band, if any, and
+ * whether it rests in that side's peek band, off the band's controls: a
+ * mouse or pen with no button held. */
+function edgeZone(
+  event: PointerEvent,
+  canvas: Element,
+): { side: Edge; peek: boolean } | null {
+  if (event.pointerType === "touch" || event.buttons !== 0) return null;
+  const x = windowX(event);
+  const { left, right } = canvas.getBoundingClientRect();
+  const inset = Math.min(x - left, right - x);
+  if (inset >= HINT_ZONE_PX) return null;
+  // A frame's elements are not this window's `Element`s.
+  const target = event.target as Partial<Element> | null;
+  return {
+    side: x - left <= right - x ? "left" : "right",
+    peek: inset < PEEK_ZONE_PX && !target?.closest?.(CONTROL),
+  };
+}
+
+/** How a collapsed docked panel shows from the side it waits off: peeking
+ * over the canvas, or only a sliver of it, or neither. */
+type PeekView = { side: Edge; peeking: boolean; sliver: boolean };
+const away = (side: Edge): PeekView => ({
+  side,
+  peeking: false,
+  sliver: false,
+});
+
+/** Where a collapsed docked panel waits, off the side it last showed on or
+ * else its own, and how it shows there: a sliver while the pointer has been
+ * in that side's hint band for a moment, and peeking over the canvas from
+ * when the pointer has rested in either side's peek band for a moment until
+ * it has been off both that band and the card for a moment. Something open
+ * over a peek (`covered`) freezes it, as does a press that began on the card
+ * until it is released, and focus that holds (`holdsFocus`) keeps it. To show
+ * on the other side, it crosses there unseen first. */
 function usePeek(
   card: React.RefObject<HTMLElement | null>,
   stowed: boolean,
   home: Edge,
-) {
-  const [view, setView] = React.useState({ side: home, peeking: false });
+): PeekView {
+  const [view, setView] = React.useState(() => away(home));
   React.useEffect(() => {
-    setView({ side: home, peeking: false });
+    setView(away(home));
     const element = card.current;
     if (!stowed || element === null) return;
-    let current = { side: home, peeking: false };
-    const show = (next: typeof current) => {
+    let current = away(home);
+    const show = (next: PeekView) => {
       current = next;
       setView(next);
     };
+    // The sides whose peek band and hint band the pointer is in.
     let band: Edge | null = null;
+    let nearing: Edge | null = null;
     let timer: number | undefined;
+    let sliverTimer: number | undefined;
     const wait = (ms: number, then: () => void) => {
       window.clearTimeout(timer);
       timer = window.setTimeout(then, ms);
     };
     const near = () => element.matches(":hover") || band === current.side;
+    /** Move the hidden card to `side`, unseen, without the slide. */
+    const cross = (side: Edge) => {
+      if (side === current.side) return;
+      element.style.transition = "none";
+      flushSync(() => show(away(side)));
+      element.getBoundingClientRect();
+      element.style.transition = "";
+    };
+    // Whether focus that landed in the card holds it; focus leaving drops it.
+    let focusHeld = false;
+    // Whether a press that began on the card is still down: selecting text
+    // past its edge, or a plot's drag, which covers the page, moves off it.
+    let pressed = false;
     const check = () => {
-      // An open folder is expanded too, but it opens no popup.
-      if (element.matches(HELD)) wait(UNPEEK_DELAY_MS, check);
+      if (focusHeld || pressed || covered(element))
+        wait(UNPEEK_DELAY_MS, check);
       else if (!near()) {
         // A pointer resting in a band then peeks again once it moves.
         band = null;
-        show({ ...current, peeking: false });
+        show({ ...current, peeking: false, sliver: nearing === current.side });
       }
     };
     const enter = (next: Edge | null) => {
@@ -161,34 +228,66 @@ function usePeek(
         else wait(UNPEEK_DELAY_MS, check);
       } else if (next === null) window.clearTimeout(timer);
       else {
-        if (next !== current.side) {
-          // Unseen, without the slide.
-          element.style.transition = "none";
-          flushSync(() => show({ side: next, peeking: false }));
-          element.getBoundingClientRect();
-          element.style.transition = "";
-        }
-        wait(PEEK_DELAY_MS, () => show({ side: next, peeking: true }));
+        cross(next);
+        wait(PEEK_DELAY_MS, () =>
+          show({ side: next, peeking: true, sliver: false }),
+        );
       }
+    };
+    const approach = (next: Edge | null) => {
+      if (next === nearing) return;
+      nearing = next;
+      window.clearTimeout(sliverTimer);
+      if (current.peeking) return;
+      if (next === null) {
+        if (current.sliver) show({ ...current, sliver: false });
+        return;
+      }
+      sliverTimer = window.setTimeout(() => {
+        if (current.peeking) return;
+        cross(next);
+        show({ side: next, peeking: false, sliver: true });
+      }, PEEK_DELAY_MS);
     };
     const listening = new AbortController();
     const { signal } = listening;
-    window.addEventListener(
-      "pointermove",
-      (event) => enter(peekBand(event, element.parentElement!)),
-      { signal, passive: true },
-    );
-    // Leaving the window, or entering a pane's frame, leaves the bands.
-    window.addEventListener(
-      "pointerout",
-      ({ relatedTarget }) => {
-        if (
-          relatedTarget === null ||
-          relatedTarget instanceof HTMLIFrameElement
-        )
-          enter(null);
-      },
-      { signal },
+    const moved = (event: PointerEvent) => {
+      const zone = edgeZone(event, element.parentElement!);
+      enter(zone?.peek ? zone.side : null);
+      approach(zone?.side ?? null);
+    };
+    // Leaving a window, out of it or into a frame, leaves the bands until a
+    // move says where the pointer is.
+    const out = ({ relatedTarget }: PointerEvent) => {
+      if (
+        relatedTarget === null ||
+        (relatedTarget as Node).nodeName === "IFRAME"
+      ) {
+        enter(null);
+        approach(null);
+      }
+    };
+    const hear = (target: Window) => {
+      // Captured, so content that stops a move's propagation still shows it.
+      target.addEventListener("pointermove", moved, {
+        signal,
+        passive: true,
+        capture: true,
+      });
+      target.addEventListener("pointerout", out, { signal });
+    };
+    // The window hears nothing over a frame, but a frame on Leika's own
+    // origin, such as a Viser scene it proxies, can be heard inside; each
+    // load brings it a new document.
+    const hearFrame = (frame: HTMLIFrameElement) => {
+      if (frame.contentDocument !== null) hear(frame.contentWindow!);
+    };
+    hear(window);
+    for (const frame of document.querySelectorAll("iframe")) hearFrame(frame);
+    document.addEventListener(
+      "load",
+      ({ target }) => target instanceof HTMLIFrameElement && hearFrame(target),
+      { signal, capture: true },
     );
     element.addEventListener(
       "pointerenter",
@@ -200,12 +299,35 @@ function usePeek(
       () => current.peeking && wait(UNPEEK_DELAY_MS, check),
       { signal },
     );
+    element.addEventListener("pointerdown", () => (pressed = true), {
+      signal,
+    });
+    // Released anywhere, it lets the pointer decide, as leaving the card does.
+    for (const type of ["pointerup", "pointercancel"])
+      window.addEventListener(
+        type,
+        () => {
+          if (!pressed) return;
+          pressed = false;
+          if (current.peeking && !near()) wait(UNPEEK_DELAY_MS, check);
+        },
+        { signal, capture: true },
+      );
+    element.addEventListener(
+      "focusin",
+      ({ target }) => (focusHeld = holdsFocus(target)),
+      { signal },
+    );
+    element.addEventListener("focusout", () => (focusHeld = false), {
+      signal,
+    });
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(sliverTimer);
       listening.abort();
     };
   }, [card, stowed, home]);
-  return stowed ? view : { side: home, peeking: false };
+  return stowed ? view : away(home);
 }
 
 export function ControlPanelFrame() {
@@ -246,7 +368,6 @@ export function ControlPanelFrame() {
     [layout.collapsed, toggle],
   );
   const [dropEdge, setDropEdge] = React.useState<Edge | null>(null);
-  const lastClick = React.useRef(Number.NEGATIVE_INFINITY);
   // A floating panel keeps its header on the canvas.
   const floatingTop = `clamp(0px, ${layout.top}px, calc(100% - ${KEEP_HEADER_PX}px))`;
   // The gesture in flight, cancelled if the panel unmounts under it.
@@ -302,6 +423,7 @@ export function ControlPanelFrame() {
     const whole = stowed ? { collapsed: false } : {};
     let dragging = false;
     let edge: Edge | null = null;
+    // The callbacks run on later events, once `hold` is set below.
     follow(
       event,
       ({ clientX, clientY, pointerType }, card, canvas) => {
@@ -311,6 +433,7 @@ export function ControlPanelFrame() {
         )
           return;
         dragging = true;
+        window.clearTimeout(hold);
         edge =
           clientX - canvas.left < EDGE_ZONE_PX
             ? "left"
@@ -334,20 +457,21 @@ export function ControlPanelFrame() {
         });
       },
       () => {
-        const now = performance.now();
-        // A docked panel's first click collapses it out of the window, so
-        // its header takes no second.
-        const doubleClick =
-          !docked && !dragging && now - lastClick.current < DOUBLE_CLICK_MS;
-        lastClick.current =
-          dragging || doubleClick ? Number.NEGATIVE_INFINITY : now;
+        window.clearTimeout(hold);
         if (dragging) panel.save(edge === null ? {} : { placement: edge });
-        else if (doubleClick) panel.reset();
         // A peek docks on the side it came from.
         else if (stowed) panel.save({ collapsed: false, placement: peek.side });
         else panel.save({ collapsed: !collapsed });
       },
     );
+    // Held still, the press ends there and returns the panel to where and
+    // how wide it first was, open; one cancelled first leaves it be.
+    const pressing = gesture.current;
+    const hold = window.setTimeout(() => {
+      if (gesture.current !== pressing) return;
+      pressing?.();
+      panel.reset();
+    }, RESET_HOLD_MS);
   };
 
   /** The layout that moves the `side` edge to give the panel `wanted`
@@ -363,7 +487,12 @@ export function ControlPanelFrame() {
       MIN_CONTROL_WIDTH_PX,
       MAX_CONTROL_WIDTH_PX,
     );
-    const width = clamp(wanted, MIN_CONTROL_WIDTH_PX, maxWidth);
+    const step = widthStep(canvas);
+    const width = clamp(
+      Math.round(wanted / step) * step,
+      MIN_CONTROL_WIDTH_PX,
+      maxWidth,
+    );
     // A floating panel is placed by its right edge.
     if (side === "right" && !docked) {
       const right = canvas.right - card.right - (width - card.width);
@@ -397,21 +526,17 @@ export function ControlPanelFrame() {
         event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       if (direction === 0 || gesture.current !== null) return;
       event.preventDefault();
-      const step = RESIZE_STEP_PX * (event.shiftKey ? 4 : 1);
+      const card = cardRef.current!;
+      const canvas = card.parentElement!.getBoundingClientRect();
+      const step = widthStep(canvas) * (event.shiftKey ? 4 : 1);
       const delta = (side === "left" ? -direction : direction) * step;
       const { width } = panel.store.get();
       // Docked, a step narrower than the narrowest collapses the panel into
       // its edge, and focus moves to the button that brings it back.
       if (docked && delta < 0 && width <= MIN_CONTROL_WIDTH_PX)
         return toggle(true);
-      const card = cardRef.current!;
       panel.save(
-        resized(
-          side,
-          width + delta,
-          card.getBoundingClientRect(),
-          card.parentElement!.getBoundingClientRect(),
-        ),
+        resized(side, width + delta, card.getBoundingClientRect(), canvas),
       );
     };
 
@@ -446,6 +571,9 @@ export function ControlPanelFrame() {
         data-leika-collapsed={layout.collapsed || undefined}
         data-leika-idle={(layout.collapsed && idle) || undefined}
         data-leika-peek={(peek.peeking && peek.side) || undefined}
+        data-leika-sliver={
+          (!peek.peeking && peek.sliver && peek.side) || undefined
+        }
         className={cn(
           // The body row scrolls within the panel's height, and the column
           // shrinks below its contents so long labels truncate. Docked,
@@ -456,16 +584,27 @@ export function ControlPanelFrame() {
             ? "rounded-(--leika-panel-radius) shadow-(--leika-shadow-raised)"
             : FLOATING_SURFACE,
           // Stowed, it waits past an edge, invisible but mounted so
-          // half-typed values survive; peeking, it slides in over the canvas
-          // to where it would dock. Reduced motion fades it instead.
+          // half-typed values survive; it slides its inner 16px into view as
+          // a sliver (8px in, it moves its width less 8px), or all of it in
+          // over the canvas to where it would dock to peek. Reduced motion
+          // moves it at once and fades it in. Short of a peek, it takes no
+          // pointer: going, its controls' own transitions would carry its
+          // visibility on a moment longer, unseen but still under it.
           stowed &&
-            "transition-[translate,opacity,visibility] duration-200 ease-out",
+            "transition-[translate,opacity,visibility] duration-200 ease-out motion-reduce:transition-[opacity,visibility]",
           stowed &&
             !peek.peeking && [
-              "invisible opacity-0 motion-safe:opacity-100",
-              peek.side === "left"
-                ? "motion-safe:-translate-x-[calc(100%+1rem)]"
-                : "motion-safe:translate-x-[calc(100%+1rem)]",
+              "pointer-events-none",
+              peek.sliver
+                ? peek.side === "left"
+                  ? "-translate-x-[calc(100%-8px)]"
+                  : "translate-x-[calc(100%-8px)]"
+                : [
+                    "invisible opacity-0 motion-safe:opacity-100",
+                    peek.side === "left"
+                      ? "-translate-x-[calc(100%+1rem)]"
+                      : "translate-x-[calc(100%+1rem)]",
+                  ],
             ],
         )}
         style={
@@ -539,8 +678,9 @@ export function ControlPanelFrame() {
 }
 
 /** The keyboard's and a touch screen's way back to a panel collapsed into its
- * docked edge, where a mouse peeks: a round button centered on that edge,
- * shown while it has keyboard focus, and always on a screen without hover. */
+ * docked edge, where a mouse sees a sliver and peeks: a round button centered
+ * on that edge, shown while it has keyboard focus, and always on a screen
+ * without hover. */
 function RevealButton({
   ref,
   edge,

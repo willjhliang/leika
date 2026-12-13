@@ -140,15 +140,23 @@ Items marked breaking need call sites updated.
   `configure_theme(control_layout=...)` now defaults to `"left"`, and
   `"floating"` restores the floating window. The panel still floats, docks to
   the left or right edge, and resizes its width from a side edge, by dragging
-  or with the arrow keys. A header click collapses it. Docked, it collapses
-  into its edge, as dragging its inner edge well past its narrowest also
-  does; the pointer resting within 32px of either edge, off a control, slides
-  the card in over the canvas, to where it would dock on that side, until
-  the pointer leaves, and a header click on it docks it there. Keyboard
-  focus and touch screens get a button on its own edge instead. Floating, it collapses to its header, which
-  fades to Leika's mark a second after the pointer leaves unless one of its
-  menus is open. The phone's bottom sheet shares the same collapsed state
-  and, on a page without controls, shows only its header. Each browser
+  or with the arrow keys, in the steps a pane divider takes, a sixtieth of
+  the canvas. A header click collapses it, and a press held still on the
+  header for half a second returns it to where and how wide it first was.
+  Docked, it collapses into its edge, as dragging its inner edge well past
+  its narrowest also does. The pointer within 256px of either edge slides a
+  16px sliver of the card into view there, and resting within 128px, off a
+  control, slides the card in over the canvas, to where it would dock on
+  that side, until the pointer leaves it; both bands work over a Viser scene
+  Leika proxies as anywhere else. A popup, hint or dialog it opened,
+  such as a form or a preview, or a press that began on it, such as
+  selecting its text, pauses that until it ends, and keyboard focus or a
+  text field in use keeps it out. A header click on it docks it there. Keyboard
+  and touch get a round button centered on its edge instead, which docks
+  it. Floating, it collapses to its header, which fades to Leika's mark a
+  second after the pointer leaves unless one of its menus is open. The
+  phone's bottom sheet shares the same collapsed state and, on a page
+  without controls, shows only its header. Each browser
   remembers the arrangement per server and `workspace_id`, and
   `control_layout` places the panel until the viewer moves it. Saved panel
   layouts reset once.
@@ -314,7 +322,9 @@ Items marked breaking need call sites updated.
   move a slider ten steps; a list's Add focuses its new entry; and the
   password page announces why it refused.
 - Previews: a preview's title truncates in one row with its controls, ending
-  with Close; the table of contents shows only where the popup has room;
+  with Close, evenly spaced between the popup's top and the file or media,
+  which sits in a hairline outline like a folder's;
+  the table of contents shows only where the popup has room;
   links that leave a document open in a new tab; closing with the keyboard
   returns focus to its button; and a preview button opens the right viewer
   before its file arrives. Notices say what happened and what to do next.

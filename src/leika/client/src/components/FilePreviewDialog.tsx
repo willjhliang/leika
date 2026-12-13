@@ -164,12 +164,13 @@ function PendingBody() {
   );
 }
 
-/** Writing in a 65ch measure at 15px: a preview has no inputs to line up
- * with. Markdown sizes everything in `em` from here. */
+/** Writing in a 65ch measure at 15px, clear of the outline's top and bottom:
+ * a preview has no inputs to line up with. Markdown sizes everything in `em`
+ * from here. */
 function ReadingColumn({ children }: { children: React.ReactNode }) {
   return (
     <div
-      className="w-full px-2 text-[0.9375rem]"
+      className="w-full px-2 py-3 text-[0.9375rem]"
       style={{ "--measure": "65ch" } as React.CSSProperties}
     >
       {children}
@@ -188,7 +189,7 @@ function PagePreview({ source, title }: { source: string; title: string }) {
       sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
       title={title}
       // A page that sets no background expects paper.
-      className="block size-full rounded-lg bg-white"
+      className="block size-full bg-white"
     />
   );
 }
@@ -215,7 +216,7 @@ function PreviewBody({
           data={preview.contents?.url}
           type="application/pdf"
           aria-label={preview.filename}
-          className="size-full rounded-lg"
+          className="size-full"
         >
           <UnsupportedPreview {...preview} />
         </object>
@@ -514,8 +515,13 @@ function FilePreviewDialog({
         className={cn(
           // `min-h-0` lets the frame scroll; `overscroll-contain` keeps the
           // end of the document from scrolling whatever is behind it.
-          "isolate min-h-0 overflow-auto overscroll-contain bg-popover [scrollbar-gutter:stable_both-edges]",
+          "isolate min-h-0 overflow-auto overscroll-contain bg-popover",
           fullscreen || textual ? "h-full" : "h-[70dvh]",
+          // A page or PDF scrolls itself and fills the outline; writing
+          // keeps a gutter each side, so a scrollbar never shifts it.
+          kind !== "html" &&
+            kind !== "pdf" &&
+            "[scrollbar-gutter:stable_both-edges]",
         )}
       >
         {body}

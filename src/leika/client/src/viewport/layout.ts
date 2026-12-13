@@ -367,9 +367,10 @@ export function equalizePanes(
   return withRoot(layout, equalize(layout.root));
 }
 
-// LCM(2..6): splitting either full axis into 2-6 equal panes lands exactly on
-// integer grid lines, regardless of the workspace's aspect ratio.
-const GRID_DIVISIONS = 60;
+/** LCM(2..6): splitting either full axis into 2-6 equal panes lands exactly
+ * on integer grid lines, regardless of the workspace's aspect ratio. The
+ * control panel's width steps by the same fraction of the canvas. */
+export const GRID_DIVISIONS = 60;
 const MIN_SPAN: Record<Direction, number> = { row: 4, column: 3 };
 const DROP_EDGE_FRACTION = 0.25;
 

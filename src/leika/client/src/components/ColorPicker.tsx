@@ -457,9 +457,12 @@ export function ColorRow({
     >
       <Popover>
         <PopoverTrigger
+          // On the trigger, not its button: Base UI knows which trigger
+          // opened the popover by it, which `aria-expanded` and
+          // `data-popup-open` report.
+          id={id}
           render={
             <Button
-              id={id}
               aria-describedby={describedBy}
               variant="field"
               // 3px on the left matches the swatch's inset above and below.

@@ -1115,6 +1115,50 @@ def test_a_keyboard_close_returns_focus_to_the_opener(gui, leika_page):
         expect(opener).not_to_be_focused()
 
 
+def test_the_file_sits_in_an_outline_below_the_title_row(gui, leika_page):
+    """Below the title row, the file sits in a hairline outline, as a folder's
+    rows do, with its contents clipped to the outline's rounded corners. The
+    row sits as far below the popup's top as above the outline."""
+    page = leika_page
+    gui.add_preview_button("Show notes", b"# Notes\n", filename="notes.md")
+    page.get_by_role("button", name="Show notes", exact=True).click()
+    dialog = _dialog(page)
+    body = dialog.locator('[data-slot="preview-body"]')
+    expect(_frame(page)).to_be_visible()
+    paint = body.evaluate(
+        """body => {
+            const probe = document.createElement("div");
+            probe.style.border = "1px solid var(--leika-hairline)";
+            body.append(probe);
+            const hairline = getComputedStyle(probe).borderTopColor;
+            probe.remove();
+            const style = getComputedStyle(body);
+            return {
+                width: style.borderTopWidth,
+                style: style.borderTopStyle,
+                color: style.borderTopColor,
+                hairline,
+                radius: style.borderTopLeftRadius,
+                overflow: style.overflow,
+            };
+        }"""
+    )
+    assert paint["width"] == "1px" and paint["style"] == "solid", paint
+    assert paint["color"] == paint["hairline"], paint
+    assert paint["radius"] != "0px" and paint["overflow"] == "clip", paint
+    title = dialog.locator('[data-slot="dialog-title"], h2').first
+    row = title.locator("xpath=..").bounding_box()
+    popup = dialog.bounding_box()
+    outline = body.bounding_box()
+    frame = _frame(page).bounding_box()
+    assert row is not None and popup is not None and outline is not None and frame is not None
+    above, below = row["y"] - popup["y"], outline["y"] - (row["y"] + row["height"])
+    assert below > 0 and abs(above - below) < 0.5, (above, below)
+    assert (
+        outline["x"] < frame["x"] and frame["x"] + frame["width"] < outline["x"] + outline["width"]
+    )
+
+
 def test_the_title_row_keeps_the_controls_together_in_reading_order(gui, leika_page):
     """The title truncates beside the controls, which close up whichever are
     offered (a sent file has no Reload) and are tabbed through as they are
