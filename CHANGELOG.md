@@ -75,6 +75,9 @@ Items marked breaking need call sites updated.
 - GUI (breaking): tab groups are removed: `add_tab_group()`,
   `GuiTabGroupHandle`, `GuiTabHandle` and `leika.GuiTabGroup`. Group controls
   in folders, or put them on pages of their own.
+- GUI (breaking): `merge=` is removed from `add_button()` and `add_toggle()`,
+  with the rows' `merge` property: every button and toggle in a row is its
+  own control, apart from its neighbors.
 - GUI (breaking): containers are filled only with `with container:`; the
   direct `folder.add_*(...)` methods are removed. Also removed:
   `GuiApi.set_panel_label()` (set `server.pages.default.name`),
@@ -103,8 +106,7 @@ Items marked breaking need call sites updated.
   published in one message before it commits, and assigning a misspelled
   property, or a private one such as `_source`, now raises instead of setting
   a plain attribute. Programmatic callbacks run in the order the changes were
-  made, without a queue cap. Slider `marks` and button and toggle `merge` are
-  public properties.
+  made, without a queue cap. Slider `marks` is a public property.
 - Commands (breaking): `add_command` rejects Leika's own shortcuts as
   hotkeys, since one key press would have triggered both: Cmd/Ctrl+K and
   Cmd/Ctrl+Shift+P open the palette, and Cmd/Ctrl+E and Escape zoom panes.
@@ -158,8 +160,8 @@ Items marked breaking need call sites updated.
   Settings gain a Style choice: Comfortable cards, or Compact panes
   joined into one surface divided by hairlines, which also squares folder
   outlines and shrinks the header controls. The control panel has equal
-  margins on every side, and its header leads with Leika's mark and the page
-  menu. The mark shows the connection, and opens its details: it stands still
+  margins on every side, and its header leads with Leika's mark and, 12px
+  on, the page's name or menu. The mark shows the connection, and opens its details: it stands still
   while connected with the page ready, turns while it connects or a page
   replays (pulsing instead under reduced motion), and grays without a
   connection. The page menu and folder titles are pills, and icon buttons
@@ -212,15 +214,15 @@ Items marked breaking need call sites updated.
   match. Tooltips keep their look, and a full-window preview stays square.
 - Controls: they take the shell's materials at their existing sizes. Fields
   are a quiet fill inside an edge that darkens on hover; buttons lift off the
-  panel, and inverse ones keep the accent fill; toggle rows are segmented
-  controls with a raised selection; read-only values sit in a
-  muted well; and slider and switch thumbs are raised.
+  panel, and inverse ones keep the accent fill; each toggle sits in a well of
+  its own, raised while on; read-only values sit in a muted well;
+  checkboxes, radios, switches and slider thumbs take the fields' edge, so
+  every control has one outline; and slider and switch thumbs are raised.
 - Focus ring: keyboard focus is one 2px ring on every control and the shell,
   filled buttons and the password page's Unlock included, at 3:1 or more in
-  both themes, and neither scrolling nor tooltips cover it. Unchecked
-  checkboxes, radios, switches and slider thumbs are edged at 3:1 or more,
-  unselected segment labels reach 4.5:1, and dark invalid fields take
-  the full error color.
+  both themes, and neither scrolling nor tooltips cover it. Unselected
+  segment labels reach 4.5:1, and dark invalid fields take the full error
+  color.
 - Corners: every rounded corner is a squircle in Chromium-based browsers, so
   pills are continuous capsules; circles stay round, and other browsers keep
   round corners.
@@ -353,9 +355,9 @@ Items marked breaking need call sites updated.
   display only. A mini form refuses a submit while it or its field is hidden,
   disabled or read-only. A notification shown again updates its toast in place.
 - GUI: button and toggle rows accept new `options` of any count. A single
-  `color` or `merge` covers every option, and per-option sequences must
-  match. A toggle row given new options keeps those still on, and a required
-  row left with none turns on its first. Changing a folder's
+  `color` covers every option, and a per-option sequence must match. A
+  toggle row given new options keeps those still on, and a required row
+  left with none turns on its first. Changing a folder's
   `expand_by_default` opens or closes it in open browsers.
 - GUI: a browser update other than a press no longer fires a button's
   `on_click`; disabling or hiding an upload button aborts an upload in flight;

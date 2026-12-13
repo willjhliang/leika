@@ -201,7 +201,6 @@ export interface GuiToggleGroupMessage {
     options: string[];
     multiple: boolean;
     required: boolean;
-    merge: boolean | boolean[];
   };
 }
 export interface GuiColorMessage {
@@ -307,7 +306,6 @@ export interface GuiButtonGroupMessage {
     disabled: boolean;
     color: "default" | "inverse" | ("default" | "inverse")[];
     options: string[];
-    merge: boolean | boolean[];
   };
 }
 /** Remove one GUI element, and every descendant it lists, atomically.
@@ -1091,4 +1089,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "fd322c10ca0d";
+export const LEIKA_PROTOCOL = "ff7829e25d97";

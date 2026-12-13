@@ -49,6 +49,11 @@ export const ControlPanelContents = React.memo(function ControlPanelContents() {
   );
 });
 
+/** Set close to Leika's mark, as a title is to its app's: no header gap, so
+ * the name sits the mark's 4px inset plus its own 8px, 12px, from the mark,
+ * and the page menu's pill 4px from it. */
+const PAGE_TITLE_PLACE = "-ml-1.5 min-w-0 shrink";
+
 /** The active page: its name while it is the only page, or a pill that opens
  * the list of pages. Choosing one replays it from the server. */
 function PageMenu() {
@@ -66,7 +71,10 @@ function PageMenu() {
   if (items.length === 1) {
     return (
       <HoverScrollText
-        className="min-w-0 shrink pl-1 text-sm font-medium text-foreground"
+        className={cn(
+          PAGE_TITLE_PLACE,
+          "pl-2 text-sm font-medium text-foreground",
+        )}
         data-leika-page-title
       >
         {items[0].label}
@@ -77,7 +85,7 @@ function PageMenu() {
     items.find((item) => item.value === activePageId)?.label ?? "";
   return (
     // One header item: the select keeps a hidden input beside its trigger.
-    <span className="inline-flex min-w-0 shrink">
+    <span className={cn(PAGE_TITLE_PLACE, "inline-flex")}>
       <Select
         items={items}
         value={activePageId}
@@ -92,7 +100,7 @@ function PageMenu() {
           variant="ghost"
           className={cn(
             HEADER_CONTROL_CLASS,
-            "max-w-full min-w-0 gap-1.5 pr-2 pl-2.5 font-medium text-foreground",
+            "max-w-full min-w-0 gap-1.5 px-2 font-medium text-foreground",
           )}
           data-leika-page-menu
         >

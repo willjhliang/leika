@@ -219,7 +219,8 @@ export function LeikaMark() {
               draggable={false}
               {...turn}
               className={cn(
-                "size-[calc(var(--leika-header-control)*0.64)] transition-[filter,opacity] duration-200",
+                // 4px inside its button at either header size, on the grid.
+                "size-[calc(var(--leika-header-control)-0.5rem)] transition-[filter,opacity] duration-200",
                 turning &&
                   "motion-safe:animate-mark-turn motion-reduce:animate-pulse",
                 websocketState === "inactive" && "opacity-50 grayscale",

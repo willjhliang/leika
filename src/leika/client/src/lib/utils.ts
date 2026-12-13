@@ -1,6 +1,14 @@
 import { clsx, type ClassValue } from "clsx";
 import { createElement, type ComponentProps, type ElementType } from "react";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+/** Tailwind's merge, told that `field-edge` is a border color, so a caller's
+ * `border-black/50` replaces it rather than losing to it. */
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: { "border-color": ["field-edge", "field-edge-hover"] },
+  },
+});
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));

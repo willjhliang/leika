@@ -109,16 +109,15 @@
      A field, which the viewer types into or picks from, is the card's fill
      inside a quiet edge (`field-edge`, the share of the foreground mixed
      into its surface) that darkens under the pointer; a button shares the
-     edge. A well is the track of a segmented control, slider or progress
-     bar, and the tone of a read-only value. Raised is the card, which
-     buttons, selected segments and thumbs take. The edge outlines what is
-     off: an unchecked box, radio or switch, at 3:1 on either surface. */
+     edge, as do boxes, radios, switches and slider thumbs, so every control
+     has one outline. A well is the track of a segmented control, slider or
+     progress bar, and the tone of a read-only value. Raised is the card,
+     which buttons, selected segments and thumbs take. */
   --leika-field: var(--card);
   --leika-field-edge: 11%;
   --leika-field-edge-hover: 20%;
   --leika-well: oklch(0 0 0 / 6%);
   --leika-raised: var(--card);
-  --leika-edge: oklch(0 0 0 / 45%);
   /* What generated GUI is drawn on, for things in it that must hide what is
      behind them. Every surface that holds GUI sets it (`panel-surface-*`);
      elsewhere it is the window chrome. */
@@ -186,7 +185,6 @@
   --leika-field-edge-hover: 24%;
   --leika-well: oklch(1 0 0 / 7%);
   --leika-raised: oklch(0.4 0.002 286);
-  --leika-edge: oklch(1 0 0 / 40%);
   --leika-hairline: oklch(1 0 0 / 8%);
   --leika-tint: oklch(1 0 0 / 8%);
   --leika-shadow-lift:

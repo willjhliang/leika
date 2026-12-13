@@ -223,7 +223,7 @@ export function EntryStack<T>({
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-1">
-      {/* No gap: the entries hug like a merged row of buttons. Deaf to the
+      {/* No gap: the entries hug into one outlined list. Deaf to the
           pointer during a drag, since the rows move out from under it. */}
       <div
         ref={rowsRef}

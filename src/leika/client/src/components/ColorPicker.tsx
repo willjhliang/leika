@@ -44,8 +44,8 @@ const formatPreference = persisted("leika.color-format.v1", (stored) =>
 const HUES = "linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)";
 const CHECKERBOARD =
   'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYGAQYcAP3uCTZhw1gGGYhAGBZIA/nYDCgBDAm9BGDWAAJyRCgLaBCAAgXwixzAS0pgAAAABJRU5ErkJggg==") left center';
-// A slider thumb's edge, ringed in the page color so it reads over any
-// color. The selection pointer is a bare span, so it spells the edge out too.
+// The picker's thumbs show colors, so their edge is dark, ringed in the page
+// color, to read over any of them; the selection pointer is a bare span.
 const POINTER =
   "size-4 rounded-full corner-round border border-black/50 shadow-[0_0_0_1px_var(--background)]";
 // The footer fits the eyedropper, format select and fields on one line.

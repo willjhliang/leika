@@ -136,10 +136,10 @@ export function Slider({
               inputRef={index === 0 ? nameFirstInput : undefined}
               style={thumbStyle}
               className={cn(
-                // Raised, and white in either scheme, so edged dark: 3:1 or
-                // more against the track and the range. The focus ring keys
-                // off the range input inside the thumb.
-                "relative block size-3 shrink-0 rounded-full corner-round border border-black/50 bg-white shadow-(--leika-shadow-raised) transition-colors select-none after:absolute after:-inset-2 hover:border-ring has-[:focus-visible]:focus-ring active:border-ring disabled:pointer-events-none disabled:opacity-50",
+                // White in either scheme, lifted in a field's edge as a
+                // button is. The focus ring keys off the range input inside
+                // the thumb.
+                "relative block size-3 shrink-0 rounded-full corner-round border field-edge bg-white shadow-(--leika-shadow-lift) transition-colors select-none after:absolute after:-inset-2 hover:border-ring has-[:focus-visible]:focus-ring active:border-ring disabled:pointer-events-none disabled:opacity-50",
                 thumbClassName,
               )}
             />

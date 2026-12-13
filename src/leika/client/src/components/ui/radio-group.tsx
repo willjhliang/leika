@@ -3,9 +3,9 @@ import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
 
 import { cn, slotted } from "@/lib/utils";
 
-// Filled and edged like Checkbox, to read on the chrome and on a card.
+// Filled and edged like Checkbox: a field's fill and edge.
 const RADIO_ITEM_CLASS_NAME =
-  "relative flex aspect-square size-4 shrink-0 rounded-full corner-round border border-(--leika-edge) bg-(--leika-field) bg-clip-padding outline-none after:absolute after:-inset-x-3 after:-inset-y-2 aria-invalid:border-destructive aria-invalid:aria-checked:border-primary data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground";
+  "relative flex aspect-square size-4 shrink-0 rounded-full corner-round border field-edge bg-(--leika-field) bg-clip-padding outline-none after:absolute after:-inset-x-3 after:-inset-y-2 aria-invalid:border-destructive aria-invalid:aria-checked:border-primary data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground";
 
 const RADIO_DOT = (
   <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full corner-round bg-primary-foreground" />

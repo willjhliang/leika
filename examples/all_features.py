@@ -253,7 +253,7 @@ def build_signals(
 
     with gui.add_folder("Image appearance"):
         palette = gui.add_toggle(tuple(PALETTES), label="Palette")
-        nudge = gui.add_button(("Left", "Right"), label="Nudge", merge=False)
+        nudge = gui.add_button(("Left", "Right"), label="Nudge")
         with gui.add_folder("Color adjustments"):
             offset = gui.add_vector("Offset", (0.0, 0.0), step=0.05)
             tint = gui.add_color("Tint", TINT)

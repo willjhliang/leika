@@ -39,6 +39,10 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     title = page.get_by_test_id("control-panel").locator("[data-leika-page-title]")
     expect(title).to_be_visible()
     expect(title).to_have_text("Main")
+    # The name's 8px padding starts 4px from Leika's mark: 12px between them.
+    mark_image = page.locator(f"[data-leika-panel-header] > {MARK} img")
+    mark_right = box(mark_image)["x"] + box(mark_image)["width"]
+    assert box(title)["x"] == pytest.approx(mark_right + 4, abs=0.5)
 
     analysis = leika_server.pages.add("Analysis", page_id="analysis")
     leika_server.pages.add("Rollouts", page_id="rollouts")
@@ -48,8 +52,8 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     shared_title = page.locator('[data-viewport-pane-title="shared"]')
 
     # The pill takes the title's place after Leika's mark at the start of the
-    # header row, level with the settings button; the panes keep the canvas to
-    # its top.
+    # header row, its name where the title's was, level with the settings
+    # button; the panes keep the canvas to its top.
     trigger = selector(page)
     expect(trigger).to_have_attribute("aria-label", "Page: Main")
     expect(page.locator("[data-leika-page-title]")).to_have_count(0)
@@ -58,7 +62,7 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     pill = box(trigger)
     settings = box(page.get_by_role("button", name="Settings", exact=True))
     assert mark["x"] == pytest.approx(header["x"], abs=0.5)
-    assert pill["x"] > mark["x"] + mark["width"]
+    assert pill["x"] == pytest.approx(mark_right + 4, abs=0.5)
     assert pill["y"] + pill["height"] / 2 == pytest.approx(
         settings["y"] + settings["height"] / 2, abs=0.5
     )

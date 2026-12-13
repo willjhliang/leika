@@ -107,10 +107,11 @@ joined fields share one; a read-only value sits in the well. A button shares
 the field's edge and lifts off its surface on a soft shadow
 (`--leika-shadow-lift`), and an inverse one is filled with the accent; icon
 buttons are round, and bare ones hover with the shell's round `--leika-tint`.
-Toggles are segmented controls, as Rex's tab bar is: a well with the
-selected segment raised, the others' labels quieter and tinted under the
-pointer. Unchecked boxes, radios and switches and slider thumbs are edged at
-3:1 against their surface. Every control, the shell's included, marks keyboard
+A toggle is a segment of Rex's tab bar in a well of its own, a button's
+height: raised while on, its label quieter and tinted under the pointer while
+off. A row's buttons and toggles are each their own control, apart. Boxes,
+radios, switches and slider thumbs take the field's edge too, so every
+control has one outline. Every control, the shell's included, marks keyboard
 focus with one ring (`focus-ring`), and the panel's scrollers keep it in view
 (`scroll-py-1.5`). Corners follow `--radius`. Every rounded corner is a squircle
 (`corner-shape`, in Chromium), its radius scaled by `--leika-corner-scale` to
@@ -120,8 +121,8 @@ Browsers without `corner-shape` draw round corners at the unscaled radii. The
 look lives in the theme tokens in `src/leika/client/src/index.css`, where base
 rules give every corner its shape and the shell Rex's type weights and tabular
 figures, `--leika-pane-*` and `--leika-panel-radius` size its cards, and
-`--leika-field`, `--leika-field-edge`, `--leika-well`, `--leika-raised` and
-`--leika-edge` are the controls' materials.
+`--leika-field`, `--leika-field-edge`, `--leika-well` and `--leika-raised` are
+the controls' materials.
 
 `src/leika/client/components.json` pins the preset, the neutral base color and
 Lucide. The components in `src/leika/client/src/components/ui` are generated,

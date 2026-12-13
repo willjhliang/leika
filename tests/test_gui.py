@@ -128,8 +128,6 @@ ADD_ERRORS = [
     (lambda gui: gui.add_button([]), ValueError, "at least one option"),
     (lambda gui: gui.add_button(("same", "same")), ValueError, "unique"),
     (lambda gui: gui.add_button(("valid", None)), TypeError, "strings"),
-    (lambda gui: gui.add_button(("a", "b", "c"), merge=(True,)), ValueError, "one flag per gap"),
-    (lambda gui: gui.add_button(("a", "b"), merge=(1,)), TypeError, "entry must be a bool"),
     (lambda gui: gui.add_button(("a", "b"), color=("inverse",)), ValueError, "one role per option"),
     (
         lambda gui: gui.add_button(("a", "b"), color=("inverse", "blue")),
@@ -137,7 +135,6 @@ ADD_ERRORS = [
         "'default' or 'inverse'",
     ),
     (lambda gui: gui.add_button(("a", "b"), icon=leika.Icon.PLAY), ValueError, "single button"),
-    (lambda gui: gui.add_button("Solo", merge=(True,)), ValueError, "single button"),
     (lambda gui: gui.add_button("Solo", color=("inverse",)), ValueError, "single button"),
     (
         lambda gui: gui.add_button("Run", color=RichStr("default")),
@@ -321,7 +318,7 @@ CREATED = [
     (lambda gui: gui.add_toggle(("A", "B", "C"), color="default"), {"color": "default"}),
     (
         lambda gui: gui.add_button(("R", "S"), color=("default", "inverse")),
-        {"color": ("default", "inverse"), "merge": True},
+        {"color": ("default", "inverse")},
     ),
     (lambda gui: gui.add_dropdown("Once", iter(("x", "y"))), {"options": ("x", "y"), "value": "x"}),
     (lambda gui: gui.add_list(), {"value": (), "marked": ()}),
@@ -759,9 +756,9 @@ def test_assignments_report_the_value_they_leave(server: leika.Server) -> None:
 
 
 def test_rows_take_new_options_of_any_count(server: leika.Server) -> None:
-    """A row's single color and merge answer for any number of options; per
-    option ones must come with the options they describe."""
-    buttons = server.gui.add_button(("a", "b"), color="inverse", merge=False)
+    """A row's single color answers for any number of options; per option
+    ones must come with the options they describe."""
+    buttons = server.gui.add_button(("a", "b"), color="inverse")
     toggles = server.gui.add_toggle(("a", "b", "c"), multiple=True, initial_value=("a", "c"))
     picked = server.gui.add_toggle(("a", "b"))
     pressed: list[Any] = []
@@ -770,7 +767,7 @@ def test_rows_take_new_options_of_any_count(server: leika.Server) -> None:
     _wait_for(lambda: pressed == ["b"])
 
     buttons.options = ("a", "b", "c")
-    assert (buttons.color, buttons.merge, buttons.value) == ("inverse", False, "b")
+    assert (buttons.color, buttons.value) == ("inverse", "b")
     # Without the option last pressed, the row starts over on its first, unpressed.
     buttons.options = ("x", "y")
     assert buttons.value == "x"
@@ -778,7 +775,7 @@ def test_rows_take_new_options_of_any_count(server: leika.Server) -> None:
     assert toggles.value == ("c", "a")
     picked.options = ("x", "y", "z")
     assert picked.value == ("x",)
-    picked.update(options=("x", "y"), color=("default", "inverse"), merge=(False,))
+    picked.update(options=("x", "y"), color=("default", "inverse"))
     with pytest.raises(ValueError, match="one role per option: 3"):
         picked.options = ("x", "y", "z")
     assert picked.options == ("x", "y")

@@ -931,9 +931,6 @@ class GuiToggleGroupProps(GuiBaseProps):
     rest off."""
     required: bool
     """Whether one option must stay on."""
-    merge: Union[bool, Tuple[bool, ...]]
-    """One flag for every gap between toggles, or one per gap; see
-    ``GuiButtonGroupProps.merge``."""
 
 
 # The options on, in declaration order.
@@ -1021,9 +1018,6 @@ class GuiButtonGroupProps(GuiBaseProps):
     """One colorway for every button, or one per button, so a row can put its
     accent on one action."""
     options: Tuple[str, ...]
-    merge: Union[bool, Tuple[bool, ...]]
-    """One flag for every gap between buttons, or one per gap: True joins the
-    pair into one block."""
 
 
 GuiButtonGroupMessage = _component_message(GuiButtonGroupProps)

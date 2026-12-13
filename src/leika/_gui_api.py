@@ -937,7 +937,6 @@ class GuiApi:
         *,
         label: str | None = None,
         color: ButtonColor | Sequence[ButtonColor] = "default",
-        merge: bool | Sequence[bool] = True,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiButtonGroupHandle: ...
 
@@ -947,11 +946,10 @@ class GuiApi:
         *,
         label: str | None = None,
         color: ButtonColor | Sequence[ButtonColor] = "default",
-        merge: bool | Sequence[bool] = True,
         icon: IconName | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiButtonHandle | GuiButtonGroupHandle:
-        """Add a button, or a row of them.
+        """Add a button, or a row of them, each its own button.
 
         A single button's value becomes True on each press. A row's value is
         the option last pressed; nothing stays pressed, so pressing an option
@@ -966,14 +964,11 @@ class GuiApi:
                 ``"inverse"`` fills it with the accent, for a panel's main
                 action. A row takes one role, or a sequence with one per
                 button.
-            merge: Whether neighboring buttons in a row are joined into one
-                block, sharing an edge, or parted by a gap. A row takes one
-                bool, or a sequence with one per gap.
             icon: Optional icon, for a single button.
         """
         if isinstance(text, str):
-            if not isinstance(merge, bool) or not isinstance(color, str):
-                raise ValueError("color= and merge= take one value for a single button.")
+            if not isinstance(color, str):
+                raise ValueError("color= takes one value for a single button.")
             return self._add_control(
                 GuiButtonHandle,
                 False,
@@ -992,7 +987,6 @@ class GuiApi:
             label=label,
             color=color,
             options=options,
-            merge=merge,
             **_options(kwargs, GuiInputOptions),
         )
 
@@ -1100,10 +1094,9 @@ class GuiApi:
         color: ButtonColor | Sequence[ButtonColor] = "default",
         multiple: bool = False,
         required: bool | None = None,
-        merge: bool | Sequence[bool] = True,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiToggleGroupHandle:
-        """Add a row of options: buttons that stay pressed.
+        """Add a row of options: buttons that stay pressed, each its own.
 
         The value is the tuple of options that are on. For one true/false
         value, use :meth:`add_checkbox`.
@@ -1114,15 +1107,13 @@ class GuiApi:
                 required row starts on its first option and others start empty.
             label: Optional row label; see :meth:`add_button`.
             color: How an option looks while on, as a button of that
-                colorway looks (see :meth:`add_button`); options that are off
-                sit flat in the row's track.
+                colorway looks (see :meth:`add_button`); an option that is off
+                sits sunk in the panel.
             multiple: Whether several options may be on at once. Without it,
                 turning one on turns the others off.
             required: Whether one option must stay on. Unset, a single-choice
                 row requires one, like a radio group, and a ``multiple`` row
                 does not, like checkboxes.
-            merge: Whether neighboring options are joined or parted; see
-                :meth:`add_button`.
         """
         if isinstance(text, str):
             raise ValueError(
@@ -1141,7 +1132,6 @@ class GuiApi:
             options=options,
             multiple=multiple,
             required=required,
-            merge=merge,
             **_options(kwargs, GuiInputOptions),
         )
 

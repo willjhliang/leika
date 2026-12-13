@@ -1489,8 +1489,8 @@ def test_a_toggle_row_holds_one_or_many(gui, leika_page):
     expect(clearable_row.nth(0)).to_have_attribute("aria-pressed", "false")
 
 
-def test_rows_given_new_options_keep_one_color_and_merge_for_all(gui, leika_page):
-    toggles = gui.add_toggle(("A", "B"), label="Toggles", color="inverse", merge=False)
+def test_rows_given_new_options_keep_one_color_for_all_and_stay_apart(gui, leika_page):
+    toggles = gui.add_toggle(("A", "B"), label="Toggles", color="inverse")
     buttons = gui.add_button(("A", "B"), label="Buttons", color="inverse")
     toggles.options = ("A", "B", "C")
     buttons.options = ("A", "B", "C")
@@ -1499,11 +1499,11 @@ def test_rows_given_new_options_keep_one_color_and_merge_for_all(gui, leika_page
         expect(row).to_have_count(3)
         for index in range(3):
             expect(row.nth(index)).to_have_attribute("data-leika-button-color", "inverse")
-    # Parted toggles take a run each; joined buttons share one.
-    toggle_row = find_gui_row(leika_page, "Toggles")
-    expect(toggle_row.locator("[data-leika-group-run]")).to_have_count(3)
-    expect(find_gui_row(leika_page, "Buttons").locator("[data-leika-group-run]")).to_have_count(1)
-    toggle_row.locator("[data-leika-toggle]").nth(2).click()
+        # Every option is its own control, apart from its neighbors.
+        for index in range(2):
+            left, right = box(row.nth(index)), box(row.nth(index + 1))
+            assert right["x"] - (left["x"] + left["width"]) >= 3.5, label
+    find_gui_row(leika_page, "Toggles").locator("[data-leika-toggle]").nth(2).click()
     wait_until(lambda: toggles.value == ("C",))
 
 

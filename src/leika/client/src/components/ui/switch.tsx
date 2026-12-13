@@ -3,7 +3,7 @@ import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import { FOCUS_RING } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 
-/** A switch: off, a well edged at 3:1 like an unchecked box; on, the
+/** A switch: off, a well in a field's edge, as an unchecked box is; on, the
  * accent's fill. Its thumb is raised. */
 export function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {
   return (
@@ -11,7 +11,7 @@ export function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {
       data-slot="switch"
       data-size="default"
       className={cn(
-        "peer group/switch relative inline-flex shrink-0 items-center rounded-full border transition-[background-color,border-color] after:absolute after:-inset-x-3 after:-inset-y-2 aria-invalid:border-destructive data-[size=default]:h-[18.4px] data-[size=default]:w-[32px] data-checked:border-primary data-checked:bg-primary data-unchecked:border-(--leika-edge) data-unchecked:bg-(--leika-well) data-disabled:cursor-not-allowed data-disabled:opacity-50",
+        "peer group/switch relative inline-flex shrink-0 items-center rounded-full border transition-[background-color,border-color] after:absolute after:-inset-x-3 after:-inset-y-2 aria-invalid:border-destructive data-[size=default]:h-[18.4px] data-[size=default]:w-[32px] data-checked:border-primary data-checked:bg-primary data-unchecked:field-edge data-unchecked:bg-(--leika-well) data-disabled:cursor-not-allowed data-disabled:opacity-50",
         FOCUS_RING,
         className,
       )}

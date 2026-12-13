@@ -302,39 +302,16 @@ def test_a_narrow_panel_wraps_its_option_rows(leika_server, gui, page):
     expect(last_option).to_be_in_viewport()
     assert box(group)["height"] > box(last_option)["height"] * 1.5
 
-    # The wrapped run is one rounded block: only the buttons holding its
-    # corners round them, whichever line they landed on. The run re-measures
-    # its lines after each re-wrap, such as one a font load causes.
-    def corners() -> tuple[list[list[bool]], list[list[bool]], list[dict]]:
-        buttons = group.evaluate(
-            """element => [...element.querySelectorAll("[data-leika-button]")].map(button => {
-              const style = getComputedStyle(button);
-              return {
-                top: Math.round(button.getBoundingClientRect().top),
-                corners: [style.borderTopLeftRadius, style.borderTopRightRadius,
-                          style.borderBottomLeftRadius, style.borderBottomRightRadius]
-                  .map(radius => radius !== "0px"),
-              };
-            })"""
-        )
-        tops = [button["top"] for button in buttons]
-        first_line_end = tops.count(tops[0]) - 1
-        last_line_start = tops.index(tops[-1])
-        assert last_line_start > 0, tops
-        expected = [
-            [
-                index == 0,
-                index == first_line_end,
-                index == last_line_start,
-                index == len(buttons) - 1,
-            ]
-            for index in range(len(buttons))
-        ]
-        return [button["corners"] for button in buttons], expected, buttons
-
-    wait_until(lambda: (placed := corners())[0] == placed[1])
-    actual, expected, buttons = corners()
-    assert actual == expected, buttons
+    # Each button is its own, rounded all round on whichever line it lands.
+    rounded = group.evaluate(
+        """element => [...element.querySelectorAll("[data-leika-button]")].map(button => {
+          const style = getComputedStyle(button);
+          return [style.borderTopLeftRadius, style.borderTopRightRadius,
+                  style.borderBottomLeftRadius, style.borderBottomRightRadius]
+            .every(radius => radius !== "0px");
+        })"""
+    )
+    assert rounded == [True] * len(options), rounded
     last_option.click()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 

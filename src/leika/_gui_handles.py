@@ -163,30 +163,18 @@ def _role(color: Any) -> ButtonColor:
     return cast(ButtonColor, color)
 
 
-def _per_item(value: Any, count: int, single: type, check: Callable[[Any], Any], what: str) -> Any:
-    """A single value, checked, which answers for every item however many
-    there are; or a sequence of one entry per item."""
-    if isinstance(value, single):
-        return check(value)
-    entries = tuple(check(entry) for entry in value)
-    if len(entries) != count:
-        raise ValueError(f"{what}: {count} for this row, but got {len(entries)}.")
-    return entries
-
-
 def _row(props: Any, name: str) -> tuple[Any, tuple[str, ...]]:
-    """A button or toggle row's props with options, roles and merge flags checked."""
+    """A button or toggle row's props with options and roles checked: one
+    role answers for every option, or a sequence holds one per option."""
     options = _options(props.options, name)
-    count = len(options)
-    color = _per_item(props.color, count, str, _role, "color= takes one role per option")
-    merge = _per_item(
-        props.merge,
-        max(0, count - 1),
-        bool,
-        lambda flag: validate_bool(flag, "merge= entry"),
-        "merge= takes one flag per gap",
-    )
-    return dataclasses.replace(props, options=options, color=color, merge=merge), options
+    if isinstance(props.color, str):
+        return dataclasses.replace(props, options=options, color=_role(props.color)), options
+    color = tuple(_role(entry) for entry in props.color)
+    if len(color) != len(options):
+        raise ValueError(
+            f"color= takes one role per option: {len(options)} for this row, but got {len(color)}."
+        )
+    return dataclasses.replace(props, options=options, color=color), options
 
 
 def _reals(value: Any, length: int, name: str) -> tuple[Any, ...]:
