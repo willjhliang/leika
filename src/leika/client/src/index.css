@@ -282,7 +282,7 @@
    layouts keep the whole header. It returns in 120ms, answering the pointer,
    and fades in 300ms, which nobody waits for: a transition takes the
    duration of the state it enters. */
-.leika-control-panel[data-leika-collapsed] {
+.leika-control-panel[data-leika-placement="floating"][data-leika-collapsed] {
   @media (prefers-reduced-motion: no-preference) {
     transition:
       background-color var(--leika-idle-fade, 120ms),

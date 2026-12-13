@@ -131,18 +131,22 @@ Items marked breaking need call sites updated.
   so a viewer's own choice stays. The default `theme=None` leaves each
   viewer's setting as it is; **Auto** follows the OS.
 - Control panel (breaking): the panel docks to the left edge as a full-height
-  sidebar by default: `configure_theme(control_layout=...)` now defaults to
-  `"left"`, and `"floating"` restores the floating window. The panel still
-  floats, docks to the left or right edge, and resizes its width from a side
-  edge, by dragging or with the arrow keys. A header click
-  collapses it. Docked, it collapses into its edge, as dragging its inner edge
-  well past its narrowest also does, and a button on that edge brings it back.
-  Floating, it collapses to its header, which fades to Leika's mark a second
-  after the pointer leaves unless one of its menus is open. The phone's
-  bottom sheet shares the same collapsed state and, on a page without controls,
-  shows only its header. Each browser remembers the arrangement per server and
-  `workspace_id`, and `control_layout` places the panel until the viewer moves
-  it. Saved panel layouts reset once.
+  sidebar by default, a card like the floating panel:
+  `configure_theme(control_layout=...)` now defaults to `"left"`, and
+  `"floating"` restores the floating window. The panel still floats, docks to
+  the left or right edge, and resizes its width from a side edge, by dragging
+  or with the arrow keys. A header click collapses it. Docked, it collapses
+  into its edge, as dragging its inner edge well past its narrowest also
+  does; the pointer resting within 32px of either edge, off a control, slides
+  it in over the canvas from there until the pointer leaves, and a header
+  click on it docks it on that side. Keyboard focus and touch screens get a
+  button on its own edge instead. Floating, it collapses to its header, which
+  fades to Leika's mark a second after the pointer leaves unless one of its
+  menus is open. The phone's bottom sheet shares the same collapsed state
+  and, on a page without controls, shows only its header. Each browser
+  remembers the arrangement per server and `workspace_id`, and
+  `control_layout` places the panel until the viewer moves it. Saved panel
+  layouts reset once.
 - Transport (breaking): `leika.infra` is removed. The WebSocket and HTTP
   server is now private; use `leika.Server`. Custom message roots and
   low-level servers are no longer supported.

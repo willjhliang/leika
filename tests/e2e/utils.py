@@ -4,7 +4,7 @@ import socket
 import time
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 CLIP = Path(__file__).parent / "assets" / "video.mp4"
 READY = '[data-viewport-workspace][aria-busy="false"]'
@@ -115,6 +115,29 @@ def box(locator: Locator) -> dict[str, float]:
     value = locator.bounding_box()
     assert value is not None, locator
     return value
+
+
+def peek_docked_panel(page: Page, side: str | None = None) -> Locator:
+    """Rest the pointer 24px in from one side of the window, by default the
+    collapsed docked panel's own, until the panel peeks over the canvas from
+    there, and return the panel."""
+    panel = page.get_by_test_id("control-panel")
+    size = page.viewport_size
+    assert size is not None
+    side = side or panel.get_attribute("data-leika-placement")
+    page.mouse.move(24.0 if side == "left" else size["width"] - 24.0, size["height"] / 2)
+    expect(panel).to_have_attribute("data-leika-peek", side)
+    return panel
+
+
+def expand_docked_panel(page: Page, side: str | None = None) -> None:
+    """Bring a collapsed docked panel back as a mouse does: peek it from a
+    side, by default its own, then click its header, which docks it there."""
+    panel = peek_docked_panel(page, side)
+    side = panel.get_attribute("data-leika-peek")
+    panel.locator("[data-leika-panel-drag-space]").click()
+    expect(panel).not_to_have_attribute("data-leika-collapsed", "true")
+    expect(panel).to_have_attribute("data-leika-placement", side)
 
 
 def mark_look(mark: Locator) -> str:

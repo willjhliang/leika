@@ -3,7 +3,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, VIDEOS, box, open_leika
+from .utils import CLIP, VIDEOS, box, expand_docked_panel, open_leika
 
 
 def at_frame(frame: int) -> str:
@@ -137,7 +137,7 @@ def test_loading_barrier_dock_collapse_and_membership_updates(leika_page, leika_
     expect(page.locator("[data-leika-collapsed]")).to_have_count(1)
     page.wait_for_timeout(200)
     assert page.evaluate(f"{VIDEOS}.every(v => !v.paused)")
-    page.locator("[data-leika-panel-reveal]").click()
+    expand_docked_panel(page)
     expect(page.locator("[data-leika-collapsed]")).to_have_count(0)
     panes[3].fps = 20
     expect(page.get_by_role("button", name="Next frame", exact=True)).to_have_count(0)

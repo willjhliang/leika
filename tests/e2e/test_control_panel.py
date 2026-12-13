@@ -11,7 +11,19 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import MARK, NO_SOCKET, Point, box, center, drag, find_gui_row, open_leika, wait_until
+from .utils import (
+    MARK,
+    NO_SOCKET,
+    Point,
+    box,
+    center,
+    drag,
+    expand_docked_panel,
+    find_gui_row,
+    open_leika,
+    peek_docked_panel,
+    wait_until,
+)
 
 # Conftest's viewport, and the panel's own width (ControlPanel/controlWidth.ts).
 VIEWPORT_W = 960.0
@@ -71,24 +83,18 @@ def surface(page: Page) -> dict[str, str]:
 
 
 def assert_docked_paint(page: Page) -> None:
-    """Docked, the panel is painted on the window chrome, flat and square."""
+    """Docked, the panel is the card it is floating or peeking, off the window
+    chrome, but flat and square against its edge."""
     paint = surface(page)
-    assert paint["background"] == paint["chrome"], paint
+    assert paint["background"] != paint["chrome"], paint
     assert paint["shadow"] == "none", paint
     assert paint["radius"] == "0px", paint
-    # What the panel's contents hide things behind is the chrome it is on.
-    assert paint["panelSurface"] != paint["card"], paint
+    # What the panel's contents hide things behind is that card.
+    assert paint["panelSurface"] == paint["card"], paint
 
 
 def reveal_button(page: Page) -> Locator:
     return page.locator("[data-leika-panel-reveal]")
-
-
-def expand_docked(page: Page, edge: Point) -> None:
-    """Bring a docked panel back from the button its edge shows near the pointer."""
-    page.mouse.move(*edge)
-    reveal_button(page).click()
-    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
 
 
 def click_handle(page: Page) -> None:
@@ -101,8 +107,8 @@ def click_handle(page: Page) -> None:
 
 @pytest.mark.parametrize("side", [None, "left", "right"])
 def test_the_panel_docks_left_by_default_or_where_the_theme_puts_it(side, leika_server, page):
-    """A Rex sidebar: full height, on the window chrome, with the canvas
-    beside it. Toasts, anchored bottom-left, clear a panel docked there."""
+    """A Rex sidebar: full height, a card on the window's edge, with the
+    canvas beside it. Toasts, anchored bottom-left, clear a panel docked there."""
     open_app(page, leika_server, side)
     docked = box(panel(page))
     assert docked["x"] == pytest.approx(VIEWPORT_W - CONTROL_WIDTH_PX if side == "right" else 0.0)
@@ -214,7 +220,7 @@ def test_the_side_edges_resize_the_width(leika_server, page):
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
     expect(panel(page)).to_be_hidden()
     assert canvas_x(page) == pytest.approx(0.0, abs=0.5)
-    expand_docked(page, LEFT_EDGE)
+    expand_docked_panel(page)
     assert box(panel(page))["width"] == pytest.approx(300.0, abs=1.0)
 
 
@@ -295,21 +301,25 @@ def test_a_header_click_collapses_and_a_double_click_sends_it_home(leika_server,
 
 def test_a_docked_panels_header_has_no_double_click(leika_server, page):
     """A docked panel's first click collapses it out of the window, so a
-    click on its header soon after the edge's button brought it back
+    second click on its header soon after a click on its peek docked it
     collapses it again rather than sending a resized panel home."""
     open_app(page, leika_server, "left")
     grip = center(page.get_by_test_id("control-panel-resize-right"))
     drag(page, grip, (grip[0] + 60.0, grip[1]))
     width = box(panel(page))["width"]
     assert width == pytest.approx(CONTROL_WIDTH_PX + 60.0, abs=0.5)
-    fold = center(panel(page).locator("[data-leika-panel-drag-space]"))
+    space = panel(page).locator("[data-leika-panel-drag-space]")
+    fold = center(space)
     page.wait_for_timeout(450)
     page.mouse.click(*fold)
-    expect(reveal_button(page)).to_be_visible()
-    page.mouse.click(*center(reveal_button(page)))
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+    peek_docked_panel(page)
+    page.wait_for_timeout(300)
+    page.mouse.click(*center(space))
+    expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
     page.mouse.click(*fold)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-    expand_docked(page, LEFT_EDGE)
+    expand_docked_panel(page)
     assert box(panel(page))["width"] == pytest.approx(width, abs=0.5)
 
 
@@ -336,15 +346,14 @@ def test_a_coarse_pointer_gets_a_wider_resize_edge(leika_server, page):
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_back(
-    side, leika_server, page
-):
+def test_a_docked_panel_collapses_into_its_edge_and_peeks_from_it(side, leika_server, page):
     """Docked, a header click collapses the panel out of the window and the
-    canvas takes its width. A button centered on that edge shows while the
-    pointer is near it and brings the panel back at its width. From the
-    keyboard, focus passes between the header and that button."""
+    canvas takes its width. The pointer resting within 32px of that edge
+    slides the panel in over the canvas, as a floating card; leaving lets it
+    go, and a header click docks it again at its width. From the keyboard,
+    focus passes between the header and a button centered on that edge, shown
+    only while focused."""
     open_app(page, leika_server, side)
-    edge = LEFT_EDGE if side == "left" else RIGHT_EDGE
     width = box(panel(page))["width"]
     click_handle(page)
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
@@ -352,31 +361,77 @@ def test_a_docked_panel_collapses_into_its_edge_and_a_button_there_brings_it_bac
     workspace = box(page.locator("[data-viewport-workspace]"))
     assert (workspace["x"], workspace["width"]) == pytest.approx((0.0, VIEWPORT_W), abs=0.5)
 
-    # Shown as the panel goes, then only while the pointer is near the edge.
+    # Short of the edge's band, nothing shows.
     button = reveal_button(page)
-    expect(button).to_have_css("opacity", "1")
-    page.mouse.move(*CANVAS)
+    page.mouse.move(40.0 if side == "left" else VIEWPORT_W - 40.0, CANVAS[1])
+    page.wait_for_timeout(300)
+    expect(panel(page)).to_be_hidden()
     expect(button).to_have_css("opacity", "0")
-    page.mouse.move(*edge)
-    expect(button).to_have_css("opacity", "1")
-    shown = box(button)
-    assert shown["y"] + shown["height"] / 2 == pytest.approx(VIEWPORT_H / 2, abs=1.0)
-    inset = shown["x"] if side == "left" else VIEWPORT_W - shown["x"] - shown["width"]
-    assert inset == pytest.approx(8.0, abs=0.5)
-    button.click()
+
+    # Within it, the panel peeks over the canvas, which keeps its width.
+    peek_docked_panel(page)
     expect(panel(page)).to_be_visible()
-    expect(button).to_have_count(0)
-    assert box(panel(page))["width"] == pytest.approx(width, abs=0.5)
+    page.wait_for_timeout(300)
+    card = box(panel(page))
+    inset = card["x"] if side == "left" else VIEWPORT_W - card["x"] - card["width"]
+    assert (inset, card["y"], card["width"]) == pytest.approx((15.0, 15.0, width), abs=0.5)
+    assert box(page.locator("[data-viewport-workspace]"))["width"] == pytest.approx(
+        VIEWPORT_W, abs=0.5
+    )
+    expect(button).to_have_css("opacity", "0")
+
+    # Leaving lets it go; a header click on a peek docks it at its width.
+    page.mouse.move(*CANVAS)
+    expect(panel(page)).not_to_have_attribute("data-leika-peek", side)
+    expect(panel(page)).to_be_hidden()
+    expand_docked_panel(page)
+    docked = box(panel(page))
+    assert (docked["x"], docked["width"]) == pytest.approx(
+        (0.0 if side == "left" else VIEWPORT_W - width, width), abs=0.5
+    )
 
     page.mouse.move(*CANVAS)
     fold = panel(page).locator("[data-leika-panel-drag-space]")
     fold.press("Enter")
     expect(button).to_be_focused()
-    page.wait_for_timeout(1_100)
     expect(button).to_have_css("opacity", "1")
+    shown = box(button)
+    assert shown["y"] + shown["height"] / 2 == pytest.approx(VIEWPORT_H / 2, abs=1.0)
+    inset = shown["x"] if side == "left" else VIEWPORT_W - shown["x"] - shown["width"]
+    assert inset == pytest.approx(8.0, abs=0.5)
     page.keyboard.press("Enter")
     expect(fold).to_be_focused()
     expect(panel(page)).to_be_visible()
+
+
+def test_a_collapsed_docked_panel_peeks_from_either_edge_and_docks_where_it_peeked(
+    leika_server, page
+):
+    """Collapsed, a docked panel peeks from whichever edge the pointer rests
+    at, and a header click on the peek docks it on that side. Controls in an
+    edge's band, such as the edge pane's title, keep the rest for themselves."""
+    leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="image", title="Image")
+    open_app(page, leika_server, "left")
+    width = box(panel(page))["width"]
+    click_handle(page)
+    expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
+
+    title = page.locator('[data-viewport-pane-handle="image"]')
+    title.hover(position={"x": 8.0, "y": 8.0})
+    assert box(title)["x"] + 8.0 < 32.0
+    page.wait_for_timeout(300)
+    expect(panel(page)).not_to_have_attribute("data-leika-peek", re.compile(""))
+
+    peek_docked_panel(page, "right")
+    page.wait_for_timeout(300)
+    card = box(panel(page))
+    assert (VIEWPORT_W - card["x"] - card["width"], card["y"]) == pytest.approx(
+        (15.0, 15.0), abs=0.5
+    )
+    expand_docked_panel(page, "right")
+    docked = box(panel(page))
+    assert (docked["x"], docked["width"]) == pytest.approx((VIEWPORT_W - width, width), abs=0.5)
+    assert_docked_paint(page)
 
 
 def test_every_header_control_shows_a_focus_ring_from_the_keyboard(leika_server, page):
@@ -511,9 +566,17 @@ def test_the_shells_icon_buttons_say_what_they_do_in_its_tooltip(leika_server, p
     expect(page.locator("[data-leika-command-palette]")).to_be_visible()
     page.keyboard.press("Escape")
     expect(panel(page)).not_to_have_attribute("data-leika-collapsed", "true")
-    click_handle(page)
-    page.mouse.move(*LEFT_EDGE)
-    reveal_button(page).hover()
+    # Once the palette has closed and handed focus back, the edge's button, a
+    # keyboard's way back, names itself when Tab brings focus to it; focus
+    # that the collapsing Enter moved there opens no hint.
+    expect(page.locator("[data-leika-command-palette]")).to_have_count(0)
+    expect(panel(page).locator("[data-leika-command-palette-trigger]")).to_be_focused()
+    panel(page).locator("[data-leika-panel-drag-space]").press("Enter")
+    expect(reveal_button(page)).to_be_focused()
+    expect(tooltip).to_have_count(0)
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(reveal_button(page)).to_be_focused()
     expect(tooltip).to_have_text("Expand controls")
     expect(reveal_button(page)).not_to_have_attribute("title", re.compile(""))
 
@@ -885,7 +948,7 @@ def test_the_arrangement_survives_a_reload_and_one_collapsed_state_spans_layouts
     page.reload()
     expect(panel(page)).to_have_attribute("data-leika-placement", "left")
     expect(panel(page)).to_have_attribute("data-leika-collapsed", "true")
-    expand_docked(page, LEFT_EDGE)
+    expand_docked_panel(page)
     assert box(panel(page))["width"] == pytest.approx(width, abs=1.0)
 
 

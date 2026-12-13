@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, center, drag, find_gui_row, open_leika, wait_until
+from .utils import box, center, drag, expand_docked_panel, find_gui_row, open_leika, wait_until
 
 
 def pane(page: Page, pane_id: str, part: str = "") -> Locator:
@@ -694,8 +694,7 @@ def test_panes_change_size_with_the_workspace(leika_server, leika_page):
     panel.locator("[data-leika-panel-drag-space]").click()
     expect(panel).to_have_attribute("data-leika-collapsed", "true")
     page.wait_for_timeout(300)
-    page.mouse.move(2, 300)
-    page.locator("[data-leika-panel-reveal]").click()
+    expand_docked_panel(page)
     expect(panel).not_to_have_attribute("data-leika-collapsed", "true")
     page.wait_for_timeout(300)
     frames = painted_frames(page)
