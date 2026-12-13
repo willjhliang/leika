@@ -73,40 +73,42 @@ html_css_files = ["leika.css"]
 pygments_style = "a11y-light"
 pygments_dark_style = "native"
 
-# The client's shadcn tokens, with the keyword and string colors of the two
-# Pygments styles for API signatures, which sit outside `.highlight`.
+# The client's color tokens (`src/leika/client/src/index.css`): the page is
+# the window's chrome and the sidebar a card on it, as the docked control
+# panel is. With them, the keyword and string colors of the two Pygments
+# styles for API signatures, which sit outside `.highlight`.
 _light_tokens = {
-    "background": "oklch(1 0 0)",
+    "background": "#f8f8f8",
     "foreground": "oklch(0.145 0 0)",
-    "card": "oklch(1 0 0)",
-    "muted": "oklch(0.97 0 0)",
-    "muted-foreground": "oklch(0.556 0 0)",
-    "accent": "oklch(0.97 0 0)",
+    "card": "#ffffff",
+    "muted": "#efefef",
+    "muted-foreground": "oklch(0.55 0 0)",
+    "accent": "#efefef",
     "destructive": "oklch(0.577 0.245 27.325)",
     "border": "oklch(0.922 0 0)",
     "input": "oklch(0.922 0 0)",
-    "ring": "oklch(0.708 0 0)",
-    "sidebar": "oklch(0.985 0 0)",
+    "ring": "oklch(0.556 0 0)",
+    "sidebar": "#ffffff",
     "sidebar-border": "oklch(0.922 0 0)",
     "code-keyword": "#8045e5",
     "code-string": "#163",
-    "radius": "0.25rem",
+    "radius": "0.375rem",
     "radius-md": "calc(var(--radius) * 0.8)",
     "radius-xl": "calc(var(--radius) * 1.4)",
     "shadow-md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
 }
 _dark_tokens = {
-    "background": "oklch(0.145 0 0)",
+    "background": "#1c1c1d",
     "foreground": "oklch(0.985 0 0)",
-    "card": "oklch(0.205 0 0)",
-    "muted": "oklch(0.269 0 0)",
+    "card": "#252527",
+    "muted": "#333335",
     "muted-foreground": "oklch(0.708 0 0)",
-    "accent": "oklch(0.269 0 0)",
+    "accent": "#333335",
     "destructive": "oklch(0.704 0.191 22.216)",
     "border": "oklch(1 0 0 / 10%)",
     "input": "oklch(1 0 0 / 15%)",
-    "ring": "oklch(0.556 0 0)",
-    "sidebar": "oklch(0.205 0 0)",
+    "ring": "oklch(0.708 0 0)",
+    "sidebar": "#252527",
     "sidebar-border": "oklch(1 0 0 / 10%)",
     "code-keyword": "#6ebf26",
     "code-string": "#ed9d13",

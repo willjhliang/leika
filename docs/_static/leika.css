@@ -458,7 +458,10 @@ html {
 
 /* ---------------------------------------------------------------- gallery */
 
-/* Client cards whose border wakes to `ring` under the pointer. */
+/* Client cards whose border wakes to `ring` under the pointer. Each shows its
+ * GUI at the app's own size, cut out of the app on transparency over the
+ * card's color, which is the control panel's; one wider than a column spans
+ * the grid (`scripts/gallery.py`). */
 body .gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
@@ -473,8 +476,13 @@ body .gallery-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   overflow: hidden;
+  background: var(--card);
   text-decoration: none;
   transition: border-color var(--leika-ease);
+}
+
+body .gallery-card-wide {
+  grid-column: 1 / -1;
 }
 
 body .gallery-card:hover {
@@ -486,15 +494,15 @@ body .gallery-media {
   flex: 1;
   align-items: center;
   justify-content: center;
-  height: 9rem;
+  min-height: 6rem;
   padding: 0.75rem;
 }
 
+/* Full size, shrinking only where the window leaves less room. */
 body .gallery-media img {
   max-width: 100%;
-  max-height: 100%;
-  width: auto;
   height: auto;
+  border-radius: 0;
 }
 
 body .gallery-caption {

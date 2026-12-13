@@ -475,6 +475,9 @@ Items marked breaking need call sites updated.
   data: long, unbroken, right-to-left and emoji text, extreme numbers, 10,000
   options, hundreds of list rows, many panes, a 60 Hz control, a burst of
   notifications, a slow callback and a long modal.
+- Docs: the site takes the app's colors, and the component gallery shows each
+  component at the app's own size, cut out on the control panel's color, with
+  a wider card for popups, dialogs, toasts and the command palette.
 
 ### Fixed
 

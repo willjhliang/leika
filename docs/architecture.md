@@ -113,9 +113,11 @@ After a retryable connection loss the browser keeps the displayed page while a
 fresh catalog and page stream replay. Panes whose IDs and sources match keep
 their mounted elements, including local video playback and Viser's iframe, but
 replayed state wins: removed panes disappear, changed sources update, and a
-different server or workspace clears the page. GUI controls, transfers,
-previews and notifications reset per connection, except that a tab keeps
-closed, through reconnects and reloads, each notification it closed itself.
+different server or workspace clears the page. The panel keeps the previous
+connection's controls on screen, inert, until the new connection's have all
+arrived and replace them at once. Transfers, previews and notifications reset
+per connection, except that a tab keeps closed, through reconnects and
+reloads, each notification it closed itself.
 
 A pane handle keeps its identity while its renderer changes. Content is
 prepared outside the registry lock; the commit then checks that no other

@@ -108,7 +108,7 @@ the pane, while keyboard focus is anywhere in it, and always on touch screens;
 the Pane titles setting keeps them shown. Screen readers call an untitled pane
 by its kind and number on the page, such as "Image 2". The Style setting
 chooses Comfortable, separate rounded cards, or Compact, one surface divided by
-hairlines with smaller titles.
+hairlines with shorter title pills.
 
 Drag a title onto the middle of another pane to swap the two, or onto one of
 its edges to move the dragged pane to that side of it; a focused title swaps
@@ -132,8 +132,9 @@ the websocket. Leika serves a local `Path` itself, up to 64 MiB a file and
 collections from a media server and pass their URLs.
 
 A lone video has a playback bar over the bottom of its pane, with play and
-pause, seek, speed and loop, plus previous and next frame when `fps=` gives the
-frame rate; a narrow pane drops the frame steps, speed, time and then loop.
+pause, seek, the time and duration, speed and loop, plus previous and next
+frame when `fps=` gives the frame rate; a narrowing pane drops the duration,
+the frame steps, speed, the time and then loop.
 Like the pane's title, it shows on hover, on keyboard focus and always on touch
 screens, and stays while its speed menu is open; the Pane titles setting does
 not keep it shown, and `controls=False` hides it. A video that cannot play says

@@ -146,8 +146,8 @@ class GuiInputOptions(GuiOptions, total=False):
     hint: str | None
     """Text shown in a tooltip at the control's label, when the label is
     hovered or long-pressed on a touch screen or the control has keyboard
-    focus; without a label, at the control, on hover or keyboard focus. None
-    by default."""
+    focus; without a label, at the control, on hover or keyboard focus, and
+    for a button also on a long press. None by default."""
 
 
 class GuiButtonOptions(GuiInputOptions, total=False):
@@ -615,7 +615,10 @@ class GuiApi:
             control_layout: Where the control panel starts: docked to the
                 ``"left"`` or ``"right"`` edge, or ``"floating"`` over the
                 canvas. Viewers can still move or collapse it, and phones
-                always show it as a bottom sheet.
+                always show it as a bottom sheet. A browser whose viewer has
+                moved, resized or collapsed the panel keeps that arrangement,
+                through later calls too, until the viewer holds its header
+                still to reset it.
             theme: The Theme setting viewers start on, ``"auto"`` following
                 each browser's OS. A browser takes it on its first visit and
                 again whenever a call changes it; otherwise the viewer's own

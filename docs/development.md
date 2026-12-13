@@ -92,11 +92,12 @@ python -m pip check
 
 ## Client UI
 
-The app is styled after the Rex terminal app: gray window chrome with the pane
-workspace and the floating panel as rounded cards above it, pills and round
-buttons `--leika-header-control` tall, and a folder's title a pill above its
-outlined rows. Folder titles and the page's name take a label's weight. Menus, popovers, dialogs and toasts float as the panel does,
-with its corners and floating shadow (`FLOATING_SURFACE` in
+The app is styled after the Rex terminal app: gray window chrome with the
+panes and the control panel, docked or floating, as rounded cards above it,
+pills and round buttons `--leika-header-control` tall, and a folder's title a
+pill above its outlined rows. Folder titles and the page's name take a
+label's weight. Menus, popovers, dialogs and toasts float as the floating
+panel does, with its corners and floating shadow (`FLOATING_SURFACE` in
 `src/leika/client/src/components/ui/popup.ts`); tooltips keep shadcn's.
 
 Controls use the shadcn/ui Base/Nova preset on Base UI, restyled in the shell's
@@ -134,8 +135,8 @@ same edges, a mini form's row beside its send button included.
 The shell's spacing sits on a 4px grid: 8px steps for layout and 4px for fine
 steps. The panel has 12px margins; folder outlines and popouts set their rows
 8px in; rows, a label and its controls, and the header's controls are 8px
-apart; a row's buttons and toggles, and a send or reset button beside its
-field, 4px. Inside a control, shadcn's own insets stay.
+apart, except the page's name, 4px from the mark's round button; a row's
+buttons and toggles, and a send or reset button beside its field, 4px. Inside a control, shadcn's own insets stay.
 
 `src/leika/client/components.json` pins the preset, the neutral base color and
 Lucide. The components in `src/leika/client/src/components/ui` are generated,
