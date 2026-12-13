@@ -223,12 +223,16 @@ Items marked breaking need call sites updated.
 - Corners: every rounded corner is a squircle in Chromium-based browsers, so
   pills are continuous capsules; circles stay round, and other browsers keep
   round corners.
-- Loading: the client is a small page plus a script, stylesheet and fonts
-  under content-hashed names in `assets/` beside it, which the browser's
-  cache keeps (behind a password too), so a revisit downloads only the page:
-  over an SSH tunnel, a reload behind a password draws a Plotly plot in about
-  0.5 s instead of 1.3 s. A reverse proxy in front of Leika must forward `assets/`
-  too, and a path prefix needs its trailing slash. Geist's Cyrillic,
+- Loading: a page's control panel shows as soon as it arrives, before the
+  panes, in its own font: at 4x CPU throttling its first control appears
+  after 1.2 s instead of 3.2 s on a first visit and after 0.7-0.8 s instead
+  of 2.5 s on a reload (at 1x, 0.3 s instead of 0.8 s). The client is a small
+  page plus a script, stylesheet and fonts under content-hashed names in
+  `assets/` beside it, which the browser's cache keeps (behind a password
+  too), so a revisit downloads only the page: over an SSH tunnel, a reload
+  behind a password draws a Plotly plot in about 0.5 s instead of 1.3 s. A
+  reverse proxy in front of Leika must forward `assets/` too, and a path
+  prefix needs its trailing slash. Geist's Cyrillic,
   Vietnamese and extended-Latin subsets load only when text needs them, and
   the Markdown preview's worker on the first streamed preview. Browsers that
   accept Brotli (localhost and HTTPS) get the script and stylesheet 17%
@@ -254,6 +258,13 @@ Items marked breaking need call sites updated.
   10,000-option dropdown about 75% less. An idle browser no longer holds a
   copy of its last message batch in server memory (about 1.7 MB on a large
   page).
+- Responsiveness: number fields and slider labels measure their text without
+  laying out the page, so a panel resize on a page of many controls takes
+  15-20% less main-thread time, and switching to such a page responds about
+  20% sooner at 4x CPU throttling. Dragging dividers or panes and resizing the
+  window re-render only the panes' boxes, not their titles and content.
+  Marking or editing a list entry renders only its row, so a click on a
+  300-entry list responds twice as fast (286 ms to 139 ms).
 - Layout stability: GUI images, Plotly plots with `aspect`, a playback bar's
   time and its frame steps hold their space before their content arrives, and
   numbers in the panel, its popups and modals use tabular figures, so nothing

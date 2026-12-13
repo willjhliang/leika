@@ -201,6 +201,26 @@ export function EntryStack<T>({
 
   const layout = drag === null ? null : dragLayout(drag, items.length);
 
+  // The rows' grip and remove handlers, the same functions on every render so
+  // that a change to one entry renders its row alone, calling this render's.
+  const latestActions = React.useRef<RowActions>(null!);
+  React.useLayoutEffect(() => {
+    latestActions.current = {
+      takeHold,
+      nudge,
+      remove: (place) =>
+        update(
+          ids.current.filter((_, other) => other !== place),
+          items.filter((_, other) => other !== place),
+        ),
+    };
+  });
+  const [actions] = React.useState<RowActions>(() => ({
+    takeHold: (...args) => latestActions.current.takeHold(...args),
+    nudge: (...args) => latestActions.current.nudge(...args),
+    remove: (...args) => latestActions.current.remove(...args),
+  }));
+
   return (
     <div className="flex w-full min-w-0 flex-col gap-1">
       {/* No gap: the entries hug like a merged row of buttons. Deaf to the
@@ -214,84 +234,24 @@ export function EntryStack<T>({
       >
         {items.map((item, place) => {
           const inHand = drag?.entry === place;
-          const aloft = inHand || flying?.place === place;
-          const offset = layout?.offsetOf(place) ?? 0;
           return (
-            <div
+            <StackRow
               key={place}
-              // The row reveals its grip and remove, which stay mounted for
-              // the tab order and the focus a reorder hands on.
-              data-leika-reveal-region
-              className={cn(
-                "group/entry relative min-w-0",
-                place > 0 && "-mt-px",
-                aloft && "z-30",
-              )}
-              style={{
-                // The entry in hand answers to the pointer without easing.
-                transform: offset === 0 ? undefined : `translateY(${offset}px)`,
-                transition:
-                  inHand || !dragging || prefersReducedMotion()
-                    ? undefined
-                    : `transform ${SLIDE_MS}ms ${SLIDE_EASING}`,
-              }}
-              data-leika-list-item
-              data-leika-list-carried={inHand || undefined}
-            >
-              {children(item, {
-                place,
-                id: ids.current[place],
-                slot: layout?.slotOf(place) ?? place,
-                aloft,
-                added: ids.current[place] === added.current,
-                count: items.length,
-              })}
-              {/* Inside the box at its end; `z-20` beats the focused box's own
-                  lift, which would take their clicks. Parted for a finger. */}
-              {!frozen && (
-                <span
-                  className={cn(
-                    "absolute inset-y-0 right-1.5 z-20 flex items-center pointer-coarse:gap-1",
-                    !inHand && "reveal-overlay",
-                  )}
-                  data-leika-list-controls
-                >
-                  <HintTooltip hint="Drag to reorder">
-                    <button
-                      type="button"
-                      // `touch-none`: a finger drags the entry, not the page.
-                      className={cn(CONTROL, "cursor-grab touch-none")}
-                      // "Reorder", not "Move": "Remove entry 1" contains
-                      // "Move entry 1", so the names would match by substring.
-                      aria-label={`Reorder entry ${place + 1}`}
-                      disabled={disabled}
-                      onPointerDown={(event) => takeHold(event, place)}
-                      onKeyDown={(event) => nudge(event, place)}
-                      data-leika-list-grip
-                    >
-                      <GripVerticalIcon className="size-3.5" />
-                    </button>
-                  </HintTooltip>
-                  <HintTooltip hint="Remove">
-                    <button
-                      type="button"
-                      className={CONTROL}
-                      aria-label={`Remove entry ${place + 1}`}
-                      disabled={disabled}
-                      onClick={() =>
-                        update(
-                          ids.current.filter((_, other) => other !== place),
-                          items.filter((_, other) => other !== place),
-                        )
-                      }
-                      data-leika-list-remove
-                    >
-                      <XIcon className="size-3.5" />
-                    </button>
-                  </HintTooltip>
-                </span>
-              )}
-            </div>
+              item={item}
+              place={place}
+              id={ids.current[place]}
+              slot={layout?.slotOf(place) ?? place}
+              aloft={inHand || flying?.place === place}
+              added={ids.current[place] === added.current}
+              count={items.length}
+              inHand={inHand}
+              offset={layout?.offsetOf(place) ?? 0}
+              dragging={dragging}
+              disabled={disabled}
+              frozen={frozen}
+              actions={actions}
+              render={children}
+            />
           );
         })}
       </div>
@@ -313,3 +273,126 @@ export function EntryStack<T>({
     </div>
   );
 }
+
+/** What a row's grip and remove do, by the row's place. */
+interface RowActions {
+  takeHold: (
+    event: React.PointerEvent<HTMLButtonElement>,
+    place: number,
+  ) => void;
+  nudge: (event: React.KeyboardEvent, place: number) => void;
+  remove: (place: number) => void;
+}
+
+type StackRowProps<T> = EntryRow & {
+  item: T;
+  inHand: boolean;
+  offset: number;
+  dragging: boolean;
+  disabled: boolean;
+  frozen: boolean;
+  actions: RowActions;
+  render: (item: T, row: EntryRow) => React.ReactNode;
+};
+
+/** Whether two entries read the same: an array entry, such as a list's
+ * words and mark, by its parts, which a new list value makes anew. */
+const sameEntry = (a: unknown, b: unknown) =>
+  Object.is(a, b) ||
+  (Array.isArray(a) &&
+    Array.isArray(b) &&
+    a.length === b.length &&
+    a.every((part, index) => Object.is(part, b[index])));
+
+/** One entry's row with its grip and remove. Memoized, entries compared by
+ * their parts, so a change to one entry, or to the list's value from the
+ * server, renders only the rows it changes: each row holds a field, a mark
+ * and two tooltips, and a long list re-rendered whole is slow. */
+const StackRow = React.memo(
+  function StackRow<T>({
+    item,
+    place,
+    id,
+    slot,
+    aloft,
+    added,
+    count,
+    inHand,
+    offset,
+    dragging,
+    disabled,
+    frozen,
+    actions,
+    render,
+  }: StackRowProps<T>) {
+    return (
+      <div
+        // The row reveals its grip and remove, which stay mounted for the tab
+        // order and the focus a reorder hands on.
+        data-leika-reveal-region
+        className={cn(
+          "group/entry relative min-w-0",
+          place > 0 && "-mt-px",
+          aloft && "z-30",
+        )}
+        style={{
+          // The entry in hand answers to the pointer without easing.
+          transform: offset === 0 ? undefined : `translateY(${offset}px)`,
+          transition:
+            inHand || !dragging || prefersReducedMotion()
+              ? undefined
+              : `transform ${SLIDE_MS}ms ${SLIDE_EASING}`,
+        }}
+        data-leika-list-item
+        data-leika-list-carried={inHand || undefined}
+      >
+        {render(item, { place, id, slot, aloft, added, count })}
+        {/* Inside the box at its end; `z-20` beats the focused box's own
+            lift, which would take their clicks. Parted for a finger. */}
+        {!frozen && (
+          <span
+            className={cn(
+              "absolute inset-y-0 right-1.5 z-20 flex items-center pointer-coarse:gap-1",
+              !inHand && "reveal-overlay",
+            )}
+            data-leika-list-controls
+          >
+            <HintTooltip hint="Drag to reorder">
+              <button
+                type="button"
+                // `touch-none`: a finger drags the entry, not the page.
+                className={cn(CONTROL, "cursor-grab touch-none")}
+                // "Reorder", not "Move": "Remove entry 1" contains
+                // "Move entry 1", so the names would match by substring.
+                aria-label={`Reorder entry ${place + 1}`}
+                disabled={disabled}
+                onPointerDown={(event) => actions.takeHold(event, place)}
+                onKeyDown={(event) => actions.nudge(event, place)}
+                data-leika-list-grip
+              >
+                <GripVerticalIcon className="size-3.5" />
+              </button>
+            </HintTooltip>
+            <HintTooltip hint="Remove">
+              <button
+                type="button"
+                className={CONTROL}
+                aria-label={`Remove entry ${place + 1}`}
+                disabled={disabled}
+                onClick={() => actions.remove(place)}
+                data-leika-list-remove
+              >
+                <XIcon className="size-3.5" />
+              </button>
+            </HintTooltip>
+          </span>
+        )}
+      </div>
+    );
+  },
+  (before, after) =>
+    sameEntry(before.item, after.item) &&
+    (Object.keys(after) as (keyof typeof after)[]).every(
+      (key) => key === "item" || Object.is(before[key], after[key]),
+    ),
+) as <T>(props: StackRowProps<T>) => React.ReactElement;

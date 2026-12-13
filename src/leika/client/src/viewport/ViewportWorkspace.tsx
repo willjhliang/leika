@@ -35,7 +35,7 @@ import {
   samePaneNames,
   zoomedViewportPaneId,
 } from "./ViewportState";
-import { ViewportPaneHost } from "./ViewportPaneHost";
+import { type PaneTitleHandlers, ViewportPaneHost } from "./ViewportPaneHost";
 import { ViewportDivider } from "./ViewportDivider";
 
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
@@ -471,8 +471,8 @@ export function ViewportWorkspace() {
   };
 
   const swapWithKeyboard = (
-    event: React.KeyboardEvent<HTMLElement>,
     paneId: string,
+    event: React.KeyboardEvent<HTMLElement>,
   ) => {
     const edge = ARROW_EDGES[event.key];
     if (
@@ -500,6 +500,31 @@ export function ViewportWorkspace() {
     if (keyboard) snapRef.current = true;
     actions.setZoomedPane(zoomed === paneId ? null : paneId);
   };
+
+  // The title rows' handlers, the same functions on every render so that
+  // moving or resizing panes leaves the rows alone, calling this render's.
+  const latestTitleHandlers = React.useRef<PaneTitleHandlers>(null!);
+  React.useLayoutEffect(() => {
+    latestTitleHandlers.current = {
+      pointerDown: (paneId, event) =>
+        beginGesture(event, {
+          kind: "pane",
+          paneId,
+          geometry,
+          start: [event.clientX, event.clientY],
+          dragging: false,
+          hint: null,
+        }),
+      keyDown: swapWithKeyboard,
+      // A click with no pointer presses (detail 0) is the keyboard's.
+      toggleZoom: (paneId, event) => toggleZoom(paneId, event.detail === 0),
+    };
+  });
+  const [titleHandlers] = React.useState<PaneTitleHandlers>(() => ({
+    pointerDown: (...args) => latestTitleHandlers.current.pointerDown(...args),
+    keyDown: (...args) => latestTitleHandlers.current.keyDown(...args),
+    toggleZoom: (...args) => latestTitleHandlers.current.toggleZoom(...args),
+  }));
 
   // Mod+E zooms a pane and restores it, and Escape restores it, at once. Like
   // the command palette's hotkeys they listen on the window, and they skip
@@ -591,19 +616,7 @@ export function ViewportWorkspace() {
             }
             geometryTransition={paneTransition}
             isDragging={drag?.paneId === paneId}
-            onTitlePointerDown={(event) =>
-              beginGesture(event, {
-                kind: "pane",
-                paneId,
-                geometry,
-                start: [event.clientX, event.clientY],
-                dragging: false,
-                hint: null,
-              })
-            }
-            onTitleKeyDown={(event) => swapWithKeyboard(event, paneId)}
-            // A click with no pointer presses (detail 0) is the keyboard's.
-            onToggleZoom={(event) => toggleZoom(paneId, event.detail === 0)}
+            handlers={titleHandlers}
           />
         ))}
 

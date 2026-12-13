@@ -15,8 +15,55 @@ const FONT = [
   "letterSpacing",
 ] as const;
 
-/** One hidden span every measure lays its text out in. */
+/** One hidden span every measure lays its text out in, inside a box whose
+ * strict containment makes it a layout root: a measure lays out the span
+ * alone, never the page around it. */
 let probe: HTMLSpanElement | null = null;
+/** The font the probe is set in, as its cache key. */
+let probeFont = "";
+
+/** Widths measured in each font, keyed by font and then by text. A number
+ * re-fits on every resize and every new value, mostly from texts measured
+ * before. Measures taken while web fonts load are not kept, and loading a
+ * font forgets them all. */
+const measured = new Map<string, Map<string, number>>();
+/** The most texts kept across fonts before the cache starts over. */
+const MEASURED_LIMIT = 10_000;
+let measuredCount = 0;
+
+function forgetMeasures() {
+  measured.clear();
+  measuredCount = 0;
+}
+
+function probeIn(font: Record<string, string>, key: string): HTMLSpanElement {
+  if (probe === null || !probe.isConnected) {
+    const box = document.createElement("div");
+    box.ariaHidden = "true";
+    Object.assign(box.style, {
+      position: "fixed",
+      top: "0",
+      left: "0",
+      width: "0",
+      height: "0",
+      overflow: "hidden",
+      contain: "strict",
+      visibility: "hidden",
+      pointerEvents: "none",
+    });
+    probe = document.createElement("span");
+    probe.style.whiteSpace = "pre";
+    box.append(probe);
+    document.body.append(box);
+    probeFont = "";
+    document.fonts.addEventListener("loadingdone", forgetMeasures);
+  }
+  if (probeFont !== key) {
+    Object.assign(probe.style, font);
+    probeFont = key;
+  }
+  return probe;
+}
 
 /** A measure of text's width, in CSS pixels, set in `element`'s font. The
  * text is laid out in a hidden span, so font features such as tabular
@@ -24,23 +71,21 @@ let probe: HTMLSpanElement | null = null;
 export function textMeasure(element: Element): (text: string) => number {
   const style = getComputedStyle(element);
   const font = Object.fromEntries(FONT.map((name) => [name, style[name]]));
+  const key = [devicePixelRatio, ...FONT.map((name) => font[name])].join("|");
   return (text) => {
-    if (probe === null || !probe.isConnected) {
-      probe = document.createElement("span");
-      probe.ariaHidden = "true";
-      Object.assign(probe.style, {
-        position: "fixed",
-        top: "0",
-        left: "0",
-        visibility: "hidden",
-        pointerEvents: "none",
-        whiteSpace: "pre",
-      });
-      document.body.append(probe);
+    const widths = measured.get(key);
+    const known = widths?.get(text);
+    if (known !== undefined) return known;
+    const span = probeIn(font, key);
+    span.textContent = text;
+    const width = span.getBoundingClientRect().width;
+    if (document.fonts.status === "loaded") {
+      if (measuredCount >= MEASURED_LIMIT) forgetMeasures();
+      if (widths === undefined) measured.set(key, new Map([[text, width]]));
+      else widths.set(text, width);
+      measuredCount += 1;
     }
-    Object.assign(probe.style, font);
-    probe.textContent = text;
-    return probe.getBoundingClientRect().width;
+    return width;
   };
 }
 
@@ -72,7 +117,15 @@ export function useTextFit<T extends HTMLElement>() {
       if (!mounted) return;
       const room = contentWidth(element);
       const width = textMeasure(element);
-      setFits(() => (text: string) => width(text) <= room);
+      // Text no wider than its characters set side by side, with a digit to
+      // spare for kerning, fits for sure. Each character is measured once
+      // per font, so a streamed number's new values need no layout.
+      const fitsApart = (text: string) => {
+        let total = width("0");
+        for (const char of text) total += width(char);
+        return total <= room;
+      };
+      setFits(() => (text: string) => fitsApart(text) || width(text) <= room);
     };
     const unobserve = observeElementSize(element, measure);
     void document.fonts.ready.then(measure);

@@ -459,6 +459,30 @@ def test_numbers_in_the_panel_keep_their_width_as_they_change(leika_server, page
     assert figures("Modal gain") == "tabular-nums"
 
 
+def test_the_panel_first_paints_in_its_own_typeface(leika_server, page):
+    """While a page loads, each frame of its replay renders as it arrives, so
+    the panel shows before the panes. Its typeface has loaded by then, so its
+    text never paints in the fallback font and reflows a frame later."""
+    leika_server.gui.add_checkbox("Enabled", True)
+    leika_server.panes.add_image(np.zeros((32, 32, 3), np.uint8), title="Camera")
+    page.add_init_script(
+        """addEventListener("DOMContentLoaded", () => {
+          const tick = () => {
+            const panel = document.querySelector("[data-leika-panel-body]");
+            if (!panel?.innerText.includes("Enabled")) return requestAnimationFrame(tick);
+            const { fontSize, fontFamily } = getComputedStyle(panel);
+            window.__leikaFirstPanelPaint = {
+              faceLoaded: document.fonts.check(`${fontSize} ${fontFamily}`, panel.innerText),
+            };
+          };
+          requestAnimationFrame(tick);
+        })"""
+    )
+    open_leika(page, leika_server.url)
+    first_paint = page.wait_for_function("() => window.__leikaFirstPanelPaint").json_value()
+    assert first_paint == {"faceLoaded": True}
+
+
 def test_the_shells_icon_buttons_say_what_they_do_in_its_tooltip(leika_server, page):
     """The header's icon buttons, a pane's zoom and a docked panel's edge
     button show what they do in the shell's tooltip, the zoom with its

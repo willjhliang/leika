@@ -1,4 +1,4 @@
-import type React from "react";
+import React from "react";
 import { GripVertical, Maximize2, Minimize2 } from "lucide-react";
 import { Card } from "../components/ui/card";
 import { HoverScrollText } from "../components/HoverScrollText";
@@ -11,7 +11,11 @@ import { cn } from "../lib/utils";
 import { isMac } from "../utils/platform";
 import { useViewer } from "../ViewerContext";
 import { type GridRect, type GridSpec, cardStyle } from "./layout";
-import { displayedViewportPane, paneTitle } from "./ViewportState";
+import {
+  displayedViewportPane,
+  paneTitle,
+  type ViewportPane,
+} from "./ViewportState";
 import { PaneContent, PaneStatus } from "./ViewportPaneContent";
 import { PANE_OVERLAY_ROW } from "./paneOverlay";
 
@@ -30,6 +34,17 @@ const UNPLACED_STYLE: React.CSSProperties = {
   pointerEvents: "none",
 };
 
+/** What a pane's title row does, the same functions for every pane and
+ * every render, so moving or resizing panes re-renders only their cards. */
+export interface PaneTitleHandlers {
+  /** A press on the pane's drag handle. */
+  pointerDown: (paneId: string, event: React.PointerEvent<HTMLElement>) => void;
+  /** A key on the pane's drag handle. */
+  keyDown: (paneId: string, event: React.KeyboardEvent<HTMLElement>) => void;
+  /** A double-click on the handle or a click on the zoom button. */
+  toggleZoom: (paneId: string, event: React.MouseEvent<HTMLElement>) => void;
+}
+
 /** One pane's card: its title row, content and loading overlay, placed at
  * `rect`, or kept mounted out of sight while `rect` is null. */
 export function ViewportPaneHost({
@@ -42,9 +57,7 @@ export function ViewportPaneHost({
   zoom,
   geometryTransition,
   isDragging,
-  onTitlePointerDown,
-  onTitleKeyDown,
-  onToggleZoom,
+  handlers,
 }: {
   pageId: string | null;
   paneId: string;
@@ -60,11 +73,7 @@ export function ViewportPaneHost({
    * keyboard moves and workspace resizes. */
   geometryTransition: string | undefined;
   isDragging: boolean;
-  /** A press on the pane's drag handle. */
-  onTitlePointerDown: React.PointerEventHandler<HTMLElement>;
-  /** A key on the pane's drag handle. */
-  onTitleKeyDown: React.KeyboardEventHandler<HTMLElement>;
-  onToggleZoom: React.MouseEventHandler<HTMLElement>;
+  handlers: PaneTitleHandlers;
 }) {
   const viewer = useViewer();
   const pane = viewer.useViewport((state) =>
@@ -76,28 +85,8 @@ export function ViewportPaneHost({
 
   const placed = rect !== null;
   const box = placed ? cardStyle(rect, grid) : UNPLACED_STYLE;
-  const title = paneTitle(pane);
   const loading = pane.refreshPending !== undefined || pane.props.loading;
   const zoomed = zoom === "zoomed";
-  const ZoomIcon = zoomed ? Minimize2 : Maximize2;
-  /** The drag handle's behavior and name, whichever shape it takes. */
-  const handle = {
-    "data-viewport-pane-handle": paneId,
-    onPointerDown: onTitlePointerDown,
-    onDoubleClick: onToggleZoom,
-    onKeyDown: onTitleKeyDown,
-    style: {
-      cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
-      touchAction: "none",
-    },
-    "aria-label": name,
-    ...(!zoomed && {
-      "aria-describedby": handleDescription,
-      "aria-keyshortcuts":
-        "Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown",
-      "aria-roledescription": "movable split pane",
-    }),
-  };
 
   return (
     <Card
@@ -139,52 +128,16 @@ export function ViewportPaneHost({
       }}
     >
       {placed && (
-        <div
-          data-viewport-pane-title={paneId}
-          // Over the content's top-left corner, and before it so Tab reaches
-          // it first: the drag handle, which is a title pill or, untitled, a
-          // round grip, and a round zoom button beside it.
-          className={cn(
-            PANE_OVERLAY_ROW,
-            "top-0 z-20 select-none",
-            // A drag hides it: the drag preview stands in for it. Otherwise
-            // the pane reveals it, unless the Pane titles setting keeps it
-            // shown.
-            isDragging ? "opacity-0" : !showTitles && "reveal-overlay",
-          )}
-        >
-          {title ? (
-            <button
-              type="button"
-              {...handle}
-              className={cn(
-                HEADER_CONTROL_CLASS,
-                RAISED_CONTROL_CLASS,
-                "flex min-w-0 items-center px-2.5 text-left text-sm",
-              )}
-            >
-              <HoverScrollText>{title}</HoverScrollText>
-            </button>
-          ) : (
-            <HeaderIconButton
-              {...handle}
-              className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
-            >
-              <GripVertical />
-            </HeaderIconButton>
-          )}
-          <HeaderIconButton
-            className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
-            data-viewport-pane-zoom={paneId}
-            aria-label={`Zoom ${name}`}
-            aria-pressed={zoomed}
-            aria-keyshortcuts="Meta+E Control+E"
-            hint={`${zoomed ? "Restore layout" : "Zoom"} (${isMac ? "⌘E" : "Ctrl+E"})`}
-            onClick={onToggleZoom}
-          >
-            <ZoomIcon />
-          </HeaderIconButton>
-        </div>
+        <PaneTitleRow
+          paneId={paneId}
+          name={name}
+          title={paneTitle(pane)}
+          handleDescription={handleDescription}
+          zoomed={zoomed}
+          isDragging={isDragging}
+          showTitles={showTitles}
+          handlers={handlers}
+        />
       )}
 
       {/* The content takes the card's new size at once, from its top-left
@@ -195,22 +148,133 @@ export function ViewportPaneHost({
         className="absolute top-0 left-0 overflow-hidden"
         style={{ width: box.width, height: box.height }}
       >
-        <div
-          data-viewport-pane-renderer
-          inert={loading !== false || undefined}
-          // A stacking context below the loading overlay, which a renderer's
-          // own high z-index content (such as Plotly's modebar) cannot escape.
-          className="absolute inset-0 z-0"
-        >
-          <PaneContent pane={pane} name={name} />
-        </div>
-        {loading !== false && (
-          <PaneStatus
-            message={typeof loading === "string" ? loading : null}
-            className="z-10"
-          />
-        )}
+        <PaneBody pane={pane} name={name} loading={loading} />
       </div>
     </Card>
   );
 }
+
+/** A pane's content and its loading overlay, which a move or resize of the
+ * card leaves alone. */
+const PaneBody = React.memo(function PaneBody({
+  pane,
+  name,
+  loading,
+}: {
+  pane: ViewportPane;
+  name: string;
+  loading: string | boolean;
+}) {
+  return (
+    <>
+      <div
+        data-viewport-pane-renderer
+        inert={loading !== false || undefined}
+        // A stacking context below the loading overlay, which a renderer's
+        // own high z-index content (such as Plotly's modebar) cannot escape.
+        className="absolute inset-0 z-0"
+      >
+        <PaneContent pane={pane} name={name} />
+      </div>
+      {loading !== false && (
+        <PaneStatus
+          message={typeof loading === "string" ? loading : null}
+          className="z-10"
+        />
+      )}
+    </>
+  );
+});
+
+/** Over the content's top-left corner, and before it so Tab reaches it
+ * first: the drag handle, which is a title pill or, untitled, a round grip,
+ * and a round zoom button beside it. A move or resize of the card leaves it
+ * alone. */
+const PaneTitleRow = React.memo(function PaneTitleRow({
+  paneId,
+  name,
+  title,
+  handleDescription,
+  zoomed,
+  isDragging,
+  showTitles,
+  handlers,
+}: {
+  paneId: string;
+  name: string;
+  title: string | null;
+  handleDescription: string;
+  zoomed: boolean;
+  isDragging: boolean;
+  showTitles: boolean;
+  handlers: PaneTitleHandlers;
+}) {
+  const ZoomIcon = zoomed ? Minimize2 : Maximize2;
+  const toggleZoom = (event: React.MouseEvent<HTMLElement>) =>
+    handlers.toggleZoom(paneId, event);
+  /** The drag handle's behavior and name, whichever shape it takes. */
+  const handle = {
+    "data-viewport-pane-handle": paneId,
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) =>
+      handlers.pointerDown(paneId, event),
+    onDoubleClick: toggleZoom,
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) =>
+      handlers.keyDown(paneId, event),
+    style: {
+      cursor: zoomed ? undefined : isDragging ? "grabbing" : "grab",
+      touchAction: "none",
+    },
+    "aria-label": name,
+    ...(!zoomed && {
+      "aria-describedby": handleDescription,
+      "aria-keyshortcuts":
+        "Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown",
+      "aria-roledescription": "movable split pane",
+    }),
+  };
+  return (
+    <div
+      data-viewport-pane-title={paneId}
+      className={cn(
+        PANE_OVERLAY_ROW,
+        "top-0 z-20 select-none",
+        // A drag hides it: the drag preview stands in for it. Otherwise
+        // the pane reveals it, unless the Pane titles setting keeps it
+        // shown.
+        isDragging ? "opacity-0" : !showTitles && "reveal-overlay",
+      )}
+    >
+      {title ? (
+        <button
+          type="button"
+          {...handle}
+          className={cn(
+            HEADER_CONTROL_CLASS,
+            RAISED_CONTROL_CLASS,
+            "flex min-w-0 items-center px-2.5 text-left text-sm",
+          )}
+        >
+          <HoverScrollText>{title}</HoverScrollText>
+        </button>
+      ) : (
+        <HeaderIconButton
+          {...handle}
+          className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
+        >
+          <GripVertical />
+        </HeaderIconButton>
+      )}
+      <HeaderIconButton
+        className={cn(RAISED_CONTROL_CLASS, "shrink-0")}
+        data-viewport-pane-zoom={paneId}
+        aria-label={`Zoom ${name}`}
+        aria-pressed={zoomed}
+        aria-keyshortcuts="Meta+E Control+E"
+        hint={`${zoomed ? "Restore layout" : "Zoom"} (${isMac ? "⌘E" : "Ctrl+E"})`}
+        onClick={toggleZoom}
+      >
+        <ZoomIcon />
+      </HeaderIconButton>
+    </div>
+  );
+});

@@ -55,13 +55,23 @@ export function applyPageMessages(
 const zstd = new ZSTDDecoder();
 const zstdReady = zstd.init();
 
-/** Own the viewer's websocket until the returned function closes it: connect,
- * retry while the page is visible, decode frames, apply their messages once
- * per animation frame, and measure the connection while someone watches. */
+/** Own the viewer's websocket until the returned function closes it: connect
+ * once the page's typeface is ready, retry while the page is visible, decode
+ * frames, apply their messages (each frame's at once while a page replays,
+ * then once per animation frame), and measure the connection while someone
+ * watches. */
 export function connectViewer(viewer: ViewerContextContents): () => void {
   const { server, useGui, guiActions, useViewport, viewportActions, mutable } =
     viewer;
   viewportActions.setPersistenceServer(server);
+  // A replay's first frames render as they arrive, so their text must find
+  // its face loaded: a face otherwise starts loading only once text is laid
+  // out in it, and the panel would paint in the fallback font, then reflow.
+  // The Latin face comes inside the stylesheet, so this waits on no request;
+  // a face that fails to load leaves the fallback.
+  const fontReady = document.fonts
+    .load(`1em ${getComputedStyle(document.documentElement).fontFamily}`)
+    .catch(() => undefined);
   let active = true;
   let socket: WebSocket | null = null;
   let connected = false;
@@ -74,8 +84,10 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   let opened = 0;
   let statsTimer: ReturnType<typeof setInterval> | null = null;
 
-  // A burst of frames applies once, on the next animation frame; a timer
-  // drains hidden tabs, which get no animation frames.
+  // Until the page's stream is ready, each frame applies as it arrives, so
+  // what came first, such as the panel, renders before the rest. Then a burst
+  // of frames applies once, on the next animation frame; a timer drains
+  // hidden tabs, which get no animation frames.
   let queue: Message[] = [];
   let drainFrame: number | null = null;
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
@@ -197,6 +209,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
             counters.roundTripsMs.shift();
         }
       }
+      if (!isViewportPageReady(useViewport.get())) return drain();
       if (drainFrame !== null) return;
       drainFrame = requestAnimationFrame(drain);
       drainTimer = setTimeout(drain, 100);
@@ -265,7 +278,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   const unsubscribeStats = connectionStats.store.subscribe(updateWatching);
   updateWatching();
 
-  void zstdReady.then(() => {
+  void Promise.all([zstdReady, fontReady]).then(() => {
     if (!active) return;
     document.addEventListener("visibilitychange", updateRetries);
     updateRetries();
