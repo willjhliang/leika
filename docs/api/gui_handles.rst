@@ -100,12 +100,6 @@ Containers
 .. autoclass:: GuiFormHandle
    :members:
 
-.. autoclass:: GuiTabGroupHandle
-   :members:
-
-.. autoclass:: GuiTabHandle
-   :members:
-
 .. autoclass:: GuiModalHandle
    :members:
 

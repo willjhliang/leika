@@ -147,15 +147,6 @@ GROUPS = {
                 gui.add_text("Broadcast", "")""",
         ),
         Entry(
-            "Tab group",
-            """\
-            tabs = gui.add_tab_group()
-            with tabs.add_tab("Signal"):
-                gui.add_slider("Gain", min=0.0, max=2.0, step=0.01, initial_value=1.0)
-            with tabs.add_tab("Style"):
-                gui.add_color("Plot line", initial_value=(196, 196, 196))""",
-        ),
-        Entry(
             "Modal",
             """\
             with gui.add_modal("Session details"):

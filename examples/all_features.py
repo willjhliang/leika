@@ -263,8 +263,7 @@ def build_signals(
         show_field = gui.add_checkbox("Show field", True, hint="Hides or shows the field's pane.")
         field_title = gui.add_text("Field title", field_pane.title)
 
-    tabs = gui.add_tab_group()
-    with tabs.add_tab("Charts", icon=leika.Icon.CHART_LINE):
+    with gui.add_folder("Charts"):
         plotly_theme = gui.add_dropdown(
             "Plotly theme",
             tuple(pio.templates),
@@ -279,7 +278,7 @@ def build_signals(
             plot_figure, aspect=2.0, config={"displayModeBar": False, "staticPlot": True}
         )
 
-    with tabs.add_tab("Actions", icon=leika.Icon.BOLT):
+    with gui.add_folder("Actions"):
         panel_actions = gui.add_button(("Notify", "Open modal"), color=("default", "inverse"))
         upload = gui.add_upload_button("Show an image", mime_type="image/*", icon=leika.Icon.UPLOAD)
         with gui.add_folder("Popup example", popup=True):
@@ -895,10 +894,6 @@ def build_stress(page: leika.Page, stopping: threading.Event) -> None:
         gui.add_list("Checks", [(f"Check {i}", i % 3 == 0) for i in range(300)], mark="check")
         gui.add_list("Empty", ())
         gui.add_list("One", ("Only entry",), mark="radio")
-        tabs = gui.add_tab_group()
-        for name in ("Overview", LONG_NAME, *SCRIPTS.values()):
-            with tabs.add_tab(name):
-                gui.add_text(None, f"The {name} tab.", editable=False)
         with ExitStack() as nesting:
             for depth in range(1, 9):
                 nesting.enter_context(gui.add_folder(f"Level {depth}"))

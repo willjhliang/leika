@@ -24,18 +24,13 @@ def assert_inside_viewport(page: Page, locator: Locator) -> None:
 
 @pytest.mark.parametrize("width", [320, 960])
 def test_oversized_labels_stay_inside_the_panel_and_ellipsize(width, leika_server, gui, page):
-    kinds = ("button", "button-group", "toggle-group", "folder", "tabs", "image")
+    kinds = ("button", "button-group", "toggle-group", "folder", "image")
     labels = {kind: f"{kind}_" + "A_very_long_option_or_label_" * 6 for kind in kinds}
     gui.add_button(labels["button"])
     gui.add_button((labels["button-group"], "Short"), label="Buttons")
     gui.add_toggle((labels["toggle-group"], "Short"), label="Toggles")
     with gui.add_folder(labels["folder"]):
         gui.add_text("Child", "OK")
-    tabs = gui.add_tab_group()
-    with tabs.add_tab(labels["tabs"]):
-        gui.add_text("Child", "OK")
-    with tabs.add_tab("Short"):
-        gui.add_text("Other", "OK")
     gui.add_image(np.zeros((8, 8, 3), dtype=np.uint8), label=labels["image"])
 
     page.set_viewport_size({"width": width, "height": 700})
@@ -284,59 +279,10 @@ def test_the_phone_sheet_stands_open_until_the_page_is_known_to_have_no_controls
     assert shown_height(page, sheet) == pytest.approx(box(header)["height"], abs=0.5)
 
 
-def test_gui_tabs_switch_in_place_and_keep_inactive_content_mounted_and_live(gui, leika_page):
-    page = leika_page
-    gui.configure_theme(control_layout="floating", theme="dark")
-    tabs = gui.add_tab_group()
-    with tabs.add_tab("First mount"):
-        gui.add_html("<span data-tab-mount-sentinel>original</span>")
-        field = gui.add_text("Nested content", initial_value="ready")
-    with tabs.add_tab("Second mount"):
-        gui.add_text(None, "Second panel", editable=False, markdown=True)
-
-    panel = page.get_by_test_id("control-panel")
-    first_tab = page.get_by_role("tab", name="First mount", exact=True)
-    second_tab = page.get_by_role("tab", name="Second mount", exact=True)
-    sentinel = page.locator("[data-tab-mount-sentinel]")
-    expect(first_tab).to_have_attribute("aria-selected", "true")
-    expect(sentinel).to_be_visible()
-    textbox = panel.get_by_role("textbox")
-    expect(textbox).to_have_value("ready")
-    sentinel.evaluate('element => { element.textContent = "preserved"; }')
-
-    # A drag on a tab is not a panel gesture: nothing moves or tears out.
-    before = box(panel)
-    x, y = center(second_tab)
-    drag(page, (x, y), (x, y + 90.0))
-    assert box(panel) == pytest.approx(before, abs=0.5)
-    expect(panel.get_by_role("tab")).to_have_count(2)
-
-    second_tab.click()
-    expect(second_tab).to_have_attribute("aria-selected", "true")
-    expect(page.get_by_text("Second panel", exact=True)).to_be_visible()
-    expect(sentinel).to_be_hidden()
-    expect(sentinel).to_have_text("preserved")
-    field.value = "updated"
-    first_tab.click()
-    expect(sentinel).to_be_visible()
-    expect(sentinel).to_have_text("preserved")
-    expect(textbox).to_have_value("updated")
-
-
-def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, gui, page):
-    """Wrapping rather than scrolling: a tab or option cut off at an edge with
-    no scrollbar is one nobody can read or knows is there."""
+def test_a_narrow_panel_wraps_its_option_rows(leika_server, gui, page):
+    """Wrapping rather than scrolling: an option cut off at an edge with no
+    scrollbar is one nobody can read or knows is there."""
     gui.configure_theme(theme="dark")
-    tabs = gui.add_tab_group()
-    tab_labels = (
-        "Overview dashboard",
-        "Experiment controls",
-        "Detailed diagnostics",
-        "Export configuration",
-    )
-    for index, label in enumerate(tab_labels):
-        with tabs.add_tab(label):
-            gui.add_text(None, f"Panel content {index + 1}", editable=False, markdown=True)
     options = (
         "Interactive preview",
         "Publication quality",
@@ -348,22 +294,6 @@ def test_a_narrow_panel_wraps_its_tabs_and_its_option_rows(leika_server, gui, pa
     # 320px is the phone layout.
     page.set_viewport_size({"width": 320, "height": 700})
     open_leika(page, leika_server.url)
-    strip = page.locator("[data-leika-tabs-list]")
-    metrics = strip.evaluate(
-        """element => ({
-          clientWidth: element.clientWidth,
-          scrollWidth: element.scrollWidth,
-          lines: new Set([...element.querySelectorAll("[role=tab]")]
-            .map(tab => Math.round(tab.getBoundingClientRect().top))).size,
-        })"""
-    )
-    assert metrics["lines"] > 1, metrics
-    assert metrics["scrollWidth"] <= metrics["clientWidth"], metrics
-    last_tab = page.get_by_role("tab", name=tab_labels[-1], exact=True)
-    expect(last_tab).to_be_in_viewport()
-    last_tab.click()
-    expect(page.get_by_text("Panel content 4", exact=True)).to_be_visible()
-
     group = page.locator(
         "[data-leika-button-group]", has=page.get_by_role("button", name=options[0])
     )

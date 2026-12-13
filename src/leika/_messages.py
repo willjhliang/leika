@@ -470,11 +470,11 @@ class GuiRemoveMessage(
     Message,
     entity=EntityLifecycle("gui", "remove", "uuid"),
 ):
-    """Remove one GUI element or tab, and every descendant it lists, atomically."""
+    """Remove one GUI element, and every descendant it lists, atomically."""
 
     uuid: str
     removed_uuids: Tuple[str, ...] = ()
-    """Every descendant, tabs included, so the browser needs no tree walk."""
+    """Every descendant, so the browser needs no tree walk."""
 
     @override
     def purge_entities(self) -> tuple[tuple[str, object], ...]:
@@ -711,48 +711,6 @@ class GuiImageProps(GuiLayoutProps):
 
 
 GuiImageMessage = _component_message(GuiImageProps)
-
-
-@dataclasses.dataclass
-class GuiTabGroupProps(GuiLayoutProps):
-    pass
-
-
-GuiTabGroupMessage = _component_message(GuiTabGroupProps)
-
-
-@dataclasses.dataclass
-class GuiTabProps:
-    label: str
-    _icon_html: Optional[str] = _default(None)
-    """(Private) Icon HTML."""
-
-
-@dataclasses.dataclass
-class GuiTabMessage(
-    Message,
-    entity=EntityLifecycle("gui", "create", "uuid"),
-):
-    """Declare one tab of a group, before any of its children.
-
-    Tabs have a lifecycle of their own, so every replay prefix is valid and
-    tabs keep their order."""
-
-    uuid: str
-    group_uuid: str
-    props: GuiTabProps
-
-
-@dataclasses.dataclass
-class GuiTabUpdateMessage(
-    Message,
-    entity=EntityLifecycle("gui", "update_simple", "uuid"),
-):
-    """Update a declared tab's props."""
-
-    uuid: str
-    group_uuid: str
-    props: GuiTabProps
 
 
 @dataclasses.dataclass

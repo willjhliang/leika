@@ -623,17 +623,22 @@ def test_a_finger_takes_a_slider_only_by_moving_sideways(leika_server, page):
 
 
 def test_slider_thumbs_place_when_shown_and_the_number_box_is_opt_in(gui, leika_page):
-    tabs = gui.add_tab_group()
-    with tabs.add_tab("Alpha"):
-        gui.add_text(None, "Alpha body", editable=False, markdown=True)
-    with tabs.add_tab("Beta"):
-        gui.add_slider("Hidden slider", min=0.0, max=1.0, step=0.01, initial_value=0.75)
-        plain = gui.add_slider("Trail", min=0.0, max=1.0, step=0.01, initial_value=0.5)
-        gui.add_slider("Speed", min=0.0, max=1.0, step=0.01, initial_value=0.5, show_value=True)
-    expect(leika_page.get_by_text("Alpha body", exact=True)).to_be_visible()
+    gui.configure_theme(control_layout="floating")
+    gui.add_text(None, "Body", editable=False, markdown=True)
+    panel = leika_page.get_by_test_id("control-panel")
+    fold = panel.locator("[data-leika-panel-drag-space]")
+    expect(leika_page.get_by_text("Body", exact=True)).to_be_visible()
+    fold.press("Enter")
+    expect(panel).to_have_attribute("data-leika-collapsed", "true")
+    gui.add_slider("Hidden slider", min=0.0, max=1.0, step=0.01, initial_value=0.75)
+    plain = gui.add_slider("Trail", min=0.0, max=1.0, step=0.01, initial_value=0.5)
+    gui.add_slider("Speed", min=0.0, max=1.0, step=0.01, initial_value=0.5, show_value=True)
+    expect(panel.locator('[data-slot="slider-thumb"]')).to_have_count(3)
 
-    # Laid out while hidden, the slider still places its thumb once shown.
-    leika_page.get_by_role("tab", name="Beta", exact=True).click()
+    # Laid out while the panel is collapsed, the slider still places its
+    # thumb once shown.
+    fold.press("Enter")
+    expect(panel).not_to_have_attribute("data-leika-collapsed", "true")
     row = find_gui_row(leika_page, "Hidden slider")
     thumb = row.locator('[data-slot="slider-thumb"]')
     expect(thumb).to_be_visible()
@@ -879,9 +884,6 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
     with gui.add_form(mini=True):
         gui.add_text("Search", "")
     gui.add_list("To do", (("Sweep gain", True), ""), mark="check")
-    tabs = gui.add_tab_group()
-    with tabs.add_tab("Alpha"):
-        gui.add_checkbox("Inside", True)
     gui.add_color("Tint", (20, 90, 210, 45), hint="Overlay color")
     gui.add_dropdown("Quality", ("Draft", "Final"), hint="Trades speed for detail")
     gui.add_dropdown("Camera", ("Front", "Side"), searchable=True, hint="Names the view")
@@ -956,10 +958,6 @@ def test_controls_are_named_and_described_for_assistive_technology(gui, leika_pa
     marks = page.locator("[data-leika-list-mark]")
     expect(marks.nth(0)).to_have_accessible_name("Sweep gain")
     expect(marks.nth(1)).to_have_accessible_name("Option 2")
-    # The tab panel holds controls, so Tab goes from the tab to them.
-    page.get_by_role("tab", name="Alpha").focus()
-    page.keyboard.press("Tab")
-    expect(page.get_by_role("checkbox", name="Inside")).to_be_focused()
 
     find_gui_row(page, "Tint").locator("[data-leika-color-trigger]").click()
     popover = page.locator("[data-leika-color-popover]:visible")
@@ -1884,8 +1882,8 @@ def test_a_change_from_python_ends_a_list_drag_without_a_drop(gui, leika_page, c
 
 def test_long_and_blank_text_fits_its_row(gui, leika_page):
     """A narrow row gives its label at most 35% of its width; a long hint wraps
-    inside its tooltip; a blank folder label is no folder; labels and tabs
-    carry no native tooltip repeating their own text; color codes are not
+    inside its tooltip; a blank folder label is no folder; labels carry no
+    native tooltip repeating their own text; color codes are not
     spellchecked or autofilled."""
     path = "/mnt/datasets/allegro/episodes/2025-09-14/IMG_20250914_183022_HDR_portrait_edited.npz"
     gui.add_checkbox("Top level", True, hint=f"Reads {path}")
@@ -1893,9 +1891,6 @@ def test_long_and_blank_text_fits_its_row(gui, leika_page):
         gui.add_checkbox("Ungrouped", True)
     with gui.add_folder("Outer"):
         gui.add_checkbox("One deep", True)
-    tabs = gui.add_tab_group()
-    with tabs.add_tab("Alpha"):
-        gui.add_checkbox("Inside", True)
     gui.add_color("Tint", (40, 120, 200))
 
     def label_and_row(label: str) -> tuple[float, float]:
@@ -1912,9 +1907,6 @@ def test_long_and_blank_text_fits_its_row(gui, leika_page):
         assert width == pytest.approx(0.35 * row, abs=0.5)
 
     expect(find_gui_row(leika_page, "Top level").locator("label[title]")).to_have_count(0)
-    expect(leika_page.get_by_role("tab", name="Alpha")).not_to_have_attribute(
-        "title", re.compile("")
-    )
 
     leika_page.get_by_role("checkbox", name="Top level").hover()
     tooltip = leika_page.locator('[data-slot="tooltip-content"]', has_text=path)

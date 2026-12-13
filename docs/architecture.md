@@ -29,7 +29,7 @@ payloads and runs no Python callback.
 Each page's controls and commands live in a root container named
 `page:<page_id>`, so renaming a page keeps them, and `client.gui` adds to the
 default page's root. GUI state is small, so every browser receives every
-page's controls and keeps them mounted, which preserves folders, tabs and
+page's controls and keeps them mounted, which preserves folders and
 half-typed fields across page switches.
 
 Leika trusts its own server and the program using it, so GUI elements, pages,
@@ -55,12 +55,10 @@ tree walk.
 The broadcast queue retains persistent messages for clients that connect later.
 A queued message replaces an older one with the same redundancy key: lifecycle
 messages derive theirs from their entity, so repeated updates coalesce to the
-newest value, and a removal purges its entity's retained messages. Tabs keep a
-flat lifecycle, the group's declaration retained apart from each tab's create,
-update and remove records, so every replay prefix is valid. A pane's placement
-has a lifecycle apart from its content, which keeps first-layout order while
-new content replaces old. The server queues the workspace, GUI and default page
-before it starts listening, so no browser sees a partial workspace.
+newest value, and a removal purges its entity's retained messages. A pane's
+placement has a lifecycle apart from its content, which keeps first-layout order
+while new content replaces old. The server queues the workspace, GUI and default
+page before it starts listening, so no browser sees a partial workspace.
 
 ## Flow
 

@@ -54,7 +54,6 @@ from ._gui_handles import (
     GuiPreviewButtonHandle,
     GuiProgressBarHandle,
     GuiSliderHandle,
-    GuiTabGroupHandle,
     GuiTextHandle,
     GuiToggleGroupHandle,
     GuiUploadButtonHandle,
@@ -336,7 +335,7 @@ class GuiApi:
             self._discard_file_uploads(lambda key, upload: upload.handle is handle)
 
     def _ancestor_form(self, container_uuid: str | None) -> GuiFormHandle | None:
-        """The form enclosing a container, through folders, tab groups and tabs."""
+        """The form enclosing a container, through any folders."""
         while container_uuid is not None and container_uuid != self._root:
             container = self._handles.get(container_uuid)
             if container is None or isinstance(container, GuiFormHandle):
@@ -762,10 +761,6 @@ class GuiApi:
         """
         attributes = {"_order": self._apply_default_order(order), "_title": title}
         return self._add(GuiModalHandle, None, parent=None, attributes=attributes)
-
-    def add_tab_group(self, **kwargs: Unpack[GuiOptions]) -> GuiTabGroupHandle:
-        """Add a tab group; add tabs with :meth:`GuiTabGroupHandle.add_tab`."""
-        return self._add_control(GuiTabGroupHandle, **_options(kwargs, GuiOptions))
 
     def add_html(self, content: str, **kwargs: Unpack[GuiOptions]) -> GuiHtmlHandle:
         """Add trusted raw HTML.

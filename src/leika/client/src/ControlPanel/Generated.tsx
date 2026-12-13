@@ -22,7 +22,6 @@ import {
   VectorComponent,
 } from "../components/SimpleControls";
 import SliderComponent from "../components/Slider";
-import TabGroupComponent from "../components/TabGroup";
 import TextInputComponent from "../components/TextInput";
 import UploadButtonComponent from "../components/UploadButton";
 import { useViewer } from "../ViewerContext";
@@ -53,7 +52,6 @@ const COMPONENTS: {
   GuiPlotlyMessage: PlotlyComponent,
   GuiProgressBarMessage: ProgressBarComponent,
   GuiSliderMessage: SliderComponent,
-  GuiTabGroupMessage: TabGroupComponent,
   GuiTextMessage: TextInputComponent,
   GuiToggleGroupMessage: ToggleGroupComponent,
   GuiUploadButtonMessage: UploadButtonComponent,

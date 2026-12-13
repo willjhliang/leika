@@ -74,8 +74,6 @@ from ._messages import (
     GuiProgressBarProps,
     GuiSliderMark,
     GuiSliderProps,
-    GuiTabGroupProps,
-    GuiTabProps,
     GuiTextProps,
     GuiToggleGroupProps,
     GuiUpdateMessage,
@@ -335,7 +333,7 @@ class _GuiHandleState(Generic[T]):
     update_timestamp: float = 0.0
     callbacks: list[Callable[..., Any]] = dataclasses.field(default_factory=list)
     children: dict[str, _GuiHandle[Any]] = dataclasses.field(default_factory=dict)
-    """Contained handles in creation order, a tab group's tabs included."""
+    """Contained handles in creation order."""
     edits: dict[ClientId, int] = dataclasses.field(default_factory=dict)
     """An input's receipts: the latest browser edit Python answered from each
     connected browser, by client; see :meth:`GuiInputHandle._answer`."""
@@ -1600,30 +1598,6 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
             image_ready,
         ).encode("utf-8")
         return linked if len(linked) <= MARKDOWN_RENDER_MAX_BYTES else content
-
-
-class GuiTabGroupHandle(_GuiHandle[None], GuiTabGroupProps):
-    """Handle for a tab group."""
-
-    def add_tab(self, label: str, icon: IconName | None = None) -> GuiTabHandle:
-        """Add a tab, and return a handle to fill it with."""
-        return self._impl.gui_api._add(
-            GuiTabHandle, GuiTabProps(label=label), parent=self.id, icon=icon
-        )
-
-
-class GuiTabHandle(_HasIcon, GuiContainer, GuiTabProps):
-    """Use as a context to place GUI elements into a tab."""
-
-    @override
-    def _create_message(self) -> Message:
-        impl = self._impl
-        return _messages.GuiTabMessage(impl.uuid, cast(str, impl.parent_container_id), impl.props)
-
-    @override
-    def _update_message(self, updates: dict[str, Any], props: Any) -> Message:
-        group = cast(str, self._impl.parent_container_id)
-        return _messages.GuiTabUpdateMessage(self._impl.uuid, group, props)
 
 
 class GuiFolderHandle(GuiContainer, GuiFolderProps):

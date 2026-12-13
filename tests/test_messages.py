@@ -77,7 +77,11 @@ def test_encoding_carries_numpy_scalars_and_tuples_as_plain_values() -> None:
     assert encoded["props"]["marks"] == [{"value": 0.0, "label": "low"}]
 
 
-_TAB = m.GuiTabMessage("tab", "group", m.GuiTabProps("Label", None))
+_FOLDER = m.GuiFolderMessage(
+    "folder",
+    "root",
+    m.GuiFolderProps(order=0.0, label="Folder", expand_by_default=True, popup=False),
+)
 
 
 @pytest.mark.parametrize(
@@ -87,7 +91,7 @@ _TAB = m.GuiTabMessage("tab", "group", m.GuiTabProps("Label", None))
         (m.FileTransferPart("transfer", True, b""), "part_index"),
         (m.GuiVectorMessage("vector", (1.0,), "root", None), "props"),  # type: ignore[arg-type]
         (m.ThemeConfigurationMessage("bottom", "light"), "control_layout"),  # type: ignore[arg-type]
-        (m.GuiFolderMessage("folder", "root", _TAB.props), "props"),  # type: ignore[arg-type]
+        (m.GuiFolderMessage("folder", "root", m.GuiSliderMark(0.0, None)), "props"),  # type: ignore[arg-type]
         (m.GuiUpdateMessage("component", {"value": object()}), "unsupported"),
     ],
 )
@@ -100,7 +104,7 @@ def test_outbound_fields_must_match_their_annotations(message: m.Message, match:
     ("first", "second", "same"),
     [
         # Lifecycle messages coalesce per entity, and updates also per key set.
-        (_TAB, m.GuiRemoveMessage("tab"), True),
+        (_FOLDER, m.GuiRemoveMessage("folder"), True),
         (
             m.GuiUpdateMessage("g", {"b": 1, "a": 2}),
             m.GuiUpdateMessage("g", {"a": 3, "b": 4}),
@@ -125,8 +129,8 @@ def test_coalescing_keys(first: m.Message, second: m.Message, same: bool) -> Non
 
 
 def test_lifecycle_purges_and_entities_and_other_messages_never_coalesce() -> None:
-    assert m.GuiRemoveMessage("tab").purge_entities() == (("gui", "tab"),)
-    assert _TAB.purge_entities() == ()
+    assert m.GuiRemoveMessage("folder").purge_entities() == (("gui", "folder"),)
+    assert _FOLDER.purge_entities() == ()
     pane = m.ViewportPaneUpdateMessage("page", "pane", {"title": "x"})
     assert pane.lifecycle_entity() == ("viewport-content", ("page", "pane"))
     others = (

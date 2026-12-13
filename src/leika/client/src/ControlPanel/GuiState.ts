@@ -10,8 +10,6 @@ import {
   type GuiFormSubmitMessage,
   type GuiModalMessage,
   type GuiRemoveMessage,
-  type GuiTabMessage,
-  type GuiTabUpdateMessage,
   type GuiUpdateMessage,
   isGuiComponentMessage,
   type Message,
@@ -34,8 +32,6 @@ export interface GuiState {
   childrenFromContainerUuid: { [containerUuid: string]: string[] | undefined };
   /** Open modals in order, and those closing until their exit ends. */
   modals: GuiModal[];
-  /** Each tab group's tabs, in order. */
-  tabsFromGroupUuid: { [groupUuid: string]: GuiTab[] | undefined };
   /** The latest form submit, as its form's UUID and a rising count. A form's
    * popout closes when the count changes. */
   lastFormSubmit: { uuid: string; count: number } | null;
@@ -64,17 +60,12 @@ export interface GuiState {
  * replay of a dismissed modal Python still has open shows it open again. */
 export type GuiModal = GuiModalMessage & { closing?: boolean };
 
-/** One tab of a tab group: the container it shows, and its label and icon. */
-export type GuiTab = Pick<GuiTabMessage, "uuid" | "props">;
-
 /** Server messages that change the GUI tree, modals or commands. */
 export type GuiStateMessage =
   | GuiComponentMessage
   | GuiModalMessage
   | GuiRemoveMessage
   | GuiUpdateMessage
-  | GuiTabMessage
-  | GuiTabUpdateMessage
   | GuiFormSubmitMessage
   | RegisterCommandMessage
   | CommandUpdateMessage
@@ -84,8 +75,6 @@ const GUI_STATE_TYPES = new Set<string>([
   "GuiModalMessage",
   "GuiRemoveMessage",
   "GuiUpdateMessage",
-  "GuiTabMessage",
-  "GuiTabUpdateMessage",
   "GuiFormSubmitMessage",
   "RegisterCommandMessage",
   "CommandUpdateMessage",
@@ -101,7 +90,6 @@ export const isGuiStateMessage = (
 const connectionGuiState = {
   childrenFromContainerUuid: {},
   modals: [],
-  tabsFromGroupUuid: {},
   lastFormSubmit: null,
   uploadsInProgress: {},
   commands: {},
@@ -114,7 +102,6 @@ const connectionGuiState = {
 
 type EditableField =
   | "childrenFromContainerUuid"
-  | "tabsFromGroupUuid"
   | "uploadsInProgress"
   | "commands"
   | "videoTimelines";
@@ -180,7 +167,6 @@ export function createGuiState() {
   });
   // Keyed by UUID so one component's update re-renders one component.
   const configStore = createKeyedStore<GuiComponentMessage>();
-  const tabOwnerFromUuid = new Map<string, string>();
   // Membership in insertion order, which breaks ties between equal orders.
   const membersFromContainerUuid = new Map<string, Set<string>>();
   // Each closing modal's removal, applied once its exit ends.
@@ -214,27 +200,13 @@ export function createGuiState() {
     const editModals = () =>
       (modals ??= new Map(state.modals.map((modal) => [modal.uuid, modal])));
 
-    // Python lists every removed descendant, tabs included, so removal needs
-    // no local walk.
+    // Python lists every removed descendant, so removal needs no local walk.
     const remove = (uuids: readonly string[]) => {
       for (const uuid of uuids) {
-        const groupUuid = tabOwnerFromUuid.get(uuid);
-        if (groupUuid !== undefined) {
-          tabOwnerFromUuid.delete(uuid);
-          const tabs = edit("tabsFromGroupUuid");
-          // Absent when the group was removed first, in the same removal.
-          tabs[groupUuid] &&= tabs[groupUuid].filter(
-            (tab) => tab.uuid !== uuid,
-          );
-          continue;
-        }
-        const previous = config(uuid);
-        move(uuid, previous?.container_uuid);
+        move(uuid, config(uuid)?.container_uuid);
         configUpdates.set(uuid, undefined);
         unansweredEdits.delete(uuid);
         delete edit("uploadsInProgress")[uuid];
-        if (previous?.type === "GuiTabGroupMessage")
-          delete edit("tabsFromGroupUuid")[uuid];
       }
     };
 
@@ -281,19 +253,6 @@ export function createGuiState() {
             editModals().set(message.uuid, { ...modal, closing: true });
             modalRemovals.set(message.uuid, message);
           }
-          break;
-        }
-        case "GuiTabMessage":
-        case "GuiTabUpdateMessage": {
-          const tab = { uuid: message.uuid, props: message.props };
-          tabOwnerFromUuid.set(message.uuid, message.group_uuid);
-          const tabs = edit("tabsFromGroupUuid");
-          const current = tabs[message.group_uuid] ?? [];
-          tabs[message.group_uuid] = current.some(
-            ({ uuid }) => uuid === tab.uuid,
-          )
-            ? current.map((other) => (other.uuid === tab.uuid ? tab : other))
-            : [...current, tab];
           break;
         }
         case "GuiModalMessage":
@@ -355,7 +314,6 @@ export function createGuiState() {
   const reset = () => {
     held = [];
     store.set(connectionGuiState);
-    tabOwnerFromUuid.clear();
     membersFromContainerUuid.clear();
     modalRemovals.clear();
     unansweredEdits.clear();

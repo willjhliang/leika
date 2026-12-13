@@ -5,7 +5,6 @@ import type {
   GuiFolderMessage,
   GuiImageMessage,
   GuiProgressBarMessage,
-  GuiTabMessage,
   RegisterCommandMessage,
 } from "../WebsocketMessages";
 import {
@@ -31,14 +30,6 @@ const folder = (uuid: string, container = ROOT, order = 0) =>
       popup: false,
     },
   }) satisfies GuiFolderMessage;
-
-const tab = (uuid: string, group: string, label = uuid) =>
-  ({
-    type: "GuiTabMessage",
-    uuid,
-    group_uuid: group,
-    props: { label, _icon_html: null },
-  }) satisfies GuiTabMessage;
 
 const command = (uuid: string, container = ROOT) =>
   ({
@@ -83,9 +74,7 @@ function session(...messages: GuiStateMessage[]) {
   gui.actions.applyMessages(messages);
   const children = (container = ROOT) =>
     gui.store.get().childrenFromContainerUuid[container];
-  const tabs = (group: string) =>
-    gui.store.get().tabsFromGroupUuid[group]?.map(({ props }) => props.label);
-  return { ...gui, children, tabs };
+  return { ...gui, children };
 }
 
 describe("createGuiState", () => {
@@ -222,14 +211,7 @@ describe("createGuiState", () => {
   it("purges the descendants the server lists in one subtree removal", () => {
     const gui = session(
       folder("folder"),
-      {
-        type: "GuiTabGroupMessage",
-        uuid: "tabs",
-        container_uuid: "folder",
-        props: { order: 0, visible: true },
-      },
-      tab("tab", "tabs"),
-      folder("nested", "tab"),
+      folder("nested", "folder"),
       folder("leaf", "nested"),
     );
     gui.actions.updateUploadState({
@@ -239,15 +221,12 @@ describe("createGuiState", () => {
       totalBytes: 1,
       filename: "leaf.bin",
     });
-    gui.actions.applyMessages([
-      removal("folder", ["tabs", "tab", "nested", "leaf"]),
-    ]);
-    for (const uuid of ["folder", "tabs", "nested", "leaf"])
+    gui.actions.applyMessages([removal("folder", ["nested", "leaf"])]);
+    for (const uuid of ["folder", "nested", "leaf"])
       expect(gui.configStore.get(uuid)).toBeUndefined();
     expect(gui.store.get()).toMatchObject({
       childrenFromContainerUuid: {},
       uploadsInProgress: {},
-      tabsFromGroupUuid: {},
     });
   });
 
@@ -309,31 +288,6 @@ describe("createGuiState", () => {
     gui.actions.dropModal("modal");
     expect(gui.store.get().modals).toEqual([modal]);
     expect(gui.children("modal")).toEqual(["folder"]);
-  });
-
-  it("derives tab descriptors from the flat tab lifecycle", () => {
-    const group = {
-      type: "GuiTabGroupMessage",
-      uuid: "group",
-      container_uuid: ROOT,
-      props: { order: 0, visible: true },
-    } as const;
-    const gui = session(
-      group,
-      tab("first", "group", "First"),
-      tab("second", "group", "Second"),
-      folder("child", "second"),
-      { ...tab("first", "group", "Renamed"), type: "GuiTabUpdateMessage" },
-    );
-    expect(gui.tabs("group")).toEqual(["Renamed", "Second"]);
-    // A redeclared group keeps the tabs, which have their own lifecycle.
-    gui.actions.applyMessages([group]);
-    expect(gui.tabs("group")).toEqual(["Renamed", "Second"]);
-    expect(gui.children("second")).toEqual(["child"]);
-
-    gui.actions.applyMessages([removal("second", ["child"])]);
-    expect(gui.tabs("group")).toEqual(["Renamed"]);
-    expect(gui.children("second")).toBeUndefined();
   });
 
   it("registers, updates and removes commands", () => {

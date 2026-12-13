@@ -97,12 +97,6 @@ export interface GuiImageMessage {
     _height: number;
   };
 }
-export interface GuiTabGroupMessage {
-  type: "GuiTabGroupMessage";
-  uuid: string;
-  container_uuid: string;
-  props: { order: number; visible: boolean };
-}
 export interface GuiButtonMessage {
   type: "GuiButtonMessage";
   uuid: string;
@@ -316,7 +310,7 @@ export interface GuiButtonGroupMessage {
     merge: boolean | boolean[];
   };
 }
-/** Remove one GUI element or tab, and every descendant it lists, atomically.
+/** Remove one GUI element, and every descendant it lists, atomically.
  *
  * (automatically generated)
  */
@@ -415,29 +409,6 @@ export interface GuiVideoTimelineMessage {
   rate: number;
   loop: boolean;
   changed: boolean;
-}
-/** Declare one tab of a group, before any of its children.
- *
- * Tabs have a lifecycle of their own, so every replay prefix is valid and
- * tabs keep their order.
- *
- * (automatically generated)
- */
-export interface GuiTabMessage {
-  type: "GuiTabMessage";
-  uuid: string;
-  group_uuid: string;
-  props: { label: string; _icon_html: string | null };
-}
-/** Update a declared tab's props.
- *
- * (automatically generated)
- */
-export interface GuiTabUpdateMessage {
-  type: "GuiTabUpdateMessage";
-  uuid: string;
-  group_uuid: string;
-  props: { label: string; _icon_html: string | null };
 }
 /** A modal, which closes through ``GuiRemoveMessage`` like any container.
  *
@@ -999,7 +970,6 @@ export type Message =
   | GuiProgressBarMessage
   | GuiPlotlyMessage
   | GuiImageMessage
-  | GuiTabGroupMessage
   | GuiButtonMessage
   | GuiUploadButtonMessage
   | GuiSliderMessage
@@ -1022,8 +992,6 @@ export type Message =
   | GuiFormSubmitMessage
   | GuiPlaybackCommandMessage
   | GuiVideoTimelineMessage
-  | GuiTabMessage
-  | GuiTabUpdateMessage
   | GuiModalMessage
   | GuiCloseModalMessage
   | GuiButtonHoldMessage
@@ -1077,7 +1045,6 @@ export type GuiComponentMessage =
   | GuiProgressBarMessage
   | GuiPlotlyMessage
   | GuiImageMessage
-  | GuiTabGroupMessage
   | GuiButtonMessage
   | GuiUploadButtonMessage
   | GuiSliderMessage
@@ -1101,7 +1068,6 @@ const typeSetGuiComponentMessage = new Set([
   "GuiProgressBarMessage",
   "GuiPlotlyMessage",
   "GuiImageMessage",
-  "GuiTabGroupMessage",
   "GuiButtonMessage",
   "GuiUploadButtonMessage",
   "GuiSliderMessage",
@@ -1125,4 +1091,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "ecea7c5a1528";
+export const LEIKA_PROTOCOL = "fd322c10ca0d";

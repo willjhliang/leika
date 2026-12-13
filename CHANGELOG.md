@@ -72,11 +72,13 @@ Items marked breaking need call sites updated.
   and `GuiToggleGroupHandle`, replacing `GuiChecklistHandle`,
   `GuiRadioListHandle`, `GuiVector2Handle`, `GuiVector3Handle`,
   `GuiRgbHandle`, `GuiRgbaHandle`, `GuiPopupHandle` and `GuiToggleHandle`.
+- GUI (breaking): tab groups are removed: `add_tab_group()`,
+  `GuiTabGroupHandle`, `GuiTabHandle` and `leika.GuiTabGroup`. Group controls
+  in folders, or put them on pages of their own.
 - GUI (breaking): containers are filled only with `with container:`; the
   direct `folder.add_*(...)` methods are removed. Also removed:
-  `leika.GuiTabGroup`, `GuiApi.set_panel_label()` (set
-  `server.pages.default.name`), `GuiModalHandle.closed`,
-  `GuiTabHandle.removed`, `leika.DownloadContent` and `leika.PreviewContent`
+  `GuiApi.set_panel_label()` (set `server.pages.default.name`),
+  `GuiModalHandle.closed`, `leika.DownloadContent` and `leika.PreviewContent`
   (use `FileContent`), `Server.add_notification()` and
   `ClientHandle.add_notification()` (use `.gui.add_notification()`), and
   `GuiFormHandle.actions`.
@@ -128,10 +130,9 @@ Items marked breaking need call sites updated.
   viewer's setting as it is; **Auto** follows the OS.
 - Control panel (breaking): the panel docks to the left edge as a full-height
   sidebar by default: `configure_theme(control_layout=...)` now defaults to
-  `"left"`, and `"floating"` restores the floating window. GUI tabs can no
-  longer be torn out, reordered, stacked, or split; tab groups always render
-  inline. The panel still floats, docks to the left or right edge, and resizes
-  its width from a side edge, by dragging or with the arrow keys. A header click
+  `"left"`, and `"floating"` restores the floating window. The panel still
+  floats, docks to the left or right edge, and resizes its width from a side
+  edge, by dragging or with the arrow keys. A header click
   collapses it. Docked, it collapses into its edge, as dragging its inner edge
   well past its narrowest also does, and a button on that edge brings it back.
   Floating, it collapses to its header, which fades to Leika's mark a second
@@ -211,14 +212,14 @@ Items marked breaking need call sites updated.
   match. Tooltips keep their look, and a full-window preview stays square.
 - Controls: they take the shell's materials at their existing sizes. Fields
   are a quiet fill inside an edge that darkens on hover; buttons lift off the
-  panel, and inverse ones keep the accent fill; toggle rows and tabs are
-  segmented controls with a raised selection; read-only values sit in a
+  panel, and inverse ones keep the accent fill; toggle rows are segmented
+  controls with a raised selection; read-only values sit in a
   muted well; and slider and switch thumbs are raised.
 - Focus ring: keyboard focus is one 2px ring on every control and the shell,
   filled buttons and the password page's Unlock included, at 3:1 or more in
   both themes, and neither scrolling nor tooltips cover it. Unchecked
   checkboxes, radios, switches and slider thumbs are edged at 3:1 or more,
-  unselected segment and tab labels reach 4.5:1, and dark invalid fields take
+  unselected segment labels reach 4.5:1, and dark invalid fields take
   the full error color.
 - Corners: every rounded corner is a squircle in Chromium-based browsers, so
   pills are continuous capsules; circles stay round, and other browsers keep

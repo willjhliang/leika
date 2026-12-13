@@ -26,18 +26,15 @@ CLEAR = "rgba(0, 0, 0, 0)"
 
 
 def open_app(page: Page, server, layout: str | None = "floating") -> None:
-    """A workspace with a slider and a two-tab group, its panel starting at
+    """A workspace with a slider and a folder of text, its panel starting at
     `layout`, or wherever the default puts it for None."""
     if layout is None:
         server.gui.configure_theme(theme="dark")
     else:
         server.gui.configure_theme(control_layout=layout, theme="dark")  # type: ignore[arg-type]
     server.gui.add_slider("Value", min=0.0, max=1.0, step=0.01, initial_value=0.5)
-    tabs = server.gui.add_tab_group()
-    with tabs.add_tab("Alpha"):
+    with server.gui.add_folder("Notes"):
         server.gui.add_text(None, "Alpha body", editable=False, markdown=True)
-    with tabs.add_tab("Beta"):
-        server.gui.add_text(None, "Beta body", editable=False, markdown=True)
     open_leika(page, server.url)
     expect(page.get_by_text("Alpha body", exact=True)).to_be_visible()
     expect(panel(page)).to_have_attribute("data-leika-placement", layout or "left")

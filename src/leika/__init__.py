@@ -29,8 +29,6 @@ from ._gui_handles import GuiPlotlyHandle as GuiPlotlyHandle
 from ._gui_handles import GuiPreviewButtonHandle as GuiPreviewButtonHandle
 from ._gui_handles import GuiProgressBarHandle as GuiProgressBarHandle
 from ._gui_handles import GuiSliderHandle as GuiSliderHandle
-from ._gui_handles import GuiTabGroupHandle as GuiTabGroupHandle
-from ._gui_handles import GuiTabHandle as GuiTabHandle
 from ._gui_handles import GuiTextHandle as GuiTextHandle
 from ._gui_handles import GuiToggleGroupHandle as GuiToggleGroupHandle
 from ._gui_handles import GuiUploadButtonHandle as GuiUploadButtonHandle

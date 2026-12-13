@@ -107,7 +107,7 @@ joined fields share one; a read-only value sits in the well. A button shares
 the field's edge and lifts off its surface on a soft shadow
 (`--leika-shadow-lift`), and an inverse one is filled with the accent; icon
 buttons are round, and bare ones hover with the shell's round `--leika-tint`.
-Toggles and tabs are segmented controls, as Rex's tab bar is: a well with the
+Toggles are segmented controls, as Rex's tab bar is: a well with the
 selected segment raised, the others' labels quieter and tinted under the
 pointer. Unchecked boxes, radios and switches and slider thumbs are edged at
 3:1 against their surface. Every control, the shell's included, marks keyboard

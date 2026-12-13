@@ -799,10 +799,6 @@ def test_controls_containers_and_programmatic_callbacks(server: leika.Server) ->
     _wait_for(lambda: bool(seen))
     assert seen == [("Enabled", False)] and enabled.update_timestamp > timestamp
     assert (mode.value, slider.value, multi.value) == ("fast", 1.0, (0.2, 0.8))
-    tabs = server.gui.add_tab_group()
-    with tabs.add_tab("First"):
-        server.gui.add_text(None, "**Hello**", editable=False, markdown=True)
-    tabs.add_tab("Second").remove()
 
 
 def test_implicit_order_is_shared_with_client_guis_but_isolated_between_servers(
@@ -1176,7 +1172,6 @@ def test_a_mini_form_holds_one_field(server: leika.Server) -> None:
         for add_incompatible in (
             lambda: server.gui.add_text(None, "Ask away", editable=False, markdown=True),
             lambda: server.gui.add_folder("Nested"),
-            server.gui.add_tab_group,
             lambda: server.gui.add_html("<p>Sibling</p>"),
             lambda: server.gui.add_button("Sibling"),
         ):
@@ -1260,11 +1255,10 @@ def test_removed_handles_keep_their_last_state_and_refuse_changes(server: leika.
     command = server.gui.add_command("Run", lambda: None, icon=leika.Icon.PLAY)
     notification = server.gui.add_notification("Working", "body", auto_close_seconds=None)
     checkbox = server.gui.add_checkbox("Check", True)
-    tabs = server.gui.add_tab_group()
-    tab = tabs.add_tab("One")
+    button = server.gui.add_button("One")
     form = server.gui.add_form()
     modal = server.gui.add_modal("Modal")
-    for handle in (image, download, command, notification, checkbox, tab, form):
+    for handle in (image, download, command, notification, checkbox, button, form):
         handle.remove()
     modal.close()
 
@@ -1280,15 +1274,16 @@ def test_removed_handles_keep_their_last_state_and_refuse_changes(server: leika.
         lambda: setattr(notification, "title", "Other"),
         lambda: setattr(checkbox, "value", False),
         lambda: checkbox.on_update(lambda _: None),
-        lambda: setattr(tab, "icon", leika.Icon.PLAY),
+        lambda: setattr(button, "icon", leika.Icon.PLAY),
         form.submit_form,
         form.reset_form,
     ):
         with pytest.raises(RuntimeError, match="removed"):
             change()
-    tabs.remove()
-    with pytest.raises(RuntimeError, match="has been removed"):
-        tabs.add_tab("Too late")
+    with server.gui.add_folder("Folder") as folder:
+        folder.remove()
+        with pytest.raises(RuntimeError, match="has been removed"):
+            server.gui.add_text("Too late", "")
     with pytest.warns(UserWarning, match="already removed"):
         checkbox.remove()
     # Nothing in the server keeps a removed control alive.
@@ -1306,8 +1301,6 @@ def test_a_rejected_queue_changes_nothing(
     with server.gui.add_form(label="Profile") as form:
         name = server.gui.add_text("Name", "Ada")
     name.value = "Grace"
-    tabs = server.gui.add_tab_group()
-    tab = tabs.add_tab("Tab")
     modal = server.gui.add_modal("Modal")
     button = server.gui.add_button("Button")
     upload = server.gui.add_upload_button("Upload")
@@ -1319,7 +1312,7 @@ def test_a_rejected_queue_changes_nothing(
     kept = button.on_hold(lambda _: None, callback_hz=20.0)
     changed: list[object] = []
     name.on_update(lambda event: changed.append(event.value))
-    handles = (folder, child, form, name, tabs, tab, modal, button, upload, command)
+    handles = (folder, child, form, name, modal, button, upload, command)
     handles += (notification, image, download, playback)
     props = {handle: handle._impl.props for handle in handles}
     registered = (dict(server.gui._handles), dict(server.gui._root_children))
@@ -1333,10 +1326,8 @@ def test_a_rejected_queue_changes_nothing(
         lambda: server.gui.add_playback(duration=1),
         lambda: setattr(playback, "time", 0.5),
         server.gui.configure_theme,
-        lambda: tabs.add_tab("Rejected"),
         lambda: setattr(button, "icon", leika.Icon.PLAY),
         lambda: setattr(upload, "icon", leika.Icon.PLAY),
-        lambda: setattr(tab, "icon", leika.Icon.PLAY),
         lambda: setattr(command, "icon", None),
         lambda: setattr(image, "format", "jpeg"),
         lambda: setattr(image, "image", np.zeros((8, 12, 3), dtype=np.uint8)),
@@ -1347,7 +1338,7 @@ def test_a_rejected_queue_changes_nothing(
         form.submit_form,
         modal.close,
         server.gui.reset,
-        *(handle.remove for handle in (folder, tabs, image, download, command, notification)),
+        *(handle.remove for handle in (folder, image, download, command, notification)),
     ):
         with pytest.raises(RuntimeError, match="queue rejected"):
             change()
@@ -1355,8 +1346,8 @@ def test_a_rejected_queue_changes_nothing(
     assert (dict(server.gui._handles), dict(server.gui._root_children)) == registered
     assert all(handle._impl.props is props[handle] for handle in handles)
     assert not any(handle._impl.removed for handle in handles)
-    assert list(folder._impl.children) == [child.id] and list(tabs._impl.children) == [tab.id]
-    assert (button.icon, upload.icon, tab.icon, command.icon) == (None, None, None, leika.Icon.PLAY)
+    assert list(folder._impl.children) == [child.id]
+    assert (button.icon, upload.icon, command.icon) == (None, None, leika.Icon.PLAY)
     assert (image.format, button._hold_callbacks, playback.time) == ("png", {20.0: [kept]}, 0)
     assert np.all(image.image == 63)
     assert (name.value, name.update_timestamp) == ("Grace", timestamp)
@@ -1374,20 +1365,20 @@ def test_file_contents_resolve_at_press_time(server: leika.Server, tmp_path: Pat
 def test_server_stop_retires_every_handle(server: leika.Server) -> None:
     with server.gui.add_form(label="Form") as form:
         field = server.gui.add_text("Field", "value")
-    tabs = server.gui.add_tab_group()
-    tab = tabs.add_tab("Tab", icon=leika.Icon.PLAY)
+    with server.gui.add_folder("Folder") as folder:
+        button = server.gui.add_button("Button", icon=leika.Icon.PLAY)
     with server.gui.add_modal("Modal") as modal:
         modal_text = server.gui.add_html("<strong>modal</strong>")
     command = server.gui.add_command("Command")
     notification = server.gui.add_notification("Notification", auto_close_seconds=None)
     preview = server.gui.add_preview_button("Preview", b"x", filename="x.txt")
-    handles = (form, field, tabs, tab, modal, modal_text, command, notification, preview)
+    handles = (form, field, folder, button, modal, modal_text, command, notification, preview)
 
     server.stop()
 
     assert all(handle._impl.removed for handle in handles)
     assert server.gui._handles == {} and server.gui._root_children == {}
-    assert field.value == "value" and tab.icon == leika.Icon.PLAY
+    assert field.value == "value" and button.icon == leika.Icon.PLAY
     for late in (lambda: server.gui.add_text("Late", ""), server.gui.reset):
         with pytest.raises(RuntimeError, match="no longer active"):
             late()
@@ -1435,34 +1426,6 @@ def test_an_image_announces_its_pixel_size(server: leika.Server) -> None:
     assert (image._width, image._height) == (3, 2)
     image.image = np.zeros((5, 7, 3), dtype=np.uint8)
     assert (image._width, image._height) == (7, 5)
-
-
-def test_tabs_publish_before_their_children_and_remove_with_them(
-    server: leika.Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tabs = server.gui.add_tab_group()
-    alpha = tabs.add_tab("Alpha")
-    with alpha:
-        alpha_child = server.gui.add_text("Alpha child", "a")
-    alpha.icon = leika.Icon.PLAY
-    beta = tabs.add_tab("Beta")
-    with beta:
-        beta_child = server.gui.add_text("Beta child", "b")
-
-    messages = _queued(server)
-    creations = (_messages.GuiTabMessage, _messages.GuiTextMessage)
-    created = [m.uuid for m in messages if isinstance(m, creations)]
-    assert created == [alpha.id, alpha_child.id, beta.id, beta_child.id]
-    [alpha_update] = [m for m in messages if isinstance(m, _messages.GuiTabUpdateMessage)]
-    assert alpha_update.uuid == alpha.id and alpha_update.props._icon_html is not None
-    beta.label = "Renamed"
-    assert beta.label == "Renamed" and list(tabs._impl.children) == [alpha.id, beta.id]
-
-    alpha.remove()
-    assert list(tabs._impl.children) == [beta.id] and alpha_child._impl.removed
-    sent = _record(monkeypatch, server)
-    tabs.remove()
-    assert sent == [_messages.GuiRemoveMessage(tabs.id, (beta.id, beta_child.id))]
 
 
 def test_container_removal_queues_once_and_retires_the_local_subtree(
@@ -1646,7 +1609,6 @@ def test_elements_are_registered_as_they_are_published_complete(
     sent = _record(monkeypatch, server)
     server.gui.add_text("Text", "")
     server.gui.add_folder("Folder")
-    server.gui.add_tab_group()
     server.gui.add_modal("Modal")
     server.gui.add_image(np.zeros((4, 6, 3), dtype=np.uint8), label="Frame")
     server.gui.add_plotly(plotly.Figure(), aspect=2.0)

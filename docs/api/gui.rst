@@ -9,7 +9,7 @@ whose ``value`` reflects the browser's current state.
 
 Labels and options that do not fit end in an ellipsis and show in full on
 hover. An open dropdown widens to fit its longest option, up to 32rem or the
-window width. Button groups, toggles and tabs wrap onto more rows.
+window width. Button groups and toggles wrap onto more rows.
 
 Dropdowns and popovers close on a click outside them, including over an
 embedded Viser scene, and consume that click.

@@ -24,8 +24,8 @@ import {
 import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
 /** Every page's generated GUI, with only the selected page's shown. The
- * others stay mounted, so a page switch keeps folders, tabs and half-typed
- * fields as they were. A reconnect's retained GUI is inert. Memoized, as is
+ * others stay mounted, so a page switch keeps folders and half-typed fields
+ * as they were. A reconnect's retained GUI is inert. Memoized, as is
  * the header: the panel's frame renders on every step of a move or resize,
  * which changes neither. */
 export const ControlPanelContents = React.memo(function ControlPanelContents() {

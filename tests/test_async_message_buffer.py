@@ -376,14 +376,6 @@ async def test_messages_are_encoded_once_and_shared_by_every_client() -> None:
     assert msgspec.msgpack.decode(first.messages[0].data)["updates"] == {"value": 1}
 
 
-def _tab(uuid: str, group: str = "tabs", label: str = "Tab") -> _messages.GuiTabMessage:
-    return _messages.GuiTabMessage(uuid, group, _messages.GuiTabProps(label, None))
-
-
-def _tab_update(label: str) -> _messages.GuiTabUpdateMessage:
-    return _messages.GuiTabUpdateMessage("tab", "tabs", _messages.GuiTabProps(label, None))
-
-
 def _folder(uuid: str, container_uuid: str = "root") -> _messages.Message:
     props = _messages.GuiFolderProps(order=0.0, label=uuid, expand_by_default=True, popup=False)
     return _messages.GuiFolderMessage(uuid=uuid, container_uuid=container_uuid, props=props)
@@ -395,10 +387,10 @@ def _update(uuid: str, **updates: object) -> _messages.GuiUpdateMessage:
 
 def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> None:
     buffer = _buffer()
-    label, script, child = _update("field", label="Field"), _named("g1"), _folder("child", "tab")
+    label, script = _update("field", label="Field"), _named("g1")
     snapshot_b = _messages.ViewportPaneSnapshotMessage("beta", ("one",))
     assert buffer.push_many(
-        [_update("field", value=1), label, script, script, _tab("tab"), child, _tab_update("Old")]
+        [_update("field", value=1), label, script, script]
         + [
             _messages.ServerPongMessage(1.0),
             _messages.ThemeConfigurationMessage("floating", "auto"),
@@ -407,7 +399,6 @@ def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> Non
         + [_messages.ViewportPaneSnapshotMessage("alpha", ("one",)), snapshot_b]
     )
     newest = [
-        _tab_update("New"),
         _messages.ServerPongMessage(2.0),
         _messages.ThemeConfigurationMessage("left", "dark"),
         _messages.GuiFormSubmitMessage("form"),
@@ -416,11 +407,8 @@ def test_coalescing_replaces_only_messages_with_a_shared_redundancy_key() -> Non
         _update("field", value=2),
     ]
     assert buffer.push_many(newest)
-    # A replacement takes the newest position; a tab's rename never moves its
-    # declaration behind the children it contains.
-    assert _retained(buffer) == _wire(
-        label, script, script, _tab("tab"), child, snapshot_b, *newest
-    )
+    # A replacement takes the newest position.
+    assert _retained(buffer) == _wire(label, script, script, snapshot_b, *newest)
 
 
 _PANE_PROPS = _messages.ViewportEmptyProps("Pane", True, False)
@@ -435,18 +423,6 @@ _PANE_PROPS = _messages.ViewportEmptyProps("Pane", True, False)
             _messages.GuiRemoveMessage("parent", removed_uuids=("grandchild", "child")),
             [_folder("sibling")],
             id="parent",
-        ),
-        pytest.param(
-            [_tab("tab"), _folder("child", "tab"), _tab_update("Renamed"), _tab("other")],
-            _messages.GuiRemoveMessage("tab", removed_uuids=("child",)),
-            [_tab("other")],
-            id="tab",
-        ),
-        pytest.param(
-            [_tab("outer", "group-a"), _tab("inner", "group-b"), _folder("child", "inner")],
-            _messages.GuiRemoveMessage("folder", removed_uuids=("outer", "inner", "child")),
-            [],
-            id="nested-tabs",
         ),
         pytest.param(
             [_messages.GuiModalMessage(0.0, "modal", "Modal"), _folder("child", "modal")]
@@ -484,15 +460,13 @@ def test_removal_purges_entity_state_and_named_descendants(
 def test_recreated_entity_replays_without_its_purged_state() -> None:
     buffer = _buffer()
     buffer.register_client(1)
-    group = _messages.GuiTabGroupMessage(
-        uuid="tabs",
-        container_uuid="root",
-        props=_messages.GuiTabGroupProps(order=0.0, visible=True),
+    removal = _messages.GuiRemoveMessage("folder", removed_uuids=("child",))
+    assert buffer.push_many(
+        [_folder("sibling"), _folder("folder"), _update("folder", label="Old")]
+        + [_folder("child", "folder"), removal]
     )
-    removal = _messages.GuiRemoveMessage("tab", removed_uuids=("child",))
-    assert buffer.push_many([group, _tab("tab", label="Old"), _folder("child", "tab"), removal])
-    assert buffer.push(_tab("tab", label="New"))
-    assert _retained(buffer) == _wire(group, _tab("tab", label="New"))
+    assert buffer.push(_folder("folder"))
+    assert _retained(buffer) == _wire(_folder("sibling"), _folder("folder"))
 
 
 @run_async
