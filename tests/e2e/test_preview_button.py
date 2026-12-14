@@ -1012,7 +1012,7 @@ def test_reopening_markdown_reuses_transfer_decode_and_parse_but_refreshes_chang
     # Reload still forces a reread, running a provider again.
     before_reload = len(transfers)
     dialog.get_by_role("button", name="Reload", exact=True).click()
-    wait_until(lambda: len(transfers) == before_reload + 1, timeout=5)
+    wait_until(lambda: len(transfers) == before_reload + 1)
 
 
 def _settled_rect(page: Page) -> dict[str, int]:
@@ -1394,7 +1394,7 @@ def test_reload_asks_the_button_again_and_waits_for_the_readers_scroll(gui, leik
         # holds the gesture open without racing a real one.
         frame.dispatch_event("scroll")
         reload.click()
-        wait_until(lambda: presses == displayed + 2, timeout=5.0)
+        wait_until(lambda: presses == displayed + 2)
         leika_page.wait_for_timeout(250)
         expect(dialog).to_contain_text(f"Reading {displayed}")
         expect(dialog).not_to_contain_text(f"Reading {displayed + 1}")

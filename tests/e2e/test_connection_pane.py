@@ -35,7 +35,7 @@ ANGLE = """mark => {
 
 def assert_status(mark: Locator, status: str, look: str) -> None:
     expect(mark).to_have_attribute("aria-label", mark_name(status), timeout=15_000)
-    wait_until(lambda: mark_look(mark) == look, timeout=5.0)
+    wait_until(lambda: mark_look(mark) == look)
 
 
 def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, leika_page):
@@ -222,7 +222,7 @@ def test_a_refused_connection_names_its_reason_on_the_mark(
     expect(mark).to_have_attribute(
         "aria-label", re.compile(reason.pattern + "; connection details$")
     )
-    wait_until(lambda: mark_look(mark) == "grayed", timeout=5.0)
+    wait_until(lambda: mark_look(mark) == "grayed")
     mark.hover()
     expect(page.locator('[data-slot="tooltip-content"][data-open]')).to_have_text(reason)
     mark.click()

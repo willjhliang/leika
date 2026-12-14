@@ -261,11 +261,12 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(
     def presented():
         return [e for e in events if e.playing and e.time > 0 and e.duration > 0]
 
-    wait_until(lambda: len(presented()) > 5, timeout=5)
+    wait_until(lambda: len(presented()) > 5)
     playing = presented()
     assert len({e.client_id for e in events}) == 1
     assert all(e.duration == 2 and e.rate == 1 for e in playing)
-    assert all(b.time > a.time or b.time < 0.2 for a, b in zip(playing, playing[1:]))
+    # Each frame is later than the last, except where the clip loops.
+    assert all(b.time > a.time or a.time - b.time > 1 for a, b in zip(playing, playing[1:]))
     # Presented frames sit on the 30 fps grid; playback's own frames are not changes.
     assert all(abs(e.time * 30 - round(e.time * 30)) < 0.01 for e in playing)
     assert events[0].changed and not any(e.changed for e in playing[1:])

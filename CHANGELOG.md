@@ -5,7 +5,7 @@ versioning.
 
 ## 0.5.0 — 2026-12-14
 
-146 commits since v0.4.0. Items marked breaking need call sites updated.
+147 commits since v0.4.0. Items marked breaking need call sites updated.
 
 ### New
 

@@ -305,7 +305,7 @@ def assert_page_refreshing(page: Page, refreshing: bool) -> None:
     expect(live_status).to_have_text("Loading page" if refreshing else "")
     expect(workspace).to_have_attribute("aria-busy", "true" if refreshing else "false")
     # The tests' reduced motion pulses the mark rather than turning it.
-    wait_until(lambda: mark_look(mark) == ("pulsing" if refreshing else "normal"), timeout=5.0)
+    wait_until(lambda: mark_look(mark) == ("pulsing" if refreshing else "normal"))
     if refreshing:
         expect(canvas).to_have_attribute("inert", "")
     else:
@@ -364,7 +364,7 @@ def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_se
     switch_with_replay_paused("Main")
     expect(main_title).to_have_text("Updated main image")
     assert_page_refreshing(page, False)
-    wait_until(lambda: center_pixel(page, "main-image") == latest_main_pixel, timeout=5.0)
+    wait_until(lambda: center_pixel(page, "main-image") == latest_main_pixel)
     assert_workspace_never_emptied(page)
 
 

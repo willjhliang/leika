@@ -63,7 +63,7 @@ def test_each_dismissal_gesture_closes_and_tears_down(leika_server, leika_page):
         modal = open_modal(leika_server, leika_page)
         dismiss()
         expect(dialog(leika_page)).to_have_count(0)
-        wait_until(lambda: modal._impl.removed, timeout=5.0)
+        wait_until(lambda: modal._impl.removed)
     assert modal._impl.children == {}
     assert modal.id not in leika_server.gui._handles
     with pytest.raises(RuntimeError, match="removed GuiModalHandle"):
@@ -82,7 +82,7 @@ def test_a_dismissal_closes_at_once_with_its_controls(leika_server, leika_page):
     expect(dialog(page)).to_have_attribute("data-ending-style", "")
     expect(dialog(page).get_by_role("slider")).to_be_visible()
     expect(dialog(page)).to_have_count(0)
-    wait_until(lambda: modal._impl.removed, timeout=5.0)
+    wait_until(lambda: modal._impl.removed)
 
 
 def test_a_modal_python_closes_plays_its_exit_with_its_controls(leika_server, leika_page):
@@ -168,7 +168,7 @@ def test_a_server_modal_focuses_its_first_field_unless_the_screen_is_touch(
         leika_server.gui.add_text("Name", "")
     expect(dialog(leika_page).get_by_role("textbox", name="Name")).to_be_focused()
     leika_page.keyboard.press("Escape")
-    wait_until(lambda: rename._impl.removed, timeout=5.0)
+    wait_until(lambda: rename._impl.removed)
 
     # Over a link the field can arrive after the modal opened, which takes
     # focus all the same.
@@ -179,7 +179,7 @@ def test_a_server_modal_focuses_its_first_field_unless_the_screen_is_touch(
         leika_server.gui.add_text("Name", "")
     expect(window.get_by_role("textbox", name="Name")).to_be_focused()
     leika_page.keyboard.press("Escape")
-    wait_until(lambda: late._impl.removed, timeout=5.0)
+    wait_until(lambda: late._impl.removed)
 
     # On a touch screen that would raise the keyboard over the modal.
     context = leika_page.context.browser.new_context(
@@ -213,4 +213,4 @@ def test_a_preview_opened_from_a_modal_owns_the_top_layer(leika_server, leika_pa
     expect(outer).to_be_visible()
     outer.locator('[data-slot="dialog-close"]').click()
     expect(outer).to_have_count(0)
-    wait_until(lambda: modal._impl.removed, timeout=5.0)
+    wait_until(lambda: modal._impl.removed)

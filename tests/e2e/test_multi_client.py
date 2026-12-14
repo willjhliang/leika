@@ -23,7 +23,7 @@ def test_values_and_modal_dismissal_synchronize_and_disconnects_are_removed(
     page.locator('[data-slot="dialog-close"]').click()
     for each_dialog in dialogs:
         expect(each_dialog).to_have_count(0)
-    wait_until(lambda: modal._impl.removed, timeout=5.0)
+    wait_until(lambda: modal._impl.removed)
 
     source = find_gui_input(page, "Shared gain")
     source.fill("7.5")

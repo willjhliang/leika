@@ -277,7 +277,8 @@ def test_video_control_hover_geometry(leika_page, leika_server, theme, width):
     backgrounds = []
     for control in controls:
         control.hover()
-        page.wait_for_timeout(200)  # Let the shared hover-color transition finish.
+        # Read the hover color once its transition ends, however busy the machine.
+        page.wait_for_function("e => e.getAnimations().length === 0", arg=control.element_handle())
         backgrounds.append(
             control.evaluate("""e => {
             const r = e.getBoundingClientRect(), s = getComputedStyle(e);

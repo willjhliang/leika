@@ -67,8 +67,9 @@ def serve_scene(page: Page, url: str) -> str:
     return url
 
 
-def wait_until(predicate, timeout: float = 2.0) -> None:
-    """Poll a Python-side predicate until it holds, then assert that it does."""
+def wait_until(predicate, timeout: float = 5.0) -> None:
+    """Poll a Python-side predicate until it holds, then assert that it does;
+    by default as long as Playwright's own expectations wait."""
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.01)

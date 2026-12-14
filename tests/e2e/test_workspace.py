@@ -616,7 +616,7 @@ def test_plotly_pane_overlays_stay_off_the_plot(leika_server, page):
                 plots[:] = screen.locator("body").evaluate(PLOT_OVERLAYS)
                 return all(not plot["covering"] for plot in plots)
 
-            wait_until(settled, timeout=5)
+            wait_until(settled)
             panes = [plot for plot in plots if plot["pane"] is not None]
             assert [plot["top"] for plot in plots if plot["pane"] is None] == [40]
             assert max(plot["rows"] for plot in panes) > 1, plots
@@ -655,7 +655,7 @@ def test_a_short_plotly_pane_leaves_out_its_mode_bar_then_waits_for_room(leika_s
 
     page.set_viewport_size({"width": 960, "height": 400})
     expect(plot.locator(".modebar")).to_have_count(1, timeout=10_000)
-    wait_until(lambda: [item["covering"] for item in overlays()] == [[]], timeout=5)
+    wait_until(lambda: [item["covering"] for item in overlays()] == [[]])
     assert errors == []
 
 
