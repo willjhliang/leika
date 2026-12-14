@@ -255,21 +255,27 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(
     controls.on_timeline(events.append)
     page = leika_page
     wait_for_videos(page, 2, "v.currentTime > .5")
+    assert events[0].changed
 
-    # Frames from once the duration is known: WebKit's media can play before
-    # it has one, and its arrival is a change. A loaded browser presents fewer.
+    # Frames from once playback is under way: a group starting on a busy
+    # machine can realign a member that lags, which steps its frame back, and
+    # WebKit's media can play before it has a duration, whose arrival is a
+    # change. A loaded browser presents fewer frames.
+    under_way = len(events)
+
     def presented():
-        return [e for e in events if e.playing and e.time > 0 and e.duration > 0]
+        return [e for e in events[under_way:] if e.playing and e.time > 0 and e.duration > 0]
 
     wait_until(lambda: len(presented()) > 5)
     playing = presented()
     assert len({e.client_id for e in events}) == 1
     assert all(e.duration == 2 and e.rate == 1 for e in playing)
     # Each frame is later than the last, except where the clip loops.
-    assert all(b.time > a.time or a.time - b.time > 1 for a, b in zip(playing, playing[1:]))
+    times = [round(e.time * 30, 2) for e in playing]
+    assert all(b.time > a.time or a.time - b.time > 1 for a, b in zip(playing, playing[1:])), times
     # Presented frames sit on the 30 fps grid; playback's own frames are not changes.
     assert all(abs(e.time * 30 - round(e.time * 30)) < 0.01 for e in playing)
-    assert events[0].changed and not any(e.changed for e in playing[1:])
+    assert not any(e.changed for e in playing[1:])
     count = len(events)
     page.get_by_role("button", name="Pause", exact=True).click()
     page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
