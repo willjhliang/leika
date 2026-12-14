@@ -53,6 +53,11 @@ make package   # Packaging changes.
 make gallery   # Visual client or gallery-registry changes.
 ```
 
+For checking a change by hand and debugging, `examples/all_features.py` serves
+every pane type, control and feature across four pages, with a Stress page of
+worst-case data. It is a development tool, not a user example, so the README
+and the distributions leave it out.
+
 CI runs the first two lines on every pull request, and `make package` when a
 release is published. Unit tests must work without the optional plotting
 libraries unless marked `plotly` or `matplotlib`. `make package` builds the

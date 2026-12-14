@@ -184,9 +184,7 @@ versioning.
 
 - Examples: the showcase replays a recorded episode of Isaac Lab's in-hand cube
   reorientation task, posing the Allegro hand and cube in a Viser scene beside
-  three synced camera clips; it needs Viser 1.1. `all_features.py` uses every
-  pane type, control and feature across four pages, with a Stress page of
-  worst-case data.
+  three synced camera clips; it needs Viser 1.1.
 - Docs: the site takes the app's colors, the README shows the showcase in light
   and dark, and the component gallery shows each component at the app's size.
 - Dependencies: Leika supports environments pinned to WebSockets 12 and Pillow

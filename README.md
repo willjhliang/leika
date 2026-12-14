@@ -64,13 +64,11 @@ Run the script and open the URL it prints, `http://localhost:8080` unless that
 port is taken. For a server on another machine, forward the port
 (`ssh -L 8080:localhost:8080 your_server`) and open the same URL.
 
-Three more [examples](https://github.com/willjhliang/leika/tree/main/examples)
+Two more [examples](https://github.com/willjhliang/leika/tree/main/examples)
 run the same way. `showcase.py` replays a recorded simulation of a robot hand
 turning a cube, with a 3D scene and camera clips on one timeline, and needs
 `leika[examples]` with Viser 1.1 or newer (`pip install "viser>=1.1"`).
-`all_features.py` uses every pane type, control and feature, with a Stress page
-of worst-case data, and needs the same. `custom_playback.py` uses a playback
-bar to drive content that Python renders.
+`custom_playback.py` uses a playback bar to drive content that Python renders.
 
 ## Documentation
 

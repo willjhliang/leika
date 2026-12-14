@@ -1,6 +1,7 @@
 """Every Leika pane type, control and feature, across four pages.
 
-**Live signals** renders a NumPy field and a Plotly chart from a timeline that
+A development tool for checking changes by hand and debugging, not a user
+example. **Live signals** renders a NumPy field and a Plotly chart from a timeline that
 Python owns, with every kind of control around them. **Analysis** draws the
 chart's histogram with Matplotlib, plays three camera clips, two of them on one
 video timeline whose bar sits in the panel or a pane, and has a pane that
