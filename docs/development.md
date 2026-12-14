@@ -138,10 +138,12 @@ every row in a folder, popout or dialog starts and ends its controls at the
 same edges, a mini form's row beside its send button included.
 
 The shell's spacing sits on a 4px grid: 8px steps for layout and 4px for fine
-steps. The panel has 12px margins; folder outlines and popouts set their rows
-8px in; rows, a label and its controls, and the header's controls are 8px
-apart, except the page's name, 4px from the mark's round button; a row's
-buttons and toggles, and a send or reset button beside its field, 4px. Inside a control, shadcn's own insets stay.
+steps. The panel has 12px margins, and a floating panel starts 16px from the
+canvas's edges; folder outlines and popouts set their rows 8px in; rows, a
+label and its controls, and the header's controls are 8px apart, except the
+page's name, 4px from the mark's round button; a row's buttons and toggles,
+and a send or reset button beside its field, 4px. Inside a control, shadcn's
+own insets stay.
 
 `src/leika/client/components.json` pins the preset, the neutral base color and
 Lucide. The components in `src/leika/client/src/components/ui` are generated,

@@ -123,8 +123,8 @@ def test_a_tall_panel_scrolls_its_body_inside_the_viewport(layout, leika_server,
     assert_inside_viewport(page, body)
     if layout == "floating":
         bounds = box(panel)
-        assert abs(bounds["y"] - 15.0) <= 0.5
-        assert bounds["height"] <= 900 - 30 + 0.5
+        assert abs(bounds["y"] - 16.0) <= 0.5
+        assert bounds["height"] <= 900 - 32 + 0.5
     metrics = body.evaluate(SCROLL_METRICS)
     assert 0 < metrics["clientHeight"] < metrics["scrollHeight"], metrics
     expect(last).not_to_be_in_viewport()
@@ -151,8 +151,8 @@ def test_a_floating_panel_dragged_low_stays_in_the_window_and_the_canvas_never_s
     start = center(handle)
     drag(page, start, (start[0] - 200.0, start[1] + 100.0), (start[0] - 300.0, 450.0))
     bounds = box(panel)
-    assert bounds["y"] == pytest.approx(450.0 - start[1] + 15.0, abs=2.0)
-    assert bounds["y"] + bounds["height"] <= 700 - 15 + 0.5
+    assert bounds["y"] == pytest.approx(450.0 - start[1] + 16.0, abs=2.0)
+    assert bounds["y"] + bounds["height"] <= 700 - 16 + 0.5
 
     page.get_by_role("checkbox", name="Control 30", exact=True).focus()
     expect(page.get_by_role("checkbox", name="Control 30", exact=True)).to_be_in_viewport()

@@ -33,7 +33,7 @@ export interface ControlPanelLayout {
 }
 
 /** The gap a floating panel keeps from the canvas edges it starts against. */
-export const FLOATING_INSET_PX = 15;
+export const FLOATING_INSET_PX = 16;
 /** The margin around a docked panel's card, the panes' own gap, so its top
  * and bottom line up with theirs. The canvas's gap sets it off from them. */
 export const DOCKED_INSET_PX = 8;

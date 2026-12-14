@@ -47,8 +47,8 @@ describe("control panel session", () => {
     };
     expect(reloaded().store.get()).toEqual({
       placement: "left",
-      right: 15,
-      top: 15,
+      right: 16,
+      top: 16,
       width: 500,
       collapsed: true,
     });

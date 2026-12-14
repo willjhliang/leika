@@ -173,8 +173,8 @@ def test_the_panel_docks_left_by_default_or_where_the_theme_puts_it(side, leika_
 def test_the_header_drags_the_panel_to_float_or_dock_on_either_edge(leika_server, page):
     open_app(page, leika_server)
     floating = box(panel(page))
-    assert floating["x"] + floating["width"] == pytest.approx(VIEWPORT_W - 15.0, abs=0.5)
-    assert floating["y"] == pytest.approx(15.0, abs=0.5)
+    assert floating["x"] + floating["width"] == pytest.approx(VIEWPORT_W - 16.0, abs=0.5)
+    assert floating["y"] == pytest.approx(16.0, abs=0.5)
     assert box(page.locator("[data-viewport-workspace]"))["width"] == pytest.approx(VIEWPORT_W)
     # Floating, it is a window raised off the canvas, on the card surface.
     paint = surface(page)
@@ -961,7 +961,7 @@ def test_menus_dialogs_and_toasts_float_as_the_floating_panel_does(leika_server,
 
 
 # Where a collapsed floating panel's header sits.
-FOLDED_AT = (VIEWPORT_W - 15.0 - CONTROL_WIDTH_PX, 15.0)
+FOLDED_AT = (VIEWPORT_W - 16.0 - CONTROL_WIDTH_PX, 16.0)
 
 
 # Each header popup's trigger and popup: settings, connection and page menu.
