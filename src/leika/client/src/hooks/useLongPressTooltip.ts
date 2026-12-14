@@ -3,9 +3,9 @@ import * as React from "react";
 import { motionExceedsThreshold } from "@/dragUtils";
 import { bindPointerGesture } from "@/pointerGesture";
 
-/** Material's tooltips on a touch screen: a finger held this long on a
- * trigger opens its tooltip, which stays this long after the finger lifts,
- * unless a tap comes first. */
+/** Tooltips on a touch screen: a finger held this long on a trigger opens
+ * its tooltip, which stays this long after the finger lifts, unless a tap
+ * comes first. */
 const LONG_PRESS_MS = 500;
 const LINGER_MS = 1500;
 

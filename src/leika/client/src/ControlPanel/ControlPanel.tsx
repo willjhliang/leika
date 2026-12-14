@@ -117,10 +117,10 @@ function PageMenu() {
   );
 }
 
-/** The header row of both panel chromes, after Rex's title bar: Leika's
- * mark, which shows the connection, and the page menu, then the round icon
- * buttons at the far end, 8px apart, then any of the chrome's own. Popouts
- * align to its edge on their trigger's side. */
+/** The header row of both panel chromes: Leika's mark, which shows the
+ * connection, and the page menu, then the round icon buttons at the far end,
+ * 8px apart, then any of the chrome's own. Popouts align to its edge on their
+ * trigger's side. */
 export const PanelHeader = React.memo(function PanelHeader({
   fold,
   children,

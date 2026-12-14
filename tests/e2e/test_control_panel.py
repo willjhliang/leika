@@ -143,8 +143,8 @@ def hold_header(page: Page) -> Point:
 
 @pytest.mark.parametrize("side", [None, "left", "right"])
 def test_the_panel_docks_left_by_default_or_where_the_theme_puts_it(side, leika_server, page):
-    """A Rex sidebar: a full-height card 8px in from the window's edges, the
-    panes' gap, with the canvas beside it. Toasts, anchored bottom-left, clear
+    """A sidebar: a full-height card 8px in from the window's edges, the panes'
+    gap, with the canvas beside it. Toasts, anchored bottom-left, clear
     a panel docked there."""
     open_app(page, leika_server, side)
     docked = box(panel(page))

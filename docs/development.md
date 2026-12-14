@@ -97,12 +97,12 @@ python -m pip check
 
 ## Client UI
 
-The app is styled after the Rex terminal app: gray window chrome with the
-panes and the control panel, docked or floating, as rounded cards above it,
-pills and round buttons `--leika-header-control` tall, and a folder's title a
-pill above its outlined rows. Folder titles and the page's name take a
-label's weight. Menus, popovers, dialogs and toasts float as the floating
-panel does, with its corners and floating shadow (`FLOATING_SURFACE` in
+The app has gray window chrome with the panes and the control panel, docked or
+floating, as rounded cards above it, pills and round buttons
+`--leika-header-control` tall, and a folder's title a pill above its outlined
+rows. Folder titles and the page's name take a label's weight. Menus, popovers,
+dialogs and toasts float as the floating panel does, with its corners and
+floating shadow (`FLOATING_SURFACE` in
 `src/leika/client/src/components/ui/popup.ts`); tooltips keep shadcn's.
 
 Controls use the shadcn/ui Base/Nova preset on Base UI, restyled in the shell's
@@ -113,7 +113,7 @@ joined fields share one; a read-only value sits in the well. A button shares
 the field's edge and lifts off its surface on a soft shadow
 (`--leika-shadow-lift`), and an inverse one is filled with the accent; icon
 buttons are round, and bare ones hover with the shell's round `--leika-tint`.
-A toggle is a segment of Rex's tab bar in a well of its own, a button's
+A toggle is a segment of a tab bar in a well of its own, a button's
 height: raised while on, its label quieter and tinted under the pointer while
 off. A row's buttons and toggles are each their own control, apart. Boxes,
 radios, switches and slider thumbs take the field's edge too, so every
@@ -125,7 +125,7 @@ keep a round corner's softness, so pills are continuous capsules; circles
 (round buttons, radios, thumbs, the color pointer) take `corner-round`.
 Browsers without `corner-shape` draw round corners at the unscaled radii. The
 look lives in the theme tokens in `src/leika/client/src/index.css`, where base
-rules give every corner its shape and the shell Rex's type weights and tabular
+rules give every corner its shape and the shell its type weights and tabular
 figures, `--leika-pane-*` and `--leika-panel-radius` size its cards, and
 `--leika-field`, `--leika-field-edge`, `--leika-well` and `--leika-raised` are
 the controls' materials.

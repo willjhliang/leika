@@ -81,11 +81,11 @@
   --container-contents-rail: 69.25rem;
 }
 
-/* shadcn's neutral palette on Rex's surfaces: the chrome (`background`) is
-   what the canvas and docked sidebar sit on; panes, menus and the floating
-   panel are cards above it. `muted` keeps its step from both surfaces, so it
-   moved with them. A token equal to another in both themes points at it, so
-   `.dark` restates only the anchors. */
+/* shadcn's neutral palette on the shell's surfaces: the chrome (`background`)
+   is what the canvas and docked sidebar sit on; panes, menus and the
+   floating panel are cards above it. `muted` keeps its step from both
+   surfaces, so it moved with them. A token equal to another in both themes
+   points at it, so `.dark` restates only the anchors. */
 :root {
   --background: #f8f8f8;
   --foreground: oklch(0.145 0 0);
@@ -219,9 +219,9 @@
 }
 
 @layer base {
-  /* Every rounded corner is a squircle, the continuous curve of Apple's
-     shapes, so a pill is a continuous capsule; a circle keeps round corners
-     (`corner-round`). Shadows, outlines and clipping follow the shape. */
+  /* Every rounded corner is a squircle, a continuous curve, so a pill is a
+     continuous capsule; a circle keeps round corners (`corner-round`).
+     Shadows, outlines and clipping follow the shape. */
   *,
   ::before,
   ::after {
@@ -252,7 +252,7 @@
     @apply overscroll-y-none bg-background font-normal text-foreground;
   }
 
-  /* The Rex shell keeps Rex's type while the controls keep shadcn's: Geist
+  /* The shell sets its own type while the controls keep shadcn's: Geist
      like everything else, at Tailwind's weights, with grayscale smoothing and
      tabular figures. Titles are set like a control's label: a pane's, a
      folder's and the page's name in the panel header. */

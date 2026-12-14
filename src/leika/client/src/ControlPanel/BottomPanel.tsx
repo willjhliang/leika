@@ -17,12 +17,12 @@ import { HeaderIconButton } from "./PanelPopouts";
 
 /** A release's speed is read over this last stretch of its drag. */
 const VELOCITY_WINDOW_MS = 100;
-/** How fast a released sheet slows, per millisecond, in Apple's projection
- * of where a flick would come to rest: a scroll view's normal rate. */
+/** How fast a released sheet slows, per millisecond, in projecting where a
+ * flick would come to rest: a native scroll view's normal rate. */
 const DECELERATION = 0.998;
 
 /** How far a sheet dragged `overshoot` past an end moves, on a `travel`
- * long track: less the farther it goes, as iOS's scroll views give. */
+ * long track: less the farther it goes, as native scroll views give. */
 const rubberBand = (overshoot: number, travel: number) =>
   (overshoot * travel * 0.55) / (travel + 0.55 * overshoot);
 

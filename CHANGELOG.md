@@ -39,12 +39,8 @@ versioning.
 
 ### Improvements
 
-- Client: the app is restyled after the Rex terminal app. Panes are cards
-  whose title pills drag them, and a Compact style joins them into one
-  surface; overlays share the panel's corners and shadow; every control has
-  one edge and one 2px focus ring; and corners are squircles in Chromium-based
-  browsers. The header's mark shows the connection, and its popout shows the
-  server's address and Leika's version.
+- Client: polished visual styling. The header's mark shows the connection,
+  and its popout shows the server's address and Leika's version.
 - Control panel (breaking): it docks to the left edge as a full-height sidebar
   by default; `configure_theme(control_layout="floating")` restores the
   floating window. Docked, it collapses into its edge and slides into view as

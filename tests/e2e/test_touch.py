@@ -1,6 +1,6 @@
-"""Touch screens, after Material and Apple: a long press shows a control's hint,
-and a cut-off label in full, in Leika's tooltip; the phone sheet follows a
-finger on its header and settles by where and how fast it was let go."""
+"""Touch screens: a long press shows a control's hint, and a cut-off label in
+full, in Leika's tooltip; the phone sheet follows a finger on its header and
+settles by where and how fast it was let go."""
 
 from __future__ import annotations
 
@@ -98,10 +98,10 @@ def label_point(page: Page, text: str) -> Point:
 def test_a_long_press_on_a_label_shows_its_hint_and_presses_nothing(
     leika_server: leika.Server, open_phone
 ):
-    """Material's touch tooltip: held still about half a second, a row's label
-    shows the row's hint, which stays a moment after the finger lifts or until
-    the next tap. The press neither selects, calls up a menu, nor reaches the
-    control the label names; a tap still does."""
+    """A touch tooltip: held still about half a second, a row's label shows the
+    row's hint, which stays a moment after the finger lifts or until the
+    next tap. The press neither selects, calls up a menu, nor reaches
+    the control the label names; a tap still does."""
     gui = leika_server.gui
     shadows = gui.add_checkbox("Shadows", True, hint="Casts soft shadows.")
     gui.add_checkbox("Plain", True)
