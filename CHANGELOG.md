@@ -190,9 +190,10 @@ versioning.
   three synced camera clips; it needs Viser 1.1.
 - Docs: the site takes the app's colors, the README shows the showcase in light
   and dark, and the component gallery shows each component at the app's size.
-- Dependencies: Leika supports environments pinned to WebSockets 12 and Pillow
-  11.3. Rich is no longer a dependency, Pygments moved to the `docs` extra, and
-  Viser panes use the new `httpcore` dependency.
+- Dependencies: Leika supports Pillow 13 (Python 3.11 and newer), which fixes
+  security advisories against Pillow 12, and environments pinned to WebSockets
+  12 and Pillow 11.3. Rich is no longer a dependency, Pygments moved to the
+  `docs` extra, and Viser panes use the new `httpcore` dependency.
 
 ## 0.4.0 — 2026-08-19
 
