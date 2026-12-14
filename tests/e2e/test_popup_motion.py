@@ -150,11 +150,18 @@ def test_a_folder_reversed_mid_way_turns_back_and_reduced_motion_snaps(gui, leik
         "s => { const el = document.querySelector(s); return el ? el.getBoundingClientRect().height : 0; }",
         FOLDER,
     )
-    reached = contents.evaluate("el => el.getBoundingClientRect().height")
+    # Its height when the second click arrives, since it closes on until then.
+    trigger.evaluate(
+        """(trigger, s) => trigger.addEventListener("click", () => {
+            window.reversedAt = document.querySelector(s).getBoundingClientRect().height;
+        }, {capture: true, once: true})""",
+        FOLDER,
+    )
     trigger.click()
     page.wait_for_timeout(500)
     heights = recorded_frames(page)
-    # It turns back on the way; keyframes would snap shut and grow again
+    reached = page.evaluate("window.reversedAt")
+    # It turns back from there; keyframes would snap shut and grow again
     # from nothing.
     assert min(heights) > reached / 2, (reached, heights)
     assert heights[-1] > min(heights), (reached, heights)

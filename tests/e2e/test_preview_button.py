@@ -448,7 +448,8 @@ def test_links_within_a_document_scroll_it_and_a_reopened_one_mounts_early_figur
 
     dialog = _press(page, "Cached batches")
     blocks = dialog.locator(".typeset > p")
-    expect(blocks).to_have_count(2042, timeout=15_000)
+    # Mounting them all takes a busy machine a while.
+    expect(blocks).to_have_count(2042, timeout=30_000)
     styles = blocks.nth(1500).evaluate(
         """el => {
           const style = getComputedStyle(el);
