@@ -3,7 +3,8 @@
 **Live signals** renders a NumPy field and a Plotly chart from a timeline that
 Python owns, with every kind of control around them. **Analysis** draws the
 chart's histogram with Matplotlib, plays three camera clips, two of them on one
-video timeline, and has a pane that switches between every kind of content.
+video timeline whose bar sits in the panel or a pane, and has a pane that
+switches between every kind of content.
 **3D scene** steers a Viser point cloud. **Stress** feeds Leika worst-case data
 for a viewer to poke at: long, unbroken, right-to-left and emoji text, extreme
 numbers, 10,000 options, hundreds of rows, many panes, a control updated 60
@@ -669,6 +670,9 @@ def build_analysis(
     gui = page.gui
     with gui.add_folder("Cameras"):
         camera_controls = gui.add_video_controls(sync_group="cameras")
+        bar_place = gui.add_toggle(
+            ("Panel", "Pane"), label="Bar in", hint="Where the cameras' playback bar sits."
+        )
         frame = gui.add_text(None, "Waiting for the clips…", editable=False, markdown=True)
         show_cameras = gui.add_checkbox("Show panes", True)
         fit = gui.add_dropdown("Fit", tuple(FITS), hint="How every clip fills its pane.")
@@ -693,6 +697,14 @@ def build_analysis(
             f"Frame **{round(event.time * FPS)}** of {round(event.duration * FPS)}, "
             f"{state} at {event.rate:g}×"
         )
+
+    # The group's bar sits in the panel or over its first pane; hidden, the
+    # panel's controls still report the timeline.
+    @bar_place.on_update
+    def _(_) -> None:
+        in_pane = bar_place.value == ("Pane",)
+        camera_controls.visible = not in_pane
+        synced[0].controls = in_pane
 
     @show_cameras.on_update
     def _(_) -> None:

@@ -628,8 +628,8 @@ class ImagePaneHandle(_FittedPaneHandle):
 class VideoPaneHandle(_FittedPaneHandle):
     """A browser-native video player. Media travels over HTTP, not the websocket.
 
-    ``sync_group``, ``fps`` and ``fit`` change live; ``autoplay``, ``loop``,
-    ``muted`` and ``controls`` change through :meth:`PaneHandle.set_video`.
+    ``sync_group``, ``controls``, ``fps`` and ``fit`` change live; ``autoplay``,
+    ``loop`` and ``muted`` change through :meth:`PaneHandle.set_video`.
     """
 
     _props_type = _messages.ViewportVideoProps
@@ -670,6 +670,17 @@ class VideoPaneHandle(_FittedPaneHandle):
     @sync_group.setter
     def sync_group(self, value: str | None) -> None:
         self._set_prop("sync_group", _sync_group(value), setting=True)
+
+    @property
+    def controls(self) -> bool | None:
+        """Whether the pane shows a playback bar, its group's for a member of a
+        sync group; None shows one for a lone video only."""
+        return self._read(lambda: self._props.controls)
+
+    @controls.setter
+    def controls(self, value: bool | None) -> None:
+        checked = None if value is None else validate_bool(value, "controls")
+        self._set_prop("controls", checked, setting=True)
 
     @property
     def fps(self) -> float | None:

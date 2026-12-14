@@ -85,7 +85,7 @@ def test_a_member_pane_carries_its_groups_bar(leika_page, leika_server):
     events = []
     controls.on_timeline(events.append)
     grid = leika_server.panes.add_grid(columns=2)
-    grid.add_video(CLIP, title="Camera 0", sync_group="episode", fps=10, controls=True)
+    first = grid.add_video(CLIP, title="Camera 0", sync_group="episode", fps=10, controls=True)
     grid.add_video(CLIP, title="Camera 1", sync_group="episode", fps=10)
     page = leika_page
     wait_for_videos(page, 2, "v.currentTime > .1 && !v.paused")
@@ -104,6 +104,13 @@ def test_a_member_pane_carries_its_groups_bar(leika_page, leika_server):
     # The hidden panel controls still report the timeline.
     page.wait_for_timeout(200)
     assert events and not events[-1].playing and int(events[-1].time * 10 + 1e-6) == 6
+    # The bar moves to the panel live, and the group keeps its place.
+    first.controls = False
+    controls.visible = True
+    expect(bar).to_have_count(0)
+    panel_bar = page.get_by_role("group", name="Playback", exact=True)
+    panel_bar.get_by_role("button", name="Next frame", exact=True).click()
+    page.wait_for_function(at_frame(7))
 
 
 def test_group_visibility_replacement_loop_and_client_isolation(leika_page, leika_server):

@@ -506,8 +506,15 @@ def test_video_bar_defaults_to_lone_videos_and_a_member_can_carry_its_groups(
     assert member._props.controls is True
     member.set_video("/b.mp4", sync_group="episode", controls=False)
     assert member._props.controls is False
+    # It moves live, and a new source keeps it.
+    member.controls = True
+    member.update("/c.mp4")
+    assert member.controls is True
     with pytest.raises(TypeError, match="controls must be a bool"):
         server.panes.add_video("/a.mp4", controls=1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="controls must be a bool"):
+        member.controls = 1  # type: ignore[assignment]
+    assert member.controls is True
 
 
 def test_video_controls_labels_groups_and_removal(server: leika.Server) -> None:

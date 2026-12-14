@@ -156,7 +156,8 @@ for index in range(4):
 
 To keep the controls with the videos instead, give one member `controls=True`:
 its pane carries the group's bar, which drives every member as the panel's row
-does. A group can have both.
+does. A group can have both, and `controls` and the row's `visible` change live,
+so a page can move the bar between the panel and a pane.
 
 Clips should share a time origin, and shorter ones hold their last frame. The
 group waits for visible members that are loading, seeking or buffering; hidden

@@ -11,10 +11,10 @@ versioning.
 
 - Video: `Panes.add_video()` adds a browser-native player for a file or URL.
   Videos that share a `sync_group` play on one timeline, driven by
-  `GuiApi.add_video_controls()` in the panel or by the bar of a member added
-  with `controls=True` in its pane; with `fps`, frame steps show every frame,
-  and `on_timeline()` reports each browser's timeline to Python as
-  `VideoTimelineEvent`.
+  `GuiApi.add_video_controls()` in the panel or by a bar in the pane of a
+  member with `controls=True`, which changes live; with `fps`, frame steps
+  show every frame, and `on_timeline()` reports each browser's timeline to
+  Python as `VideoTimelineEvent`.
 - Playback: `GuiApi.add_playback()` adds play, pause, seek, speed and loop
   controls for a timeline that Python owns (`GuiPlaybackHandle`,
   `PlaybackEvent`, `PlaybackState`).
