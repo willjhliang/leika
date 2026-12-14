@@ -13,8 +13,9 @@ Items marked breaking need call sites updated.
   (`VideoPaneHandle`). Python publishes only the source, and the browser
   fetches the media over HTTP. Videos that share a `sync_group` play on one
   timeline in each browser, driven by `GuiApi.add_video_controls()`
-  (`GuiVideoControlsHandle`); with `fps`, frame steps and frame-sized seeks
-  show every frame.
+  (`GuiVideoControlsHandle`) in the panel, or by the bar of a member added
+  with `controls=True` in its pane; with `fps`, frame steps and frame-sized
+  seeks show every frame.
 - Video: `GuiVideoControlsHandle.on_timeline(callback)` reports each browser's
   timeline for a video group to Python as `leika.VideoTimelineEvent`: the
   media time of the frame the group's leading video presented, duration,

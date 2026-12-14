@@ -521,7 +521,7 @@ class PaneHandle:
         autoplay: bool = True,
         loop: bool = True,
         muted: bool = True,
-        controls: bool = True,
+        controls: bool | None = None,
         sync_group: str | None = None,
         fps: float | None = None,
         fit: ContentFit | None = None,
@@ -650,7 +650,7 @@ class VideoPaneHandle(_FittedPaneHandle):
             "autoplay": validate_bool(autoplay, "autoplay"),
             "loop": validate_bool(loop, "loop"),
             "muted": validate_bool(muted, "muted"),
-            "controls": validate_bool(controls, "controls"),
+            "controls": None if controls is None else validate_bool(controls, "controls"),
             "sync_group": _sync_group(sync_group),
             "fps": _fps(fps),
             "fit": _fit(fit),
@@ -962,7 +962,7 @@ class _PaneAdder:
         autoplay: bool = True,
         loop: bool = True,
         muted: bool = True,
-        controls: bool = True,
+        controls: bool | None = None,
         sync_group: str | None = None,
         fps: float | None = None,
         fit: ContentFit | None = None,
@@ -972,8 +972,9 @@ class _PaneAdder:
 
         Autoplay needs muted audio, and offscreen players pause. Videos sharing a
         ``sync_group`` on the shown page play on one timeline per browser, which
-        :meth:`GuiApi.add_video_controls` controls: the first member sets autoplay
-        and looping, and the longest clip sets the duration.
+        :meth:`GuiApi.add_video_controls` in the panel, or the bar of a member
+        added with ``controls=True``, controls: the first member sets autoplay and
+        looping, and the longest clip sets the duration.
 
         Args:
             source: Local ``Path``, served through :meth:`Server.register_http_asset`
@@ -983,7 +984,9 @@ class _PaneAdder:
             autoplay: Start playing once loaded.
             loop: Restart at the end.
             muted: Mute the audio.
-            controls: Show the playback bar; a sync group's members have none.
+            controls: Show a playback bar over the pane, which for a member of a
+                sync group drives the whole group; None shows one for a lone
+                video only.
             sync_group: Shared playback group, or None to play alone.
             fps: Source frame rate, which enables frame stepping; give every member
                 of a group the same rate.

@@ -830,11 +830,14 @@ class GuiApi:
     def add_video_controls(
         self, label: str | None = None, *, sync_group: str, **kwargs: Unpack[GuiOptions]
     ) -> GuiVideoControlsHandle:
-        """Add playback controls for a group of videos.
+        """Add playback controls for a group of videos to the panel.
 
-        Playback belongs to each browser, independently of Python and other
-        viewers; :meth:`GuiVideoControlsHandle.on_timeline` reports it to
-        Python. Hiding or removing the controls does not stop the videos.
+        A member's pane can carry the group's bar instead, with
+        ``add_video(..., controls=True)``. Playback belongs to each browser,
+        independently of Python and other viewers;
+        :meth:`GuiVideoControlsHandle.on_timeline` reports it to Python, also
+        while the controls are hidden. Hiding or removing the controls does not
+        stop the videos.
 
         Args:
             label: Label for a compact row of play, seek, speed and loop, or

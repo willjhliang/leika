@@ -80,6 +80,32 @@ def test_shared_dock_controls_seek_step_and_rate(leika_page, leika_server):
     expect(seek).to_have_attribute("aria-valuenow", "0.5")
 
 
+def test_a_member_pane_carries_its_groups_bar(leika_page, leika_server):
+    controls = leika_server.gui.add_video_controls(sync_group="episode", visible=False)
+    events = []
+    controls.on_timeline(events.append)
+    grid = leika_server.panes.add_grid(columns=2)
+    grid.add_video(CLIP, title="Camera 0", sync_group="episode", fps=10, controls=True)
+    grid.add_video(CLIP, title="Camera 1", sync_group="episode", fps=10)
+    page = leika_page
+    wait_for_videos(page, 2, "v.currentTime > .1 && !v.paused")
+    # Only the member that asked carries a bar, and the hidden panel row shows none.
+    bar = page.get_by_role("group", name="Camera 0 playback", exact=True)
+    expect(bar).to_have_count(1)
+    expect(page.get_by_role("group", name="Camera 1 playback", exact=True)).to_have_count(0)
+    expect(page.get_by_role("group", name="Playback", exact=True)).to_have_count(0)
+    # The bar drives every member.
+    page.locator("video").nth(0).hover()
+    bar.get_by_role("button", name="Pause Camera 0", exact=True).click()
+    page.wait_for_function(f"{VIDEOS}.every(v => v.paused)")
+    seek_to_frame_5(page, bar.get_by_role("slider"))
+    bar.get_by_role("button", name="Next frame Camera 0", exact=True).click()
+    page.wait_for_function(at_frame(6))
+    # The hidden panel controls still report the timeline.
+    page.wait_for_timeout(200)
+    assert events and not events[-1].playing and int(events[-1].time * 10 + 1e-6) == 6
+
+
 def test_group_visibility_replacement_loop_and_client_isolation(leika_page, leika_server):
     controls, panes = setup_group(leika_server)
     page = leika_page

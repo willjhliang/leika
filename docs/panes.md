@@ -144,8 +144,8 @@ different one starts a new player.
 ### Shared playback
 
 Videos that share a `sync_group` on the shown page play on one timeline in each
-browser, driven by {meth}`~leika.GuiApi.add_video_controls` rather than a bar
-of their own:
+browser, driven by {meth}`~leika.GuiApi.add_video_controls` in the panel rather
+than a bar of their own:
 
 ```python
 server.gui.add_video_controls(sync_group="episode")
@@ -153,6 +153,10 @@ grid = server.panes.add_grid(columns=2)
 for index in range(4):
     grid.add_video(Path(f"camera-{index}.mp4"), sync_group="episode", fps=30)
 ```
+
+To keep the controls with the videos instead, give one member `controls=True`:
+its pane carries the group's bar, which drives every member as the panel's row
+does. A group can have both.
 
 Clips should share a time origin, and shorter ones hold their last frame. The
 group waits for visible members that are loading, seeking or buffering; hidden
@@ -164,7 +168,9 @@ affect the duration, and publish source, loading and membership changes
 together inside `server.atomic()`.
 
 A timeline callback reports the frame each browser shows, for example to pose
-a 3D scene beside the cameras. A playing 30 fps group sends about 30 events of
+a 3D scene beside the cameras. It reports while its controls are hidden, so a
+group whose bar is on a pane can register one on hidden controls
+(`visible=False`). A playing 30 fps group sends about 30 events of
 120 bytes a second, and a paused one none. A scene shared by every browser
 should follow the one that changed its timeline most recently:
 

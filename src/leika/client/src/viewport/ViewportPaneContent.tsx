@@ -179,7 +179,8 @@ function ViserFrame({ src, title }: { src: string; title: string }) {
   );
 }
 
-/** A video, kept in step with its group's clock, and a lone video's controls. */
+/** A video, kept in step with its group's clock, and its playback bar: a lone
+ * video's own, or its group's when the member asks for one. */
 const VideoPane = React.memo(function VideoPane({
   pane,
   name,
@@ -243,9 +244,9 @@ const VideoPane = React.memo(function VideoPane({
           message="Could not play this video. Check its URL and browser codec support."
         />
       ) : (
-        // A group's bar is its `add_video_controls` row in the panel.
-        options.controls &&
-        options.sync_group === null && (
+        // A group's bar is its `add_video_controls` row in the panel unless a
+        // member asks for one; it drives the shared playback either way.
+        (options.controls ?? options.sync_group === null) && (
           <PlaybackControls
             playback={playback}
             label={name}

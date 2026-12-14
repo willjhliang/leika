@@ -77,8 +77,8 @@ const BAR_STATE = [
 const sameBarState = (a: PlaybackState, b: PlaybackState) =>
   BAR_STATE.every((key) => Object.is(a[key], b[key]));
 
-/** Playback controls in a GUI row, or, with `overlay`, a bar over a lone
- * video pane, raised like the pane's title pill; `className` places it. The
+/** Playback controls in a GUI row, or, with `overlay`, a bar over a video
+ * pane, raised like the pane's title pill; `className` places it. The
  * bar sheds the duration, frame steps, speed, time and then loop as its pane
  * narrows, keeping play and seek. Controls are named for `label`, when there
  * is one. */

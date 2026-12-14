@@ -498,6 +498,18 @@ def test_video_sources_and_group_settings(server: leika.Server, tmp_path: Path) 
     assert pane.fps is None
 
 
+def test_video_bar_defaults_to_lone_videos_and_a_member_can_carry_its_groups(
+    server: leika.Server,
+) -> None:
+    assert server.panes.add_video("/a.mp4")._props.controls is None
+    member = server.panes.add_video("/a.mp4", sync_group="episode", controls=True)
+    assert member._props.controls is True
+    member.set_video("/b.mp4", sync_group="episode", controls=False)
+    assert member._props.controls is False
+    with pytest.raises(TypeError, match="controls must be a bool"):
+        server.panes.add_video("/a.mp4", controls=1)  # type: ignore[arg-type]
+
+
 def test_video_controls_labels_groups_and_removal(server: leika.Server) -> None:
     controls = server.gui.add_video_controls(sync_group="episode")
     with server.gui.add_folder("Nested") as folder:

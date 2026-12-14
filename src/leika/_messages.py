@@ -1156,7 +1156,9 @@ class ViewportVideoProps(ViewportEmptyProps):
     autoplay: bool
     loop: bool
     muted: bool
-    controls: bool
+    controls: bool | None
+    """Whether the pane shows a playback bar, its group's for a member of a sync
+    group; None shows one for a lone video only."""
     sync_group: str | None
     fps: float | None
     fit: Optional[Literal["fit", "fill", "stretch"]]
