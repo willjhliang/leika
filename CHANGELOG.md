@@ -154,6 +154,8 @@ versioning.
 - Path prefixes: behind a proxy that serves Leika under a path, such as
   JupyterHub's, Markdown images, registered assets, preview figures, video
   panes and Viser panes load from the server's root.
+- Windows: Plotly's runtime is served as JavaScript whatever type the registry
+  gives `.js` files.
 - Reconnecting: a page reconnects by itself after its laptop sleeps or its
   tunnel drops, and `stop()` returns within about a second when a viewer's
   connection has gone silent.

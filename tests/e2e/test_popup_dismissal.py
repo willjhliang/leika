@@ -111,9 +111,16 @@ def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, sc
     expect(trigger).to_have_attribute("aria-expanded", "false")
     expect(parent).to_be_visible()
 
-    # A click outside closes both, without reaching the scene.
+    # A click outside closes both, without reaching the scene. It comes once
+    # the menu has opened, as a person's would: Base UI lets a nested popup's
+    # outside press reach its parent only after an effect that runs once the
+    # popup opens, so a press in its first frames closes the menu alone.
     trigger.click()
     expect(menu).to_be_visible()
+    menu.evaluate(
+        "e => new Promise(requestAnimationFrame)"
+        ".then(() => Promise.all(e.getAnimations().map((a) => a.finished)))"
+    )
     click_scene_twice(leika_page, scene, parent)
     expect(outer_trigger).to_have_attribute("aria-expanded", "false")
     assert dropdown.value == "Second"

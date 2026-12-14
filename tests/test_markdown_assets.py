@@ -80,7 +80,8 @@ def test_markdown_assets_resolve_paths_outside_the_document_directory(
     figure = tmp_path / "figure.png"
     figure.write_bytes(b"image")
     if reference == "absolute":
-        reference = str(figure)
+        # A path-absolute URL, which on Windows keeps the document's drive.
+        reference = "/" + figure.relative_to(figure.anchor).as_posix()
     elif reference == "symlink":
         docs.joinpath("linked.png").symlink_to(figure)
         reference = "linked.png"

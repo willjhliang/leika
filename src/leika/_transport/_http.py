@@ -30,6 +30,9 @@ _CLIENT_TYPES = {
 }
 """Each client file's media type; the text types are worth compressing, while WOFF2
 is compressed already."""
+_ENFORCED_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css"}
+"""Asset types the browser enforces under ``nosniff``, fixed rather than read from
+the host's table, which can name another type (Windows reads its registry)."""
 _PUBLIC_CODE = "public, max-age=31536000, immutable"
 """Code the same for every app, named by its content hash: the client's files
 and pinned runtime assets, which any cache may keep for good."""
@@ -140,7 +143,9 @@ class HttpRequestHandler:
         size = len(payload)
         etag = f'"{name}"'
         headers = {
-            "Content-Type": mimetypes.guess_type(url_path)[0] or "application/octet-stream",
+            "Content-Type": _ENFORCED_TYPES.get(Path(name).suffix)
+            or mimetypes.guess_type(name)[0]
+            or "application/octet-stream",
             "Cache-Control": _PUBLIC_CODE if snapshot.pinned else _IMMUTABLE,
             "Content-Security-Policy": "sandbox; frame-ancestors 'none'",
             "Accept-Ranges": "bytes",

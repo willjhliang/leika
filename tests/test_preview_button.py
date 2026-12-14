@@ -415,10 +415,10 @@ def test_streamed_text_is_complete_ordered_and_utf8_safe(tmp_path: Path, from_pa
         ("notes.md", True),
         ("notes.txt", True),
         # A page is drawn only once complete, and any other file is offered
-        # as a download, so neither is read ahead.
+        # as a download, so neither is read ahead. (A name the host's MIME
+        # table types as text/plain is writing, such as a log on macOS.)
         ("report.html", False),
         ("readings.csv", False),
-        ("app.log", False),
         ("config.json", False),
         ("field.png", False),
     ],

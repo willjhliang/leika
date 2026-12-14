@@ -56,8 +56,8 @@ def test_check_reports_stale_files_and_generate_rewrites_them(
 ) -> None:
     current = tmp_path / "Current.ts"
     stale = tmp_path / "Stale.ts"
-    current.write_text("same\n")
-    stale.write_text("old\n")
+    current.write_bytes(b"same\n")
+    stale.write_bytes(b"old\n")
     monkeypatch.setattr(generate, "ROOT", tmp_path)
     monkeypatch.setattr(generate, "PRETTIER", current)
     monkeypatch.setattr(generate, "_typescript", lambda: {current: "same\n", stale: "new\n"})
@@ -65,10 +65,10 @@ def test_check_reports_stale_files_and_generate_rewrites_them(
 
     monkeypatch.setattr(sys, "argv", ["generate.py", "--check"])
     assert generate.main() == 1
-    assert stale.read_text() == "old\n"
+    assert stale.read_bytes() == b"old\n"
     assert capsys.readouterr().out.splitlines()[0] == "out of date: Stale.ts"
 
     monkeypatch.setattr(sys, "argv", ["generate.py"])
     assert generate.main() == 0
-    assert stale.read_text() == "new\n"
+    assert stale.read_bytes() == b"new\n"
     assert capsys.readouterr().out == "updated: Stale.ts\n"
