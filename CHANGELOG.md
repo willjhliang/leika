@@ -112,15 +112,16 @@ versioning.
   content-hashed names in `assets/`, which a reverse proxy must forward, and
   Plotly's runtime loads from a cached URL once a plot is drawn. A first visit
   downloads about 385 KB instead of 625 KB.
-- Streaming: PNG images encode about twice as fast, a message to an idle
+- Streaming: PNG images encode about three times as fast, a message to an idle
   connection goes out at once, and busy streams are paced in 1/60 s slots (a
   720p image stream: 54.9 to 59.6 fps). Each browser acknowledges a batch
   before the next, so updates coalesce on slow connections, and each message
   is encoded once for every client.
-- Responsiveness: setting GUI values takes about 35-40% less Python time;
-  resizing, switching pages and editing lists on large pages respond sooner;
-  and a dropdown with more than 100 options opens searchable, so 10,000
-  options open in about 0.2 s instead of 2 s.
+- Responsiveness: setting a control's value takes about 75-85% less Python
+  time, and a long dropdown's or list's about 98% less; resizing, switching
+  pages and editing lists on large pages respond sooner; and a dropdown with
+  more than 100 options opens searchable, so 10,000 options open in about
+  0.2 s.
 - Motion and touch: popups, menus, hints and dialogs open and close by one
   100ms transition that reverses mid-way, and only fade under reduced motion.
   Touch screens get drag thresholds, 24px targets, finger drags for list
