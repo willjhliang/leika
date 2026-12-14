@@ -44,6 +44,24 @@
   }
 }
 
+/* Every rounded corner is a squircle, as in the client (`index.css`), whose
+ * 45° point meets a round corner's at about 1.8 times its radius. */
+:root {
+  --leika-corner-scale: 1;
+}
+
+@supports (corner-shape: squircle) {
+  :root {
+    --leika-corner-scale: 1.8;
+  }
+
+  *,
+  ::before,
+  ::after {
+    corner-shape: squircle;
+  }
+}
+
 /* ------------------------------------------------------------- typography */
 
 /* A light weight scale: normal is 300 and medium 400. */

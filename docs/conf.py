@@ -92,7 +92,7 @@ _light_tokens = {
     "sidebar-border": "oklch(0.922 0 0)",
     "code-keyword": "#8045e5",
     "code-string": "#163",
-    "radius": "0.375rem",
+    "radius": "calc(0.375rem * var(--leika-corner-scale))",
     "radius-md": "calc(var(--radius) * 0.8)",
     "radius-xl": "calc(var(--radius) * 1.4)",
     "shadow-md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
