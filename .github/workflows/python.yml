@@ -47,7 +47,8 @@ jobs:
     # The pyproject.toml floors that Isaac Sim 5.1's pins depend on.
     name: Python 3.10 with WebSockets 12, Pillow 11.3 and Viser 0.2.11
     env:
-      PIP_CONSTRAINT: tests/constraints/isaac51.txt
+      # Absolute, since setup-python runs pip outside the checkout.
+      PIP_CONSTRAINT: ${{ github.workspace }}/tests/constraints/isaac51.txt
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

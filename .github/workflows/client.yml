@@ -22,4 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: make build-client check-generated client-test
+      - run: make build-client
+      # A restored build skips the install, which the checks need.
+      - run: test -d src/leika/client/node_modules || npm ci --prefix src/leika/client
+      - run: make check-generated client-test
