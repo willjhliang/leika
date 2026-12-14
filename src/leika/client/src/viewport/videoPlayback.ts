@@ -249,10 +249,12 @@ export class VideoPlayback {
     }
     const time = this.now();
     const paused = this.state.get().paused;
-    const blocked =
-      missing ||
-      error ||
-      active.some((m) => m.video.seeking || m.video.readyState < 3);
+    // Ended media has no data past its last frame, so it may report too
+    // little data to play on (HAVE_CURRENT_DATA, as Firefox does), but it
+    // is not buffering.
+    const buffering = ({ video }: Member) =>
+      video.seeking || (video.readyState < 3 && !video.ended);
+    const blocked = missing || error || active.some(buffering);
     if (paused || blocked || active.length === 0) {
       this.freeze();
       // A single visible decoder already waits on its own seek or buffering;
@@ -309,9 +311,10 @@ export class VideoPlayback {
   }
 }
 
-/** The frame showing at `time`; a frame's own start, k / fps, maps back to k. */
-function frameAt(time: number, fps: number): number {
-  return Math.floor(time * fps + 1e-6);
+/** The frame showing at `time`; a frame's own start, k / fps, maps back to k,
+ * also as browsers report media time, to the microsecond. */
+export function frameAt(time: number, fps: number): number {
+  return Math.floor((time + 1e-6) * fps);
 }
 
 /** Where paused media shows the frame at `time`. A seek to a frame's exact

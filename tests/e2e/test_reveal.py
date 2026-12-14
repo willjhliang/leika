@@ -14,7 +14,7 @@ from playwright.sync_api import Locator, Page, expect
 
 import leika
 
-from .utils import CLIP, open_leika
+from .utils import CLIP, focus_from_keyboard, open_leika
 
 IMAGE = np.zeros((24, 32, 3), dtype=np.uint8)
 
@@ -103,10 +103,8 @@ def test_an_overlay_shows_for_the_pointer_and_the_keyboard_but_not_a_click(
         look_away(page)
         expect(overlay).to_have_css("opacity", "0")
 
-    # After a key press, the focus that follows is keyboard focus.
     blur(page)
-    page.keyboard.press("Shift")
-    focused.focus()
+    focus_from_keyboard(focused)
     assert focused.evaluate("e => e.matches(':focus-visible')")
     expect(overlay).to_have_css("opacity", "1")
     blur(page)

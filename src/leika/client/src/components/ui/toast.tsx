@@ -45,52 +45,58 @@ function ToastList() {
             event.preventBaseUIHandler();
         }}
       >
-        {/* The close button is out of flow, so the row is padded clear of its corner. */}
-        <ToastPrimitive.Content
-          data-slot="toast-content"
-          className={cn(
-            "flex h-full items-center gap-3 overflow-hidden p-4 transition-opacity duration-250 ease-out data-behind:opacity-0 data-expanded:opacity-100",
-            closeable && "pr-10",
-          )}
-        >
-          {/* The protocol's only toast type is "loading", shown as a spinner. */}
-          {item.type === "loading" && (
-            <span
-              data-slot="toast-icon"
-              className="shrink-0 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5"
-            >
-              <Loader2Icon className="animate-spin" aria-hidden="true" />
-            </span>
-          )}
-          {/* Paths and ids wrap anywhere rather than run out of the toast. The
+        {/* The toast's height follows Base UI's measure of its content, so
+            this box, not the content, takes that height to center and clip
+            the content: content sized by the toast would resize as it is
+            measured, a resize observer loop. */}
+        <div className="flex h-full flex-col justify-center overflow-hidden">
+          {/* The close button is out of flow, so the row is padded clear of its corner. */}
+          <ToastPrimitive.Content
+            data-slot="toast-content"
+            className={cn(
+              "flex items-center gap-3 p-4 transition-opacity duration-250 ease-out data-behind:opacity-0 data-expanded:opacity-100",
+              closeable && "pr-10",
+            )}
+          >
+            {/* The protocol's only toast type is "loading", shown as a spinner. */}
+            {item.type === "loading" && (
+              <span
+                data-slot="toast-icon"
+                className="shrink-0 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5"
+              >
+                <Loader2Icon className="animate-spin" aria-hidden="true" />
+              </span>
+            )}
+            {/* Paths and ids wrap anywhere rather than run out of the toast. The
               description keeps its line breaks, such as a traceback's, and
               selects for copying, so a drag there is not a swipe. Each runs
               from its own text's start, as right-to-left text does. */}
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <ToastPrimitive.Title
-              data-slot="toast-title"
-              dir="auto"
-              className="text-sm font-medium wrap-anywhere [text-wrap-style:balance]"
-            />
-            <ToastPrimitive.Description
-              data-slot="toast-description"
-              dir="auto"
-              data-base-ui-swipe-ignore
-              className="text-sm whitespace-pre-line text-muted-foreground wrap-anywhere select-text"
-            />
-          </div>
-          {closeable && (
-            // In the dialog close's corner; `after` widens the hit area.
-            <ToastPrimitive.Close
-              data-slot="toast-close"
-              aria-label="Dismiss notification"
-              render={<Button variant="ghost" size="icon-sm" />}
-              className="absolute top-2 right-2 after:absolute after:-inset-2 after:content-['']"
-            >
-              <XIcon aria-hidden="true" />
-            </ToastPrimitive.Close>
-          )}
-        </ToastPrimitive.Content>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <ToastPrimitive.Title
+                data-slot="toast-title"
+                dir="auto"
+                className="text-sm font-medium wrap-anywhere [text-wrap-style:balance]"
+              />
+              <ToastPrimitive.Description
+                data-slot="toast-description"
+                dir="auto"
+                data-base-ui-swipe-ignore
+                className="text-sm whitespace-pre-line text-muted-foreground wrap-anywhere select-text"
+              />
+            </div>
+            {closeable && (
+              // In the dialog close's corner; `after` widens the hit area.
+              <ToastPrimitive.Close
+                data-slot="toast-close"
+                aria-label="Dismiss notification"
+                render={<Button variant="ghost" size="icon-sm" />}
+                className="absolute top-2 right-2 after:absolute after:-inset-2 after:content-['']"
+              >
+                <XIcon aria-hidden="true" />
+              </ToastPrimitive.Close>
+            )}
+          </ToastPrimitive.Content>
+        </div>
       </ToastPrimitive.Root>
     );
   });

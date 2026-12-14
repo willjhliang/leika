@@ -2,6 +2,7 @@ import type { Store } from "../store";
 import type { GuiState } from "../ControlPanel/GuiState";
 import type { GuiVideoTimelineMessage } from "../WebsocketMessages";
 import {
+  frameAt,
   groupPlaybackKey,
   type VideoPlayback,
   type VideoPlaybackRegistry,
@@ -31,8 +32,15 @@ export function reportVideoTimeline(
 
   const report = (changed: boolean) => {
     if (video === null || document.hidden) return;
-    const { duration, paused, rate, loop } = playback.state.get();
-    const time = presented ?? video.currentTime;
+    const { duration, paused, rate, loop, fps } = playback.state.get();
+    // Paused media shows the frame at its position, where browsers disagree
+    // on the presented frame's media time (WebKit's can run frames ahead).
+    // The time reported is that frame's own start: Firefox reports a frame's
+    // media time as the position it was presented for, which a paused seek
+    // puts inside the frame.
+    const position =
+      paused || presented === null ? video.currentTime : presented;
+    const time = fps ? frameAt(position, fps) / fps : position;
     send({ time, duration, playing: !paused, rate, loop, changed });
   };
   const onFrame = (now: number, frame: VideoFrameCallbackMetadata) => {

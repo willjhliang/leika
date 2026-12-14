@@ -18,12 +18,8 @@ FOLDER = '[data-leika-section] [data-slot="accordion-content"]'
 TOOLTIP = '[data-slot="tooltip-content"]'
 
 
-def opacity(locator: Locator) -> float:
-    return float(locator.evaluate("el => getComputedStyle(el).opacity"))
-
-
-def wait_mid_way(page: Page, selector: str, low: float = 0.2, high: float = 0.8) -> float:
-    """Wait until `selector`'s opacity is mid-way through a fade, and return it."""
+def wait_mid_way(page: Page, selector: str, low: float = 0.2, high: float = 0.8) -> None:
+    """Wait until `selector`'s opacity is mid-way through a fade."""
     page.wait_for_function(
         """([selector, low, high]) => {
             const el = document.querySelector(selector);
@@ -32,7 +28,6 @@ def wait_mid_way(page: Page, selector: str, low: float = 0.2, high: float = 0.8)
         }""",
         arg=[selector, low, high],
     )
-    return opacity(page.locator(selector))
 
 
 def opacities_after(page: Page, selector: str, action) -> list[float]:
@@ -45,6 +40,22 @@ def opacities_after(page: Page, selector: str, action) -> list[float]:
     action()
     page.wait_for_timeout(500)
     return [value for value in recorded_frames(page) if value is not None]
+
+
+def escape_mid_way(page: Page, selector: str) -> tuple[float, list[float]]:
+    """Press Escape mid-way through `selector`'s entrance. Return its opacity
+    when the key arrived, since the entrance goes on until then, and on each
+    frame for half a second around it."""
+    wait_mid_way(page, selector)
+    page.evaluate(
+        """selector => addEventListener("keydown", () => {
+            const el = document.querySelector(selector);
+            window.__leikaEscapedAt = Number(getComputedStyle(el).opacity);
+        }, { capture: true, once: true })""",
+        selector,
+    )
+    frames = opacities_after(page, selector, lambda: page.keyboard.press("Escape"))
+    return page.evaluate("() => window.__leikaEscapedAt"), frames
 
 
 def add_popup_folder(gui, page: Page) -> Locator:
@@ -60,8 +71,7 @@ def test_a_popover_closed_mid_entrance_fades_back_from_where_it_is(gui, leika_pa
     trigger = add_popup_folder(gui, page)
     slow_transitions(page, POPOVER)
     trigger.click()
-    reached = wait_mid_way(page, POPOVER)
-    frames = opacities_after(page, POPOVER, lambda: page.keyboard.press("Escape"))
+    reached, frames = escape_mid_way(page, POPOVER)
     # Keyframes would restart the exit from fully open.
     assert max(frames) <= reached + 0.05, (reached, frames)
     assert frames[-1] < reached, (reached, frames)
@@ -73,8 +83,7 @@ def test_a_modal_dismissed_mid_entrance_fades_back_from_where_it_is(gui, leika_p
     slow_transitions(page, DIALOG)
     with gui.add_modal("Details"):
         gui.add_checkbox("Inside", initial_value=True)
-    reached = wait_mid_way(page, DIALOG)
-    frames = opacities_after(page, DIALOG, lambda: page.keyboard.press("Escape"))
+    reached, frames = escape_mid_way(page, DIALOG)
     assert max(frames) <= reached + 0.05, (reached, frames)
     assert frames[-1] < reached, (reached, frames)
 

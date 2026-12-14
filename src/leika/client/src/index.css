@@ -454,30 +454,33 @@
 /* A file preview keeps the whole document in the DOM for find, selection
    and assistive technology, but defers rendering distant blocks so the start
    paints first. Headings stay rendered for the contents rail to measure,
-   table wrappers for their scroll geometry, and media for lazy loading. */
+   table wrappers for their scroll geometry, and media for lazy loading.
+   `:where` keeps this rule's specificity below the size estimates after it. */
 [data-slot="file-preview-reading-frame"]
   .typeset
-  > :not(
-    :is(
-      h1,
-      h2,
-      h3,
-      h4,
-      h5,
-      h6,
-      hr,
-      .typeset-scroll,
-      img,
-      picture,
-      video,
-      audio,
-      canvas,
-      svg,
-      iframe,
-      object,
-      embed
-    )
-  ):not(:has(img, picture, video, audio, canvas, svg, iframe, object, embed)) {
+  > :where(
+    :not(
+      :is(
+        h1,
+        h2,
+        h3,
+        h4,
+        h5,
+        h6,
+        hr,
+        .typeset-scroll,
+        img,
+        picture,
+        video,
+        audio,
+        canvas,
+        svg,
+        iframe,
+        object,
+        embed
+      )
+    ):not(:has(img, picture, video, audio, canvas, svg, iframe, object, embed))
+  ) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 6rem;
 }

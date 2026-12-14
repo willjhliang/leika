@@ -82,7 +82,7 @@ def test_popups_dismiss_over_an_iframe_without_clicking_through(kind, gui, leika
 
 
 @pytest.mark.parametrize("searchable", [False, True])
-def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, scene):
+def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, scene, browser_name):
     with gui.add_folder("Popup", popup=True):
         dropdown = gui.add_dropdown("Choice", ("First", "Second"), searchable=searchable)
     outer_trigger = leika_page.locator("[data-leika-popup-trigger]")
@@ -121,6 +121,28 @@ def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, sc
         "e => new Promise(requestAnimationFrame)"
         ".then(() => Promise.all(e.getAnimations().map((a) => a.finished)))"
     )
-    click_scene_twice(leika_page, scene, parent)
+    if browser_name == "webkit" and not searchable:
+        # The press lands on the select's backdrop, and WebKit sends its
+        # click, which the parent takes as an outside press, only while that
+        # backdrop is still there: a first click may close the select alone.
+        # Base UI keeps the parent's backdrop inert until the select has
+        # closed, so a click in that moment would reach the scene; a second
+        # click waits for the parent to close or its backdrop to return.
+        point, body = scene
+        leika_page.mouse.click(*point)
+        expect(menu).to_be_hidden()
+        leika_page.wait_for_function(
+            "([x, y]) => !document.querySelector('[data-leika-popup-popover]')"
+            " || document.elementFromPoint(x, y)?.getAttribute('role') === 'presentation'",
+            arg=list(point),
+        )
+        if parent.count():
+            leika_page.mouse.click(*point)
+            expect(parent).to_be_hidden()
+        expect(body).to_have_attribute("data-clicks", "0")
+        leika_page.mouse.click(*point)
+        expect(body).to_have_attribute("data-clicks", "1")
+    else:
+        click_scene_twice(leika_page, scene, parent)
     expect(outer_trigger).to_have_attribute("aria-expanded", "false")
     assert dropdown.value == "Second"

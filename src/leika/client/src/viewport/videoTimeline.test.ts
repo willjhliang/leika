@@ -14,10 +14,10 @@ class Video extends EventTarget {
   cancelVideoFrameCallback() {
     this.callback = null;
   }
-  present(now: number, mediaTime: number) {
+  present(now: number, mediaTime: number, position = mediaTime) {
     const callback = this.callback;
     this.callback = null;
-    this.currentTime = mediaTime;
+    this.currentTime = position;
     callback?.(now, { mediaTime } as VideoFrameCallbackMetadata);
   }
 }
@@ -81,14 +81,14 @@ it("keeps jittered frames at fps and reports the frame after a seek at once", ()
 it("reports state changes with the last presented time, and nothing while hidden", () => {
   const video = lead();
   video.present(0, 0.4);
-  video.present(5, 0.43);
+  video.present(5, 13 / 30);
   sent.length = 0;
   playback.state.set({ paused: true, time: 0.45 });
   playback.state.set({ time: 0.46 });
   playback.state.set({ rate: 2 });
   playback.state.set({ loop: false });
   playback.state.set({ duration: 3 });
-  const state = { time: 0.43, playing: false, changed: true };
+  const state = { time: 13 / 30, playing: false, changed: true };
   expect(sent).toEqual([
     { ...state, duration: 2, rate: 1, loop: true },
     { ...state, duration: 2, rate: 2, loop: true },
@@ -112,6 +112,28 @@ it("reports state changes with the last presented time, and nothing while hidden
       changed: true,
     },
   ]);
+});
+
+it("reports the presented frame's start, from inside it or to the microsecond", () => {
+  const video = lead();
+  sent.length = 0;
+  // Firefox: the position a paused seek presented the frame for.
+  video.dispatchEvent(new Event("seeking"));
+  video.present(0, 12.5 / 30);
+  // Chromium: the frame's own start, to the microsecond.
+  video.dispatchEvent(new Event("seeking"));
+  video.present(10, 0.333333);
+  expect(sent.map(({ time }) => time)).toEqual([12 / 30, 10 / 30]);
+});
+
+it("reports a paused video's frame by its position, not the time presented", () => {
+  const video = lead();
+  playback.state.set({ paused: true });
+  sent.length = 0;
+  // WebKit: a paused seek's frame presented two frames past its position.
+  video.dispatchEvent(new Event("seeking"));
+  video.present(0, 8.5 / 30, 6.5 / 30);
+  expect(sent.map(({ time }) => time)).toEqual([6 / 30]);
 });
 
 it("follows a new leader and stops when stopped", () => {

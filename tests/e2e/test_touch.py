@@ -13,19 +13,29 @@ from playwright.sync_api import Page, expect
 
 import leika
 
-from .utils import Point, box, center, drag, find_gui_input, open_leika, slow_transitions
+from .utils import (
+    Point,
+    box,
+    center,
+    drag,
+    find_gui_input,
+    open_leika,
+    shortcut,
+    slow_transitions,
+    touch_session,
+)
 
 TOOLTIP = '[data-slot="tooltip-content"][data-open]'
 LONG_LABEL = "Shadows from every light source in the scene"
 
 
 class Finger:
-    """One finger on a touch screen, through CDP: Playwright's touchscreen
-    only taps. Each move waits a frame, as a real finger's would."""
+    """One finger on a touch screen. Each move waits a frame, as a real
+    finger's would."""
 
     def __init__(self, page: Page) -> None:
         self.page = page
-        self.cdp = page.context.new_cdp_session(page)
+        self.cdp = touch_session(page)
 
     def _send(self, kind: str, point: Point | None = None) -> None:
         points = [] if point is None else [{"x": point[0], "y": point[1]}]
@@ -188,7 +198,7 @@ def test_a_long_press_on_an_icon_button_shows_its_hint_without_pressing_it(
     expect(gear).to_have_attribute("aria-expanded", "false")
 
     finger.hold(center(zoom))
-    expect(tooltip).to_have_text("Zoom (Ctrl+E)")
+    expect(tooltip).to_have_text(f"Zoom ({shortcut(phone, 'E')})")
     finger.up()
     phone.wait_for_timeout(300)
     expect(zoom).to_have_attribute("aria-pressed", "false")

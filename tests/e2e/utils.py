@@ -4,7 +4,8 @@ import socket
 import time
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page, expect
+import pytest
+from playwright.sync_api import CDPSession, Locator, Page, expect
 
 CLIP = Path(__file__).parent / "assets" / "video.mp4"
 READY = '[data-viewport-workspace][aria-busy="false"]'
@@ -12,6 +13,11 @@ VIDEOS = "[...document.querySelectorAll('video')]"
 # Leika's mark, which leads the panel header, shows the connection in its
 # look and name, and opens the connection popout.
 MARK = "[data-leika-connection-trigger]"
+# Playwright's WebKit plays media through GStreamer, which gives a paused
+# video it seeked only its current frame (HAVE_CURRENT_DATA), however long it
+# waits. A clock that waits for its videos to have data to play on before
+# playing them never starts there.
+GSTREAMER_PAUSED_SEEK = "Playwright's WebKit buffers no further data for a paused, seeked video"
 # An init script: a WebSocket that never opens, so the page shows only what
 # it was served.
 NO_SOCKET = """window.WebSocket = class {
@@ -27,6 +33,13 @@ def mark_name(status: str) -> str:
     return f"{status}; connection details"
 
 
+def shortcut(page: Page, key: str) -> str:
+    """How the shell writes Cmd/Ctrl+`key`: as a Mac's where the browser says
+    it runs on one, as Playwright's WebKit does on any system."""
+    mac = page.evaluate("/Mac|iPhone|iPad|iPod/.test(navigator.userAgent)")
+    return f"⌘{key}" if mac else f"Ctrl+{key}"
+
+
 def find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -40,12 +53,34 @@ def open_leika(page: Page, url: str) -> Page:
     return page
 
 
+def serve_scene(page: Page, url: str) -> str:
+    """Answer `page`'s requests for `url` with a page a frame may hold, a
+    stand-in for a Viser scene whose window can carry a marker, and return
+    `url`. Leika's own pages refuse to be framed, and Firefox runs no script
+    in a refused frame, so evaluating there never returns."""
+    page.route(
+        url,
+        lambda route: route.fulfill(
+            content_type="text/html", body="<!doctype html><title>Scene</title>"
+        ),
+    )
+    return url
+
+
 def wait_until(predicate, timeout: float = 2.0) -> None:
     """Poll a Python-side predicate until it holds, then assert that it does."""
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert predicate()
+
+
+def focus_from_keyboard(locator: Locator) -> None:
+    """Focus `locator` as keyboard focus, which shows its ring: every browser
+    takes a script's focus for the keyboard's once a key last moved focus,
+    and only Chromium after any key press."""
+    locator.page.keyboard.press("Tab")
+    locator.focus()
 
 
 def wait_for_scheme(page: Page, scheme: str) -> None:
@@ -198,10 +233,19 @@ def drag(
         page.mouse.up()
 
 
+def touch_session(page: Page) -> CDPSession:
+    """A CDP session to touch `page` through, for a finger that holds or
+    moves: Playwright's touchscreen only taps. Only Chromium speaks CDP, so
+    elsewhere the test skips."""
+    browser = page.context.browser
+    if browser is None or browser.browser_type.name != "chromium":
+        pytest.skip("holds or drags a finger through CDP touch emulation, only in Chromium")
+    return page.context.new_cdp_session(page)
+
+
 def touch_drag(page: Page, start: Point, end: Point, steps: int = 8) -> None:
-    """Drag one finger from `start` to `end`, a frame per step, through CDP:
-    Playwright's touchscreen only taps."""
-    cdp = page.context.new_cdp_session(page)
+    """Drag one finger from `start` to `end`, a frame per step."""
+    cdp = touch_session(page)
     try:
         cdp.send(
             "Input.dispatchTouchEvent",

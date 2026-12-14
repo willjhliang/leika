@@ -153,7 +153,9 @@ def test_core_controls_render_and_update(gui, leika_page):
 
 def test_corners_are_squircles_and_circles_stay_round(gui, leika_page):
     """Every rounded corner is a squircle, so a pill is a continuous capsule,
-    at radii scaled to keep a round corner's softness; a circle stays one."""
+    at radii scaled to keep a round corner's softness; a circle stays one.
+    A browser without `corner-shape` draws round corners at the radii as
+    written."""
     page = leika_page
     gui.add_text("Name", "Leika")
     gui.add_button("Run")
@@ -169,6 +171,13 @@ def test_corners_are_squircles_and_circles_stay_round(gui, leika_page):
 
     squircle, round_ = "superellipse(2)", "superellipse(1)"
     expect(page.get_by_role("button", name="Run")).to_be_visible(timeout=15_000)
+    scale = page.evaluate(
+        "getComputedStyle(document.documentElement).getPropertyValue('--leika-corner-scale')"
+    )
+    if not page.evaluate("CSS.supports('corner-shape', 'squircle')"):
+        assert float(scale) == 1, scale
+        return
+    assert float(scale) > 1, scale
     for rounded in (
         page.locator('[data-testid="control-panel"]'),
         page.locator("[data-leika-section-trigger]"),
@@ -183,11 +192,6 @@ def test_corners_are_squircles_and_circles_stay_round(gui, leika_page):
         page.locator('[data-slot="radio-group-item"]').first,
     ):
         assert shape(circle) == round_, circle
-    assert page.evaluate("CSS.supports('corner-shape', 'squircle')")
-    scale = page.evaluate(
-        "getComputedStyle(document.documentElement).getPropertyValue('--leika-corner-scale')"
-    )
-    assert float(scale) > 1, scale
 
 
 def test_button_and_upload_hints_and_a_multi_part_upload(gui, leika_page):
@@ -836,16 +840,14 @@ def test_a_held_enter_presses_a_button_once(gui, leika_page):
     plain.on_click(lambda event: clicks.__setitem__("Plain", clicks["Plain"] + 1))
     jog.on_click(lambda event: clicks.__setitem__("Jog", clicks["Jog"] + 1))
     jog.on_hold(lambda event: holds.append(time.monotonic()), callback_hz=20)
-    cdp = leika_page.context.new_cdp_session(leika_page)
-    enter = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
 
     def hold_enter(target: Locator) -> None:
         target.focus()
-        cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", **enter})
-        for _ in range(12):
+        # Each press of a key already down is a repeat, as a held key sends.
+        for _ in range(13):
+            leika_page.keyboard.down("Enter")
             leika_page.wait_for_timeout(30)
-            cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "autoRepeat": True, **enter})
-        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", **enter})
+        leika_page.keyboard.up("Enter")
         leika_page.wait_for_timeout(300)
 
     for name in ("Plain", "Jog"):
@@ -1767,7 +1769,7 @@ def test_a_rows_icon_buttons_say_what_they_do_in_the_shared_tooltip(gui, leika_p
     find_gui_row(page, "Tint").locator("[data-leika-color-trigger]").click()
     popover = page.locator("[data-leika-color-popover]:visible")
     # The eyedropper, or the system picker laid over it where there is none.
-    popover.locator("[data-leika-color-eyedropper]").hover()
+    popover.locator('[data-leika-color-eyedropper], input[type="color"]').last.hover()
     expect(tooltip).to_have_text(re.compile(r"^Pick a color (from the screen|with the system)"))
     expect(popover.locator("[title]")).to_have_count(0)
 

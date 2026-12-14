@@ -18,11 +18,13 @@ from .utils import (
     CLIP,
     MARK,
     READY,
+    VIDEOS,
     box,
     find_gui_input,
     find_gui_row,
     mark_name,
     open_leika,
+    serve_scene,
     set_visibility,
     wait_until,
 )
@@ -295,13 +297,15 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
         CLIP, pane_id="video", title="Task", sync_group=group, fps=10
     )
     removed = server.panes.add_video(CLIP, pane_id="removed", sync_group=group, fps=10)
-    scene = server.panes.add_viser(server.url + "/missing-scene", pane_id="scene")
+    scene = server.panes.add_viser(serve_scene(page, server.url + "/scene"), pane_id="scene")
     slider = server.gui.add_slider("Gain", 0.5, min=0.0, max=1.0, step=0.1)
     page.add_init_script(RECORD_SOCKETS)
     open_leika(page, server.url)
     video = page.locator('[data-viewport-pane="video"] video')
     expect(video).to_have_count(1)
-    page.wait_for_function('document.querySelector("video")?.readyState >= 3')
+    # Pausing the element reaches its clock only once the clock has started
+    # it: a group starts once every member has loaded.
+    page.wait_for_function(f"{VIDEOS}.every(v => !v.paused)")
     video.evaluate("""v => {
         window.keptVideo = v; v.pause(); v.currentTime = .8; v.playbackRate = 1.5;
         window.keptFrame = document.querySelector('iframe');

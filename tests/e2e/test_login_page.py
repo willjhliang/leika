@@ -96,8 +96,10 @@ def test_the_page_carries_its_fonts_and_tints_the_browser_chrome(protected, page
     page.goto(protected.url)
     page.evaluate("() => document.fonts.ready")
     assert requests == [page.url]
+    # Firefox quotes a family's name, as written in its `@font-face` rule.
     families = page.evaluate(
-        "() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family)"
+        """() => [...document.fonts].filter(f => f.status === 'loaded')
+            .map(f => f.family.replace(/^"(.*)"$/, '$1'))"""
     )
     assert sorted(families) == ["Almarai", "Geist Variable"]
     background = page.evaluate(

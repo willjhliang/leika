@@ -19,8 +19,16 @@ class Media extends EventTarget {
   }
   set currentTime(value: number) {
     this.time = value;
+    if (this.ended) [this.ended, this.readyState] = [false, 4];
     this.seeking = true;
     this.dispatchEvent(new Event("seeking"));
+  }
+  /** Playback reaching the end pauses the media, which then has its last
+   * frame and no data past it (HAVE_CURRENT_DATA), as the HTML spec says. */
+  end() {
+    [this.ended, this.paused, this.readyState] = [true, true, 2];
+    this.dispatchEvent(new Event("pause"));
+    this.dispatchEvent(new Event("ended"));
   }
   finishSeek() {
     this.seeking = false;
@@ -69,8 +77,10 @@ afterEach(() => {
 async function frames(...seconds: number[]) {
   for (const elapsed of seconds) {
     clock += elapsed * 1000;
-    for (const v of videos.filter((v) => !v.paused))
+    for (const v of videos.filter((v) => !v.paused)) {
       v.time = Math.min(v.duration, v.time + elapsed * v.playbackRate);
+      if (v.time === v.duration) v.end();
+    }
     const callback = frame;
     frame = null;
     callback?.(clock);
@@ -193,11 +203,12 @@ it("lets the common clock finish when a decoder ends slightly early", async () =
   video.duration = 2;
   playback.toggleLoop();
   await frames(0, 0, 1.99);
-  video.ended = true;
-  video.paused = true;
+  video.time = 2;
+  video.end();
   const play = vi.spyOn(video, "play");
   await frames(0);
   expect(play).not.toHaveBeenCalled();
+  expect(video.currentTime).toBe(2);
   await frames(0.02);
   expect(playback.state.get()).toMatchObject({ time: 2, paused: true });
 });

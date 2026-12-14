@@ -20,6 +20,7 @@ from .utils import (
     READY,
     assert_dialog_on_top,
     find_free_port,
+    focus_from_keyboard,
     open_leika,
     record_frames,
     recorded_frames,
@@ -147,10 +148,12 @@ def test_each_kind_opens_in_its_viewer(gui, leika_page, tmp_path):
         heading = dialog.get_by_role("heading", name="Heading")
         expect(heading).to_be_visible()
         expect(dialog.locator("strong")).to_have_text("bold")
-        # Headings balance their lines; prose avoids a lone last word.
+        # Headings balance their lines; prose avoids a lone last word where
+        # the browser can.
         wrap = "el => getComputedStyle(el).textWrapStyle"
         assert heading.evaluate(wrap) == "balance"
-        assert dialog.locator(".typeset p").evaluate(wrap) == "pretty"
+        pretty = leika_page.evaluate("CSS.supports('text-wrap-style', 'pretty')")
+        assert dialog.locator(".typeset p").evaluate(wrap) == ("pretty" if pretty else "auto")
 
     def pdf() -> None:
         expect(dialog.locator("object")).to_have_attribute("aria-label", "paper.pdf")
@@ -881,6 +884,12 @@ def test_streamed_blocks_extend_the_reader_and_keep_its_scroll_anchor(
             expect(middle).to_have_count(1)
             expect(end).to_have_count(0)
             middle.scroll_into_view_if_needed()
+            # The blocks a jump brings into view render a frame later, at
+            # their full size, which only Chromium's scroll anchoring makes up
+            # for; the reader's place is where the view settles.
+            leika_page.evaluate(
+                "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+            )
             middle.evaluate(
                 "node => { window.streamAnchor = node;"
                 " window.streamAnchorTop = node.getBoundingClientRect().top; }"
@@ -1224,7 +1233,9 @@ def test_the_title_row_keeps_the_controls_together_in_reading_order(gui, leika_p
     assert gaps == {4}, gaps
     assert len({round(control["top"]) for control in controls}) == 1
 
-    # Focus starts on the popup itself; Tab then walks the row left to right.
+    # Focus starts on the popup itself, once it has opened, which WebKit
+    # takes a few frames longer to reach; Tab then walks the row left to right.
+    expect(dialog).to_be_focused()
     reached = []
     for _ in labels:
         leika_page.keyboard.press("Tab")
@@ -1283,12 +1294,23 @@ def test_a_wide_table_or_code_block_shows_its_scrollbar(gui, leika_page):
     code = "```\n" + "a_long_line_of_code_" * 40 + "\n```\n"
     gui.add_preview_button("Show wide", f"# Wide\n\n{table}\n{code}".encode(), filename="wide.md")
     dialog = _press(leika_page, "Show wide")
-    # Headless Chromium draws no scrollbars, so the style is what is checked.
+    # Headless browsers draw no scrollbars, so the style is what is checked,
+    # as this browser computes a thin one: Playwright's Firefox hides them all.
+    thin = leika_page.evaluate(
+        """() => {
+          const probe = document.body.appendChild(document.createElement("div"));
+          probe.style.scrollbarWidth = "thin";
+          const width = getComputedStyle(probe).scrollbarWidth;
+          probe.remove();
+          return width;
+        }"""
+    )
     for scroller in (dialog.locator(".typeset-scroll"), dialog.locator(".typeset pre")):
         expect(scroller).to_be_visible()
         assert scroller.evaluate(
-            """el => el.scrollWidth > el.clientWidth
-                 && getComputedStyle(el).scrollbarWidth === "thin" """
+            """(el, thin) => el.scrollWidth > el.clientWidth
+                 && getComputedStyle(el).scrollbarWidth === thin""",
+            thin,
         )
 
 
@@ -1513,8 +1535,7 @@ def test_contents_entries_wrap_and_show_keyboard_focus(gui, leika_page):
     assert contents.evaluate("el => el.scrollWidth <= el.clientWidth")
 
     entry = contents.get_by_role("link", name="Report")
-    page.keyboard.press("Shift")
-    entry.focus()
+    focus_from_keyboard(entry)
     ring = entry.evaluate(
         """el => {
           const style = getComputedStyle(el);

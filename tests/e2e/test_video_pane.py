@@ -1,7 +1,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, VIDEOS, box, open_leika, wait_for_scheme
+from .utils import CLIP, GSTREAMER_PAUSED_SEEK, VIDEOS, box, open_leika, wait_for_scheme
 
 
 def wait_for_video(page, condition: str) -> None:
@@ -14,6 +14,7 @@ def test_video_live_replay_seek_player_identity_and_visibility(leika_page, leika
     expect(video).to_have_count(1)
     wait_for_video(leika_page, "v.currentTime > .1")
     video.evaluate("v => { window.originalVideo = v; v.pause(); v.currentTime = .8; }")
+    wait_for_video(leika_page, "v.paused && !v.seeking && Math.abs(v.currentTime - .8) < .1")
     pane.title = "Renamed task"
     pane.update(CLIP)
     expect(video).to_have_attribute("aria-label", "Renamed task")
@@ -29,20 +30,26 @@ def test_video_live_replay_seek_player_identity_and_visibility(leika_page, leika
     finally:
         other.close()
 
-    # A manual pause survives hiding the pane; a playing video resumes.
+    # A manual pause survives hiding the pane.
     pane.visible = False
     expect(video).not_to_be_visible()
     pane.visible = True
     expect(video).to_be_visible()
     leika_page.wait_for_timeout(300)
     assert video.evaluate("v => v === window.originalVideo && v.paused")
-    video.evaluate("v => v.play()")
+    pane.remove()
+    expect(video).to_have_count(0)
+
+
+def test_a_playing_video_resumes_when_its_pane_shows_again(leika_page, leika_server, browser_name):
+    if browser_name == "webkit":
+        pytest.skip(GSTREAMER_PAUSED_SEEK)
+    pane = leika_server.panes.add_video(CLIP, pane_id="video", title="Task")
+    wait_for_video(leika_page, "v.currentTime > .1")
     pane.visible = False
     wait_for_video(leika_page, "v.paused")
     pane.visible = True
     wait_for_video(leika_page, "!v.paused")
-    pane.remove()
-    expect(video).to_have_count(0)
 
 
 def test_grid_players_are_independent_and_controls_optional(leika_page, leika_server):
@@ -145,6 +152,14 @@ def test_video_compact_controls(leika_page, leika_server):
     expect(loop).to_have_attribute("aria-pressed", "true")
     loop.click()
 
+
+def test_an_ended_video_plays_again_from_its_start(leika_page, leika_server, browser_name):
+    if browser_name == "webkit":
+        pytest.skip(GSTREAMER_PAUSED_SEEK)
+    page = leika_page
+    leika_server.panes.add_video(CLIP, title="Task", autoplay=False, loop=False, fps=10)
+    video = page.locator("video")
+    wait_for_video(page, "v.readyState >= 2")
     # Finish seeking before a native play request; seeks may pause the decoder.
     video.evaluate("""async v => {
         v.currentTime = v.duration - .1;
@@ -152,7 +167,7 @@ def test_video_compact_controls(leika_page, leika_server):
         await v.play();
     }""")
     wait_for_video(page, "v.ended")
-    play = page.get_by_role("button", name="Play Renamed", exact=True)
+    play = page.get_by_role("button", name="Play Task", exact=True)
     play.focus()
     play.press("Space")
     wait_for_video(page, "!v.paused && !v.ended")

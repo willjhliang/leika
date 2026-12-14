@@ -6,7 +6,16 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, center, drag, expand_docked_panel, find_gui_row, open_leika, wait_until
+from .utils import (
+    box,
+    center,
+    drag,
+    expand_docked_panel,
+    find_gui_row,
+    open_leika,
+    serve_scene,
+    wait_until,
+)
 
 
 def pane(page: Page, pane_id: str, part: str = "") -> Locator:
@@ -213,8 +222,11 @@ def test_a_dragged_handle_stays_where_the_pointer_took_it(leika_server, leika_pa
         start = box(handle)
         x, y = start["x"] + start["width"] * grab, start["y"] + start["height"] * 0.3
         # The press, up to and past the 4px that make it a drag, across the
-        # panes, then to the window's left and right edges.
-        moves = [(0, 0), (1, 0), (2, 1), (3, 2), (4, 3), (5, 3), (8, 6), (200, 150)]
+        # panes toward the window's middle, then to the window's left and
+        # right edges. The pointer stays in the window: a move a test sends
+        # past it reaches Firefox at the wrong place.
+        across = 200 if x < width / 2 else -200
+        moves = [(0, 0), (1, 0), (2, 1), (3, 2), (4, 3), (5, 3), (8, 6), (across, 150)]
         moves += [(2 - x, 300), (width - 2 - x, 200)]
         page.mouse.move(x, y)
         page.mouse.down()
@@ -442,13 +454,15 @@ def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
         expect(zoomed).to_have_count(zoomed_count)
         assert focus() == ["first", False]
 
-    # Shift plus an arrow swaps the clicked pane and shows where focus is.
+    # Shift plus an arrow swaps the clicked pane, which keeps focus. Whether
+    # a click's focus shows its ring once keys follow is the browser's call:
+    # Chromium's does, Firefox's and Safari's do not.
     handle.click()
     page.keyboard.press("Shift+ArrowRight")
     expect(page.locator("[data-viewport-workspace] > [aria-live]")).to_have_text(
         "Swapped First with Second."
     )
-    assert focus() == ["first", True]
+    assert focus()[0] == "first"
     page.keyboard.press("Tab")
     assert focus() == ["first", True]
     assert page.evaluate("document.activeElement.hasAttribute('data-viewport-pane-zoom')")
@@ -499,8 +513,7 @@ def test_plotly_and_viser_renderers_survive_updates_and_zoom(leika_server, leika
     row = leika_server.panes.add_row()
     title = "A plot title long enough to reach the mode bar"
     plotly = row.add_plotly(go.Figure(go.Scatter(y=[1, 2, 1])), pane_id="plot", title=title)
-    # Hermetic: a same-origin Viser target, whose window can carry a marker.
-    row.add_viser(leika_server.url, pane_id="scene", title="Scene")
+    row.add_viser(serve_scene(page, leika_server.url + "/scene"), pane_id="scene", title="Scene")
     row.add_pane(pane_id="other", title="Other")
     plot = pane(page, "plot").locator(".js-plotly-plot")
     expect(plot).to_be_visible(timeout=10_000)

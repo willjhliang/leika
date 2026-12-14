@@ -10,15 +10,17 @@ from playwright.sync_api import Route, expect
 
 import leika
 
-from .utils import find_free_port, wait_until
+from .utils import find_free_port, serve_scene, wait_until
 
 
 def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
-    # The pane points at the Leika server itself, so no viser is needed.
+    # The pane points at a stand-in scene, so no viser is needed.
+    scene = "http://scene.test"
+    serve_scene(leika_page, scene + "/")
     with leika_page.expect_request(
         lambda request: request.is_navigation_request() and request.frame.parent_frame is not None
     ) as navigation:
-        handle = leika_server.panes.add_viser(leika_server.url, pane_id="viser", title="Scene")
+        handle = leika_server.panes.add_viser(scene, pane_id="viser", title="Scene")
     assert navigation.value.header_value("referer") is None
     pane = leika_page.locator('[data-viewport-pane="viser"]')
     expect(pane).to_be_visible()
@@ -26,9 +28,8 @@ def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
     iframe = leika_page.locator('[data-viewport-pane-content="viser"] iframe')
     expect(iframe).to_have_count(1)
     # The origin gains a trailing slash, and the light theme adds no darkMode.
-    expect(iframe).to_have_attribute("src", f"{leika_server.url}/")
-    # Leika refuses to be framed, so the iframe holds an error document to
-    # mark without a renderer; hiding the pane keeps that document.
+    expect(iframe).to_have_attribute("src", f"{scene}/")
+    # Hiding the pane keeps the frame's document.
     frame = navigation.value.frame
     frame.wait_for_load_state()
     frame.evaluate("window.sceneMarker = document")

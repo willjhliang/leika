@@ -25,6 +25,7 @@ from .utils import (
     find_gui_row,
     open_leika,
     peek_docked_panel,
+    shortcut,
     wait_until,
 )
 
@@ -803,18 +804,18 @@ def test_the_shells_icon_buttons_say_what_they_do_in_its_tooltip(leika_server, p
     zoom = page.locator('[data-viewport-pane-zoom="image"]')
     for selector, hint in (
         (MARK, "Connected"),
-        ("[data-leika-command-palette-trigger]", "Command palette (Ctrl+K)"),
+        ("[data-leika-command-palette-trigger]", f"Command palette ({shortcut(page, 'K')})"),
         ("[data-leika-settings-trigger]", "Settings"),
     ):
         panel(page).locator(selector).hover()
         expect(tooltip).to_have_text(hint)
     zoom.hover()
-    expect(tooltip).to_have_text("Zoom (Ctrl+E)")
+    expect(tooltip).to_have_text(f"Zoom ({shortcut(page, 'E')})")
     zoom.click()
     expect(zoom).to_have_attribute("aria-pressed", "true")
     page.mouse.move(*CANVAS)
     zoom.hover()
-    expect(tooltip).to_have_text("Restore layout (Ctrl+E)")
+    expect(tooltip).to_have_text(f"Restore layout ({shortcut(page, 'E')})")
     titled = "[data-leika-panel-header] [title], [data-viewport-pane-zoom][title]"
     expect(page.locator(titled)).to_have_count(0)
 
@@ -830,8 +831,10 @@ def test_the_shells_icon_buttons_say_what_they_do_in_its_tooltip(leika_server, p
     panel(page).locator("[data-leika-panel-drag-space]").press("Enter")
     expect(reveal_button(page)).to_be_focused()
     expect(tooltip).to_have_count(0)
-    page.keyboard.press("Shift+Tab")
+    # It leads the page's focus order, where a Shift+Tab has no stop in the
+    # page to go back to, so focus goes on and comes back.
     page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
     expect(reveal_button(page)).to_be_focused()
     expect(tooltip).to_have_text("Expand controls")
     expect(reveal_button(page)).not_to_have_attribute("title", re.compile(""))
@@ -1056,7 +1059,12 @@ def test_a_collapsed_floating_panel_autohides_until_its_mark_or_a_header_popup_n
                 page.keyboard.press("Escape")
                 expect(content).to_be_hidden()
                 expect(trigger).to_be_focused()
-                expect(card).not_to_have_css("background-color", CLEAR)
+                # Whether focus a key returns to a clicked trigger is keyboard
+                # focus is the browser's call; the card stays where it is.
+                if trigger.evaluate("el => el.matches(':focus-visible')"):
+                    expect(card).not_to_have_css("background-color", CLEAR)
+                else:
+                    expect(card).to_have_css("background-color", CLEAR)
             else:
                 trigger.click()
                 expect(content).to_be_hidden()
