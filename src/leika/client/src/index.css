@@ -130,12 +130,14 @@
      behind them. Every surface that holds GUI sets it (`panel-surface-*`);
      elsewhere it is the window chrome. */
   --leika-panel-surface: var(--background);
-  /* The shell's own radii, apart from the controls' `--radius`. Compact
-     squares panes but not the panel, whose corners menus, dialogs and toasts
-     share (`FLOATING_SURFACE` in `components/ui/popup.ts`). The hairline is
-     translucent so it reads on either surface. */
-  --leika-pane-radius: calc(10px * var(--leika-corner-scale));
-  --leika-panel-radius: calc(0.7rem * var(--leika-corner-scale));
+  /* The shell's own radius, apart from the controls' `--radius`: panes and
+     the panel share it, so a panel docked or peeking at the panes' inset
+     meets their corners, and menus, dialogs and toasts take the panel's
+     (`FLOATING_SURFACE` in `components/ui/popup.ts`). Compact squares panes
+     but not the panel. The hairline is translucent so it reads on either
+     surface. */
+  --leika-panel-radius: calc(8px * var(--leika-corner-scale));
+  --leika-pane-radius: var(--leika-panel-radius);
   --leika-pane-gap: 8px;
   /* The height of the shell's pills and round buttons, in the panel header
      and on panes; Compact shortens it. */

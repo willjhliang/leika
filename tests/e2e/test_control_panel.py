@@ -496,7 +496,8 @@ def test_a_collapsed_docked_panel_peeks_from_either_edge_and_docks_where_it_peek
     leika_server, page
 ):
     """Collapsed, a docked panel peeks from whichever edge the pointer rests
-    at, and a header click on the peek docks it on that side. Going, it takes
+    at, covering the corners of the pane beneath, and a header click on the
+    peek docks it on that side. Going, it takes
     no pointer, even while it fades. Controls in an edge's band, such as the
     edge pane's title, keep the rest for themselves."""
     leika_server.panes.add_image(np.zeros((8, 8, 3), np.uint8), pane_id="image", title="Image")
@@ -522,6 +523,14 @@ def test_a_collapsed_docked_panel_peeks_from_either_edge_and_docks_where_it_peek
     assert (VIEWPORT_W - card["x"] - card["width"], card["y"]) == pytest.approx(
         (DOCKED_INSET, DOCKED_INSET), abs=0.5
     )
+    # It covers the corners of the pane under it: the same inset and radius.
+    image = page.locator('[data-viewport-pane="image"]')
+    under = box(image)
+    assert (under["x"] + under["width"], under["y"]) == pytest.approx(
+        (card["x"] + card["width"], card["y"]), abs=0.5
+    )
+    radius = "element => getComputedStyle(element).borderTopRightRadius"
+    assert panel(page).evaluate(radius) == image.evaluate(radius)
     expand_docked_panel(page, "right")
     assert box(panel(page)) == pytest.approx(card, abs=0.5)
     assert box(panel(page))["width"] == pytest.approx(width, abs=0.5)

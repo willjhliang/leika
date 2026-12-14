@@ -170,7 +170,7 @@ _LOGIN_PAGE = (
         --ring: oklch(0.556 0 0);
         --leika-corner-scale: 1;
         --radius: calc(0.375rem * var(--leika-corner-scale));
-        --leika-panel-radius: calc(0.7rem * var(--leika-corner-scale));
+        --leika-panel-radius: calc(8px * var(--leika-corner-scale));
         --leika-field: #ffffff;
         --leika-field-edge: 11%;
         --leika-field-edge-hover: 20%;

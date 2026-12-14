@@ -142,8 +142,10 @@ steps. The panel has 12px margins, and a floating panel starts 16px from the
 canvas's edges; folder outlines and popouts set their rows 8px in; rows, a
 label and its controls, and the header's controls are 8px apart, except the
 page's name, 4px from the mark's round button; a row's buttons and toggles,
-and a send or reset button beside its field, 4px. Inside a control, shadcn's
-own insets stay.
+and a send or reset button beside its field, 4px. Panes, the panel, menus,
+dialogs and toasts share one 8px corner radius, so a docked or peeking panel
+meets the panes' corners, and a menu's items take it less their 4px inset.
+Inside a control, shadcn's own insets and radius stay.
 
 `src/leika/client/components.json` pins the preset, the neutral base color and
 Lucide. The components in `src/leika/client/src/components/ui` are generated,

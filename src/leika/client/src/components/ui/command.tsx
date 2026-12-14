@@ -53,7 +53,7 @@ export function CommandInput({
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
     <div data-slot="command-input-wrapper" className="p-1">
-      <InputGroup className="h-8! rounded-[calc(var(--leika-panel-radius)-var(--spacing)*2)] border-transparent bg-(--leika-well) hover:border-transparent *:data-[slot=input-group-addon]:pl-2!">
+      <InputGroup className="h-8! rounded-[calc(var(--leika-panel-radius)-var(--spacing))] border-transparent bg-(--leika-well) hover:border-transparent *:data-[slot=input-group-addon]:pl-2!">
         <CommandPrimitive.Input
           data-slot="command-input"
           // 16px on touch screens, where a smaller field zooms the page.
@@ -106,7 +106,7 @@ export function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex cursor-default items-center gap-2 rounded-[calc(var(--leika-panel-radius)-var(--spacing)*2)] px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-selected:*:[svg]:text-foreground",
+        "group/command-item relative flex cursor-default items-center gap-2 rounded-[calc(var(--leika-panel-radius)-var(--spacing))] px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-selected:*:[svg]:text-foreground",
         className,
       )}
       {...props}
