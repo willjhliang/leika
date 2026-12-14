@@ -3,7 +3,15 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from .utils import CLIP, GSTREAMER_PAUSED_SEEK, VIDEOS, box, expand_docked_panel, open_leika
+from .utils import (
+    CLIP,
+    GSTREAMER_PAUSED_SEEK,
+    VIDEOS,
+    box,
+    expand_docked_panel,
+    open_leika,
+    wait_until,
+)
 
 
 def at_frame(frame: int) -> str:
@@ -247,11 +255,16 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(
     controls.on_timeline(events.append)
     page = leika_page
     wait_for_videos(page, 2, "v.currentTime > .5")
+
     # Frames from once the duration is known: WebKit's media can play before
-    # it has one, and its arrival is a change.
-    playing = [e for e in events if e.playing and e.time > 0 and e.duration > 0]
+    # it has one, and its arrival is a change. A loaded browser presents fewer.
+    def presented():
+        return [e for e in events if e.playing and e.time > 0 and e.duration > 0]
+
+    wait_until(lambda: len(presented()) > 5, timeout=5)
+    playing = presented()
     assert len({e.client_id for e in events}) == 1
-    assert len(playing) > 5 and all(e.duration == 2 and e.rate == 1 for e in playing)
+    assert all(e.duration == 2 and e.rate == 1 for e in playing)
     assert all(b.time > a.time or b.time < 0.2 for a, b in zip(playing, playing[1:]))
     # Presented frames sit on the 30 fps grid; playback's own frames are not changes.
     assert all(abs(e.time * 30 - round(e.time * 30)) < 0.01 for e in playing)

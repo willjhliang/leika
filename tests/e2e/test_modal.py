@@ -170,6 +170,17 @@ def test_a_server_modal_focuses_its_first_field_unless_the_screen_is_touch(
     leika_page.keyboard.press("Escape")
     wait_until(lambda: rename._impl.removed, timeout=5.0)
 
+    # Over a link the field can arrive after the modal opened, which takes
+    # focus all the same.
+    late = leika_server.gui.add_modal("Rename later")
+    window = leika_page.get_by_role("dialog", name="Rename later")
+    expect(window.get_by_role("button", name="Close")).to_be_focused()
+    with late:
+        leika_server.gui.add_text("Name", "")
+    expect(window.get_by_role("textbox", name="Name")).to_be_focused()
+    leika_page.keyboard.press("Escape")
+    wait_until(lambda: late._impl.removed, timeout=5.0)
+
     # On a touch screen that would raise the keyboard over the modal.
     context = leika_page.context.browser.new_context(
         viewport={"width": 390, "height": 700}, has_touch=True, is_mobile=True

@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import CDPSession, Locator, Page, expect
+from playwright.sync_api import CDPSession, ElementHandle, Locator, Page, expect
 
 CLIP = Path(__file__).parent / "assets" / "video.mp4"
 READY = '[data-viewport-workspace][aria-busy="false"]'
@@ -106,9 +106,10 @@ def set_visibility(page: Page, visibility: str) -> None:
     )
 
 
-def slow_transitions(page: Page, selector: str, duration: str = "3s") -> None:
-    """Slow every transition and animation on `selector` to `duration`."""
-    page.add_style_tag(
+def slow_transitions(page: Page, selector: str, duration: str = "3s") -> ElementHandle:
+    """Slow every transition and animation on `selector` to `duration`, until
+    the returned style element is removed."""
+    return page.add_style_tag(
         content=f"{selector} {{ transition-duration: {duration} !important;"
         f" animation-duration: {duration} !important; }}"
     )
@@ -231,6 +232,13 @@ def drag(
     finally:
         # A stuck press would leak into the next gesture.
         page.mouse.up()
+
+
+def require_webgl(page: Page) -> None:
+    """Skip the test where the browser has no WebGL, which Viser draws its
+    scene with: headless Firefox has none."""
+    if not page.evaluate("() => !!document.createElement('canvas').getContext('webgl')"):
+        pytest.skip("draws a Viser scene, which needs WebGL, which this browser lacks")
 
 
 def touch_session(page: Page) -> CDPSession:

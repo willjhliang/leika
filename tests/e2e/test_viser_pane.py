@@ -10,7 +10,7 @@ from playwright.sync_api import Route, expect
 
 import leika
 
-from .utils import find_free_port, serve_scene, wait_until
+from .utils import find_free_port, require_webgl, serve_scene, wait_until
 
 
 def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
@@ -72,6 +72,7 @@ def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
 
 
 def test_password_protects_native_viser_embedding(page):
+    require_webgl(page)
     import viser
 
     scene = viser.ViserServer(host="127.0.0.1", port=find_free_port())
@@ -100,6 +101,7 @@ def test_password_protects_native_viser_embedding(page):
 
 
 def test_eight_live_scenes_update_from_leika_and_reconnect(page):
+    require_webgl(page)
     import viser
 
     sockets = []

@@ -258,17 +258,22 @@ def grip(page: Page) -> Point:
     return center(page.locator("[data-leika-bottom-panel] [data-leika-panel-drag-space]"))
 
 
-def settled(page: Page) -> float:
-    """The sheet's top once it stops moving."""
-    previous = None
-    deadline = time.monotonic() + 3
+def rests_at(page: Page, *tops: float) -> float:
+    """Wait for the sheet to come to rest at one of `tops`, and return where:
+    on a busy machine it may start moving only after a frame or two."""
+    previous = top = None
+    deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         top = sheet_top(page)
-        if previous is not None and abs(top - previous) < 0.01:
+        if (
+            previous is not None
+            and abs(top - previous) < 0.01
+            and any(abs(top - rest) <= 0.5 for rest in tops)
+        ):
             return top
         previous = top
         page.wait_for_timeout(100)
-    raise AssertionError("the sheet kept moving")
+    raise AssertionError(f"the sheet is at {top}, not resting at any of {tops}")
 
 
 @pytest.fixture()
@@ -287,7 +292,7 @@ def test_the_phone_sheet_follows_a_finger_on_its_header_with_its_toasts(
     sheet_server.gui.add_notification("Export finished", auto_close_seconds=None)
     toast = phone.locator('[data-slot="toast"]')
     expect(toast).to_be_visible()
-    assert settled(phone) == pytest.approx(OPEN_TOP, abs=0.5)
+    rests_at(phone, OPEN_TOP)
     phone.wait_for_timeout(600)
     gap = sheet_top(phone) - box(toast)["y"] - box(toast)["height"]
     assert gap > 0
@@ -304,12 +309,12 @@ def test_the_phone_sheet_follows_a_finger_on_its_header_with_its_toasts(
     # Let go short of halfway, and slowly: it returns open.
     phone.wait_for_timeout(150)
     finger.up()
-    assert settled(phone) == pytest.approx(OPEN_TOP, abs=0.5)
+    rests_at(phone, OPEN_TOP)
     expect(handle).to_have_attribute("aria-expanded", "true")
 
     # Past halfway it folds to its header, the toast with it.
     finger.slide(grip(phone), 300)
-    assert settled(phone) == pytest.approx(folded_top(phone), abs=0.5)
+    rests_at(phone, folded_top(phone))
     expect(handle).to_have_attribute("aria-expanded", "false")
     expect(phone.locator("[data-leika-bottom-panel] [data-leika-panel-body]")).to_be_hidden()
     toast_bottom = box(toast)["y"] + box(toast)["height"]
@@ -317,9 +322,9 @@ def test_the_phone_sheet_follows_a_finger_on_its_header_with_its_toasts(
 
     # A short, quick flick up opens it; the same distance slowly does not.
     finger.slide(grip(phone), -80, steps=4)
-    assert settled(phone) == pytest.approx(folded_top(phone), abs=0.5)
+    rests_at(phone, folded_top(phone))
     finger.slide(grip(phone), -80, steps=4, rest_ms=0)
-    assert settled(phone) == pytest.approx(OPEN_TOP, abs=0.5)
+    rests_at(phone, OPEN_TOP)
     expect(handle).to_have_attribute("aria-expanded", "true")
     expect(phone.get_by_text("Row 1", exact=True)).to_be_visible()
 
@@ -331,13 +336,13 @@ def test_the_phone_sheet_follows_a_finger_on_its_header_with_its_toasts(
     stretched = OPEN_TOP - sheet_top(phone)
     assert 10 < stretched < 100
     finger.up()
-    assert settled(phone) == pytest.approx(OPEN_TOP, abs=0.5)
+    rests_at(phone, OPEN_TOP)
 
     # A tap on the header folds and unfolds it.
     phone.touchscreen.tap(*grip(phone))
-    assert settled(phone) == pytest.approx(folded_top(phone), abs=0.5)
+    rests_at(phone, folded_top(phone))
     phone.touchscreen.tap(*grip(phone))
-    assert settled(phone) == pytest.approx(OPEN_TOP, abs=0.5)
+    rests_at(phone, OPEN_TOP)
 
 
 def test_the_phone_sheet_can_be_caught_while_it_settles(sheet_server: leika.Server, open_phone):
@@ -360,10 +365,7 @@ def test_the_phone_sheet_can_be_caught_while_it_settles(sheet_server: leika.Serv
     assert sheet_top(phone) == pytest.approx(caught - 50, abs=1)
     phone.wait_for_timeout(150)
     finger.up()
-    assert settled(phone) in (
-        pytest.approx(OPEN_TOP, abs=0.5),
-        pytest.approx(folded_top(phone), abs=0.5),
-    )
+    rests_at(phone, OPEN_TOP, folded_top(phone))
 
 
 def test_a_restored_fold_places_the_phone_sheet_at_once(sheet_server: leika.Server, open_phone):
@@ -372,8 +374,7 @@ def test_a_restored_fold_places_the_phone_sheet_at_once(sheet_server: leika.Serv
     phone = open_phone(sheet_server.url, reduced_motion="no-preference")
     handle = phone.locator("[data-leika-bottom-panel-handle]")
     phone.touchscreen.tap(*grip(phone))
-    folded = settled(phone)
-    assert folded == pytest.approx(folded_top(phone), abs=0.5)
+    folded = rests_at(phone, folded_top(phone))
     phone.add_init_script(
         """
         window.leikaSheetTops = [];

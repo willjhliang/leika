@@ -13,7 +13,13 @@ def test_video_live_replay_seek_player_identity_and_visibility(leika_page, leika
     video = leika_page.locator("video")
     expect(video).to_have_count(1)
     wait_for_video(leika_page, "v.currentTime > .1")
-    video.evaluate("v => { window.originalVideo = v; v.pause(); v.currentTime = .8; }")
+    video.evaluate("v => { window.originalVideo = v; }")
+    leika_page.get_by_role("button", name="Pause Task", exact=True).click()
+    seek = leika_page.get_by_role("slider", name="Seek Task", exact=True)
+    seek.focus()
+    seek.press("Home")
+    for _ in range(8):
+        seek.press("ArrowRight")
     wait_for_video(leika_page, "v.paused && !v.seeking && Math.abs(v.currentTime - .8) < .1")
     pane.title = "Renamed task"
     pane.update(CLIP)
@@ -63,9 +69,14 @@ def test_grid_players_are_independent_and_controls_optional(leika_page, leika_se
     page.evaluate(f"window.players = {VIDEOS}")
     videos.nth(0).hover()
     page.get_by_role("button", name="Pause First", exact=True).click()
-    videos.nth(0).evaluate("v => { v.currentTime = .5; }")
+    seek = page.get_by_role("slider", name="Seek First", exact=True)
+    seek.focus()
+    seek.press("Home")
+    for _ in range(5):
+        seek.press("ArrowRight")
     page.get_by_role("combobox", name="First playback speed", exact=True).click()
     page.get_by_role("option", name="0.5×", exact=True).click()
+    wait_for_video(page, "v.paused && !v.seeking && Math.abs(v.currentTime - .5) < .1")
     wait_for_video(page, "v.playbackRate === .5")
 
     # Updating one pane leaves both players, and the other one's state, alone.

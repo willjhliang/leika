@@ -143,9 +143,12 @@ def test_a_replaced_socket_cannot_disturb_its_successor(leika_server, page):
             socket.close();
         }"""
     )
-    expect(page.locator(MARK)).to_have_attribute(
-        "aria-label", mark_name("Connected"), timeout=15_000
+    # The mark still reads Connected until the close arrives: wait for its
+    # successor instead.
+    page.wait_for_function(
+        "() => window.connectionTestSockets[1]?.readyState === WebSocket.OPEN", timeout=15_000
     )
+    expect(page.locator(MARK)).to_have_attribute("aria-label", mark_name("Connected"))
     expect(page.locator(READY)).to_be_visible()
     page.evaluate(
         """() => {
@@ -307,11 +310,25 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     # it: a group starts once every member has loaded.
     page.wait_for_function(f"{VIDEOS}.every(v => !v.paused)")
     video.evaluate("""v => {
-        window.keptVideo = v; v.pause(); v.currentTime = .8; v.playbackRate = 1.5;
-        window.keptFrame = document.querySelector('iframe');
+        window.keptVideo = v; window.keptFrame = document.querySelector('iframe');
     }""")
     # A group's panel row is unlabeled; a lone video's bar names its pane.
     subject = "" if grouped else " Task"
+    # The viewer pauses on frame 8 and sets a speed through the controls.
+    page.get_by_role("button", name=f"Pause{subject}", exact=True).click()
+    seek = page.get_by_role("slider", name=f"Seek{subject}", exact=True)
+    seek.focus()
+    seek.press("Home")
+    for _ in range(8):
+        seek.press("ArrowRight")
+    speed = "Playback speed" if grouped else "Task playback speed"
+    page.get_by_role("combobox", name=speed, exact=True).click()
+    page.get_by_role("option", name="1.5×", exact=True).click()
+    page.wait_for_function(
+        """v => v.paused && !v.seeking && Math.floor(v.currentTime * 10) === 8
+          && v.playbackRate === 1.5""",
+        arg=video.element_handle(),
+    )
     page.get_by_role("button", name=f"Loop{subject}", exact=True).click()
     frame = page.locator("iframe").element_handle().content_frame()
     frame.evaluate("window.reconnectMarker = 'kept'")
@@ -332,8 +349,10 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     return_to_view(page, server, background)
     expect(page.locator("video")).to_have_count(1)
     expect(video).to_have_attribute("aria-label", "Replayed video")
-    assert video.evaluate("""v => v === window.keptVideo && v.paused &&
-        Math.floor(v.currentTime * 10) === 8 && v.playbackRate === 1.5""")
+    kept, paused, time, rate = video.evaluate(
+        "v => [v === window.keptVideo, v.paused, v.currentTime, v.playbackRate]"
+    )
+    assert kept and paused and abs(time - 0.8) < 0.1 and rate == 1.5, (kept, paused, time, rate)
     assert page.evaluate("window.keptFrame === document.querySelector('iframe')")
     assert frame.evaluate("window.reconnectMarker") == "kept"
     subject = "" if grouped else " Replayed video"

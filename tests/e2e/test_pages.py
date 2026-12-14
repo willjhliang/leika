@@ -94,12 +94,13 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     expect(trigger).to_have_attribute("aria-label", "Page: Results")
 
     # The keyboard opens the menu on the current page, moves through it, and
-    # chooses a page.
+    # chooses a page. The list takes focus a moment after it opens, which
+    # WebKit can take longer to reach; until then the trigger takes the keys.
     trigger.focus()
     page.keyboard.press("ArrowDown")
-    expect(page.get_by_role("option", name="Results", exact=True)).to_have_attribute(
-        "data-highlighted", ""
-    )
+    current = page.get_by_role("option", name="Results", exact=True)
+    expect(current).to_have_attribute("data-highlighted", "")
+    expect(current).to_be_focused()
     page.keyboard.press("ArrowUp")
     page.keyboard.press("Enter")
     expect(trigger).to_have_attribute("aria-label", "Page: Main")

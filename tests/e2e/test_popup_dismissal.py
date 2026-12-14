@@ -82,7 +82,7 @@ def test_popups_dismiss_over_an_iframe_without_clicking_through(kind, gui, leika
 
 
 @pytest.mark.parametrize("searchable", [False, True])
-def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, scene, browser_name):
+def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, scene):
     with gui.add_folder("Popup", popup=True):
         dropdown = gui.add_dropdown("Choice", ("First", "Second"), searchable=searchable)
     outer_trigger = leika_page.locator("[data-leika-popup-trigger]")
@@ -121,10 +121,11 @@ def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, sc
         "e => new Promise(requestAnimationFrame)"
         ".then(() => Promise.all(e.getAnimations().map((a) => a.finished)))"
     )
-    if browser_name == "webkit" and not searchable:
-        # The press lands on the select's backdrop, and WebKit sends its
-        # click, which the parent takes as an outside press, only while that
-        # backdrop is still there: a first click may close the select alone.
+    if not searchable:
+        # The press lands on the select's backdrop, which the select's closing
+        # removes, and the parent takes the click as an outside press only if
+        # the browser still sends it there: WebKit never does, and Firefox
+        # not when it is slow, so a first click may close the select alone.
         # Base UI keeps the parent's backdrop inert until the select has
         # closed, so a click in that moment would reach the scene; a second
         # click waits for the parent to close or its backdrop to return.

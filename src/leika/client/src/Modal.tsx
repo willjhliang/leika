@@ -11,6 +11,42 @@ import {
 } from "./components/ui/dialog";
 import { shallowArrayEqual } from "./utils/shallowArrayEqual";
 
+/** A modal's tabbable controls, of which Base UI's initial focus takes the
+ * first. */
+const TABBABLE =
+  ':is(input, select, textarea, button, a[href], [tabindex]):not(:disabled, [tabindex="-1"], [type="hidden"])';
+
+/** Python sends a modal before the controls that fill it, so over a link
+ * they can arrive after it opened and focused its close button. The first to
+ * arrive then takes focus, unless the viewer has acted since. */
+function focusLateControl(content: HTMLDivElement | null) {
+  const popup = content?.closest('[data-slot="dialog-content"]');
+  if (
+    !content ||
+    !popup ||
+    content.querySelector(TABBABLE) ||
+    matchMedia("(pointer: coarse)").matches
+  )
+    return;
+  const observer = new MutationObserver(() => {
+    const control = content.querySelector<HTMLElement>(TABBABLE);
+    if (!control) return;
+    const active = document.activeElement;
+    if (active && popup.contains(active) && !content.contains(active))
+      control.focus();
+    stop();
+  });
+  const stop = () => {
+    observer.disconnect();
+    removeEventListener("pointerdown", stop, true);
+    removeEventListener("keydown", stop, true);
+  };
+  observer.observe(content, { childList: true, subtree: true });
+  addEventListener("pointerdown", stop, true);
+  addEventListener("keydown", stop, true);
+  return stop;
+}
+
 export function LeikaModal() {
   const viewer = useViewer();
 
@@ -71,7 +107,10 @@ function GeneratedModal({ conf }: { conf: GuiModal }) {
           <DialogTitle>{conf.title}</DialogTitle>
         </DialogHeader>
         {/* Tabular figures, as in the panel. */}
-        <div className="-mx-4 -mb-4 min-h-0 scroll-py-2 overflow-y-auto overscroll-contain px-4 pb-4 tabular-nums">
+        <div
+          ref={focusLateControl}
+          className="-mx-4 -mb-4 min-h-0 scroll-py-2 overflow-y-auto overscroll-contain px-4 pb-4 tabular-nums"
+        >
           <GeneratedGuiContainer containerUuid={conf.uuid} />
         </div>
       </DialogContent>

@@ -254,6 +254,7 @@ def test_an_upload_shows_its_named_progress_only_once_it_takes_a_while(gui, leik
             {"name": "slow.bin", "mimeType": "application/octet-stream", "buffer": b"abc"}
         )
         expect(progress).to_be_visible()
+        leika_page.wait_for_function("() => window.__leikaFrames.some(frame => frame[2])")
         frames = recorded_frames(leika_page)
     finally:
         release.set()

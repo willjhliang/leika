@@ -14,6 +14,7 @@ from .utils import (
     find_gui_row,
     open_leika,
     serve_scene,
+    slow_transitions,
     wait_until,
 )
 
@@ -30,6 +31,16 @@ def pane_gap(page: Page) -> float:
     """The chrome gap between panes in the workspace's current style."""
     return page.locator("[data-viewport-workspace]").evaluate(
         "e => parseFloat(getComputedStyle(e).getPropertyValue('--leika-pane-gap'))"
+    )
+
+
+def wait_for_layout(page: Page) -> None:
+    """Wait out the transitions that ease cards and dividers to their places,
+    which run with motion on whenever a pane comes or goes."""
+    page.wait_for_function(
+        """root => !root.getAnimations({subtree: true})
+          .some(animation => animation instanceof CSSTransition)""",
+        arg=page.locator("[data-viewport-workspace]").element_handle(),
     )
 
 
@@ -214,6 +225,7 @@ def test_a_dragged_handle_stays_where_the_pointer_took_it(leika_server, leika_pa
     row.add_pane(pane_id="grip")
     row.add_pane(pane_id="last", title="Last")
     expect(pane(page, "last")).to_be_visible()
+    wait_for_layout(page)
     preview = page.locator("[data-viewport-drag-indicator]")
     width = page.viewport_size["width"]
 
@@ -743,6 +755,7 @@ def test_panes_change_size_with_the_workspace(leika_server, leika_page):
     row.add_pane(pane_id="left", title="Left")
     row.add_pane(pane_id="right", title="Right")
     expect(pane(page, "right")).to_be_visible()
+    wait_for_layout(page)
     panel = page.get_by_test_id("control-panel")
     before = box(pane(page, "right"))["width"]
 
@@ -773,6 +786,7 @@ def test_pointer_zoom_eases_and_keyboard_moves_land_at_once(leika_server, leika_
     row.add_pane(pane_id="first", title="First")
     row.add_pane(pane_id="second", title="Second")
     expect(pane(page, "second")).to_be_visible()
+    wait_for_layout(page)
     tiled, zoomed = box(pane(page, "first"))["width"], canvas(page)["width"] - pane_gap(page)
     widths = """root => [root.querySelector('[data-viewport-pane="first"]'),
       root.querySelector('[data-viewport-pane-content="first"]')]
@@ -785,13 +799,17 @@ def test_pointer_zoom_eases_and_keyboard_moves_land_at_once(leika_server, leika_
         return painted_frames(page)
 
     # The pointer: the card passes through sizes between, and the content
-    # takes its new size in the first frame that changes.
+    # takes its new size in the first frame that changes. Slowed, so a busy
+    # machine still paints the card mid-way.
+    slowed = slow_transitions(page, "[data-viewport-pane]", "1s")
     zoom = pane(page, "first", "-zoom")
     for target in (zoomed, tiled):
         frames = zoom_frames(zoom.click)
+        wait_for_layout(page)
         changed = [frame for frame in frames if frame != frames[0]]
         assert any(abs(card - tiled) > 2 and abs(card - zoomed) > 2 for card, _ in changed)
         assert all(abs(content - target) <= 1 for _, content in changed), frames
+    slowed.evaluate("style => style.remove()")
 
     # Cards move, and the panes a zoom hides fade, on Leika's one curve.
     curves = pane(page, "second").evaluate(
@@ -842,6 +860,7 @@ def test_a_page_switch_shows_the_new_pages_dividers_in_place(leika_server, leika
     column.add_pane(pane_id="top", title="Top")
     column.add_pane(pane_id="bottom", title="Bottom")
     expect(page.locator('[data-viewport-divider-direction="row"]')).to_be_visible()
+    wait_for_layout(page)
     record_painted_frames(
         page,
         """root => {
