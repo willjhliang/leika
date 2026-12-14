@@ -79,8 +79,12 @@ def test_password_gates_every_path_and_the_websocket(tmp_path: Path) -> None:
 
 
 CLIENT_SOURCES = Path(auth_module.__file__).parents[1] / "client" / "src"
+needs_client_sources = pytest.mark.skipif(
+    not CLIENT_SOURCES.is_dir(), reason="the sdist carries the built client, not its sources"
+)
 
 
+@needs_client_sources
 def test_the_login_page_reads_the_theme_the_client_stores() -> None:
     settings = (CLIENT_SOURCES / "ClientSettings.ts").read_text()
     key = re.search(r'CLIENT_SETTINGS_STORAGE_KEY = "([^"]+)"', settings)
@@ -98,6 +102,7 @@ def _tokens(css: str, selector: str) -> dict[str, str]:
     return {name.strip(): " ".join(value.split()) for name, value in pairs}
 
 
+@needs_client_sources
 def test_the_login_page_paints_the_apps_tokens() -> None:
     """Every token the login page declares has the app's value, in either
     scheme, so the page cannot drift from the theme it leads into."""

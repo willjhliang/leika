@@ -86,7 +86,7 @@ artifacts = [
 
 # Twine 6 rejects the core metadata 2.5 that newer Hatchling writes by default.
 [tool.hatch.build.targets.sdist]
-include = ["/src/leika", "/tests", "/scripts", "/examples", "/hatch_build.py", "/CHANGELOG.md"]
+include = ["/src/leika", "/tests", "/scripts", "/hatch_build.py", "/CHANGELOG.md"]
 core-metadata-version = "2.4"
 
 [tool.hatch.build.targets.wheel]

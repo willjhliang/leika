@@ -98,7 +98,8 @@ versioning.
 - Build (breaking): the `leika-build-client` script and `LEIKA_CLIENT_BUILD`
   are removed. A source checkout rebuilds the client when its sources change,
   `make build-client` builds it explicitly, and building needs `npm` on
-  `PATH`. The sdist carries the built client instead of its sources.
+  `PATH`. The sdist carries the built client instead of its sources, and
+  no longer the examples; tests that read either skip without them.
 - GUI: button and toggle rows accept new `options` of any count, changing a
   folder's `expand_by_default` opens or closes it in open browsers, and a
   form's Reset and Submit are drawn by the browser, so its children may come
