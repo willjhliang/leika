@@ -26,6 +26,7 @@ from websockets import Headers
 from websockets.headers import parse_subprotocol
 from websockets.http11 import Request
 from websockets.legacy.server import WebSocketServerProtocol
+from websockets.protocol import State
 from websockets.typing import Subprotocol
 
 from .._async_errors import await_callback_result, print_async_exception
@@ -391,6 +392,7 @@ class WebsockServer(WebsockMessageHandler):
                     self._port = ports.pop()
                     startup.set_result(None)
                     await stop_event.wait()
+                    await _cut_off_opening_connections(running_server)
                 return
             except OSError as error:
                 if error.errno != errno.EADDRINUSE or startup.done() or self._port in (0, 65535):
@@ -475,6 +477,30 @@ class WebsockServer(WebsockMessageHandler):
             )
             if self._verbose:
                 _log(f"Connection closed ({client_id}, {len(active_client_ids) - 1} total)")
+
+
+async def _cut_off_opening_connections(
+    running_server: websockets.legacy.server.WebSocketServer,
+) -> None:
+    """Stop accepting, and drop each connection still opening.
+
+    Closing the server waits on every connection's opening handshake, which
+    lasts up to its open timeout for one that is idle, as a browser's spare
+    preconnected socket is, or that awaits a silent Viser backend.
+    """
+    running_server.server.close()
+    # Before Python 3.11, a connection just accepted registers a turn later.
+    await asyncio.sleep(0)
+    opening = [c for c in running_server.websockets if c.state is State.CONNECTING]
+    for connection in opening:
+        connection.transport.abort()
+    # Cancelled until done: a library can absorb one cancellation, as AnyIO's
+    # connect, which a Viser request awaits, does when it lands just as the
+    # connection is made.
+    while handlers := [c.handler_task for c in opening if not c.handler_task.done()]:
+        for handler in handlers:
+            handler.cancel()
+        await asyncio.wait(handlers, timeout=0.1)
 
 
 def _log(text: str) -> None:

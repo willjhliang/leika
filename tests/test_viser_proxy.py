@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import gzip
 import socket
@@ -19,7 +20,7 @@ from websockets.sync.server import serve
 from websockets.utils import accept_key
 
 import leika
-from leika._transport._viser_proxy import VISER_PROXY_PREFIX, _rebase_assets
+from leika._transport._viser_proxy import VISER_PROXY_PREFIX, ViserProxy, _rebase_assets
 
 from .serving import http_get
 
@@ -285,6 +286,59 @@ def test_a_frozen_backend_does_not_hold_up_stopping():
             server.stop()
             for upstream in accepted:
                 upstream.close()
+
+
+def test_a_page_request_to_a_frozen_backend_does_not_hold_up_stopping():
+    """A scene page or asset requested from a backend that never answers is
+    dropped at stop rather than waited for."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        target = SimpleNamespace(get_host=lambda: "127.0.0.1", get_port=lambda: port)
+        server = leika.Server(host="127.0.0.1", port=0, verbose=False)
+        try:
+            pane = server.panes.add_viser(target)
+            with socket.create_connection(("127.0.0.1", server.port)) as browser:
+                browser.sendall(
+                    f"GET {pane.url} HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\n\r\n".encode()
+                )
+                # The request has reached the backend, which never answers.
+                upstream, _ = listener.accept()
+                with upstream:
+                    started = time.monotonic()
+                    server.stop()
+                    assert time.monotonic() - started < 2
+        finally:
+            server.stop()
+
+
+def test_stopping_outlasts_a_request_that_absorbs_a_cancellation(monkeypatch):
+    """AnyIO's connect absorbs a cancellation that lands just as it connects,
+    so a request to a frozen backend may survive the first one: stopping
+    cancels it again rather than waiting it out."""
+    fetching = threading.Event()
+
+    async def absorbs_one_cancellation(*_):
+        fetching.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            await asyncio.sleep(60)
+
+    monkeypatch.setattr(ViserProxy, "http_response", absorbs_one_cancellation)
+    target = SimpleNamespace(get_host=lambda: "127.0.0.1", get_port=lambda: 1)
+    server = leika.Server(host="127.0.0.1", port=0, verbose=False)
+    try:
+        pane = server.panes.add_viser(target)
+        with socket.create_connection(("127.0.0.1", server.port)) as browser:
+            browser.sendall(
+                f"GET {pane.url} HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\n\r\n".encode()
+            )
+            assert fetching.wait(5)
+            started = time.monotonic()
+            server.stop()
+            assert time.monotonic() - started < 2
+    finally:
+        server.stop()
 
 
 def test_importing_leika_defers_the_proxy_http_client() -> None:

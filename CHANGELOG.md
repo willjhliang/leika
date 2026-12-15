@@ -38,8 +38,9 @@ versioning.
   panes loads in 0.1 s instead of 0.9 s.
 - Viser: browsers revalidate a scene's client instead of fetching it again on
   an open server, and changing the theme no longer reloads a scene, which keeps
-  the theme it loaded in. A hung or stopped Viser server no longer makes
-  stopping Leika time out.
+  the theme it loaded in. Neither a hung or stopped Viser server nor a spare
+  connection a browser opened and never used makes stopping Leika wait or
+  time out.
 
 ## 0.5.0 — 2026-12-14
 

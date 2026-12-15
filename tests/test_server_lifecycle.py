@@ -178,6 +178,17 @@ def test_stop_cuts_off_a_viewer_that_went_silent() -> None:
         assert time.monotonic() - started < 2.0
 
 
+def test_stop_drops_a_connection_that_never_sends_a_request() -> None:
+    """A browser opens spare connections ahead of need and may send nothing on
+    them: stopping does not wait out their opening handshake."""
+    server = _local_server()
+    with socket.create_connection(("127.0.0.1", server.port)):
+        time.sleep(0.2)  # Accepted, and waiting for a request.
+        started = time.monotonic()
+        server.stop()
+        assert time.monotonic() - started < 2.0
+
+
 def test_client_callbacks_of_every_kind_run_in_order_despite_failures(
     server: leika.Server, capsys: pytest.CaptureFixture[str]
 ) -> None:
