@@ -40,7 +40,7 @@ export default function BottomPanel({
 }: {
   /** The toasts' viewport, carried on the sheet's top edge. */
   toasts: React.RefObject<HTMLElement | null>;
-  /** The panel's contents (`ControlPanelContentsPortal`). */
+  /** The element that holds the panel's contents. */
   contents: HTMLElement;
 }) {
   const panel = useControlPanel();
@@ -50,6 +50,13 @@ export default function BottomPanel({
   const sheetRef = React.useRef<HTMLElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const holdContents = useHoldPanelContents(contents);
+  const setBody = React.useCallback(
+    (body: HTMLDivElement | null) => {
+      bodyRef.current = body;
+      holdContents(body);
+    },
+    [holdContents],
+  );
   const bodyId = React.useId();
   const label = expanded ? "Collapse controls" : "Expand controls";
   const Chevron = expanded ? ChevronDownIcon : ChevronUpIcon;
@@ -189,10 +196,7 @@ export default function BottomPanel({
           fold, as on the desktop panel. It shows while a finger holds the
           sheet, and until a fold has settled. */}
       <div
-        ref={(body) => {
-          bodyRef.current = body;
-          holdContents(body);
-        }}
+        ref={setBody}
         id={bodyId}
         className={cn(
           "min-h-0 flex-1 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3",

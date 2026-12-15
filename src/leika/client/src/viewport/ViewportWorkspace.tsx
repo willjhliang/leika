@@ -6,6 +6,7 @@ import { hotkeyMatches } from "../commandHotkeys";
 import { motionExceedsThreshold } from "../dragUtils";
 import { cn } from "../lib/utils";
 import { isFormElement } from "../utils/isFormElement";
+import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { prefersReducedMotion } from "../utils/motion";
 import {
@@ -33,7 +34,6 @@ import {
   paneNames,
   paneTitle,
   samePaneNames,
-  type ViewportState,
   zoomedViewportPaneId,
 } from "./ViewportState";
 import { ViewportPageContext, useFrozenView } from "./ViewportPageContext";
@@ -208,7 +208,6 @@ export function ViewportWorkspace() {
             key={pageId}
             pageId={pageId}
             active={pageId === activePageId}
-            replay={replay}
             size={size}
             snapRef={snapRef}
             announce={setAnnouncement}
@@ -233,7 +232,6 @@ export function ViewportWorkspace() {
 function ViewportPage({
   pageId,
   active,
-  replay,
   size,
   snapRef,
   announce,
@@ -241,7 +239,6 @@ function ViewportPage({
 }: {
   pageId: string;
   active: boolean;
-  replay: ViewportState["replay"];
   size: Size;
   snapRef: React.RefObject<boolean>;
   announce: (message: string) => void;
@@ -250,11 +247,13 @@ function ViewportPage({
 }) {
   const viewer = useViewer();
   const { viewportActions: actions } = viewer;
+  const replay = viewer.useViewport((s) => s.replay);
   // A reconnect's replay renders once it is complete, so the replay's
   // intermediate states never show. A hidden page takes its latest then, and
   // whenever it gains or loses a pane, so each pane loads when created.
-  const livePaneIds = viewer.useViewport((s) =>
-    JSON.stringify(Object.keys(s.pages[pageId]?.panes ?? {})),
+  const livePaneIds = viewer.useViewport(
+    (s) => Object.keys(s.pages[pageId]?.panes ?? {}),
+    shallowArrayEqual,
   );
   const useViewport = useFrozenView(
     viewer.useViewport,
@@ -271,7 +270,7 @@ function ViewportPage({
   // and manual pause.
   const paneIds = useViewport(
     (s) => Object.keys(s.pages[pageId]?.panes ?? {}),
-    (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
+    shallowArrayEqual,
   );
   const names = useViewport((s) => paneNames(s.pages[pageId]), samePaneNames);
   const interactive = active && replay === "complete";

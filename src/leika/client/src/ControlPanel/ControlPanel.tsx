@@ -1,6 +1,5 @@
 import { CommandIcon } from "lucide-react";
 import React from "react";
-import { createPortal } from "react-dom";
 
 import { commandPalette } from "../commandHotkeys";
 import { HoverScrollText } from "../components/HoverScrollText";
@@ -21,25 +20,10 @@ import { HEADER_CONTROL_CLASS, SHELL_FOCUS_RING } from "./headerControl";
 import { pageGuiRoot, selectedPageGuiRoot } from "./GuiState";
 import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
-/** Every page's generated GUI, rendered once into `element` for the
- * viewer's life. Whichever panel chrome shows, the desktop panel or the
- * phone's sheet, holds `element` (`useHoldPanelContents`), so crossing
- * between them moves the controls instead of remounting them. Rendered after
- * the chrome, so the contents mount in the document. */
-export function ControlPanelContentsPortal({
-  element,
-}: {
-  element: HTMLElement;
-}) {
-  return createPortal(<ControlPanelContents />, element);
-}
-
 /** Every page's generated GUI, with only the selected page's shown. The
  * others stay mounted, so a page switch keeps folders and half-typed fields
- * as they were. A reconnect's retained GUI is inert. Memoized, as is
- * the header: the panel's frame renders on every step of a move or resize,
- * which changes neither. */
-const ControlPanelContents = React.memo(function ControlPanelContents() {
+ * as they were. A reconnect's retained GUI is inert. */
+export function ControlPanelContents() {
   const { useGui, useViewport } = useViewer();
   const pageOrder = useViewport((state) => state.pageOrder);
   const selected = useViewport(selectedPageGuiRoot);
@@ -58,14 +42,14 @@ const ControlPanelContents = React.memo(function ControlPanelContents() {
       ))}
     </div>
   );
-});
+}
 
 /** Set close to Leika's mark, as a title is to its app's: 4px from the mark's
  * round button, so the name, after its own 8px, sits 16px from the mark. */
 const PAGE_TITLE_PLACE = "-ml-1 min-w-0 shrink";
 
 /** The active page: its name while it is the only page, or a pill that opens
- * the list of pages. Choosing one replays it from the server. */
+ * the list of pages. */
 function PageMenu() {
   const viewer = useViewer();
   const activePageId = viewer.useViewport((state) => state.activePageId);
@@ -134,7 +118,8 @@ function PageMenu() {
 /** The header row of both panel chromes: Leika's mark, which shows the
  * connection, and the page menu, then the round icon buttons at the far end,
  * 8px apart, then any of the chrome's own. Popouts align to its edge on their
- * trigger's side. */
+ * trigger's side. Memoized: the desktop panel's frame renders on every step
+ * of a move or resize, which does not change it. */
 export const PanelHeader = React.memo(function PanelHeader({
   fold,
   children,

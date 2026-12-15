@@ -13,7 +13,7 @@ import {
 } from "./layout";
 import { parseBoundedPersistedJson } from "../persistenceLimits";
 import { browserStorage, type PersistedStorage } from "../utils/persisted";
-import { sameBytes } from "../utils/sameBytes";
+import { ownBytes, sameBytes } from "../utils/sameBytes";
 import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import type { Message, ViewportPaneMessage } from "../WebsocketMessages";
 
@@ -81,7 +81,7 @@ export const isViewportReplayed = (state: ViewportState): boolean =>
   state.replay === "complete";
 
 /** The page this browser shows. */
-export const activeViewportPage = (
+const activeViewportPage = (
   state: ViewportState,
 ): ViewportPageState | undefined =>
   state.activePageId === null ? undefined : state.pages[state.activePageId];
@@ -186,18 +186,19 @@ function withZoom(
   return next;
 }
 
-/** Copy new image bytes out of their websocket frame, which they would
- * otherwise keep alive; bytes already copied are reused. */
+/** `pane` with image bytes of its own, reusing `previous`'s when equal. */
 function detachImageBytes(
   pane: ViewportPane,
   previous?: ViewportPane,
 ): ViewportPane {
-  if (
-    pane.kind !== "image" ||
-    (previous?.kind === "image" && pane.props._data === previous.props._data)
-  )
-    return pane;
-  return { ...pane, props: { ...pane.props, _data: pane.props._data.slice() } };
+  if (pane.kind !== "image") return pane;
+  const data = ownBytes(
+    pane.props._data,
+    previous?.kind === "image" ? previous.props._data : undefined,
+  );
+  return data === pane.props._data
+    ? pane
+    : { ...pane, props: { ...pane.props, _data: data } };
 }
 
 /** Whether two pane values are equal: byte views by their bytes, arrays and
@@ -278,7 +279,7 @@ export function createViewportState(
 
   /** Keep the laid-out panes of `pageId` that are visible and, once a
    * snapshot has arrived, in it. An unchanged layout keeps its identity, so
-   * streamed content does not re-render the workspace. */
+   * content updates do not re-render the workspace. */
   const reconcile = (
     pageId: string,
     layout: Layout,

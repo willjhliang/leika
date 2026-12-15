@@ -129,10 +129,10 @@ class WebsockClientConnection(WebsockMessageHandler):
         self.client_id = client_id
         self._broadcast_buffer = broadcast
 
-    def view_page(self, page_id: str | None) -> bool:
+    def view_page(self, page_id: str | None) -> None:
         """Record the page this browser shows, None while it shows none, sending
         its deferred messages at once."""
-        return self._broadcast_buffer.view_page(self.client_id, page_id)
+        self._broadcast_buffer.view_page(self.client_id, page_id)
 
     def viewed_page(self) -> str | None:
         """The page this browser last reported showing."""

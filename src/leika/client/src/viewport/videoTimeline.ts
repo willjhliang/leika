@@ -103,8 +103,8 @@ export function reportVideoTimelines(
   send: (message: GuiVideoTimelineMessage) => void,
 ): () => void {
   const reporters = new Map<string, { key: string; stop: () => void }>();
-  const sync = () => {
-    const pageId = viewport.get().activePageId;
+  /** Report the groups `pageId` shows; null stops every report. */
+  const sync = (pageId = viewport.get().activePageId) => {
     const wanted = new Map(
       pageId === null
         ? []
@@ -134,10 +134,9 @@ export function reportVideoTimelines(
     }
   };
   sync();
-  const unsubscribe = [gui.subscribe(sync), viewport.subscribe(sync)];
+  const stops = [gui.subscribe(() => sync()), viewport.subscribe(() => sync())];
   return () => {
-    unsubscribe.forEach((stop) => stop());
-    for (const { stop } of reporters.values()) stop();
-    reporters.clear();
+    stops.forEach((stop) => stop());
+    sync(null);
   };
 }

@@ -108,11 +108,20 @@ export function renderPlotly(
     if (!current) return;
     setFailure(null);
     if (root.getClientRects().length === 0) {
-      stopWaiting = observeElementSize(root, ({ width }) => {
-        if (width === 0) return;
+      // The size can come at once, before `stopWaiting` is set.
+      let subscribed = false;
+      let sized = false;
+      const draw = () => {
         stopWaiting();
         drawWith(plotly);
+      };
+      stopWaiting = observeElementSize(root, ({ width }) => {
+        if (width === 0 || sized) return;
+        sized = true;
+        if (subscribed) draw();
       });
+      subscribed = true;
+      if (sized) draw();
       return;
     }
     if (host.current === null) {

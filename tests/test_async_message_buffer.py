@@ -238,7 +238,7 @@ async def test_delivery_scenarios(
             elif step == "register":
                 buffer.register_client(args[0])
             elif step == "view":
-                assert buffer.view_page(*args)
+                buffer.view_page(*args)
             elif step == "hold":
                 hold.enter_context(buffer.atomic())
             elif step == "release":
@@ -293,7 +293,8 @@ def test_closed_buffer_returns_queued_file_capacity_and_refuses_everything() -> 
     assert (buffer._file_bytes, buffer._file_parts, len(buffer)) == (0, 0, 0)
     assert not buffer.push(_named("g1"))
     assert not buffer.push_many([_named("g1")])
-    assert not buffer.view_page(1, "a")
+    buffer.view_page(1, "a")
+    assert buffer.viewed_page(1) is None
     assert not buffer.reserve_file_bytes(1)
     buffer.flush()  # A no-op: the closed loop would raise.
     assert len(buffer) == 0
@@ -393,7 +394,7 @@ async def test_a_page_view_skips_the_batching_delay() -> None:
     assert await client.receive() == [_wire("a/x=1", "done")]
     assert buffer.push(_named("a/x=2"))
     assert await client.receive() == []
-    assert buffer.view_page(1, "a")
+    buffer.view_page(1, "a")
     assert await client.receive() == [_wire("a/x=2")]
     buffer.set_done()
 
@@ -522,13 +523,14 @@ async def test_failed_send_keeps_the_removal_until_the_client_unregisters() -> N
 
 def test_page_views_need_a_connected_client_of_a_persistent_buffer() -> None:
     buffer = _buffer()
-    assert not buffer.view_page(1, "a")
+    buffer.view_page(1, "a")
     assert buffer.viewed_page(1) is None
     buffer.register_client(1)
-    assert buffer.view_page(1, "a")
-    assert buffer.view_page(1, "b")
+    buffer.view_page(1, "a")
+    assert buffer.viewed_page(1) == "a"
+    buffer.view_page(1, "b")
     assert buffer.viewed_page(1) == "b"
-    assert buffer.view_page(1, None)
+    buffer.view_page(1, None)
     assert buffer.viewed_page(1) is None
     buffer.unregister_client(1)
     assert buffer.viewed_page(1) is None
@@ -536,7 +538,8 @@ def test_page_views_need_a_connected_client_of_a_persistent_buffer() -> None:
 
     local = _buffer(persistent=False)
     local.register_client(1)
-    assert not local.view_page(1, "a")
+    local.view_page(1, "a")
+    assert local.viewed_page(1) is None
 
 
 @pytest.mark.parametrize(

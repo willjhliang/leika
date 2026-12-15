@@ -307,7 +307,7 @@ def test_page_views_defer_unseen_updates_over_real_websocket_transport() -> None
         connections[connection.client_id] = connection
 
     def view(client_id: ClientId, message: _messages.PageViewMessage) -> None:
-        assert connections[client_id].view_page(message.page_id)
+        connections[client_id].view_page(message.page_id)
 
     def update(page_id: str, title: str) -> _messages.ViewportPaneUpdateMessage:
         return _messages.ViewportPaneUpdateMessage(page_id, "pane", {"title": title})

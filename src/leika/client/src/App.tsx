@@ -2,10 +2,11 @@
 import "./index.css";
 
 import React from "react";
+import { createPortal } from "react-dom";
 
 import { CommandPalette } from "./CommandPalette";
 import BottomPanel from "./ControlPanel/BottomPanel";
-import { ControlPanelContentsPortal } from "./ControlPanel/ControlPanel";
+import { ControlPanelContents } from "./ControlPanel/ControlPanel";
 import { ControlPanelFrame } from "./ControlPanel/ControlPanelFrame";
 import {
   ControlPanelContext,
@@ -194,7 +195,13 @@ function AppLayout() {
         </CanvasInset>
       </div>
       {mobile && <BottomPanel toasts={toasts} contents={contents} />}
-      <ControlPanelContentsPortal element={contents} />
+      {/* Every page's generated GUI, rendered once into `contents` for the
+          viewer's life. Whichever panel chrome shows, the desktop panel or
+          the phone's sheet, holds `contents` (`useHoldPanelContents`), so
+          crossing between them moves the controls instead of remounting
+          them. Rendered after the chrome, so the contents mount in the
+          document. */}
+      {createPortal(<ControlPanelContents />, contents)}
     </div>
   );
 }

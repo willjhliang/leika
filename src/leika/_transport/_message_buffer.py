@@ -8,7 +8,6 @@ import dataclasses
 import threading
 from bisect import bisect_right
 from collections.abc import AsyncGenerator, Iterator, Sequence
-from typing import cast
 
 from .._messages import Message, ReplayCompleteMessage
 
@@ -197,17 +196,16 @@ class AsyncMessageBuffer:
                     self._sent_through[client_id] = last_message_id
                     self._prune_tombstones_locked()
 
-    def view_page(self, client_id: int, page_id: str | None) -> bool:
+    def view_page(self, client_id: int, page_id: str | None) -> None:
         """Record the page one client shows, None for none, and send its
         deferred messages at once."""
         with self._lock:
             if self.done or client_id not in self._sent_through:
-                return False
+                return
             self._viewed_pages[client_id] = page_id
             # The browser now shows this page, so it skips the batching delay.
             self._wake_locked()
             self._schedule_locked(self.flush_event)
-            return True
 
     def viewed_page(self, client_id: int) -> str | None:
         with self._lock:
@@ -324,12 +322,12 @@ class AsyncMessageBuffer:
         # Per scope, the entities this client has been sent since their last
         # removal, and the IDs of each it skipped while viewing another page.
         sent: dict[str, set[object]] = {}
-        deferred: dict[str, dict[object, list[int]]] = {}
+        deferred: dict[str | None, dict[object, list[int]]] = {}
         next_start = 0.0  # The next window's slot, on the loop's clock.
         early = self.window_duration_sec / 4
         flush_wait = self.event_loop.create_task(self.flush_event.wait())
 
-        def defer(scope: str, message_id: int) -> None:
+        def defer(scope: str | None, message_id: int) -> None:
             entity = self._queued[message_id].entity
             ids = deferred.setdefault(scope, {}).setdefault(entity, [])
             # Superseded IDs have left the queue; dropping them keeps this
@@ -377,7 +375,7 @@ class AsyncMessageBuffer:
                         for index, message_id in enumerate(waiting):
                             if not add(self._queued[message_id]):
                                 for later in waiting[index:]:
-                                    defer(cast(str, viewed), later)
+                                    defer(viewed, later)
                                 backlog = True
                                 break
                         if not backlog:

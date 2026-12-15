@@ -1,7 +1,7 @@
 import React from "react";
 
 import { createKeyedStore, createStore } from "../store";
-import { sameBytes } from "../utils/sameBytes";
+import { ownBytes } from "../utils/sameBytes";
 import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import { useViewer } from "../ViewerContext";
 import type { ViewportState } from "../viewport/ViewportState";
@@ -48,8 +48,8 @@ export interface GuiState {
   commands: { [uuid: string]: RegisterCommandMessage };
   /** Video controls whose timeline Python asked for: UUID to sync group. */
   videoTimelines: { [uuid: string]: string };
-  /** Whether the connection's GUI has all arrived, which it has once its
-   * first page is ready. While "streaming", a page may have controls still
+  /** Whether the connection's GUI has all arrived, which it has once the
+   * connection's replay is complete. While "streaming", a page may have controls still
    * to come. While "retained", a reconnect keeps the previous connection's
    * GUI on screen, inert, and holds the new one's until it has all arrived,
    * so it replaces the old one at once. */
@@ -130,26 +130,20 @@ function applyGuiConfigUpdate(
   return next;
 }
 
-/** Image bytes arrive as views into their whole websocket frame; a retained
- * control keeps only its own bytes. Bytes equal to `previous`'s, as a
- * reconnect's replay sends them, keep its copy, so the image is not decoded
- * again. */
+/** `config` with image bytes of its own, reusing `previous`'s when equal, as
+ * a reconnect's replay sends them. */
 function ownImageBytes(
   config: GuiComponentMessage,
   previous: GuiComponentMessage | undefined,
 ): GuiComponentMessage {
   if (config.type !== "GuiImageMessage") return config;
-  const data = config.props._data;
-  const kept =
-    previous?.type === "GuiImageMessage" ? previous.props._data : undefined;
-  if (data === kept) return config;
-  return {
-    ...config,
-    props: {
-      ...config.props,
-      _data: kept !== undefined && sameBytes(data, kept) ? kept : data.slice(),
-    },
-  };
+  const data = ownBytes(
+    config.props._data,
+    previous?.type === "GuiImageMessage" ? previous.props._data : undefined,
+  );
+  return data === config.props._data
+    ? config
+    : { ...config, props: { ...config.props, _data: data } };
 }
 
 /** Create an independent GUI session without mounting a React component. */
