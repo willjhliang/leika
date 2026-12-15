@@ -449,8 +449,7 @@ describe("ViewportDivider", () => {
         geometryTransition: undefined,
         label: "Resize Before and After",
         valueText: "Before 50%, After 50%",
-        onPointerDown: () => {},
-        onKeyDown: () => {},
+        handlers: { pointerDown: () => {}, keyDown: () => {} },
       }),
     );
 

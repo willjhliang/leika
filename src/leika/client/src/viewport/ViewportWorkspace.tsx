@@ -38,7 +38,7 @@ import {
 } from "./ViewportState";
 import { ViewportPageContext, useFrozenView } from "./ViewportPageContext";
 import { type PaneTitleHandlers, ViewportPaneHost } from "./ViewportPaneHost";
-import { ViewportDivider } from "./ViewportDivider";
+import { type DividerHandlers, ViewportDivider } from "./ViewportDivider";
 
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 const ARROW_EDGES: Partial<Record<string, Edge>> = {
@@ -106,12 +106,8 @@ type Gesture = GestureStart & GestureFields;
 /** The workspace root's content box, which the pane grid divides: whole-pixel
  * client size less padding, so cells land on whole pixels. The size keeps its
  * identity until it changes. A change renders in the frame the workspace
- * resized, and sets `snap`, so the panes land with the workspace instead of
- * trailing it. */
-function useWorkspaceSize(
-  root: React.RefObject<HTMLDivElement | null>,
-  snap: React.RefObject<boolean>,
-): Size {
+ * resized, so the panes land with the workspace instead of trailing it. */
+function useWorkspaceSize(root: React.RefObject<HTMLDivElement | null>): Size {
   const [size, setSize] = React.useState<Size>({ width: 0, height: 0 });
   React.useLayoutEffect(() => {
     const element = root.current!;
@@ -127,14 +123,13 @@ function useWorkspaceSize(
         element.clientHeight - padding("padding-top", "padding-bottom");
       if (width === current.width && height === current.height) return;
       current = { width, height };
-      snap.current = true;
       setSize(current);
     };
     update();
     const observer = new ResizeObserver(() => flushSync(update));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [root, snap]);
+  }, [root]);
   return size;
 }
 
@@ -157,6 +152,29 @@ const geometryTransition = (ms: number) =>
   ["left", "top", "width", "height"]
     .map((property) => `${property} ${ms}ms var(--ease-out)`)
     .join(", ");
+
+/** `handlers` as the same object on every render, whose functions call the
+ * latest render's, so a memoized child given them skips renders that change
+ * nothing it shows. */
+function useStableHandlers<T extends object>(handlers: T): T {
+  const latest = React.useRef(handlers);
+  React.useLayoutEffect(() => {
+    latest.current = handlers;
+  });
+  const [stable] = React.useState(
+    () =>
+      Object.fromEntries(
+        Object.keys(handlers).map((key) => [
+          key,
+          (...args: unknown[]) =>
+            (Reflect.get(latest.current, key) as (...a: unknown[]) => void)(
+              ...args,
+            ),
+        ]),
+      ) as T,
+  );
+  return stable;
+}
 
 /** The pane a zoom hotkey means: after keyboard input, the one whose title
  * row has focus; after pointer input, the one under the pointer. Either
@@ -186,11 +204,11 @@ export function ViewportWorkspace() {
   const activePageId = useViewport((s) => s.activePageId);
   const replay = useViewport((s) => s.replay);
   const rootRef = React.useRef<HTMLDivElement>(null);
-  // Set for the next render when it moves panes in answer to the keyboard or
-  // to a workspace resize: those land at once. Pointer rearranges, pointer
-  // zoom and server layouts ease.
+  // Set for the next render when it moves panes in answer to the keyboard:
+  // those land at once, as a workspace resize does. Pointer rearranges,
+  // pointer zoom and server layouts ease.
   const snapRef = React.useRef(false);
-  const size = useWorkspaceSize(rootRef, snapRef);
+  const size = useWorkspaceSize(rootRef);
   const [announcement, setAnnouncement] = React.useState("");
   const handleDescription = React.useId();
   return (
@@ -228,8 +246,17 @@ export function ViewportWorkspace() {
 /** One page's panes tiled on a grid that fills the workspace. The active
  * page's take dividers to resize them, title drags to rearrange them, and
  * zoom; any other page is laid out the same, out of sight, inert and frozen:
- * its panes keep their size and do not render until it shows. */
-function ViewportPage({
+ * its panes keep their size and do not render until it shows. A hidden page
+ * keeps the workspace size it was laid out at, and takes a new one when it
+ * shows, so a resize renders only the page in sight. */
+const ViewportPage = React.memo(ViewportPageCanvas, (previous, next) =>
+  (Object.keys(next) as (keyof typeof next)[]).every(
+    (key) =>
+      Object.is(previous[key], next[key]) || (key === "size" && !next.active),
+  ),
+);
+
+function ViewportPageCanvas({
   pageId,
   active,
   size,
@@ -287,9 +314,14 @@ function ViewportPage({
   const indicatorRef = React.useRef<HTMLDivElement>(null);
   // How far a pane gesture's pointer is from its press, as a CSS `translate`.
   const carryRef = React.useRef("0px 0px");
-  const motion = !prefersReducedMotion() && !snapRef.current;
+  // The size this page was last laid out at: panes land at once on a new
+  // one, whether the workspace resized in sight or while the page was hidden.
+  const laidOutAt = React.useRef(size);
+  const motion =
+    !prefersReducedMotion() && !snapRef.current && laidOutAt.current === size;
   React.useLayoutEffect(() => {
     snapRef.current = false;
+    laidOutAt.current = size;
   });
   const paneTransition = motion
     ? geometryTransition(view?.kind === "divider" ? 80 : 160)
@@ -300,11 +332,15 @@ function ViewportPage({
   // server-driven layout change can land one render before the effect that
   // cancels the gesture; a fresh grid keeps that render within the new
   // layout's minimum spans.
+  const fittedGrid = React.useMemo(
+    () => gridFor(displayLayout, size),
+    [displayLayout, size],
+  );
   const grid =
     view !== null &&
     (view.kind === "divider" || sameLayout(view.startLayout, layout))
       ? view.grid
-      : gridFor(displayLayout, size);
+      : fittedGrid;
   const geometry = React.useMemo(
     () => layoutGeometry(displayLayout.root, grid.columns, grid.rows),
     [displayLayout.root, grid.columns, grid.rows],
@@ -488,8 +524,8 @@ function ViewportPage({
   };
 
   const beginDividerDrag = (
-    event: React.PointerEvent<HTMLElement>,
     divider: Divider,
+    event: React.PointerEvent<HTMLElement>,
   ) => {
     const point = gridPoint(canvasRef.current, grid, event);
     if (point === null) return;
@@ -504,8 +540,8 @@ function ViewportPage({
   };
 
   const resizeWithKeyboard = (
-    event: React.KeyboardEvent<HTMLElement>,
     divider: Divider,
+    event: React.KeyboardEvent<HTMLElement>,
   ) => {
     if (!rearrangeable || gestureRef.current !== null) return;
     const vertical = divider.direction === "row";
@@ -559,34 +595,28 @@ function ViewportPage({
     actions.setZoomedPane(zoomed === paneId ? null : paneId);
   };
 
-  // The title rows' handlers, the same functions on every render so that
-  // moving or resizing panes leaves the rows alone, calling this render's.
-  const latestTitleHandlers = React.useRef<PaneTitleHandlers>(null!);
-  React.useLayoutEffect(() => {
-    latestTitleHandlers.current = {
-      pointerDown: (paneId, event) =>
-        beginGesture(event, {
-          kind: "pane",
-          paneId,
-          title: paneTitle(
-            viewer.useViewport.get().pages[pageId].panes[paneId],
-          ),
-          geometry,
-          start: [event.clientX, event.clientY],
-          handle: event.currentTarget.getBoundingClientRect(),
-          dragging: false,
-          hint: null,
-        }),
-      keyDown: swapWithKeyboard,
-      // A click with no pointer presses (detail 0) is the keyboard's.
-      toggleZoom: (paneId, event) => toggleZoom(paneId, event.detail === 0),
-    };
+  // The same functions on every render, calling this render's, so that a
+  // render that leaves a pane's or divider's place alone skips it.
+  const titleHandlers = useStableHandlers<PaneTitleHandlers>({
+    pointerDown: (paneId, event) =>
+      beginGesture(event, {
+        kind: "pane",
+        paneId,
+        title: paneTitle(viewer.useViewport.get().pages[pageId].panes[paneId]),
+        geometry,
+        start: [event.clientX, event.clientY],
+        handle: event.currentTarget.getBoundingClientRect(),
+        dragging: false,
+        hint: null,
+      }),
+    keyDown: swapWithKeyboard,
+    // A click with no pointer presses (detail 0) is the keyboard's.
+    toggleZoom: (paneId, event) => toggleZoom(paneId, event.detail === 0),
   });
-  const [titleHandlers] = React.useState<PaneTitleHandlers>(() => ({
-    pointerDown: (...args) => latestTitleHandlers.current.pointerDown(...args),
-    keyDown: (...args) => latestTitleHandlers.current.keyDown(...args),
-    toggleZoom: (...args) => latestTitleHandlers.current.toggleZoom(...args),
-  }));
+  const dividerHandlers = useStableHandlers<DividerHandlers>({
+    pointerDown: beginDividerDrag,
+    keyDown: resizeWithKeyboard,
+  });
 
   // Mod+E zooms a pane and restores it, and Escape restores it, at once. Like
   // the command palette's hotkeys they listen on the window, and they skip
@@ -705,8 +735,7 @@ function ViewportPage({
                 geometryTransition={paneTransition}
                 label={`Resize ${first} and ${second}`}
                 valueText={`${first} ${before}%, ${second} ${after}%`}
-                onPointerDown={(event) => beginDividerDrag(event, divider)}
-                onKeyDown={(event) => resizeWithKeyboard(event, divider)}
+                handlers={dividerHandlers}
               />
             );
           })}

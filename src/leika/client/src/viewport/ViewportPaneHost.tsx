@@ -46,9 +46,28 @@ export interface PaneTitleHandlers {
   toggleZoom: (paneId: string, event: React.MouseEvent<HTMLElement>) => void;
 }
 
+const sameRect = (a: GridRect | null, b: GridRect | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height);
+
 /** One pane's card on its page: its title row, content and loading overlay,
- * placed at `rect`, or kept mounted out of sight while `rect` is null. */
-export function ViewportPaneHost({
+ * placed at `rect`, or kept mounted out of sight while `rect` is null.
+ * Memoized, with `rect` compared by value, so a page render that leaves the
+ * pane's place alone, as a divider drag does its neighbors', skips it. */
+export const ViewportPaneHost = React.memo(PaneHost, (previous, next) =>
+  (Object.keys(next) as (keyof typeof next)[]).every((key) =>
+    key === "rect"
+      ? sameRect(previous.rect, next.rect)
+      : Object.is(previous[key], next[key]),
+  ),
+);
+
+function PaneHost({
   paneId,
   name,
   handleDescription,

@@ -1,20 +1,29 @@
-import type React from "react";
+import React from "react";
 import { cn } from "../lib/utils";
 import { type Divider, type GridSpec, dividerStyle } from "./layout";
+
+/** What a divider does, the same functions for every divider and every
+ * render, so a render that leaves a divider alone skips it. */
+export interface DividerHandlers {
+  pointerDown: (
+    divider: Divider,
+    event: React.PointerEvent<HTMLElement>,
+  ) => void;
+  keyDown: (divider: Divider, event: React.KeyboardEvent<HTMLElement>) => void;
+}
 
 /** The resize handle between two panes: the chrome gap between comfortable
  * cards, or the hairline seam compact panes share. The pointer learns of it
  * from the resize cursor alone; keyboard focus marks it in the ring color,
  * as a short bar in the gap or along the seam. */
-export function ViewportDivider({
+export const ViewportDivider = React.memo(function ViewportDivider({
   divider,
   grid,
   compact,
   geometryTransition,
   label,
   valueText,
-  onPointerDown,
-  onKeyDown,
+  handlers,
 }: {
   divider: Divider;
   grid: GridSpec;
@@ -23,8 +32,7 @@ export function ViewportDivider({
   label: string;
   /** Each side's share of the split, which screen readers read as its value. */
   valueText: string;
-  onPointerDown: React.PointerEventHandler<HTMLElement>;
-  onKeyDown: React.KeyboardEventHandler<HTMLElement>;
+  handlers: DividerHandlers;
 }) {
   const vertical = divider.direction === "row";
   const [back, forward] = vertical
@@ -48,8 +56,8 @@ export function ViewportDivider({
       aria-valuenow={divider.coordinate}
       aria-valuetext={valueText}
       aria-keyshortcuts={`${back} ${forward} Shift+${back} Shift+${forward}`}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
+      onPointerDown={(event) => handlers.pointerDown(divider, event)}
+      onKeyDown={(event) => handlers.keyDown(divider, event)}
       // A finger needs a wider strip than the gap; it overlaps the cards'
       // edges, unseen.
       className="group/divider z-30 flex items-center justify-center outline-none pointer-coarse:[--leika-divider-hit:24px]"
@@ -74,4 +82,4 @@ export function ViewportDivider({
       />
     </div>
   );
-}
+});

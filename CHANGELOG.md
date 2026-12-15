@@ -25,6 +25,9 @@ versioning.
   the loading overlay, so a refresh no longer reloads a Viser scene or restarts
   a video, and settling the refresh sends only the edit's receipt instead of
   the pane's content again.
+- Panes: dragging a pane or divider, and resizing the window or the docked
+  panel, render only the panes whose place changes, on the page shown; a
+  hidden page takes the new size when it next shows.
 - Plotly: the light and dark templates arrive once per connection instead of
   with every plot.
 - Viser: browsers revalidate a scene's client instead of fetching it again on
