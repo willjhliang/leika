@@ -430,13 +430,16 @@ class GuiApi:
         with self._lock:
             if not isinstance(self._handles.get(message.uuid), GuiInputHandle):
                 return
+        # Content the callbacks publish answers the edit; the acknowledgement
+        # after them settles panes they left alone, and no-op or rejected values.
+        for page in self._server.pages:
+            page.panes._record_refresh(message.uuid, message.request_id, client_id)
         try:
             update = _messages.GuiUpdateMessage(message.uuid, message.updates)
             await self._handle_message(client_id, update)
         finally:
-            # A no-op or rejected value must also settle the panes' refresh.
             for page in self._server.pages:
-                page.panes._ack_refresh(message.uuid, message.request_id, client_id)
+                page.panes._ack_refresh(message.uuid)
 
     def _queue_to_client(self, client_id: ClientId, message: _messages.Message) -> bool:
         """Send upload flow control to the uploading browser only."""

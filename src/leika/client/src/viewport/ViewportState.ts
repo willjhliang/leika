@@ -27,9 +27,6 @@ const PANE_KINDS = {
   ViewportViserMessage: "viser",
 } as const;
 
-/** Props whose update is new content, answering any pending refresh. */
-const CONTENT_PROPS = ["_data", "_svg", "_plotly_json_str", "_url"];
-
 /** The wire messages that declare a pane or replace its content. */
 export type ViewportPaneCreateMessage = Extract<
   Message,
@@ -538,8 +535,9 @@ export function createViewportState(
         const page = store.get().pages[pageId];
         const pane = page?.panes[paneId];
         if (page === undefined || pane === undefined) return;
-        // While a refresh is pending, only content answering its request is
-        // current; otherwise no revision older than the last one applies.
+        // While a refresh is pending, only an update carrying its receipt
+        // applies, and settles it; otherwise no revision older than the last
+        // one applies.
         const pending = pane.refreshPending;
         if (
           (pending !== undefined &&
@@ -555,12 +553,11 @@ export function createViewportState(
           )
         )
           return;
-        const hasContent = CONTENT_PROPS.some((key) => key in updates);
         const updated = detachImageBytes(
           {
             ...pane,
             props: { ...pane.props, ...updates },
-            refreshPending: hasContent ? undefined : pending,
+            refreshPending: undefined,
           } as ViewportPane,
           pane,
         );

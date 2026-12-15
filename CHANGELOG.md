@@ -13,7 +13,8 @@ versioning.
   until they show. A reconnect keeps unchanged panes as they are.
 - Panes: a pane bound with `invalidate_on` keeps its content mounted under
   the loading overlay, so a refresh no longer reloads a Viser scene or restarts
-  a video.
+  a video, and settling the refresh sends only the edit's receipt instead of
+  the pane's content again.
 - Viser: browsers revalidate a scene's client instead of fetching it again on
   an open server.
 

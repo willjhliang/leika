@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 import numpy as np
 from playwright.sync_api import expect
 
+from .utils import wait_until
+
 
 @contextmanager
 def slow_proxy(port):
@@ -125,3 +127,28 @@ def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(page, lei
         expect(region.locator("img")).to_be_visible(timeout=15_000)
         page.get_by_role("slider", name="Frame", exact=True).press("ArrowRight")
         expect(region.locator("img")).to_be_visible(timeout=10_000)
+
+
+def test_an_edit_the_callback_leaves_unanswered_settles_without_resending(page, leika_server):
+    server = leika_server
+    image = np.random.default_rng(3).integers(0, 255, (600, 900, 3), dtype=np.uint8)
+    pane = server.panes.add_image(image, pane_id="still", format="png")
+    scrub = server.gui.add_slider("Frame", initial_value=0, min=0, max=10, step=1)
+    pane.invalidate_on(scrub)
+    seen = []
+    scrub.on_update(lambda event: seen.append(event.value))
+
+    frames = []
+    page.on("websocket", lambda ws: ws.on("framereceived", lambda data: frames.append(len(data))))
+    page.goto(server.url)
+    region = page.locator('[data-viewport-pane="still"]')
+    expect(region.locator("img")).to_be_visible(timeout=15_000)
+    kept = region.locator("img").evaluate_handle("img => img")
+    received = len(frames)
+    page.get_by_role("slider", name="Frame", exact=True).press("ArrowRight")
+    wait_until(lambda: seen == [1])
+    expect(region).not_to_have_attribute("aria-busy", "true", timeout=10_000)
+    expect(region.locator("[data-viewport-pane-loading]")).to_have_count(0)
+    # The receipt alone settles it: the content shown stays, and is not sent again.
+    assert region.locator("img").evaluate("(img, kept) => img === kept", kept)
+    assert max(frames[received:], default=0) < 4096, frames[received:]

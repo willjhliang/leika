@@ -221,7 +221,7 @@ describe("panes", () => {
     expect(paneIds()).toEqual(["keep", "future"]);
   });
 
-  it("holds a pane bound to an input until content answers the latest request", () => {
+  it("holds a pane bound to an input until an update answers the latest request", () => {
     const { actions, pane, add } = openPages();
     add(MAIN, "camera");
     const update = (data: number, revision: number, requests: string[]) =>
@@ -249,6 +249,16 @@ describe("panes", () => {
     // An older revision no longer applies.
     update(5, 1, ["first"]);
     expect(pane("camera").props).toMatchObject({ _data: new Uint8Array([4]) });
+    // A receipt without content settles the refresh on the content shown.
+    actions.invalidateForInput("dataset", "unchanged");
+    actions.updatePane(MAIN, "camera", {
+      _refresh_revision: 3,
+      _refresh_requests: ["unchanged"],
+    });
+    expect(pane("camera")).toMatchObject({
+      refreshPending: undefined,
+      props: { _data: new Uint8Array([4]), _refresh_revision: 3 },
+    });
   });
 });
 

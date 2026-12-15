@@ -420,8 +420,11 @@ class PaneHandle:
 
         The pane shows content again only once an update carries the receipt for
         the latest edit, so late results from an earlier selection never appear.
-        The input's callback must clear stale content synchronously, and background
-        work must drop obsolete results. Repeated calls add bindings.
+        Every update from the time Python receives the edit carries its receipt,
+        the input's callbacks' included; once they return, the receipt alone
+        shows a pane they left unchanged. The callback must clear stale content
+        synchronously, and background work must drop obsolete results. Repeated
+        calls add bindings.
 
         Args:
             controls: Live inputs of this server's shared GUI.
@@ -450,7 +453,9 @@ class PaneHandle:
                 self._refresh_controls = previous
                 raise
 
-    def _ack_refresh(self, gui_uuid: str, request_id: str, client_id: int) -> None:
+    def _record_refresh(self, gui_uuid: str, request_id: str, client_id: int) -> None:
+        """Record a browser's edit of a bound input, so every update from now on
+        carries its receipt."""
         with self._panes._lock:
             if self._removed or gui_uuid not in self._refresh_controls:
                 return
@@ -463,7 +468,13 @@ class PaneHandle:
             }
             self._refresh_requests[client_id] = request_id
             self._refresh_revision += 1
-            self._queue_update(dataclasses.asdict(self._props))
+
+    def _ack_refresh(self, gui_uuid: str) -> None:
+        """Send the receipts alone, settling a refresh the callbacks published
+        nothing for; the browser then shows the content it has."""
+        with self._panes._lock:
+            if not self._removed and gui_uuid in self._refresh_controls:
+                self._queue_update({})
 
     def remove(self) -> None:
         """Remove this pane for good. Later reads and updates raise ``RuntimeError``."""
@@ -1158,11 +1169,17 @@ class Panes(_PaneAdder):
                 return pane_id
         return None
 
-    def _ack_refresh(self, gui_uuid: str, request_id: str, client_id: int) -> None:
-        """Settle a browser's refresh edit on every pane bound to that input."""
+    def _record_refresh(self, gui_uuid: str, request_id: str, client_id: int) -> None:
+        """Record a browser's refresh edit on every pane bound to that input."""
         with self._lock:
             for handle in tuple(self._handle_from_pane_id.values()):
-                handle._ack_refresh(gui_uuid, request_id, client_id)
+                handle._record_refresh(gui_uuid, request_id, client_id)
+
+    def _ack_refresh(self, gui_uuid: str) -> None:
+        """Settle a refresh edit on every pane bound to that input."""
+        with self._lock:
+            for handle in tuple(self._handle_from_pane_id.values()):
+                handle._ack_refresh(gui_uuid)
 
     def _snapshot_message(self, pane_ids: tuple[str, ...] = ()) -> _messages.Message:
         """The page's authoritative pane IDs, which browsers reconcile layouts with."""

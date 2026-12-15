@@ -77,7 +77,8 @@ pane.clear()
 A hidden pane leaves the layout but keeps its renderer, so a Viser scene or a
 video's position survives. When an input changes what a pane means, bind it
 with {meth}`~leika.PaneHandle.invalidate_on` so the browser hides stale content
-the moment the input changes. Updates waiting for a slow browser coalesce to
+the moment the input changes; it shows the pane again with the first update
+after the edit, or with what it already has once the callback returns. Updates waiting for a slow browser coalesce to
 the newest, so it gets fewer frames and never slows another, and producers can
 skip routine work while `pane.has_viewers` is false.
 

@@ -1997,11 +1997,18 @@ def test_refresh_bindings_acknowledge_same_value_and_bound_client_history(
         asyncio.run(server.gui._handle_gui_refresh(ClientId(12), message))
         return pane_updates()[-1].updates
 
-    first = request(1, "first")
-    assert first["_refresh_controls"] == [control.id] and first["_refresh_requests"] == ["first"]
-    assert first["loading"] is True and first["_data"] == pane._props._data
+    receipts = {"_refresh_controls", "_refresh_requests", "_refresh_revision"}
+    ack = request(1, "first")
+    # Content the callback publishes carries the receipt; the acknowledgement
+    # after it carries the receipts alone.
+    content = pane_updates()[-2].updates
+    assert content["_refresh_requests"] == ["first"] and content["loading"] is True
+    assert content["_data"] == pane._props._data
+    assert set(ack) == receipts and ack["_refresh_controls"] == [control.id]
+    assert ack["_refresh_requests"] == ["first"]
+    assert ack["_refresh_revision"] == content["_refresh_revision"]
     second = request(1, "same-value")
-    assert second["_refresh_revision"] > first["_refresh_revision"]
+    assert set(second) == receipts and second["_refresh_revision"] > ack["_refresh_revision"]
     assert second["_refresh_requests"] == ["same-value"] and seen == [1]
     for i in range(100):
         request(1, f"repeat-{i}")
@@ -2015,7 +2022,7 @@ def test_refresh_bindings_acknowledge_same_value_and_bound_client_history(
     assert control.value == 1
     server._connected_clients.clear()
     server._connected_clients[13] = _client(server, 13)
-    pane._ack_refresh(control.id, "reconnected", 13)
+    pane._record_refresh(control.id, "reconnected", 13)
     assert pane._refresh_requests == {13: "reconnected"}
 
 
