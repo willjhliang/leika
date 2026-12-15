@@ -45,8 +45,10 @@ Every message is a dataclass under one `Message` base in `_messages.py`, from
 which `make generate` writes the client's `WebsocketMessages.ts`. An outbound
 message is checked against its annotations and encoded once when queued; the
 queue keeps those bytes and their routing, so a broadcast is serialized once
-for every client. An inbound message is decoded and validated against the
-schema before any handler sees it.
+for every client, and a batch that several clients are sent alike, as every
+client caught up with the broadcast is, is compressed once for all of them. An
+inbound message is decoded and validated against the schema before any
+handler sees it.
 
 Every pane and GUI handle, notifications included, changes state one way:
 validate a candidate state, queue one message, then commit, so a failed queue

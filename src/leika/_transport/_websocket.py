@@ -9,6 +9,7 @@ import errno
 import http
 import itertools
 import logging
+import operator
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from concurrent.futures import Future
@@ -184,6 +185,7 @@ class WebsockServer(WebsockMessageHandler):
         # Replaced whole under the lock, so a reader needs no lock.
         self._page_messages: dict[type[Message], Message] = {}
         self._page_messages_lock = threading.Lock()
+        self._broadcast_frames = FrameEncoder(shared=True)
         self._client_buffers: dict[int, AsyncMessageBuffer] = {}
         self._client_buffers_lock = threading.Lock()
         self._stop_event: asyncio.Event | None = None
@@ -441,7 +443,9 @@ class WebsockServer(WebsockMessageHandler):
 
             await _run_connection_tasks(
                 _message_producer(connection, client_buffer, client_id),
-                _message_producer(connection, self._broadcast_buffer, client_id),
+                _message_producer(
+                    connection, self._broadcast_buffer, client_id, self._broadcast_frames
+                ),
                 _message_consumer(connection, handle_incoming),
             )
 
@@ -493,21 +497,24 @@ async def _run_connection_tasks(*awaitables: Awaitable[object]) -> None:
 
 
 async def _message_producer(
-    websocket: WebSocketServerProtocol, buffer: AsyncMessageBuffer, client_id: int
+    websocket: WebSocketServerProtocol,
+    buffer: AsyncMessageBuffer,
+    client_id: int,
+    frames: FrameEncoder | None = None,
 ) -> None:
     """Send one buffer's windows to one client until either closes.
 
-    A frame is the decompressed size as a little-endian uint64, then zstd of the
-    MessagePack array of the already-encoded messages. After each send the producer
-    awaits the peer's pong, since send() may only fill a socket buffer; updates keep
-    coalescing meanwhile, so a slow link gets fewer, newer frames and holds back no one.
-    An idle producer holds neither its last window nor that window's frame.
+    After each send the producer awaits the peer's pong, since send() may only
+    fill a socket buffer; updates keep coalescing meanwhile, so a slow link
+    gets fewer, newer frames and holds back no one. An idle producer
+    holds neither its last window nor, unless ``frames`` is shared, that
+    window's frame.
     """
-    compressor = zstandard.ZstdCompressor(level=1)
+    frames = frames or FrameEncoder(shared=False)
     async with contextlib.aclosing(buffer.window_generator(client_id)) as windows:
         async for window in windows:
             try:
-                await websocket.send(_frame(compressor, window.messages))
+                await websocket.send(frames.frame(window.messages))
                 await (await websocket.ping())
                 buffer.mark_messages_sent(client_id, window.last_message_id)
             finally:
@@ -516,12 +523,36 @@ async def _message_producer(
             del window
 
 
-def _frame(compressor: zstandard.ZstdCompressor, messages: Sequence[QueuedMessage]) -> bytes:
-    payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in messages])
-    return len(payload).to_bytes(8, "little") + compressor.compress(payload)
+class FrameEncoder:
+    """Frame windows: the decompressed size as a little-endian uint64, then zstd
+    of the MessagePack array of the already-encoded messages.
+
+    A shared encoder keeps its last frame and reuses it for a window of the
+    very same queued messages, so a broadcast window that every caught-up
+    client is sent is compressed once, not once per client.
+    """
+
+    def __init__(self, *, shared: bool) -> None:
+        self._compressor = zstandard.ZstdCompressor(level=1)
+        self._shared = shared
+        self._last: tuple[tuple[QueuedMessage, ...], bytes] | None = None
+
+    def frame(self, messages: tuple[QueuedMessage, ...]) -> bytes:
+        last = self._last
+        if (
+            last is not None
+            and len(last[0]) == len(messages)
+            and all(map(operator.is_, last[0], messages))
+        ):
+            return last[1]
+        payload = msgspec.msgpack.encode([msgspec.Raw(m.data) for m in messages])
+        frame = len(payload).to_bytes(8, "little") + self._compressor.compress(payload)
+        if self._shared:
+            self._last = (messages, frame)
+        return frame
 
 
-_KEEPALIVE_FRAME = _frame(zstandard.ZstdCompressor(level=1), ())
+_KEEPALIVE_FRAME = FrameEncoder(shared=False).frame(())
 
 
 async def _keepalive(websocket: WebSocketServerProtocol) -> None:

@@ -19,6 +19,7 @@ from leika._transport import _websocket as websocket_impl
 from leika._transport._message_buffer import AsyncMessageBuffer, MessageWindow
 from leika._transport._websocket import (
     ClientId,
+    FrameEncoder,
     WebsockClientConnection,
     WebsockServer,
     _message_producer,
@@ -472,4 +473,20 @@ async def test_frames_reuse_bytes_encoded_once_at_push(monkeypatch: pytest.Monke
         assert await socket.values() == [1, 1]
     # Every client's frame is built from the bytes encoded at push.
     assert encoded == messages
+    buffer.set_done()
+
+
+@run_async
+async def test_clients_sent_the_same_window_share_one_frame() -> None:
+    buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=True)
+    frames = FrameEncoder(shared=True)
+    sockets = [_RecordingSocket(automatic_receipts=True) for _ in range(3)]
+    for client_id, socket in enumerate(sockets):
+        asyncio.ensure_future(_message_producer(socket, buffer, client_id, frames))  # type: ignore[arg-type]
+        await asyncio.wait_for(socket.frames.get(), timeout=1)
+    assert buffer.push(_messages.GuiUpdateMessage("slider", {"value": 1}))
+    sent = [await asyncio.wait_for(socket.frames.get(), timeout=1) for socket in sockets]
+    # Compressed once, for every client.
+    assert all(frame is sent[0] for frame in sent)
+    assert _decode_frame(sent[0])[0]["updates"] == {"value": 1}
     buffer.set_done()
