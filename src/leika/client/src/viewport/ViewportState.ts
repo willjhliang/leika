@@ -487,22 +487,24 @@ export function createViewportState(
         } as ViewportPane;
         const { snapshot, declarations } = pageReceived(pageId);
         snapshot?.add(paneId);
+        const previous = page.panes[paneId];
         const panes = paneRecord(page.panes);
-        panes[paneId] = reuse(
-          pageId,
-          detachImageBytes(pane, page.panes[paneId]),
-        );
+        panes[paneId] = reuse(pageId, detachImageBytes(pane, previous));
         // Only a declaration carries a placement; content for a pane the
         // layout lacks goes right of the last pane.
         const declared =
           message.type === "ViewportPaneMessage" ? message : undefined;
         if (declared !== undefined) declarations.set(paneId, declared);
-        const layout = showPane(page, paneId, pane.props.visible, declared);
-        replacePage({
-          ...page,
-          panes,
-          layout: reconcile(pageId, layout, panes),
-        });
+        // New content for a pane that stays as visible leaves the layout.
+        const layout =
+          previous?.props.visible === pane.props.visible
+            ? page.layout
+            : reconcile(
+                pageId,
+                showPane(page, paneId, pane.props.visible, declared),
+                panes,
+              );
+        replacePage({ ...page, panes, layout });
       },
 
       /** Mark the active page's panes bound to GUI input `uuid` as awaiting
