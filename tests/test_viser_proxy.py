@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import socket
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import msgspec
@@ -14,6 +16,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.http11 import Response
 from websockets.sync.client import connect
 from websockets.sync.server import serve
+from websockets.utils import accept_key
 
 import leika
 from leika._transport._viser_proxy import VISER_PROXY_PREFIX, _rebase_assets
@@ -241,6 +244,47 @@ def test_shutdown_closes_proxy_sockets_and_http_pool(protected):
                 ws.recv(timeout=5)
         assert proxy._session is None
         assert all(not endpoint.connections for endpoint in proxy._endpoints.values())
+
+
+def test_a_frozen_backend_does_not_hold_up_stopping():
+    """A backend that accepts the scene connection and then never answers,
+    as a stopped or hung Viser process does, is cut off like a silent browser."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        accepted = []
+        answered = threading.Event()
+
+        def accept_and_go_silent():
+            upstream, _ = listener.accept()
+            accepted.append(upstream)
+            request = upstream.recv(65536).decode()
+            key = next(
+                line.split(":", 1)[1].strip()
+                for line in request.split("\r\n")
+                if line.lower().startswith("sec-websocket-key:")
+            )
+            upstream.sendall(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                b"Connection: Upgrade\r\nSec-WebSocket-Accept: "
+                + accept_key(key).encode()
+                + b"\r\n\r\n"
+            )
+            answered.set()
+
+        threading.Thread(target=accept_and_go_silent, daemon=True).start()
+        port = listener.getsockname()[1]
+        target = SimpleNamespace(get_host=lambda: "127.0.0.1", get_port=lambda: port)
+        server = leika.Server(host="127.0.0.1", port=0, verbose=False)
+        try:
+            pane = server.panes.add_viser(target)
+            with connect(websocket_url(server, pane.url)):
+                assert answered.wait(5)
+                started = time.monotonic()
+                server.stop()
+                assert time.monotonic() - started < 5
+        finally:
+            server.stop()
+            for upstream in accepted:
+                upstream.close()
 
 
 def test_importing_leika_defers_the_proxy_http_client() -> None:

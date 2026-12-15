@@ -220,6 +220,8 @@ class ViserProxy:
                 max_size=None,
                 max_queue=1,
                 open_timeout=5,
+                # A frozen backend must not hold up closing, or stopping Leika.
+                close_timeout=connection.close_timeout,
                 compression=None,
             ) as upstream:
                 tasks = [

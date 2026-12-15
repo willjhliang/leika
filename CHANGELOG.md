@@ -25,7 +25,8 @@ versioning.
   with every plot.
 - Viser: browsers revalidate a scene's client instead of fetching it again on
   an open server, and changing the theme no longer reloads a scene, which keeps
-  the theme it loaded in.
+  the theme it loaded in. A hung or stopped Viser server no longer makes
+  stopping Leika time out.
 
 ## 0.5.0 — 2026-12-14
 
