@@ -155,8 +155,11 @@ class Server:
                 _messages.WorkspaceConfigurationMessage(workspace_id=workspace_id)
             )
             self.pages = Pages(self, default_page_name)
+            """The workspace's pages; ``pages.add`` adds one."""
             self.panes = self.pages.default.panes
+            """The default page's panes."""
             self.gui = self.pages.default.gui
+            """The default page's control panel and commands."""
             server.start()
             self.port = server._port
 
