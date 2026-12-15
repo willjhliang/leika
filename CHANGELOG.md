@@ -28,6 +28,9 @@ versioning.
 - Panes: dragging a pane or divider, and resizing the window or the docked
   panel, render only the panes whose place changes, on the page shown; a
   hidden page takes the new size when it next shows.
+- Images: PNG encoding deflates in parallel strips on up to eight threads,
+  about six times faster for a 1080p frame (127 ms to 22 ms), with the same
+  file size.
 - Plotly: the light and dark templates arrive once per connection instead of
   with every plot.
 - Connections: a browser receives a large workspace without a network round

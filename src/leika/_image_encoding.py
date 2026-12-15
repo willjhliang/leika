@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import struct
 import warnings
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from typing import Literal
 
@@ -85,15 +87,16 @@ _PNG_CHUNK_BYTES = 1 << 30
 def _png(pixels: npt.NDArray[np.uint8]) -> bytes:
     """Encode RGB or RGBA pixels as PNG, for speed: each row stored as its
     difference from the row above (PNG's "Up" filter), deflated at zlib's
-    fastest level. Pillow picks a filter per row by trying several, which
-    costs as much as the compression and seldom makes a smaller file."""
+    fastest level in parallel strips. Pillow picks a filter per row by trying
+    several, which costs as much as the compression and seldom makes a
+    smaller file."""
     height, width, channels = pixels.shape
     rows = pixels.reshape(height, width * channels)
     filtered = np.empty((height, width * channels + 1), np.uint8)
     filtered[:, 0] = 2  # Up; above the first row is a row of zeros.
     filtered[0, 1:] = rows[0]
     np.subtract(rows[1:], rows[:-1], out=filtered[1:, 1:])
-    data = zlib.compress(filtered, 1)
+    data = _deflate(memoryview(filtered.reshape(-1)))
     header = struct.pack(">IIBBBBB", width, height, 8, 6 if channels == 4 else 2, 0, 0, 0)
     chunks = [
         (b"IHDR", header),
@@ -112,3 +115,36 @@ def _png(pixels: npt.NDArray[np.uint8]) -> bytes:
             struct.pack(">I", zlib.crc32(body, zlib.crc32(tag))),
         )
     return b"".join(parts)
+
+
+_STRIP_BYTES = 1 << 18
+"""Bytes deflated per task: small enough to spread a 512x512 image over
+threads, large enough that a strip's fresh window costs under 1% in size."""
+
+_deflaters: tuple[int, ThreadPoolExecutor] | None = None
+"""This process's deflate threads, made on first use; a forked child makes its own."""
+
+
+def _deflate(data: memoryview) -> bytes:
+    """``zlib.compress(data, 1)``, compressed in strips on up to eight threads,
+    as pigz does: each strip but the last ends at a byte boundary with a sync
+    flush, so the raw strips join into one deflate stream. zlib frees the GIL
+    while it compresses, so the strips run in parallel."""
+    global _deflaters
+    if _deflaters is None or _deflaters[0] != os.getpid():
+        pool = ThreadPoolExecutor(min(8, os.cpu_count() or 1), "leika-deflate")
+        _deflaters = os.getpid(), pool
+    pool = _deflaters[1]
+
+    def strip(at: int) -> bytes:
+        end = at + _STRIP_BYTES
+        compressor = zlib.compressobj(1, zlib.DEFLATED, -zlib.MAX_WBITS)
+        last = end >= len(data)
+        return compressor.compress(data[at:end]) + compressor.flush(
+            zlib.Z_FINISH if last else zlib.Z_SYNC_FLUSH
+        )
+
+    checksum = pool.submit(zlib.adler32, data)
+    strips = pool.map(strip, range(0, len(data), _STRIP_BYTES))
+    # The zlib header: deflate with a 32 KiB window, at the fastest level.
+    return b"".join([b"\x78\x01", *strips, checksum.result().to_bytes(4, "big")])

@@ -94,7 +94,11 @@ def test_float_normalization_spans_blocks_and_refuses_any_non_finite_value(bad: 
         colors_to_uint8(source)
 
 
-@pytest.mark.parametrize("shape", [(1, 1, 3), (1, 7, 4), (9, 1, 3), (31, 17, 4), (64, 48, 3)])
+# The last two span several deflate strips, the very last ending on a strip's edge.
+@pytest.mark.parametrize(
+    "shape",
+    [(1, 1, 3), (1, 7, 4), (9, 1, 3), (31, 17, 4), (64, 48, 3), (300, 400, 4), (131072, 1, 3)],
+)
 def test_png_decodes_to_the_exact_pixels(shape: tuple[int, int, int]) -> None:
     pixels = np.random.default_rng(sum(shape)).integers(0, 256, shape, dtype=np.uint8)
     _, image_format, payload = prepare_image(pixels, "png", None)
