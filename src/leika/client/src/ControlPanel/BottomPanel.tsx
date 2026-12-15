@@ -4,12 +4,13 @@ import React from "react";
 import { motionExceedsThreshold } from "../dragUtils";
 import { cn } from "../lib/utils";
 import { bindPointerGesture } from "../pointerGesture";
-import { ControlPanelContents, PanelHeader } from "./ControlPanel";
+import { PanelHeader } from "./ControlPanel";
 import {
   SHEET_HEIGHT,
   SHEET_SETTLE,
   sheetTransform,
   useControlPanel,
+  useHoldPanelContents,
   useSheetOpen,
 } from "./controlPanelLayout";
 import { useSelectedPageHasGui } from "./GuiState";
@@ -35,9 +36,12 @@ const rubberBand = (overshoot: number, travel: number) =>
  * without controls, places it at once. */
 export default function BottomPanel({
   toasts,
+  contents,
 }: {
   /** The toasts' viewport, carried on the sheet's top edge. */
   toasts: React.RefObject<HTMLElement | null>;
+  /** The panel's contents (`ControlPanelContentsPortal`). */
+  contents: HTMLElement;
 }) {
   const panel = useControlPanel();
   const expanded = !panel.store((layout) => layout.collapsed);
@@ -45,6 +49,7 @@ export default function BottomPanel({
   const open = useSheetOpen();
   const sheetRef = React.useRef<HTMLElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
+  const holdContents = useHoldPanelContents(contents);
   const bodyId = React.useId();
   const label = expanded ? "Collapse controls" : "Expand controls";
   const Chevron = expanded ? ChevronDownIcon : ChevronUpIcon;
@@ -184,7 +189,10 @@ export default function BottomPanel({
           fold, as on the desktop panel. It shows while a finger holds the
           sheet, and until a fold has settled. */}
       <div
-        ref={bodyRef}
+        ref={(body) => {
+          bodyRef.current = body;
+          holdContents(body);
+        }}
         id={bodyId}
         className={cn(
           "min-h-0 flex-1 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3",
@@ -192,9 +200,7 @@ export default function BottomPanel({
             "invisible transition-[visibility] duration-500 in-data-leika-sheet-held:visible motion-reduce:transition-none",
         )}
         data-leika-panel-body
-      >
-        <ControlPanelContents />
-      </div>
+      />
     </aside>
   );
 }

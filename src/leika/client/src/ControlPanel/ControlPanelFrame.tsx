@@ -22,12 +22,13 @@ import { cn } from "../lib/utils";
 import { bindPointerGesture, tryCapture, tryRelease } from "../pointerGesture";
 import { isFormElement } from "../utils/isFormElement";
 import { GRID_DIVISIONS } from "../viewport/layout";
-import { ControlPanelContents, PanelHeader } from "./ControlPanel";
+import { PanelHeader } from "./ControlPanel";
 import {
   type ControlPanelLayout,
   DOCKED_INSET_PX,
   FLOATING_INSET_PX,
   useControlPanel,
+  useHoldPanelContents,
 } from "./controlPanelLayout";
 import { MAX_CONTROL_WIDTH_PX, MIN_CONTROL_WIDTH_PX } from "./controlWidth";
 import { useSelectedPageHasGui } from "./GuiState";
@@ -330,10 +331,11 @@ function usePeek(
   return stowed ? view : away(home);
 }
 
-export function ControlPanelFrame() {
+export function ControlPanelFrame({ contents }: { contents: HTMLElement }) {
   const panel = useControlPanel();
   const layout = panel.store();
   const hasGui = useSelectedPageHasGui();
+  const holdContents = useHoldPanelContents(contents);
   const cardRef = React.useRef<HTMLElement>(null);
   const docked = layout.placement !== "floating";
   // Collapsed, a docked panel is out of the window until it peeks; a
@@ -635,12 +637,11 @@ export function ControlPanelFrame() {
         {/* Hidden rather than unmounted, so half-typed values survive a
             collapse. */}
         <div
+          ref={holdContents}
           hidden={!hasGui || (layout.collapsed && !stowed)}
           className="min-h-0 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] px-3 pb-3"
           data-leika-panel-body
-        >
-          <ControlPanelContents />
-        </div>
+        />
         {(["left", "right"] as const)
           .filter((side) => side !== layout.placement && !stowed)
           .map((side) => (

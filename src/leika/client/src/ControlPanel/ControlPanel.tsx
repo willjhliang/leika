@@ -1,5 +1,6 @@
 import { CommandIcon } from "lucide-react";
 import React from "react";
+import { createPortal } from "react-dom";
 
 import { commandPalette } from "../commandHotkeys";
 import { HoverScrollText } from "../components/HoverScrollText";
@@ -20,12 +21,25 @@ import { HEADER_CONTROL_CLASS, SHELL_FOCUS_RING } from "./headerControl";
 import { pageGuiRoot, selectedPageGuiRoot } from "./GuiState";
 import { HeaderIconButton, LeikaMark, SettingsButton } from "./PanelPopouts";
 
+/** Every page's generated GUI, rendered once into `element` for the
+ * viewer's life. Whichever panel chrome shows, the desktop panel or the
+ * phone's sheet, holds `element` (`useHoldPanelContents`), so crossing
+ * between them moves the controls instead of remounting them. Rendered after
+ * the chrome, so the contents mount in the document. */
+export function ControlPanelContentsPortal({
+  element,
+}: {
+  element: HTMLElement;
+}) {
+  return createPortal(<ControlPanelContents />, element);
+}
+
 /** Every page's generated GUI, with only the selected page's shown. The
  * others stay mounted, so a page switch keeps folders and half-typed fields
  * as they were. A reconnect's retained GUI is inert. Memoized, as is
  * the header: the panel's frame renders on every step of a move or resize,
  * which changes neither. */
-export const ControlPanelContents = React.memo(function ControlPanelContents() {
+const ControlPanelContents = React.memo(function ControlPanelContents() {
   const { useGui, useViewport } = useViewer();
   const pageOrder = useViewport((state) => state.pageOrder);
   const selected = useViewport(selectedPageGuiRoot);

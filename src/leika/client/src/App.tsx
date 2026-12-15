@@ -5,6 +5,7 @@ import React from "react";
 
 import { CommandPalette } from "./CommandPalette";
 import BottomPanel from "./ControlPanel/BottomPanel";
+import { ControlPanelContentsPortal } from "./ControlPanel/ControlPanel";
 import { ControlPanelFrame } from "./ControlPanel/ControlPanelFrame";
 import {
   ControlPanelContext,
@@ -177,6 +178,7 @@ function AppLayout() {
   // Below this width the control panel becomes a bottom sheet.
   const mobile = useMediaQuery("(max-width: 36em)");
   const toasts = React.useRef<HTMLDivElement>(null);
+  const [contents] = React.useState(() => document.createElement("div"));
   return (
     <div className="relative flex size-full overflow-clip">
       <DockedToaster mobile={mobile} viewportRef={toasts} />
@@ -186,12 +188,13 @@ function AppLayout() {
         {/* The panel sits beside the canvas rather than around it, so moving
             it, or switching to the phone's sheet, never remounts the
             workspace. It comes first, so Tab reaches it before any pane. */}
-        {!mobile && <ControlPanelFrame />}
+        {!mobile && <ControlPanelFrame contents={contents} />}
         <CanvasInset mobile={mobile}>
           <ViewportWorkspace />
         </CanvasInset>
       </div>
-      {mobile && <BottomPanel toasts={toasts} />}
+      {mobile && <BottomPanel toasts={toasts} contents={contents} />}
+      <ControlPanelContentsPortal element={contents} />
     </div>
   );
 }

@@ -173,3 +173,30 @@ export function useSheetOpen(): boolean {
   const expanded = !useControlPanel().store((layout) => layout.collapsed);
   return useSelectedPageHasGui() && expanded;
 }
+
+/** The element focused within the panel's contents as the chrome holding
+ * them let go, for the next chrome to focus again. */
+const heldFocus = new WeakMap<HTMLElement, HTMLElement>();
+
+/** A ref that moves the panel's contents, `element`, into the element it is
+ * set on, keeping keyboard focus where it was within them. The old chrome
+ * lets go before it leaves the document, which takes focus, so focus is
+ * noted then. */
+export function useHoldPanelContents(element: HTMLElement) {
+  return React.useCallback(
+    (holder: HTMLElement | null) => {
+      if (holder === null) {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && element.contains(focused))
+          heldFocus.set(element, focused);
+        return;
+      }
+      const focused = heldFocus.get(element);
+      heldFocus.delete(element);
+      if (element.parentNode === holder) return;
+      holder.append(element);
+      focused?.focus({ preventScroll: true });
+    },
+    [element],
+  );
+}

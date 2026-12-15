@@ -13,7 +13,8 @@ versioning.
   until they show. A reconnect keeps unchanged panes as they are.
 - GUI: collapsing a folder, closing a popup or form, or hiding a control keeps
   its contents mounted, so reopening it rebuilds nothing and keeps its plots
-  and typed text.
+  and typed text. Crossing the phone width moves the panel's controls between
+  the panel and the sheet instead of rebuilding them.
 - Panes: a pane bound with `invalidate_on` keeps its content mounted under
   the loading overlay, so a refresh no longer reloads a Viser scene or restarts
   a video, and settling the refresh sends only the edit's receipt instead of

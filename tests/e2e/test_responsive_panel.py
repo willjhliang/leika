@@ -245,6 +245,29 @@ def test_the_phone_sheet_folds_scrolls_and_remembers_its_state(gui, leika_page):
     expect(sheet).to_have_css("width", "240px")
 
 
+def test_crossing_to_the_phone_sheet_and_back_keeps_the_same_controls_and_focus(gui, leika_page):
+    """The panel's controls mount once: the desktop panel and the phone's
+    sheet hold the same elements in turn, so a half-typed field, an open
+    folder and keyboard focus survive the crossing."""
+    page = leika_page
+    with gui.add_folder("Details", expand_by_default=False):
+        gui.add_text("Deep", initial_value="")
+    gui.add_text("Note", initial_value="")
+    page.locator("[data-leika-section-trigger]", has_text="Details").click()
+    note = find_gui_input(page, "Note")
+    note.fill("half-typed")
+    note.evaluate("input => { window.keptNote = input; }")
+    find_gui_input(page, "Deep").evaluate("input => { window.keptDeep = input; }")
+
+    for width, chrome in ((420, "[data-leika-bottom-panel]"), (960, "[data-testid=control-panel]")):
+        page.set_viewport_size({"width": width, "height": 700})
+        expect(page.locator(f"{chrome} [data-leika-generated-gui]")).to_be_visible()
+        expect(note).to_be_focused()
+        expect(note).to_have_value("half-typed")
+        assert note.evaluate("input => input === window.keptNote")
+        assert find_gui_input(page, "Deep").evaluate("input => input === window.keptDeep")
+
+
 def test_the_phone_sheet_clears_the_canvas_and_toasts_and_is_its_header_without_controls(
     leika_server, gui, page
 ):

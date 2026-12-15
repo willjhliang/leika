@@ -32,7 +32,8 @@ default page's root. GUI state is small, so every browser receives every
 page's controls and keeps them mounted, which preserves folders and
 half-typed fields across page switches. Collapsed folders, closed popups and
 forms, and hidden controls stay mounted but hidden too, and a plot drawn while
-hidden draws once it is shown.
+hidden draws once it is shown. The panel's controls mount once and move
+between the desktop panel and the phone's sheet as the width changes.
 
 Leika trusts its own server and the program using it, so GUI elements, pages,
 panes and their content have no Leika-imposed limits. Only what a browser sends
