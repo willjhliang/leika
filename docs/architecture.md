@@ -76,8 +76,13 @@ their latest state once when shown, so a switch is instant and loads nothing.
 A hidden page's playing videos pause and resume where they were. A hidden page
 also takes `content-visibility: hidden`, which skips its rendering while
 keeping its layout, so a Viser frame on it runs no animation frames in Chromium
-(Firefox runs a hidden frame's once a second): its scene draws nothing and
-applies the updates it received when shown. WebKit keeps running them. Viser
+(Firefox runs a hidden frame's once a second): its scene draws nothing until
+shown. WebKit keeps running them. Viser holds each update for its next
+animation frame unless its document is hidden, so a proxied scene's document
+reports itself hidden while its page is: Viser then applies each update as it
+arrives, as in a hidden tab, and a streaming scene's memory stays flat. A
+scene embedded by URL from another origin is out of Leika's reach and holds
+its updates until shown. Viser
 counts a client once its camera first reports, after the scene first draws, so
 a scene that loads on a hidden page joins the Viser server's clients when the
 page first shows.

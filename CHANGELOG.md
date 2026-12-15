@@ -8,7 +8,8 @@ versioning.
 - Pages: every page loads once, when the browser connects, and switching pages
   is instant and loads nothing: Viser scenes keep their connection and camera,
   videos their position and plots their state. Hidden pages render nothing,
-  including, in Chromium, a Viser scene that Python keeps changing; their
+  including, in Chromium, a Viser scene that Python keeps changing, which
+  applies the changes as they arrive, so its memory stays flat; their
   playing videos pause until shown, and the server holds back their replaced
   content until they show, as it does for every page while the tab is hidden.
   A reconnect keeps unchanged panes as they are.

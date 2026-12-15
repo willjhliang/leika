@@ -397,7 +397,9 @@ def test_a_viser_scene_loads_once_and_survives_page_switches(leika_server, page)
 
 def test_a_hidden_viser_scene_draws_nothing_while_its_scene_changes(leika_server, page):
     """A hidden page's Viser frame runs no animation frames, so a scene that
-    Python keeps changing draws nothing until its page shows again."""
+    Python keeps changing draws nothing until its page shows again. Its
+    document reports itself hidden meanwhile, so Viser applies the changes as
+    they arrive instead of holding them for the next frame."""
     require_webgl(page)
     if page.context.browser.browser_type.name == "webkit":
         pytest.skip("WebKit runs a hidden frame's animation frames regardless of CSS")
@@ -428,8 +430,10 @@ def test_a_hidden_viser_scene_draws_nothing_while_its_scene_changes(leika_server
         assert frame is not None
         frame.wait_for_function("() => window.draws > 0")
 
+        assert frame.evaluate("() => document.hidden") is False
         choose_page(page, "Analysis")
         page.wait_for_timeout(300)
+        assert frame.evaluate("() => document.hidden") is True
         draws = frame.evaluate("() => window.draws")
         # Longer than Viser's one-second heartbeat, which draws an idle scene.
         for step in range(45):
@@ -439,6 +443,7 @@ def test_a_hidden_viser_scene_draws_nothing_while_its_scene_changes(leika_server
 
         choose_page(page, "Main")
         frame.wait_for_function("drawn => window.draws > drawn", arg=draws)
+        assert frame.evaluate("() => document.hidden") is False
     finally:
         page.close()
         scene.stop()

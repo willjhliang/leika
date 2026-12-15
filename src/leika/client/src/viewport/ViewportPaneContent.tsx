@@ -143,9 +143,12 @@ function PaneImage(props: {
  * nothing, and the next frame loads in the theme of its time. */
 function ViserPane({ url, title }: { url: string; title: string }) {
   const { server } = useViewer();
+  const { active } = useViewportPage();
   const colorScheme = useColorScheme();
   const [src] = React.useState(() => viserSrc(server, url, colorScheme));
   const [loaded, setLoaded] = React.useState(false);
+  const frame = React.useRef<HTMLIFrameElement>(null);
+  React.useEffect(() => reportHidden(frame.current, !active), [active, loaded]);
   return (
     <div className="absolute inset-0 overflow-hidden bg-card">
       {/* No sandbox: Viser's client needs scripts, web workers and
@@ -153,6 +156,7 @@ function ViserPane({ url, title }: { url: string; title: string }) {
        * pages too and nothing for network failures, so the overlay is
        * best-effort: it clears on load and otherwise stays. */}
       <iframe
+        ref={frame}
         src={src}
         title={title}
         referrerPolicy="no-referrer"
@@ -163,6 +167,22 @@ function ViserPane({ url, title }: { url: string; title: string }) {
       {!loaded && <PaneStatus message="Loading Viser…" />}
     </div>
   );
+}
+
+/** Marks a hidden page's frame document hidden, as a hidden tab's is. A
+ * hidden page runs no animation frames, and Viser holds each update for the
+ * next one unless its document is hidden, when it applies the update as it
+ * arrives: so a streaming scene's memory stays flat instead of growing until
+ * the page shows. Only a proxied, same-origin frame's document is reachable. */
+function reportHidden(frame: HTMLIFrameElement | null, hidden: boolean) {
+  const document = frame?.contentDocument;
+  if (!document) return;
+  if (hidden)
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => true,
+    });
+  else Reflect.deleteProperty(document, "hidden");
 }
 
 /** The frame source for the Viser scene at `url`, in `colorScheme`. */
