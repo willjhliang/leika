@@ -79,7 +79,6 @@ export interface GuiPlotlyMessage {
     order: number;
     visible: boolean;
     _plotly_json_str: string;
-    _theme_templates: string;
     aspect: number;
   };
 }
@@ -318,13 +317,14 @@ export interface GuiRemoveMessage {
   removed_uuids: string[];
 }
 /** Where the server serves Plotly's browser runtime, which a client loads
- * when it first draws a plot.
+ * when it first draws a plot, and the themes for figures without their own.
  *
  * (automatically generated)
  */
 export interface PlotlyRuntimeMessage {
   type: "PlotlyRuntimeMessage";
   url: string;
+  theme_templates: string;
 }
 /** Show a notification.
  *
@@ -629,7 +629,6 @@ export interface ViewportPlotlyMessage {
     visible: boolean;
     loading: boolean | string;
     _plotly_json_str: string;
-    _theme_templates: string;
   };
 }
 /** A video pane's content.
@@ -1077,4 +1076,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "3a2cefa26c04";
+export const LEIKA_PROTOCOL = "62d8a04c3033";

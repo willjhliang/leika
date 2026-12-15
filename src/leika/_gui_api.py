@@ -70,7 +70,7 @@ from ._gui_handles import (
 from ._icons_enum import IconName
 from ._image_encoding import prepare_image
 from ._messages import ButtonColor
-from ._plotly import plotly_config, plotly_json, plotly_theme_templates
+from ._plotly import plotly_config, plotly_json
 from ._validation import validate_finite_number as _validate_number
 from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
 
@@ -914,7 +914,6 @@ class GuiApi:
         return self._add_control(
             GuiPlotlyHandle,
             _plotly_json_str=json_str,
-            _theme_templates=plotly_theme_templates(),
             aspect=aspect,
             attributes={"_config": config},
             **_options(kwargs, GuiOptions),

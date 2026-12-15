@@ -10,6 +10,7 @@ import {
   receiveFilePreviewText,
 } from "./filePreview";
 import { setPlotlyRuntimeUrl } from "./hooks/usePlotlyRenderer";
+import { setThemeTemplates } from "./viewport/plotlyPayload";
 import {
   dismissNotification,
   showNotification,
@@ -100,6 +101,7 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
       guiActions.setTheme(message);
       return applyConfiguredTheme(viewer, message.theme);
     case "PlotlyRuntimeMessage":
+      setThemeTemplates(message.theme_templates);
       return setPlotlyRuntimeUrl(viewer.server, message.url);
     case "NotificationShowMessage":
       return showNotification(message.uuid, message.props);

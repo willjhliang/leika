@@ -181,7 +181,7 @@ def test_peer_close_cancels_blocked_work_and_runs_disconnect(
             if blocked == "failing connect callback":
                 # A failed connect callback is reported; the connection stays live.
                 assert _replayed(websocket)
-                assert server.queue_message(_messages.PlotlyRuntimeMessage("still live"))
+                assert server.queue_message(_messages.PlotlyRuntimeMessage("still live", ""))
                 server.flush()
                 assert _decode_frame(websocket.recv(timeout=2))[-1]["url"] == "still live"
             else:
@@ -266,7 +266,7 @@ def test_bad_input_closes_only_its_connection(
             assert _close_code(websocket)[0] == expected_code
 
             # The listener and every other connection stay healthy.
-            assert server.queue_message(_messages.PlotlyRuntimeMessage("after"))
+            assert server.queue_message(_messages.PlotlyRuntimeMessage("after", ""))
             server.flush()
             assert _decode_frame(healthy.recv(timeout=2))[-1]["url"] == "after"
         assert _admitted(server)
@@ -357,7 +357,7 @@ async def test_closed_connection_refuses_state_messages() -> None:
     connection = WebsockClientConnection(
         ClientId(1), local, AsyncMessageBuffer(loop, persistent_messages=True)
     )
-    message = _messages.PlotlyRuntimeMessage("state")
+    message = _messages.PlotlyRuntimeMessage("state", "")
     with connection.atomic():
         assert local.atomic_counter == 1
         connection.queue_messages_or_raise([message])
@@ -444,7 +444,7 @@ async def test_backpressure_holds_a_connection_local_buffer_until_receipt() -> N
 async def test_an_idle_producer_keeps_neither_its_last_window_nor_its_frame() -> None:
     buffer = AsyncMessageBuffer(asyncio.get_running_loop(), persistent_messages=False)
     socket = _RecordingSocket(automatic_receipts=True)
-    assert buffer.push(_messages.PlotlyRuntimeMessage("x" * 1_000_000))
+    assert buffer.push(_messages.PlotlyRuntimeMessage("x" * 1_000_000, ""))
     producer = asyncio.ensure_future(_message_producer(socket, buffer, 1))  # type: ignore[arg-type]
     await asyncio.wait_for(socket.frames.get(), timeout=1)
     await asyncio.sleep(0.05)  # Past the batching delay: idle, waiting for a message.

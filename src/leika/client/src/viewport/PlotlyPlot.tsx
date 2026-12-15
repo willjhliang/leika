@@ -8,6 +8,7 @@ import {
   parseFigure,
   type ThemeTemplates,
   themedFigure,
+  plotlyThemes,
 } from "./plotlyPayload";
 
 /** How long a box must hold a size before the plot lays out to it, as in
@@ -29,6 +30,9 @@ const USABLE_PLOT = 64;
 /** The least plot worth drawing each way, about two tick labels. Less room
  * than the margins need would fail Plotly's layout. */
 const LEAST_PLOT = 24;
+
+/** Stands in for the templates until they arrive, drawing nothing. */
+const UNTHEMED: ThemeTemplates = { light: {}, dark: {} };
 
 type Margins = { l: number; r: number; t: number; b: number };
 type Title = {
@@ -100,13 +104,11 @@ function modeBarBottom(node: HTMLElement) {
  * that and a `USABLE_PLOT` leaves the mode bar out. */
 export const PlotlyPlot = React.memo(function PlotlyPlot({
   figureJson,
-  themeTemplates,
   aspect,
   inPane = false,
   className,
 }: {
   figureJson: string;
-  themeTemplates: string;
   aspect?: number;
   inPane?: boolean;
   className?: string;
@@ -116,12 +118,10 @@ export const PlotlyPlot = React.memo(function PlotlyPlot({
   const height = aspect === undefined ? boxHeight : width / aspect;
   const colorScheme = useColorScheme();
   const [paneTop, setPaneTop] = React.useState(PANE_TOP_MARGIN);
-  // Parsed once each: a new margin, theme or size draws the same data.
+  // Parsed once: a new margin, theme or size draws the same data.
   const parsed = React.useMemo(() => parseFigure(figureJson), [figureJson]);
-  const templates = React.useMemo(
-    () => JSON.parse(themeTemplates) as ThemeTemplates,
-    [themeTemplates],
-  );
+  // The plot draws once the server's templates have arrived.
+  const templates = plotlyThemes((state) => state.templates) ?? UNTHEMED;
   const barred = React.useMemo(
     () =>
       themedFigure(
@@ -148,6 +148,7 @@ export const PlotlyPlot = React.memo(function PlotlyPlot({
   }, [short, barred, parsed, templates, colorScheme]);
   const room = plotRoom(figure, width, height);
   const fits = room.width >= LEAST_PLOT && room.height >= LEAST_PLOT;
+  const themed = templates !== UNTHEMED;
   const request = React.useMemo(
     () => ({
       figure,
@@ -163,7 +164,10 @@ export const PlotlyPlot = React.memo(function PlotlyPlot({
     }),
     [figure, width, height, inPane, short],
   );
-  const { plotRef, message } = usePlotlyRenderer({ request, ready: fits });
+  const { plotRef, message } = usePlotlyRenderer({
+    request,
+    ready: fits && themed,
+  });
   return (
     <div
       ref={box.ref}

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   parseFigure,
+  plotlyThemes,
+  setThemeTemplates,
   type ThemeTemplates,
   themedFigure,
 } from "./plotlyPayload";
@@ -113,5 +115,19 @@ describe("parseFigure", () => {
     ];
     const { data } = parseFigure(JSON.stringify({ data: [{ x: refused }] }));
     expect(data).toEqual([{ x: refused }]);
+  });
+});
+
+describe("setThemeTemplates", () => {
+  it("parses the server's templates once, keeping them through a replay", () => {
+    const json = '{"light":{"name":"white"},"dark":{"name":"dark"}}';
+    expect(plotlyThemes.get().templates).toBeNull();
+    setThemeTemplates(json);
+    const parsed = plotlyThemes.get().templates;
+    expect(parsed?.dark).toEqual({ name: "dark" });
+    setThemeTemplates(json);
+    expect(plotlyThemes.get().templates).toBe(parsed);
+    setThemeTemplates('{"light":{},"dark":{"name":"newer"}}');
+    expect(plotlyThemes.get().templates?.dark).toEqual({ name: "newer" });
   });
 });

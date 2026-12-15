@@ -485,9 +485,11 @@ class GuiRemoveMessage(
 @dataclasses.dataclass
 class PlotlyRuntimeMessage(Message):
     """Where the server serves Plotly's browser runtime, which a client loads
-    when it first draws a plot."""
+    when it first draws a plot, and the themes for figures without their own."""
 
     url: str
+    theme_templates: str
+    """JSON "light" and "dark" templates for a figure without its own."""
 
 
 @dataclasses.dataclass
@@ -689,8 +691,6 @@ GuiProgressBarMessage = _component_message(GuiProgressBarProps)
 class GuiPlotlyProps(GuiLayoutProps):
     _plotly_json_str: str
     """(Private) The figure as JSON."""
-    _theme_templates: str
-    """JSON "light" and "dark" templates for a figure without its own."""
     aspect: float
     """Width over height."""
 
@@ -1137,8 +1137,6 @@ class ViewportPlotlyProps(ViewportEmptyProps):
     """A Plotly pane's props."""
 
     _plotly_json_str: str
-    _theme_templates: str
-    """JSON "light" and "dark" templates for a figure without its own."""
 
 
 @dataclasses.dataclass

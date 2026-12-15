@@ -18,7 +18,7 @@ from typing_extensions import Literal, TypeAlias, Unpack
 
 from . import _messages
 from ._image_encoding import prepare_image
-from ._plotly import plotly_config, plotly_figure, plotly_json, plotly_theme_templates
+from ._plotly import plotly_config, plotly_figure, plotly_json
 from ._validation import (
     validate_bool,
     validate_layout_id,
@@ -783,7 +783,7 @@ class PlotlyPaneHandle(PaneHandle):
     ) -> tuple[dict[str, Any], Any]:
         json_str = plotly_json(value, settings["config"])
         panes._owner._ensure_plotly_runtime()
-        return {"_plotly_json_str": json_str, "_theme_templates": plotly_theme_templates()}, None
+        return {"_plotly_json_str": json_str}, None
 
     @property
     def figure(self) -> go.Figure:

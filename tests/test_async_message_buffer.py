@@ -62,7 +62,7 @@ def _named(name: str) -> _messages.Message:
         return _messages.ViewportPaneUpdateMessage(page, pane, {key or "v": int(value)})
     scope, dot, item = name.partition(".")
     if not dot:
-        return _messages.PlotlyRuntimeMessage(name)
+        return _messages.PlotlyRuntimeMessage(name, "")
     return _Scoped(scope, name, f"{scope}.{item.partition('=')[0]}" if "=" in item else None)
 
 
@@ -251,7 +251,7 @@ async def test_delivery_scenarios(
                 assert await client.receive(len(expected) or 1) == expected
 
 
-_INVALID = _messages.PlotlyRuntimeMessage(url=1)  # type: ignore[arg-type]
+_INVALID = _messages.PlotlyRuntimeMessage(url=1, theme_templates="")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

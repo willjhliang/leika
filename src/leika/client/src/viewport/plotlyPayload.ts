@@ -1,4 +1,5 @@
 import type { ColorScheme } from "../hooks/useColorScheme";
+import { createStore } from "../store";
 
 export interface PlotlyFigure {
   data: unknown;
@@ -13,6 +14,20 @@ type Template = {
   };
 };
 export type ThemeTemplates = Record<ColorScheme, Template>;
+
+/** The templates for figures without their own, null until they arrive,
+ * and the JSON they were parsed from. */
+export const plotlyThemes = createStore<{
+  json: string | null;
+  templates: ThemeTemplates | null;
+}>({ json: null, templates: null });
+
+/** Take the light and dark templates the server sends with Plotly's runtime,
+ * parsing them once; a replay of the same templates changes nothing. */
+export function setThemeTemplates(json: string): void {
+  if (json !== plotlyThemes.get().json)
+    plotlyThemes.set({ json, templates: JSON.parse(json) as ThemeTemplates });
+}
 
 type TypedArrayType = (new (buffer: ArrayBuffer) => ArrayLike<number>) & {
   BYTES_PER_ELEMENT: number;

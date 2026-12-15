@@ -19,6 +19,7 @@ from ._async_errors import await_user_callback, print_async_errors
 from ._client_handle import ClientHandle, send_downloads, send_previews
 from ._file_transfer import PREVIEW_MAX_BYTES
 from ._pages import Pages, _page_name_from_label
+from ._plotly import plotly_theme_templates
 from ._share import CloudflaredTunnel, ShareTunnelError
 from ._transport._auth import HttpPasswordGuard
 from ._transport._http_security import (
@@ -223,8 +224,9 @@ class Server:
         return f"http://{url_host(host)}:{self.port}"
 
     def _ensure_plotly_runtime(self) -> None:
-        """Serve Plotly's browser runtime and queue its URL once; replay brings it
-        to later browsers, each of which loads it when it first draws a plot."""
+        """Serve Plotly's browser runtime and queue its URL, with the viewer's
+        themes, once; replay brings them to later browsers, each of which loads
+        the runtime when it first draws a plot."""
         with self._plotly_lock:
             if self._plotly_runtime_queued:
                 return
@@ -237,7 +239,9 @@ class Server:
             runtime = Path(plotly.__file__ or "").parent / "package_data" / "plotly.min.js"
             asset = self._websock_server.register_http_asset(runtime, pinned=True)
             self._websock_server.queue_message_or_raise(
-                _messages.PlotlyRuntimeMessage(url=asset.url)
+                _messages.PlotlyRuntimeMessage(
+                    url=asset.url, theme_templates=plotly_theme_templates()
+                )
             )
             self._plotly_runtime_queued = True
 

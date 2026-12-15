@@ -146,7 +146,8 @@ neither. GUI plots and Plotly panes share one serializer, which stores a
 figure's JSON and a private copy of its config, so the getter rebuilds an
 independent figure. The first figure serves Plotly's browser runtime as a
 pinned HTTP asset, outside the asset cache's evictions and gzipped, and queues
-its URL once as a retained message. A browser loads the script once some page
+its URL once as a retained message, with the light and dark templates the
+browser parses once for every plot. A browser loads the script once some page
 has a plot, so a workspace without one never fetches it, and the HTTP cache
 keeps it across visits.
 

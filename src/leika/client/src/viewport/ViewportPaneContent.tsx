@@ -85,7 +85,6 @@ export function PaneContent({
       return (
         <PlotlyPlot
           figureJson={pane.props._plotly_json_str}
-          themeTemplates={pane.props._theme_templates}
           inPane
           className="absolute inset-0 overflow-hidden bg-card"
         />

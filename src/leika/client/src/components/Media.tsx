@@ -87,17 +87,12 @@ export function ImageComponent({ uuid, props }: GuiImageMessage) {
  * plot has no label. */
 export function PlotlyComponent({
   uuid,
-  props: {
-    _plotly_json_str: figureJson,
-    _theme_templates: themeTemplates,
-    aspect,
-  },
+  props: { _plotly_json_str: figureJson, aspect },
 }: GuiPlotlyMessage) {
   const [opened, setOpened] = React.useState(false);
   const plot = (
     <PlotlyPlot
       figureJson={figureJson}
-      themeTemplates={themeTemplates}
       aspect={aspect}
       className="overflow-hidden"
     />

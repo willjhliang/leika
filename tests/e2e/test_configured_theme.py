@@ -4,9 +4,10 @@ viewer's own choice through reloads and reconnects, which replay it."""
 
 from __future__ import annotations
 
+import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import READY, open_leika, wait_for_scheme
+from .utils import READY, open_leika, wait_for_scheme, wait_until
 
 STORED_DARK = "localStorage.setItem('leika.settings.v4', JSON.stringify({darkMode: true}))"
 
@@ -81,3 +82,38 @@ def test_configuring_only_the_layout_leaves_the_viewers_theme(leika_server, gui,
     expect(page.get_by_test_id("control-panel")).to_have_attribute("data-leika-placement", "right")
     expect(theme_setting(page)).to_contain_text("Dark")
     wait_for_scheme(page, "dark")
+
+
+@pytest.mark.plotly
+def test_plots_without_their_own_template_follow_the_viewer_theme(leika_server, gui, page):
+    """The light and dark templates arrive once, beside Plotly's runtime, and
+    theme every plot without its own, including a client's own plot, which
+    travels on that client's connection and may arrive first."""
+    go = pytest.importorskip("plotly.graph_objects")
+    page.emulate_media(color_scheme="light")
+    open_leika(page, leika_server.url)
+    wait_until(lambda: len(leika_server.clients) == 1, timeout=5)
+    (client,) = leika_server.clients.values()
+    client.gui.add_plotly(go.Figure(go.Scatter(y=[1, 2])))
+    gui.add_plotly(go.Figure(go.Scatter(y=[2, 1])))
+    leika_server.panes.add_plotly(go.Figure(go.Bar(y=[1, 2])), pane_id="plot", title="Plot")
+    own = go.Figure(go.Scatter(y=[1, 2]), layout={"template": "plotly_dark"})
+    leika_server.panes.add_plotly(own, pane_id="own", title="Own")
+    plots = page.locator(".js-plotly-plot")
+    expect(plots).to_have_count(4, timeout=15_000)
+
+    def font_colors(expected: list[str]) -> None:
+        page.wait_for_function(
+            """expected => {
+              const colors = [...document.querySelectorAll('.js-plotly-plot')]
+                .map(p => p._fullLayout?.font?.color).sort();
+              return JSON.stringify(colors) === JSON.stringify(expected);
+            }""",
+            arg=sorted(expected),
+            timeout=15_000,
+        )
+
+    light, dark = "#2a3f5f", "#f2f5fa"
+    font_colors([light, light, light, dark])
+    choose_theme(page, "Dark")
+    font_colors([dark, dark, dark, dark])
