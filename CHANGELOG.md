@@ -7,10 +7,11 @@ versioning.
 
 - Pages: every page loads once, when the browser connects, and switching pages
   is instant and loads nothing: Viser scenes keep their connection and camera,
-  videos their position and plots their state. Hidden pages render nothing
-  while hidden, their playing videos pause until shown, and the server holds
-  back their replaced content, and every page's while the tab is hidden,
-  until they show. A reconnect keeps unchanged panes as they are.
+  videos their position and plots their state. Hidden pages render nothing,
+  including, in Chromium, a Viser scene that Python keeps changing; their
+  playing videos pause until shown, and the server holds back their replaced
+  content until they show, as it does for every page while the tab is hidden.
+  A reconnect keeps unchanged panes as they are.
 - GUI: collapsing a folder, closing a popup or form, or hiding a control keeps
   its contents mounted, so reopening it rebuilds nothing and keeps its plots
   and typed text. Crossing the phone width moves the panel's controls between

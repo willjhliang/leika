@@ -395,6 +395,55 @@ def test_a_viser_scene_loads_once_and_survives_page_switches(leika_server, page)
         scene.stop()
 
 
+def test_a_hidden_viser_scene_draws_nothing_while_its_scene_changes(leika_server, page):
+    """A hidden page's Viser frame runs no animation frames, so a scene that
+    Python keeps changing draws nothing until its page shows again."""
+    require_webgl(page)
+    if page.context.browser.browser_type.name == "webkit":
+        pytest.skip("WebKit runs a hidden frame's animation frames regardless of CSS")
+    import viser
+
+    # Count WebGL draw calls in every frame, the scene's included.
+    page.add_init_script(
+        """for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+            for (const name of ["drawArrays", "drawElements", "drawArraysInstanced",
+                                "drawElementsInstanced"]) {
+                const draw = context.prototype[name];
+                context.prototype[name] = function (...args) {
+                    window.draws = (window.draws ?? 0) + 1;
+                    return draw.apply(this, args);
+                };
+            }
+        }"""
+    )
+    scene = viser.ViserServer(host="127.0.0.1", port=find_free_port())
+    try:
+        box = scene.scene.add_box("/box", color=(200, 80, 20), dimensions=(0.1, 0.1, 0.1))
+        leika_server.panes.add_viser(scene, pane_id="scene", title="Scene")
+        leika_server.pages.add("Analysis", page_id="analysis")
+        open_leika(page, leika_server.url)
+        canvas = page.frame_locator('iframe[title="Scene"]').locator("canvas[data-engine]")
+        expect(canvas).to_be_visible(timeout=30_000)
+        frame = page.locator('iframe[title="Scene"]').element_handle().content_frame()
+        assert frame is not None
+        frame.wait_for_function("() => window.draws > 0")
+
+        choose_page(page, "Analysis")
+        page.wait_for_timeout(300)
+        draws = frame.evaluate("() => window.draws")
+        # Longer than Viser's one-second heartbeat, which draws an idle scene.
+        for step in range(45):
+            box.position = (0.01 * step, 0.0, 0.0)
+            page.wait_for_timeout(1000 / 30)
+        assert frame.evaluate("() => window.draws") == draws
+
+        choose_page(page, "Main")
+        frame.wait_for_function("drawn => window.draws > drawn", arg=draws)
+    finally:
+        page.close()
+        scene.stop()
+
+
 def test_a_video_keeps_its_position_across_a_page_switch(leika_server, page):
     """A video on a page switched away from pauses where it was, and plays on
     from there when its page shows again."""

@@ -651,6 +651,10 @@ function ViewportPage({
           width: grid.columns * grid.cellWidth,
           height: grid.rows * grid.cellHeight,
           visibility: active ? undefined : "hidden",
+          // Skips the hidden page's rendering, which a frame in it inherits:
+          // Chromium then runs no animation frames there, so a Viser scene
+          // draws nothing until shown. Layout reads still answer.
+          contentVisibility: active ? undefined : "hidden",
           // Compact panes share one card surface; comfortable ones sit on
           // the chrome.
           background:
