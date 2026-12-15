@@ -112,7 +112,10 @@ the edits the older one answered.
 Each outbound producer, the connection's own and the broadcast one, sends a
 WebSocket ping after its batch and nothing more until the pong. One batch per
 producer is in flight and updates waiting meanwhile coalesce, so stale frames
-cannot build up on a slow link, at the cost of a round trip per batch. The pong
+cannot build up on a slow link, at the cost of a round trip per batch. A
+replay sends all the state retained when it began whatever the link, so its
+batches follow each other without waiting, and the batch that completes it
+waits for a pong. The pong
 acknowledges bytes, not rendering. An idle producer sends a new message at
 once. Otherwise each batch waits for its slot: slots come 1/60 s apart, counted
 from the previous slot rather than from a late send, and a batch may take its

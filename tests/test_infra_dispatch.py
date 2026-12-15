@@ -490,3 +490,25 @@ async def test_clients_sent_the_same_window_share_one_frame() -> None:
     assert all(frame is sent[0] for frame in sent)
     assert _decode_frame(sent[0])[0]["updates"] == {"value": 1}
     buffer.set_done()
+
+
+@run_async
+async def test_a_replay_waits_for_a_receipt_only_after_its_last_window() -> None:
+    buffer = AsyncMessageBuffer(
+        asyncio.get_running_loop(), persistent_messages=True, max_window_size=2
+    )
+    assert buffer.push_many([_messages.GuiUpdateMessage(str(i), {"value": i}) for i in range(5)])
+    socket = _RecordingSocket()
+    asyncio.ensure_future(_message_producer(socket, buffer, 1))  # type: ignore[arg-type]
+    sent = [_decode_frame(await asyncio.wait_for(socket.frames.get(), timeout=1)) for _ in range(3)]
+    assert [len(frame) for frame in sent] == [2, 2, 2]
+    assert sent[-1][-1]["type"] == "ReplayCompleteMessage"
+    # One ping, after the replay's end; later windows wait for its receipt.
+    receipt = await asyncio.wait_for(socket.receipts.get(), timeout=1)
+    assert socket.receipts.empty()
+    assert buffer.push(_messages.GuiUpdateMessage("0", {"value": 9}))
+    await asyncio.sleep(0.05)
+    assert socket.frames.empty()
+    receipt.set_result(0.0)
+    assert await socket.values() == [9]
+    buffer.set_done()

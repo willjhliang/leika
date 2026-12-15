@@ -506,16 +506,18 @@ async def _message_producer(
 
     After each send the producer awaits the peer's pong, since send() may only
     fill a socket buffer; updates keep coalescing meanwhile, so a slow link
-    gets fewer, newer frames and holds back no one. An idle producer
-    holds neither its last window nor, unless ``frames`` is shared, that
-    window's frame.
+    gets fewer, newer frames and holds back no one. A replay is sent whole
+    whatever the link, so its windows follow each other without a round trip
+    between them. An idle producer holds neither its last window nor, unless
+    ``frames`` is shared, that window's frame.
     """
     frames = frames or FrameEncoder(shared=False)
     async with contextlib.aclosing(buffer.window_generator(client_id)) as windows:
         async for window in windows:
             try:
                 await websocket.send(frames.frame(window.messages))
-                await (await websocket.ping())
+                if not window.replaying:
+                    await (await websocket.ping())
                 buffer.mark_messages_sent(client_id, window.last_message_id)
             finally:
                 if window.file_parts:

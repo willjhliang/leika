@@ -57,6 +57,9 @@ class MessageWindow:
     last_message_id: int
     file_bytes: int = 0
     file_parts: int = 0
+    replaying: bool = False
+    """Whether more of the client's replay follows, which is sent whatever the
+    link, so it need not wait for this window's receipt."""
 
 
 class AsyncMessageBuffer:
@@ -418,7 +421,13 @@ class AsyncMessageBuffer:
                     if now >= next_start - early:
                         next_start = max(next_start, now) + self.window_duration_sec
                     file_sizes = [record.file_bytes for record in records if record.file_bytes]
-                    yield MessageWindow(tuple(records), cursor, sum(file_sizes), len(file_sizes))
+                    yield MessageWindow(
+                        tuple(records),
+                        cursor,
+                        sum(file_sizes),
+                        len(file_sizes),
+                        replaying=replay_complete is not None,
+                    )
                 else:
                     if cursor >= 0:
                         self.mark_messages_sent(client_id, cursor)

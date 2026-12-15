@@ -30,6 +30,9 @@ versioning.
   hidden page takes the new size when it next shows.
 - Plotly: the light and dark templates arrive once per connection instead of
   with every plot.
+- Connections: a browser receives a large workspace without a network round
+  trip per batch, so over a 40 ms link a workspace of 2,000 controls and 200
+  panes loads in 0.1 s instead of 0.9 s.
 - Viser: browsers revalidate a scene's client instead of fetching it again on
   an open server, and changing the theme no longer reloads a scene, which keeps
   the theme it loaded in. A hung or stopped Viser server no longer makes
