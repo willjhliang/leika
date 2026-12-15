@@ -63,7 +63,8 @@ const zstd = new ZSTDDecoder();
 const zstdReady = zstd.init();
 
 /** Own the viewer's websocket until the returned function closes it: connect
- * once the page's typeface is ready, retry while the page is visible, replace
+ * at once, apply frames once the page's typeface is ready, retry while the
+ * page is visible, replace
  * a socket that has gone silent, decode frames, apply their messages (each
  * frame's at once until the connection's replay is complete, then once per
  * animation frame), tell the server which page shows, and measure the
@@ -95,6 +96,11 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   const counters = emptyCounters(performance.now());
   let opened = 0;
   let statsTimer: ReturnType<typeof setInterval> | null = null;
+  // The socket opens without waiting for the decoder and the face, so its
+  // handshake overlaps the first render; frames arriving before both are
+  // ready wait here, in order.
+  let decoding = false;
+  let heldFrames: ArrayBuffer[] = [];
 
   // Until the replay is complete, each frame applies as it arrives, so what
   // came first, such as the panel, renders before the rest. Then a burst
@@ -126,6 +132,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     viewedPageId = undefined;
     cancelDrain();
     queue = [];
+    heldFrames = [];
     if (retain) {
       guiActions.retain();
       viewportActions.reconnect();
@@ -224,26 +231,9 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
 
     ws.onmessage = (event: MessageEvent<ArrayBuffer>) => {
       if (ws !== socket) return;
-      const receivedMs = performance.now();
       lastFrameMs = Date.now();
-      counters.bytesReceived += event.data.byteLength;
-      const messages = decodeHybridMessage(event.data, zstd);
-      counters.messagesReceived += messages.length;
-      for (const message of messages) {
-        // Answers to the statistics pings stop here.
-        if (message.type !== "ServerPongMessage") queue.push(message);
-        else {
-          counters.roundTripsMs.push(receivedMs - message.sent_ms);
-          if (counters.roundTripsMs.length > ROUND_TRIP_WINDOW)
-            counters.roundTripsMs.shift();
-        }
-      }
-      // A keepalive's frame is empty, and a pong's applies nothing.
-      if (queue.length === 0) return;
-      if (!isViewportReplayed(useViewport.get())) return drain();
-      if (drainFrame !== null) return;
-      drainFrame = requestAnimationFrame(drain);
-      drainTimer = setTimeout(drain, 100);
+      if (decoding) receive(event.data);
+      else heldFrames.push(event.data);
     };
 
     ws.onclose = (event) => {
@@ -257,6 +247,29 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
       console.warn(`${error}. Client protocol: ${LEIKA_PROTOCOL}`);
       disconnected(false, error);
     };
+  }
+
+  /** Decode one frame of the current socket and apply or queue its messages. */
+  function receive(frame: ArrayBuffer) {
+    const receivedMs = performance.now();
+    counters.bytesReceived += frame.byteLength;
+    const messages = decodeHybridMessage(frame, zstd);
+    counters.messagesReceived += messages.length;
+    for (const message of messages) {
+      // Answers to the statistics pings stop here.
+      if (message.type !== "ServerPongMessage") queue.push(message);
+      else {
+        counters.roundTripsMs.push(receivedMs - message.sent_ms);
+        if (counters.roundTripsMs.length > ROUND_TRIP_WINDOW)
+          counters.roundTripsMs.shift();
+      }
+    }
+    // A keepalive's frame is empty, and a pong's applies nothing.
+    if (queue.length === 0) return;
+    if (!isViewportReplayed(useViewport.get())) return drain();
+    if (drainFrame !== null) return;
+    drainFrame = requestAnimationFrame(drain);
+    drainTimer = setTimeout(drain, 100);
   }
 
   /** Tell the server the page this browser shows, once the catalog has
@@ -310,10 +323,14 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     updateRetries();
     sendPageView();
   };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  updateRetries();
   void Promise.all([zstdReady, fontReady]).then(() => {
     if (!active) return;
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    updateRetries();
+    decoding = true;
+    const frames = heldFrames;
+    heldFrames = [];
+    frames.forEach(receive);
   });
   return () => {
     active = false;

@@ -5,6 +5,9 @@ versioning.
 
 ## Unreleased
 
+- Startup: the browser opens its connection before its first render, so a
+  page over a remote link is ready about one round trip sooner, and
+  `import leika` no longer loads Pillow until a JPEG is first encoded.
 - Pages: every page loads once, when the browser connects, and switching pages
   is instant and loads nothing: Viser scenes keep their connection and camera,
   videos their position and plots their state. Hidden pages render nothing,

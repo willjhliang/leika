@@ -116,8 +116,9 @@ slot a quarter of that early, so a stream of updates leaves at most 60 times a
 second and a steady 60 Hz stream keeps every update. A flush or a page
 switch sends at once, and a batch it sends early takes no slot. A batch
 carries at most 128 messages, closing once its encoded messages pass 8 MiB. The
-browser opens its connection once the page's typeface has loaded, and decodes
-each frame as it arrives. Until the replay is complete it applies
+browser opens its connection before its first render, so the handshake overlaps
+it, and decodes each frame as it arrives once the page's typeface has loaded,
+holding earlier frames until then. Until the replay is complete it applies
 each frame's messages at once, so the panel, which comes first, renders before
 the panes, in its own face. Then it applies the queued messages once per
 animation frame, so a burst renders once, or on a 100 ms timer while the tab is

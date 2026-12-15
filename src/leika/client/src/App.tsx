@@ -19,60 +19,23 @@ import {
 } from "./ControlPanel/controlPanelLayout";
 import { accentForeground } from "./components/colorUtils";
 import { FilePreviewHost } from "./components/FilePreviewDialog";
-import { createClientSettings, type Style } from "./ClientSettings";
-import { createGuiState } from "./ControlPanel/GuiState";
-import { FileDownloads } from "./fileDownload";
-import { FileUploads } from "./fileUpload";
+import { type Style } from "./ClientSettings";
 import { LeikaModal } from "./Modal";
-import { websocketServer } from "./SearchParamsUtils";
 import {
   useViewer,
   ViewerContext,
   type ViewerContextContents,
-  warnDisconnectedSend,
 } from "./ViewerContext";
-import { applyPageMessages, connectViewer } from "./WebsocketInterface";
 import { Toaster } from "./components/ui/toast";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useColorScheme, type ColorScheme } from "./hooks/useColorScheme";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { VideoPlaybackRegistry } from "./viewport/videoPlayback";
 import { reportVideoTimelines } from "./viewport/videoTimeline";
-import { createViewportState } from "./viewport/ViewportState";
 import { ViewportWorkspace } from "./viewport/ViewportWorkspace";
 
-/** One viewer: its browser state and its transport resources. */
-function createViewer(server: string): ViewerContextContents {
-  const gui = createGuiState();
-  const viewport = createViewportState();
-  return {
-    server,
-    videoPlayback: new VideoPlaybackRegistry(),
-    useGui: gui.store,
-    useGuiConfig: gui.configStore,
-    guiActions: gui.actions,
-    useViewport: viewport.store,
-    viewportActions: viewport.actions,
-    useSettings: createClientSettings(),
-    mutable: {
-      current: {
-        sendMessage: warnDisconnectedSend,
-        downloads: new FileDownloads(),
-        uploads: new FileUploads(),
-      },
-    },
-  };
-}
-
-export function Root() {
-  const [viewer] = React.useState(() => {
-    const viewer = createViewer(websocketServer(window.location.href));
-    applyPageMessages(viewer, window.location.href);
-    return viewer;
-  });
+export function Root({ viewer }: { viewer: ViewerContextContents }) {
   React.useEffect(() => {
     const { videoPlayback, useViewport, mutable } = viewer;
-    const disconnect = connectViewer(viewer);
     const reconcileVideos = () => videoPlayback.reconcile(useViewport.get());
     reconcileVideos();
     const unsubscribe = useViewport.subscribe(reconcileVideos);
@@ -88,7 +51,6 @@ export function Root() {
       unsubscribe();
       document.removeEventListener("visibilitychange", reconcileVideos);
       videoPlayback.dispose();
-      disconnect();
     };
   }, [viewer]);
   return (
