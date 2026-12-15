@@ -10,7 +10,6 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-from PIL import Image
 
 _FLOAT_BLOCK = 1 << 16
 """Float values converted at a time, so a block stays in cache through its passes."""
@@ -70,6 +69,9 @@ def prepare_image(
         return snapshot, resolved, _png(pixels)
     if alpha:
         warnings.warn("Encoding an RGBA image as JPEG discards its alpha channel.", stacklevel=3)
+    # Imported here: Pillow costs tens of milliseconds, and PNG needs none of it.
+    from PIL import Image
+
     output = BytesIO()
     quality = 85 if jpeg_quality is None else jpeg_quality
     Image.fromarray(pixels[..., :3]).save(output, format="JPEG", quality=quality)
