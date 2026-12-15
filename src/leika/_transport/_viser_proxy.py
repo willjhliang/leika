@@ -31,8 +31,10 @@ if TYPE_CHECKING:
 
 VISER_PROXY_PREFIX = "/_leika/viser/"
 # The root slash of a quoted bundle URL or of any root-absolute CSS url().
+# Led by the slash, so the scan skips ahead to slashes instead of testing
+# every byte: Viser's single-file page is 800 KB of encoded bundle.
 _ROOT_ASSET_URL = re.compile(
-    rb"""(?<=["'])/(?=assets/|logo\.svg|manifest\.json)|(?<=url\()/(?!/)"""
+    rb"""/(?:(?<=["']/)(?=assets/|logo\.svg|manifest\.json)|(?<=url\(/)(?!/))"""
 )
 _TEXT_TYPES = ("text/html", "text/css", "application/javascript", "text/javascript")
 # Only representation headers cross the boundary: never cookies, redirects,
