@@ -50,8 +50,9 @@ export function PaneStatus({
   );
 }
 
-/** What a pane holds, drawn to fill it and labeled `name`. Content
- * awaiting a refresh draws nothing. */
+/** What a pane holds, drawn to fill it and labeled `name`. Content awaiting
+ * a refresh stays mounted under the pane's loading overlay, so a scene, plot
+ * or player does not reload. */
 export function PaneContent({
   pane,
   name,
@@ -59,7 +60,6 @@ export function PaneContent({
   pane: ViewportPane;
   name: string;
 }) {
-  if (pane.refreshPending !== undefined) return null;
   switch (pane.kind) {
     case "empty":
       return null;

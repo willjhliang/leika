@@ -77,22 +77,25 @@ def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(page, lei
         page.goto(url)
         region = page.locator('[data-viewport-pane="video"]')
         expect(region.locator("img")).to_be_visible(timeout=15_000)
-        # Measure DOM removal, not just arrival of a server-side blank.
+        # Measure the local cover, not just arrival of a server-side blank.
+        # The image stays mounted beneath it.
         page.evaluate("""() => {
           const region = document.querySelector('[data-viewport-pane="video"]');
+          window.keptImage = region.querySelector('img');
           window.refreshTimes = {};
           document.addEventListener('click', () => { window.refreshTimes.click = performance.now(); }, {once:true, capture:true});
           new MutationObserver(() => {
-            if (!region.querySelector('img') && window.refreshTimes.clear === undefined)
+            if (region.querySelector('[data-viewport-pane-loading]') && window.refreshTimes.clear === undefined)
               window.refreshTimes.clear = performance.now();
           }).observe(region, {childList:true, subtree:true});
         }""")
+        loading = region.locator("[data-viewport-pane-loading]")
         slow.set()
         pane.update(image[::-1].copy())  # old image is now on the slow path
         server.flush()
         try:
             page.get_by_role("button", name="Choose dataset", exact=True).click()
-            expect(region.locator("img")).to_have_count(0, timeout=250)
+            expect(loading).to_be_visible(timeout=250)
             expect(region).to_have_attribute("aria-busy", "true")
             assert entered.wait(3)
             # A second edit arrives while the first callback is still running.
@@ -101,13 +104,14 @@ def test_local_clear_drops_inflight_frames_rapid_changes_and_reconnect(page, lei
             slider.press("ArrowRight")
             pane.update(image)  # still old data, including after the local clear
             page.wait_for_timeout(1200)
-            expect(region.locator("img")).to_have_count(0)
+            expect(loading).to_be_visible()
             times = page.evaluate("window.refreshTimes")
             assert times["clear"] - times["click"] < 150, times
         finally:
             release.set()
-        expect(region.locator("img")).to_be_visible(timeout=15_000)
+        expect(loading).to_have_count(0, timeout=15_000)
         expect(region).not_to_have_attribute("aria-busy", "true")
+        assert region.locator("img").evaluate("img => img === window.keptImage")
         assert completed == ["dataset", "frame"]
         pixel = region.locator("img").evaluate("""img => {
           const canvas = document.createElement('canvas'); canvas.width=1; canvas.height=1;
