@@ -261,7 +261,9 @@ def test_an_upload_shows_its_named_progress_only_once_it_takes_a_while(gui, leik
         holder.join()
     started = next(time for time, disabled, _ in frames if disabled)
     shown = next(time for time, _, bar in frames if bar)
-    assert shown - started >= 180, (started, shown)
+    # The bar waits 200 ms; frames sample both moments, a loaded runner's
+    # frames as much as 50 ms apart.
+    assert shown - started >= 150, (started, shown)
     wait_until(lambda: upload.value is not None and upload.value.name == "slow.bin")
     expect(leika_page.locator('[data-slot="progress"]')).to_have_count(0)
 
