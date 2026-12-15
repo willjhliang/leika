@@ -81,7 +81,10 @@ function GuiPopout({
           </PopoverTrigger>
         )}
       </GuiButtonRow>
+      {/* Mounted while closed, hidden, as a collapsed folder's rows are, so
+          reopening shows its controls as they were. */}
       <PopoverContent
+        keepMounted
         align="end"
         // Tabular figures, as in the panel this portal leaves.
         className={cn(POPOUT_WIDTH_CLASS, "tabular-nums")}
@@ -145,8 +148,14 @@ export default function FolderComponent({
         </AccordionTrigger>
         {/* Outlined like a pane, its rows 8px in. Its padding is clearance
             too: the section clips while it animates, and a first row's slider
-            thumb is drawn 4px above its track. */}
-        <AccordionContent data-leika-section-contents className="pb-2">
+            thumb is drawn 4px above its track. Collapsed, it stays mounted
+            but hidden, so nested folders and half-typed fields survive and
+            nothing reloads on reopening. */}
+        <AccordionContent
+          keepMounted
+          data-leika-section-contents
+          className="pb-2"
+        >
           <div className="rounded-(--leika-pane-radius) border border-(--leika-hairline) p-2">
             <GuiContainer containerUuid={uuid} />
           </div>
@@ -208,10 +217,10 @@ export function FormComponent({
   );
 }
 
-/** A mini form: its one field's row and a send button, shown with the field
- * and enabled while the field takes input, as the server judges it. The row
- * takes its label column from the stack around the form, so its field starts
- * where its neighbors' do and the button ends where theirs end. */
+/** A mini form: its one field's row and a send button, shown or hidden with
+ * the field and enabled while the field takes input, as the server judges it.
+ * The row takes its label column from the stack around the form, so its
+ * field starts where its neighbors' do and the button ends where theirs end. */
 function MiniForm({
   uuid,
   onSubmit,
@@ -225,13 +234,17 @@ function MiniForm({
     (state) => state.childrenFromContainerUuid[uuid]?.[0] ?? "",
   );
   const field = viewer.useGuiConfig(fieldUuid)?.props;
-  if (field === undefined || !field.visible) return null;
+  if (field === undefined) return null;
   const takesInput =
     !("disabled" in field && field.disabled) &&
     !("editable" in field && !field.editable);
   const send = "label" in field && field.label ? `Send ${field.label}` : "Send";
   return (
-    <form className="flex min-w-0 items-center gap-1" onSubmit={onSubmit}>
+    <form
+      hidden={!field.visible}
+      className="flex min-w-0 items-center gap-1"
+      onSubmit={onSubmit}
+    >
       <div className="min-w-0 flex-1">
         <GuiContainer containerUuid={uuid} unwrapped />
       </div>

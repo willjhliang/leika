@@ -300,7 +300,7 @@ def test_an_upload_stopped_by_disabling_its_button_says_so_until_it_is_enabled(g
 
 def open_form(page: Page) -> Locator:
     popover = page.locator("[data-leika-form-popover]")
-    if popover.count() == 0:
+    if not popover.is_visible():
         page.locator("[data-leika-form-trigger]").click()
         expect(popover).to_be_visible()
     return popover
@@ -327,7 +327,7 @@ def test_forms_open_from_one_row_into_a_popout_or_send_from_a_mini_row(gui, leik
     expect(trigger).to_have_attribute("data-leika-button-color", "default")
     # The mini form has no trigger.
     expect(page.locator("[data-leika-form-trigger]")).to_have_count(1)
-    expect(page.get_by_label("Name")).to_have_count(0)
+    expect(page.get_by_label("Name")).to_be_hidden()
 
     def assert_submit_is_last() -> None:
         open_form(page)
@@ -354,7 +354,7 @@ def test_forms_open_from_one_row_into_a_popout_or_send_from_a_mini_row(gui, leik
 
     popout.get_by_role("button", name="Submit", exact=True).click()
     wait_until(lambda: submits == [1])
-    expect(popout).to_have_count(0)
+    expect(popout).to_be_hidden()
 
     # Not waiting on the edit lets the submit share its throttle window, which
     # once replaced the edit; WebsocketUtils.test.ts pins that case.
@@ -363,12 +363,12 @@ def test_forms_open_from_one_row_into_a_popout_or_send_from_a_mini_row(gui, leik
     field.press("Enter")
     wait_until(lambda: submits == [1, 2])
     assert name.value == "Grace"
-    expect(popout).to_have_count(0)
+    expect(popout).to_be_hidden()
 
     open_form(page)
     form.submit_form()
     wait_until(lambda: submits == [1, 2, 3])
-    expect(popout).to_have_count(0)
+    expect(popout).to_be_hidden()
 
     page.reload()
     assert_submit_is_last()
@@ -425,7 +425,7 @@ def test_a_popup_opens_folder_like_contents_from_a_labeled_row(gui, leika_page):
     expect(find_gui_row(leika_page, "Updated options")).to_be_visible()
     expect(popout).to_be_visible()
     leika_page.keyboard.press("Escape")
-    expect(popout).to_have_count(0)
+    expect(popout).to_be_hidden()
 
     # An empty popup is disabled until it has contents.
     empty = gui.add_folder("Empty popup", popup=True)
@@ -442,7 +442,7 @@ def test_a_popup_opens_folder_like_contents_from_a_labeled_row(gui, leika_page):
     expect(empty_trigger).to_have_attribute("aria-expanded", "false")
 
     popup.visible = False
-    expect(leika_page.locator("[data-leika-popup-popover]")).to_have_count(0)
+    expect(leika_page.locator("[data-leika-popup-popover]:visible")).to_have_count(0)
     expect(leika_page.get_by_role("button", name="Open popup")).to_have_count(1)
 
 
@@ -1057,7 +1057,7 @@ def test_visibility_toggles_uniformly_across_element_kinds(gui, leika_page):
     )
     expect(shown[0]).to_be_visible(timeout=15_000)
     for hidden in shown[-2:]:
-        expect(hidden).to_have_count(0)
+        expect(hidden).to_be_hidden()
     for visible in (True, False, True):
         for handle in handles:
             handle.visible = visible
@@ -1065,7 +1065,7 @@ def test_visibility_toggles_uniformly_across_element_kinds(gui, leika_page):
             if visible:
                 expect(locator).to_be_visible()
             else:
-                expect(locator).to_have_count(0)
+                expect(locator).to_be_hidden()
 
 
 # Counts, per copy of a labeled image, the samples where it was not the
@@ -2005,7 +2005,8 @@ def test_html_keeps_to_the_panel_width(gui, leika_page):
     expect(word).to_be_visible()
     assert word.evaluate("element => element.scrollWidth <= element.clientWidth")
     assert html.evaluate("element => element.scrollWidth > element.clientWidth")
-    assert box(html)["width"] <= box(html.locator("xpath=.."))["width"] + 0.5
+    stack = html.locator("xpath=ancestor::*[@data-leika-gui-container][1]")
+    assert box(html)["width"] <= box(stack)["width"] + 0.5
     panel = box(leika_page.get_by_test_id("control-panel"))
     assert box(html)["x"] + box(html)["width"] <= panel["x"] + panel["width"]
 

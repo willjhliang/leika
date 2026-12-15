@@ -17,11 +17,13 @@ export function PopoverContent({
   className,
   align,
   anchor,
+  keepMounted,
   ...props
 }: PopoverPrimitive.Popup.Props &
-  Pick<PopoverPrimitive.Positioner.Props, "align" | "anchor">) {
+  Pick<PopoverPrimitive.Positioner.Props, "align" | "anchor"> &
+  Pick<PopoverPrimitive.Portal.Props, "keepMounted">) {
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal keepMounted={keepMounted}>
       {/* Pass `anchor` where the trigger resizes with state, or the popup
           slides with the edge it aligns to. Its contents sit 8px in and
           8px apart, as a folder's rows do. */}

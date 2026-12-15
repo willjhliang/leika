@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { serverUrl } from "../SearchParamsUtils";
 import type { PlotlyFigure } from "../viewport/plotlyPayload";
+import { observeElementSize } from "./useElementSize";
 
 type Plotly = {
   react(node: HTMLElement, ...figure: unknown[]): unknown;
@@ -72,10 +73,13 @@ function purge({ node, plotly }: PlotlyHost): void {
   node.classList.remove("js-plotly-plot");
 }
 
-/** Render `request` into the root's Plotly child once the runtime has loaded.
- * Plotly cannot cancel a render, so a request made while one is unsettled
- * waits for it, and only the latest waiting request draws. Returns the effect
- * cleanup, after which the render neither draws nor reports a failure. */
+/** Render `request` into the root's Plotly child once the runtime has loaded
+ * and the root is rendered: a plot hidden with its container, as in a
+ * collapsed folder, draws once it shows, since Plotly lays text out by
+ * measuring it. Plotly cannot cancel a render, so a request made while one is
+ * unsettled waits for it, and only the latest waiting request draws. Returns
+ * the effect cleanup, after which the render neither draws nor reports a
+ * failure. */
 export function renderPlotly(
   root: HTMLDivElement,
   host: { current: PlotlyHost | null },
@@ -83,6 +87,7 @@ export function renderPlotly(
   setFailure: (failure: Failure | null) => void,
 ): () => void {
   let current = true;
+  let stopWaiting = () => {};
   const loadFailed = () =>
     setFailure({
       request,
@@ -102,6 +107,14 @@ export function renderPlotly(
     clearTimeout(loadTimeout);
     if (!current) return;
     setFailure(null);
+    if (root.getClientRects().length === 0) {
+      stopWaiting = observeElementSize(root, ({ width }) => {
+        if (width === 0) return;
+        stopWaiting();
+        drawWith(plotly);
+      });
+      return;
+    }
     if (host.current === null) {
       host.current = {
         node: document.createElement("div"),
@@ -150,6 +163,7 @@ export function renderPlotly(
   return () => {
     current = false;
     clearTimeout(loadTimeout);
+    stopWaiting();
   };
 }
 

@@ -108,17 +108,22 @@ const GuiContainer = React.memo(function GuiContainer({
 });
 
 /** One GUI element, subscribed to its own config so that its updates render
- * only it. Hiding unmounts: an element that comes back is rebuilt from the
- * server's props, with no stale local state. */
+ * only it. Hiding keeps it mounted, out of layout, focus and the
+ * accessibility tree, so showing it again loads nothing and keeps what was
+ * typed; the wrapper otherwise leaves the layout to the element. */
 const GeneratedInput = React.memo(function GeneratedInput({
   guiUuid,
 }: {
   guiUuid: string;
 }) {
   const config = useViewer().useGuiConfig(guiUuid);
-  if (config === undefined || !config.props.visible) return null;
+  if (config === undefined) return null;
   const Component = COMPONENTS[config.type] as React.ComponentType<
     typeof config
   >;
-  return <Component {...config} />;
+  return (
+    <div className="contents" hidden={!config.props.visible}>
+      <Component {...config} />
+    </div>
+  );
 });

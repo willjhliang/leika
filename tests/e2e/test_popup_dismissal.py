@@ -133,11 +133,11 @@ def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, sc
         leika_page.mouse.click(*point)
         expect(menu).to_be_hidden()
         leika_page.wait_for_function(
-            "([x, y]) => !document.querySelector('[data-leika-popup-popover]')"
+            "([x, y]) => !document.querySelector('[data-leika-popup-popover]').checkVisibility()"
             " || document.elementFromPoint(x, y)?.getAttribute('role') === 'presentation'",
             arg=list(point),
         )
-        if parent.count():
+        if parent.is_visible():
             leika_page.mouse.click(*point)
             expect(parent).to_be_hidden()
         expect(body).to_have_attribute("data-clicks", "0")

@@ -2,10 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { PlotlyRenderRequest } from "./usePlotlyRenderer";
 
-/** Enough of an HTMLDivElement for the renderer: it only swaps children. */
+/** Enough of an HTMLDivElement for the renderer: it swaps children, and
+ * asks whether the element is rendered, and its size. */
 function fakeElement() {
   const element = {
+    width: 100,
     children: [] as unknown[],
+    getClientRects: () => (element.width > 0 ? [{}] : []),
+    getBoundingClientRect: () => ({ width: element.width, height: 0 }),
     classList: { remove: () => undefined },
     replaceChildren: (...children: unknown[]) => {
       element.children = children;
@@ -176,6 +180,47 @@ it("reports a failure of the current render", async () => {
     request: current,
     message: "Plotly failed to render. See the browser console for details.",
   });
+});
+
+it("draws a plot hidden with its container once it shows, unless cancelled", async () => {
+  const { renderPlotly, plotly } = await loadWithRuntime();
+  const resized: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resized.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const show = (root: ReturnType<typeof fakeElement>) => {
+    root.width = 100;
+    const borderBoxSize = [{ inlineSize: 100, blockSize: 0 }];
+    resized.at(-1)!([{ target: root, borderBoxSize }] as never, null!);
+  };
+  const hidden = () => Object.assign(fakeElement(), { width: 0 });
+
+  const root = hidden();
+  renderPlotly(asDiv(root), { current: null }, request(), vi.fn());
+  await flush();
+  expect(plotly.react).not.toHaveBeenCalled();
+  show(root);
+  expect(plotly.react).toHaveBeenCalledTimes(1);
+
+  const cancelled = hidden();
+  const cancel = renderPlotly(
+    asDiv(cancelled),
+    { current: null },
+    request(),
+    vi.fn(),
+  );
+  await flush();
+  cancel();
+  show(cancelled);
+  expect(plotly.react).toHaveBeenCalledTimes(1);
 });
 
 it("loads Plotly once, from the server's root, when the first plot draws", async () => {

@@ -171,9 +171,10 @@ def test_reset_restores_the_declared_color_in_every_mount(gui, leika_page):
         expect(button).to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
     picker.press("Escape")
 
-    # Mounted again, or in a reloaded page, it still knows the declared color.
+    # Hidden and shown again, or in a reloaded page, it still knows the
+    # declared color.
     color.visible = False
-    expect(trigger(leika_page, "Tint")).to_have_count(0)
+    expect(trigger(leika_page, "Tint")).to_be_hidden()
     color.visible = True
     expect(reset).to_be_visible()
     leika_page.reload()

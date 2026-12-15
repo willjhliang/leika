@@ -1,8 +1,10 @@
 """Folders and mini forms in the panel: how a folder's title sits among the
-rows, what Python changes after a browser opened it, and a mini form's Send."""
+rows, what Python changes after a browser opened it, what a closed folder
+keeps, and a mini form's Send."""
 
 from __future__ import annotations
 
+import pytest
 from playwright.sync_api import Locator, Page, expect
 
 from .utils import box, find_gui_input, find_gui_row, wait_until
@@ -90,6 +92,61 @@ def test_python_opens_and_closes_a_folder_in_browsers_already_open(gui, leika_pa
     expect(pill).to_have_attribute("aria-expanded", "false")
 
 
+def test_a_closed_folder_or_popup_keeps_its_controls_and_draws_a_plot_only_once_shown(
+    gui, leika_page
+):
+    """Collapsing a folder or closing a popup hides its controls without
+    unmounting them, so reopening shows the same elements: a half-typed field,
+    a nested folder's state and a plot. A plot changed while hidden draws
+    once it shows, at its full size."""
+    go = pytest.importorskip("plotly.graph_objects")
+    page = leika_page
+    with gui.add_folder("Details"):
+        gui.add_text("Note", initial_value="")
+        with gui.add_folder("Nested", expand_by_default=False):
+            gui.add_text("Deep", initial_value="")
+        plot = gui.add_plotly(go.Figure(go.Scatter(y=[0, 2, 1])), aspect=2.0)
+    with gui.add_folder("Extras", popup=True):
+        gui.add_text("Aside", initial_value="")
+
+    drawn = page.locator("[data-leika-section-contents] .js-plotly-plot")
+    expect(drawn).to_be_visible(timeout=15_000)
+    drawn.evaluate("""p => {
+        window.keptPlot = p;
+        window.draws = 0;
+        p.on("plotly_afterplot", () => window.draws++);
+    }""")
+    title(page, "Nested").click()
+    find_gui_input(page, "Note").fill("half-typed")
+    find_gui_input(page, "Note").evaluate("input => { window.keptNote = input; }")
+    title(page, "Details").click()
+    expect(find_gui_input(page, "Note")).to_be_hidden()
+    plot.figure = go.Figure(go.Bar(y=[2, 3, 1]))
+    page.wait_for_timeout(500)
+    assert page.evaluate("() => window.draws") == 0
+
+    title(page, "Details").click()
+    note = find_gui_input(page, "Note")
+    expect(note).to_have_value("half-typed")
+    assert note.evaluate("input => input === window.keptNote")
+    expect(title(page, "Nested")).to_have_attribute("aria-expanded", "true")
+    page.wait_for_function("() => window.draws > 0")
+    assert drawn.evaluate("p => p === window.keptPlot && p.data[0].type") == "bar"
+    width = drawn.evaluate("p => +p.querySelector('.main-svg').getAttribute('width')")
+    assert abs(width - box(drawn)["width"]) <= 1, width
+
+    trigger = find_gui_row(page, "Extras").locator("[data-leika-popup-trigger]")
+    trigger.click()
+    aside = page.locator("[data-leika-popup-popover]").get_by_role("textbox", name="Aside")
+    aside.fill("kept")
+    aside.evaluate("input => { window.keptAside = input; }")
+    page.keyboard.press("Escape")
+    expect(aside).to_be_hidden()
+    trigger.click()
+    expect(aside).to_have_value("kept")
+    assert aside.evaluate("input => input === window.keptAside")
+
+
 def test_a_mini_form_sends_only_while_its_field_takes_input(gui, leika_page):
     """Send is a bare round icon button, like the panel's others. It goes with
     its field's row when the field is hidden, and is disabled while the field
@@ -117,8 +174,8 @@ def test_a_mini_form_sends_only_while_its_field_takes_input(gui, leika_page):
         expect(send).to_be_enabled()
 
     query.visible = False
-    expect(send).to_have_count(0)
+    expect(send).to_be_hidden()
     # Its row goes whole, leaving no empty form to space the panel.
-    expect(page.locator("[data-leika-panel-body] form")).to_have_count(0)
+    expect(page.locator("[data-leika-panel-body] form")).to_be_hidden()
     query.visible = True
     expect(send).to_be_enabled()

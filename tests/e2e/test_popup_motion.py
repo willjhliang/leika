@@ -92,7 +92,7 @@ def test_under_reduced_motion_popups_and_dialogs_only_fade(gui, leika_page):
     trigger.click()
     assert movement(POPOVER) == {"scale": "none", "transform": "none"}
     page.keyboard.press("Escape")
-    expect(page.locator(POPOVER)).to_have_count(0, timeout=10_000)
+    expect(page.locator(POPOVER)).to_be_hidden(timeout=10_000)
 
     with gui.add_modal("Details"):
         gui.add_checkbox("Inside", initial_value=True)
@@ -173,7 +173,7 @@ def test_a_folder_reversed_mid_way_turns_back_and_reduced_motion_snaps(gui, leik
         timeout=10_000,
     )
     trigger.click()
-    expect(contents).to_have_count(0, timeout=1_000)
+    expect(contents).to_be_hidden(timeout=1_000)
     trigger.click()
     expect(contents).to_be_visible(timeout=1_000)
     assert contents.evaluate("el => el.getBoundingClientRect().height") >= full - 1

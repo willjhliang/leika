@@ -11,6 +11,9 @@ versioning.
   while hidden, their playing videos pause until shown, and the server holds
   back their replaced content, and every page's while the tab is hidden,
   until they show. A reconnect keeps unchanged panes as they are.
+- GUI: collapsing a folder, closing a popup or form, or hiding a control keeps
+  its contents mounted, so reopening it rebuilds nothing and keeps its plots
+  and typed text.
 - Panes: a pane bound with `invalidate_on` keeps its content mounted under
   the loading overlay, so a refresh no longer reloads a Viser scene or restarts
   a video, and settling the refresh sends only the edit's receipt instead of

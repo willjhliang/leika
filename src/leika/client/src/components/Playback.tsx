@@ -60,7 +60,7 @@ export function PlaybackComponent({ uuid, props }: GuiPlaybackMessage) {
 }
 
 /** Controls for the videos of one sync group on the active page, kept alive
- * while shown. */
+ * while mounted. */
 export function VideoControlsComponent({
   uuid,
   props,
