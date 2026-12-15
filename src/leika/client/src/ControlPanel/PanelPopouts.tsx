@@ -36,7 +36,7 @@ import { useColorScheme } from "../hooks/useColorScheme";
 import { cn } from "../lib/utils";
 import { LEIKA_VERSION } from "../VersionInfo";
 import { useViewer } from "../ViewerContext";
-import { isViewportPageReady } from "../viewport/ViewportState";
+import { isViewportReplayed } from "../viewport/ViewportState";
 import { LEIKA_PROTOCOL } from "../WebsocketMessages";
 import { POPOUT_WIDTH_CLASS } from "./controlWidth";
 import { HEADER_CONTROL_CLASS } from "./headerControl";
@@ -165,8 +165,8 @@ function useTurn(busy: boolean) {
 }
 
 /** Leika's mark, the page's favicon so the bloom has one copy, shows the
- * connection: still while connected with the selected page ready, turning
- * while it connects or a page replays, and gray without a connection. A
+ * connection: still while connected with its replay complete, turning
+ * while it connects or replays, and gray without a connection. A
  * click turns it once and opens the popout of what this browser measures of
  * its link, signed with Leika's version. Measuring costs a ping a second, so
  * it runs only while open. */
@@ -174,9 +174,9 @@ export function LeikaMark() {
   const { useGui, useViewport, server } = useViewer();
   const websocketState = useGui((state) => state.websocketState);
   const connectionError = useGui((state) => state.connectionError);
-  // A page replay borrows the status only while the connection is healthy.
+  // The replay borrows the status only while the connection is healthy.
   const refreshing =
-    useViewport((state) => !isViewportPageReady(state)) &&
+    useViewport((state) => !isViewportReplayed(state)) &&
     websocketState === "connected";
   const text = CONNECTION_STATUS[websocketState];
   // A refused connection, which no retry mends, names its reason.

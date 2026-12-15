@@ -28,6 +28,33 @@ NO_SOCKET = """window.WebSocket = class {
 };"""
 
 
+# Record every socket the page opens, so a test can close one directly, and
+# hold the frames the page receives while `window.heldFrames` is a list.
+RECORD_SOCKETS = """(() => {
+    const BrowserWebSocket = window.WebSocket;
+    window.connectionTestSockets = [];
+    window.WebSocket = class extends BrowserWebSocket {
+        constructor(...args) {
+            super(...args);
+            window.connectionTestSockets.push(this);
+        }
+        get onmessage() {
+            return super.onmessage;
+        }
+        set onmessage(handler) {
+            super.onmessage = (event) => {
+                if (window.heldFrames) window.heldFrames.push(() => handler(event));
+                else handler(event);
+            };
+        }
+    };
+})();"""
+RELEASE_FRAMES = (
+    "() => { const held = window.heldFrames; window.heldFrames = null;"
+    " held.forEach((receive) => receive()); }"
+)
+
+
 def mark_name(status: str) -> str:
     """Leika's mark's accessible name while it shows `status`."""
     return f"{status}; connection details"

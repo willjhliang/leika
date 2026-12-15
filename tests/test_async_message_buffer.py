@@ -21,7 +21,7 @@ from .serving import run_async
 
 @dataclasses.dataclass
 class _Scoped(_messages.Message):
-    """A retained message for one scope's subscribers; equal keys coalesce."""
+    """A retained message of one scope, without an entity; equal keys coalesce."""
 
     scope: str
     value: str
@@ -37,15 +37,17 @@ class _Scoped(_messages.Message):
 def _named(name: str) -> _messages.Message:
     """The message a scenario names.
 
-    ``g1``: global. ``a.1``: retained for scope ``a``, and ``a.p=2`` replaces
-    any ``a.p=...``. ``rm-1``: a removal; ``rm-b.1`` one in scope ``b``.
-    ``begin:a``, ``ready:a``: scope ``a``'s markers.
+    ``g1``: global. ``a.1``: retained for scope ``a``, without an entity, and
+    ``a.p=2`` replaces any ``a.p=...``. ``a/x=1``: an update of page ``a``'s
+    pane ``x``, replacing any ``a/x=...``; ``a/x:t=1`` updates another key of
+    the same pane. ``snap-a``: page ``a``'s pane snapshot. ``rm-1``: a
+    removal; ``rm-b.x`` removes page ``b``'s pane ``x``. ``done``: the end of
+    the replay.
     """
-    if name.startswith(("begin:", "ready:")):
-        marker = (
-            _messages.PageStreamBeginMessage if name[0] == "b" else _messages.PageStreamReadyMessage
-        )
-        return marker(name[6:], 1)
+    if name == "done":
+        return _messages.ReplayCompleteMessage()
+    if name.startswith("snap-"):
+        return _messages.ViewportPaneSnapshotMessage(name[5:], ())
     if name.startswith("rm-"):
         page, _, pane = name[3:].rpartition(".")
         return (
@@ -53,6 +55,11 @@ def _named(name: str) -> _messages.Message:
             if page
             else _messages.GuiRemoveMessage(pane)
         )
+    page, slash, update = name.partition("/")
+    if slash:
+        pane, _, value = update.partition("=")
+        pane, _, key = pane.partition(":")
+        return _messages.ViewportPaneUpdateMessage(page, pane, {key or "v": int(value)})
     scope, dot, item = name.partition(".")
     if not dot:
         return _messages.PlotlyRuntimeMessage(name)
@@ -108,7 +115,7 @@ def _wire(*messages: _messages.Message | str) -> list[bytes]:
     return [(_named(m) if isinstance(m, str) else m).encode() for m in messages]
 
 
-# Steps: ("push", *names), ("register", client), ("scope", client, page),
+# Steps: ("push", *names), ("register", client), ("view", client, page),
 # ("hold",), ("release",), ("retained", *names), and ("recv", client, *windows),
 # which takes exactly those windows, each a space-separated list of names,
 # and marks them sent; with no windows it checks that none is ready.
@@ -116,73 +123,101 @@ _SCENARIOS = {
     "local buffers drop what they window": (False, 2, [
         ("push", "g1", "g2", "g3"), ("recv", 1, "g1 g2", "g3"), ("retained",),
     ]),
-    "persistent buffers replay to every client": (True, 2, [
+    "persistent buffers replay to every client, then mark its end once": (True, 2, [
         ("push", "g1", "g2", "g3"),
-        ("recv", 1, "g1 g2", "g3"),
-        ("recv", 2, "g1 g2", "g3"),
-        ("retained", "g1", "g2", "g3"),
+        ("recv", 1, "g1 g2", "g3 done"),
+        ("recv", 2, "g1 g2", "g3 done"),
+        ("push", "g4"),
+        ("recv", 1, "g4"),
+        ("retained", "g1", "g2", "g3", "g4"),
     ]),
-    "unsubscribed clients get only global messages": (True, 128, [
+    "a replay of nothing ends at once": (True, 128, [
+        ("register", 1), ("recv", 1, "done"), ("push", "g1"), ("recv", 1, "g1"),
+    ]),
+    "every client gets every page's messages": (True, 128, [
         ("push", "g1", "a.1", "g2", "b.1"),
-        ("recv", 1, "g1 g2"),
-        ("recv", 2, "g1 g2"),
-        ("push", "a.2", "g3"),
-        ("recv", 1, "g3"),
+        ("recv", 1, "g1 a.1 g2 b.1 done"),
+        ("recv", 2, "g1 a.1 g2 b.1 done"),
+        ("push", "a.2", "g3", "b.2"),
+        ("recv", 1, "a.2 g3 b.2"),
+    ]),
+    "the replay sends every page whole, whatever the view": (True, 128, [
+        ("push", "a/x=1", "b/y=1", "b/y:t=1"),
+        ("register", 1), ("view", 1, "a"),
+        ("recv", 1, "a/x=1 b/y=1 b/y:t=1 done"),
+    ]),
+    "replaced content of an unviewed page waits for a view": (True, 128, [
+        ("push", "a/x=1", "b/y=1"), ("register", 1), ("view", 1, "a"),
+        ("recv", 1, "a/x=1 b/y=1 done"),
+        ("push", "b/y=2", "a/x=2", "b/y:t=1", "b/y=3", "g1"),
+        ("recv", 1, "a/x=2 g1"),
         ("recv", 1),
-        ("recv", 2, "g3"),
+        # Only the newest of each key, in queue order.
+        ("view", 1, "b"),
+        ("recv", 1, "b/y:t=1 b/y=3"),
+        ("push", "b/y=4", "a/x=3"),
+        ("recv", 1, "b/y=4"),
+        ("view", 1, "a"),
+        ("recv", 1, "a/x=3"),
     ]),
-    "a scope switch frames its replay before live messages": (True, 1, [
-        ("push", "a.1", "a.p=1"),
-        ("register", 1),
-        ("scope", 1, "a"),
-        ("recv", 1, "begin:a", "a.1"),
-        # A replacement queued mid-replay arrives once, after the ready marker.
-        ("push", "a.p=2"),
-        ("recv", 1, "ready:a", "a.p=2"),
-        ("push", "b.2", "a.2", "g1"),
-        ("recv", 1, "a.2", "g1"),
+    "a hidden tab defers every page's replaced content": (True, 128, [
+        ("register", 1), ("view", 1, "a"), ("recv", 1, "done"),
+        ("push", "a/x=1", "b/y=1"), ("recv", 1, "a/x=1 b/y=1"),
+        ("view", 1, None),
+        ("push", "a/x=2", "b/y=2", "g1"), ("recv", 1, "g1"), ("recv", 1),
+        ("view", 1, "a"), ("recv", 1, "a/x=2"),
+        ("view", 1, "b"), ("recv", 1, "b/y=2"),
     ]),
-    "scope subscriptions isolate clients": (True, 128, [
-        ("push", "a.1", "b.1"),
-        ("register", 1), ("register", 2), ("scope", 1, "a"), ("scope", 2, "b"),
-        ("recv", 1, "begin:a a.1 ready:a"),
-        ("recv", 2, "begin:b b.1 ready:b"),
-        ("push", "a.2", "b.2", "g1"),
-        ("recv", 1, "a.2 g1"),
-        ("recv", 2, "b.2 g1"),
-    ]),
-    "a newer scope request abandons the old replay": (True, 1, [
-        ("push", "a.1", "a.2", "b.1"),
-        ("register", 1), ("scope", 1, "a"),
-        ("recv", 1, "begin:a", "a.1"),
-        ("scope", 1, "b"),
-        ("recv", 1, "begin:b", "b.1", "ready:b"),
-        ("push", "a.3", "b.2"),
-        ("recv", 1, "b.2"),
-    ]),
-    "a held scope request sends earlier global messages first": (True, 128, [
-        ("register", 1), ("hold",),
-        ("push", "g1", "a.1", "g2"), ("scope", 1, "a"),
+    "a new pane's first message goes at once": (True, 128, [
+        ("register", 1), ("view", 1, "a"), ("recv", 1, "done"),
+        ("push", "b/z=1", "b/z:t=1"),
+        ("recv", 1, "b/z=1"),
         ("recv", 1),
-        ("release",),
-        ("recv", 1, "g1 g2 begin:a a.1 ready:a"),
+    ]),
+    "unscoped and entityless messages never wait": (True, 128, [
+        ("register", 1), ("view", 1, "a"), ("recv", 1, "done"),
+        ("push", "snap-b", "b.1", "g1"), ("recv", 1, "snap-b b.1 g1"),
+        ("push", "snap-b", "b.1", "g1"), ("recv", 1, "snap-b b.1 g1"),
+    ]),
+    "a removal never waits, and purges what waits for its entity": (True, 128, [
+        ("register", 1), ("view", 1, "a"), ("recv", 1, "done"),
+        ("push", "b/y=1"), ("recv", 1, "b/y=1"),
+        ("push", "b/y=2"), ("recv", 1),
+        ("push", "rm-b.y"), ("recv", 1, "rm-b.y"),
+        # A recreated pane is new again.
+        ("push", "b/y=3"), ("recv", 1, "b/y=3"),
+        ("view", 1, "b"), ("recv", 1),
+    ]),
+    "a backlog larger than a window drains in order": (True, 1, [
+        ("register", 1), ("view", 1, "a"), ("recv", 1, "done"),
+        ("push", "b/y=1", "b/z=1"), ("recv", 1, "b/y=1", "b/z=1"),
+        ("push", "b/y=2", "b/z=2", "g1"), ("recv", 1, "g1"),
+        ("view", 1, "b"), ("recv", 1, "b/y=2", "b/z=2"),
     ]),
     "a hold keeps windows until it ends": (False, 128, [
         ("hold",), ("push", "g1"), ("recv", 1), ("retained", "g1"), ("release",), ("recv", 1, "g1"),
+    ]),
+    "a hold keeps the replay's end too": (True, 128, [
+        ("register", 1), ("hold",), ("push", "g1"), ("recv", 1),
+        ("release",), ("recv", 1, "g1 done"),
     ]),
     "removals are retained until every client was sent past them": (True, 128, [
         ("push", "rm-1", "rm-2"),
         ("retained",),  # No client needs them.
         ("register", 1), ("register", 2), ("push", "rm-3"),
-        ("recv", 1, "rm-3"),
+        ("recv", 1, "rm-3 done"),
         ("retained", "rm-3"),
-        ("recv", 2, "rm-3"),
+        ("recv", 2, "rm-3 done"),
         ("retained",),
     ]),
-    "a skipped removal advances the cursor and is collected": (True, 128, [
-        ("register", 1), ("push", "g1", "rm-b.1"), ("recv", 1, "g1"), ("retained", "g1"),
+    "waiting messages hold back no removal's collection": (True, 128, [
+        ("register", 1), ("view", 1, "a"), ("recv", 1, "done"),
+        ("push", "b/y=1"), ("recv", 1, "b/y=1"),
+        ("push", "b/y=2", "rm-1"), ("recv", 1, "rm-1"),
+        ("retained", "b/y=2"),
         # With nothing to send, the client's caught-up cursor still counts as sent.
-        ("push", "rm-b.2"), ("recv", 1), ("retained", "g1"),
+        ("push", "b/y=3", "rm-2"), ("recv", 1, "rm-2"), ("push", "b/y=4"), ("recv", 1),
+        ("retained", "b/y=4"),
     ]),
 }  # fmt: skip
 
@@ -202,10 +237,8 @@ async def test_delivery_scenarios(
                 assert buffer.push_many([_named(name) for name in args])
             elif step == "register":
                 buffer.register_client(args[0])
-            elif step == "scope":
-                client_id, page = args
-                markers = _named(f"begin:{page}"), _named(f"ready:{page}")
-                assert buffer.request_delivery_scope(client_id, page, *markers)
+            elif step == "view":
+                assert buffer.view_page(*args)
             elif step == "hold":
                 hold.enter_context(buffer.atomic())
             elif step == "release":
@@ -260,7 +293,7 @@ def test_closed_buffer_returns_queued_file_capacity_and_refuses_everything() -> 
     assert (buffer._file_bytes, buffer._file_parts, len(buffer)) == (0, 0, 0)
     assert not buffer.push(_named("g1"))
     assert not buffer.push_many([_named("g1")])
-    assert not buffer.request_delivery_scope(1, "a", _named("begin:a"), _named("ready:a"))
+    assert not buffer.view_page(1, "a")
     assert not buffer.reserve_file_bytes(1)
     buffer.flush()  # A no-op: the closed loop would raise.
     assert len(buffer) == 0
@@ -353,13 +386,15 @@ async def test_window_slots_keep_their_pace_through_late_sends_and_flushes() -> 
 
 
 @run_async
-async def test_a_page_request_skips_the_batching_delay() -> None:
+async def test_a_page_view_skips_the_batching_delay() -> None:
     buffer = _live_buffer(window_duration_sec=60)
     client = _Client(buffer, 1)
-    assert buffer.push_many([_named("g1"), _named("a.1")])
-    assert await client.receive() == [_wire("g1")]
-    assert buffer.request_delivery_scope(1, "a", _named("begin:a"), _named("ready:a"))
-    assert await client.receive() == [_wire("begin:a", "a.1", "ready:a")]
+    assert buffer.push(_named("a/x=1"))
+    assert await client.receive() == [_wire("a/x=1", "done")]
+    assert buffer.push(_named("a/x=2"))
+    assert await client.receive() == []
+    assert buffer.view_page(1, "a")
+    assert await client.receive() == [_wire("a/x=2")]
     buffer.set_done()
 
 
@@ -485,21 +520,23 @@ async def test_failed_send_keeps_the_removal_until_the_client_unregisters() -> N
     assert len(buffer) == 0
 
 
-def test_scope_requests_need_a_connected_client_of_a_persistent_buffer() -> None:
-    markers = _named("begin:a"), _named("ready:a")
+def test_page_views_need_a_connected_client_of_a_persistent_buffer() -> None:
     buffer = _buffer()
-    assert not buffer.request_delivery_scope(1, "a", *markers)
-    assert buffer.delivery_scope_from_client(1) is None
+    assert not buffer.view_page(1, "a")
+    assert buffer.viewed_page(1) is None
     buffer.register_client(1)
-    assert buffer.request_delivery_scope(1, "a", *markers)
-    assert buffer.request_delivery_scope(1, "b", *markers)
-    assert buffer.delivery_scope_from_client(1) == "b"
+    assert buffer.view_page(1, "a")
+    assert buffer.view_page(1, "b")
+    assert buffer.viewed_page(1) == "b"
+    assert buffer.view_page(1, None)
+    assert buffer.viewed_page(1) is None
     buffer.unregister_client(1)
-    assert buffer.delivery_scope_from_client(1) is None
+    assert buffer.viewed_page(1) is None
+    assert not buffer._replay_through
 
     local = _buffer(persistent=False)
     local.register_client(1)
-    assert not local.request_delivery_scope(1, "a", *markers)
+    assert not local.view_page(1, "a")
 
 
 @pytest.mark.parametrize(
@@ -578,7 +615,7 @@ async def test_sparse_index_compaction_delivers_each_message_once(persistent: bo
     expected = _retained(buffer)
     assert len(expected) == 128
     client = _Client(buffer, 1)
-    assert sum(await client.receive(), []) == expected
+    assert sum(await client.receive(), []) == expected + _wire("done") * persistent
 
     assert buffer.push(_update("0", value="live"))
     window = await client.window()

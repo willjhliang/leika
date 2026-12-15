@@ -411,7 +411,7 @@ class PaneHandle:
         """
         page_id = self._panes._page_id
         return self.visible and any(
-            client._websock_connection.delivery_scope() == page_id
+            client._websock_connection.viewed_page() == page_id
             for client in self._panes._owner.clients.values()
         )
 

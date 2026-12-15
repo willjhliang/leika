@@ -77,6 +77,7 @@ export function Root() {
     document.addEventListener("visibilitychange", reconcileVideos);
     const stopReporting = reportVideoTimelines(
       viewer.useGui,
+      useViewport,
       videoPlayback,
       (message) => mutable.current.sendMessage(message),
     );

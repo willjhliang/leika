@@ -18,6 +18,8 @@ from .utils import (
     CLIP,
     MARK,
     READY,
+    RECORD_SOCKETS,
+    RELEASE_FRAMES,
     VIDEOS,
     box,
     find_gui_input,
@@ -28,23 +30,6 @@ from .utils import (
     set_visibility,
     wait_until,
 )
-
-# Record every socket the page opens, so a test can close one directly, and
-# hold what the page sends while `window.heldSends` is a list.
-RECORD_SOCKETS = """(() => {
-    const BrowserWebSocket = window.WebSocket;
-    window.connectionTestSockets = [];
-    window.WebSocket = class extends BrowserWebSocket {
-        constructor(...args) {
-            super(...args);
-            window.connectionTestSockets.push(this);
-        }
-        send(data) {
-            if (window.heldSends) window.heldSends.push(() => super.send(data));
-            else super.send(data);
-        }
-    };
-})();"""
 
 
 @contextmanager
@@ -223,11 +208,10 @@ def test_a_reconnect_keeps_the_controls_and_pages_inert_until_the_new_ones_have_
     wait_until(lambda: not server.clients)
     removed.remove()
     server.gui.add_checkbox("Added", initial_value=True)
-    # Holding the page's subscription keeps its stream, and the GUI the
-    # server sent ahead of it, from completing.
-    page.evaluate("() => { window.heldSends = []; }")
+    # Holding what the page receives keeps the replay from completing.
+    page.evaluate("() => { window.heldFrames = []; }")
     set_visibility(page, "visible")
-    page.wait_for_function("() => window.heldSends.length > 0")
+    page.wait_for_function("() => window.heldFrames.length > 0")
     wait_until(lambda: len(server.clients) == 1)
     page.wait_for_timeout(300)
     expect(gui.get_by_text("Removed", exact=True)).to_be_visible()
@@ -237,9 +221,7 @@ def test_a_reconnect_keeps_the_controls_and_pages_inert_until_the_new_ones_have_
     if phone:
         assert box(sheet)["height"] == height
 
-    page.evaluate(
-        "() => { const held = window.heldSends; window.heldSends = null; held.forEach((send) => send()); }"
-    )
+    page.evaluate(RELEASE_FRAMES)
     expect(page.locator(READY)).to_be_visible()
     expect(gui.get_by_text("Added", exact=True)).to_be_visible()
     expect(gui.get_by_text("Removed", exact=True)).to_have_count(0)
@@ -264,8 +246,8 @@ def test_a_reconnect_keeps_a_modal_inert_and_shows_it_open_while_python_keeps_it
     field = dialog.locator('[role="checkbox"]')
     expect(field).to_have_attribute("aria-checked", "true")
 
-    page.evaluate("() => { window.heldSends = []; window.connectionTestSockets.at(-1).close(); }")
-    page.wait_for_function("() => window.heldSends.length > 0")
+    page.evaluate("() => { window.heldFrames = []; window.connectionTestSockets.at(-1).close(); }")
+    page.wait_for_function("() => window.heldFrames.length > 0")
     wait_until(lambda: len(server.clients) == 1)
     expect(dialog).to_have_attribute("inert", "")
     field.click(force=True)
@@ -274,9 +256,7 @@ def test_a_reconnect_keeps_a_modal_inert_and_shows_it_open_while_python_keeps_it
     expect(dialog).to_be_visible()
     expect(field).to_have_attribute("aria-checked", "true")
 
-    page.evaluate(
-        "() => { const held = window.heldSends; window.heldSends = null; held.forEach((send) => send()); }"
-    )
+    page.evaluate(RELEASE_FRAMES)
     expect(page.locator(READY)).to_be_visible()
     expect(dialog).to_be_visible()
     expect(dialog).not_to_have_attribute("inert", "")
@@ -362,7 +342,7 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     page.get_by_role("button", name=f"Next frame{subject}", exact=True).click()
     page.wait_for_function('Math.floor(document.querySelector("video").currentTime * 10) === 9')
     wait_until(lambda: len(server.clients) == 1 and not old_clients & set(server.clients))
-    # The preserved page subscribes again on the new connection.
+    # The new connection is told which page shows.
     wait_until(lambda: video_pane.has_viewers)
     set_slider(page, slider, "Gain")
     scene.update(server.url + "/changed-scene")

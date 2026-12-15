@@ -11,11 +11,12 @@ import { cn } from "../lib/utils";
 import { isMac } from "../utils/platform";
 import { useViewer } from "../ViewerContext";
 import { type GridRect, type GridSpec, cardStyle } from "./layout";
+import { paneTitle, type ViewportPane } from "./ViewportState";
 import {
-  displayedViewportPane,
-  paneTitle,
-  type ViewportPane,
-} from "./ViewportState";
+  ViewportPageContext,
+  useFrozenView,
+  useViewportPage,
+} from "./ViewportPageContext";
 import { PaneContent, PaneStatus } from "./ViewportPaneContent";
 import { PANE_OVERLAY_ROW } from "./paneOverlay";
 
@@ -45,10 +46,9 @@ export interface PaneTitleHandlers {
   toggleZoom: (paneId: string, event: React.MouseEvent<HTMLElement>) => void;
 }
 
-/** One pane's card: its title row, content and loading overlay, placed at
- * `rect`, or kept mounted out of sight while `rect` is null. */
+/** One pane's card on its page: its title row, content and loading overlay,
+ * placed at `rect`, or kept mounted out of sight while `rect` is null. */
 export function ViewportPaneHost({
-  pageId,
   paneId,
   name,
   handleDescription,
@@ -59,7 +59,6 @@ export function ViewportPaneHost({
   isDragging,
   handlers,
 }: {
-  pageId: string | null;
   paneId: string;
   /** What labels call the pane: its title, or its kind and number. */
   name: string;
@@ -76,9 +75,14 @@ export function ViewportPaneHost({
   handlers: PaneTitleHandlers;
 }) {
   const viewer = useViewer();
-  const pane = viewer.useViewport((state) =>
-    displayedViewportPane(state, pageId, paneId),
+  const page = useViewportPage();
+  // Behind another pane's zoom, the pane is out of sight like a hidden page's.
+  const useViewport = useFrozenView(page.useViewport, zoom === "hidden");
+  const scope = React.useMemo(
+    () => ({ ...page, useViewport }),
+    [page, useViewport],
   );
+  const pane = useViewport((state) => state.pages[page.pageId]?.panes[paneId]);
   const showTitles = viewer.useSettings((state) => state.showPaneTitles);
   if (pane === undefined) return null;
 
@@ -147,7 +151,9 @@ export function ViewportPaneHost({
         className="absolute top-0 left-0 overflow-hidden"
         style={{ width: box.width, height: box.height }}
       >
-        <PaneBody pane={pane} name={name} loading={loading} />
+        <ViewportPageContext value={scope}>
+          <PaneBody pane={pane} name={name} loading={loading} />
+        </ViewportPageContext>
       </div>
     </Card>
   );

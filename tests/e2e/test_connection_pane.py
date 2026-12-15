@@ -14,9 +14,12 @@ from leika import _messages
 
 from .utils import (
     MARK,
+    RECORD_SOCKETS,
+    RELEASE_FRAMES,
     box,
     mark_look,
     mark_name,
+    open_leika,
     record_frames,
     recorded_frames,
     set_visibility,
@@ -38,15 +41,15 @@ def assert_status(mark: Locator, status: str, look: str) -> None:
     wait_until(lambda: mark_look(mark) == look)
 
 
-def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, leika_page):
-    """The mark leads the header in color while connected with its page
-    ready, turns while a page replays or the connection retries (pulsing
+def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, page):
+    """The mark leads the header in color while connected with its replay
+    complete, turns while a connection replays or retries (pulsing
     instead under reduced motion), and grays without a connection. No state
     moves it, a turn ends on its half turn rather than snapping back, and a
     click or Enter opens the connection popout rather than a link."""
-    page = leika_page
     page.emulate_media(reduced_motion="no-preference")
-    leika_server.pages.add("Analysis", page_id="analysis")
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, leika_server.url)
     header = page.locator("[data-leika-panel-header]")
     mark = header.locator(MARK)
     assert_status(mark, "Connected", "normal")
@@ -71,20 +74,23 @@ def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, le
     page.keyboard.press("Escape")
     expect(popover).to_be_hidden()
 
-    def replay(name: str, look: str) -> list[list]:
-        """Switch to a page, and the mark's angle every frame until it stops."""
-        with leika_server.atomic():
-            page.locator("[data-leika-page-menu]").click()
-            page.get_by_role("option", name=name, exact=True).click()
-            assert_status(mark, "Loading page", look)
-            assert box(mark) == place
-            record_frames(page, ANGLE, mark.element_handle())
+    def replay(look: str) -> list[list]:
+        """Reconnect, holding the replay until the mark shows it, and the
+        mark's angle every frame until it stops."""
+        page.evaluate(
+            "() => { window.heldFrames = []; window.connectionTestSockets.at(-1).close(); }"
+        )
+        page.wait_for_function("() => window.heldFrames.length > 0", timeout=15_000)
+        assert_status(mark, "Loading page", look)
+        assert box(mark) == place
+        record_frames(page, ANGLE, mark.element_handle())
+        page.evaluate(RELEASE_FRAMES)
         assert_status(mark, "Connected", "normal")
         # A frame that samples the still mark.
         page.evaluate("() => new Promise(requestAnimationFrame)")
         return recorded_frames(page)
 
-    frames = replay("Analysis", "turning")
+    frames = replay("turning")
     assert frames[0][1] is not None and frames[-1][1] is None, frames
     angles = [angle for _, angle in frames]
     # Once still it stays still, and it stops at rest on its half turn, where
@@ -95,7 +101,7 @@ def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, le
     assert min(last, 180 - last) <= 2, frames
 
     page.emulate_media(reduced_motion="reduce")
-    assert all(angle is None for _, angle in replay("Main", "pulsing"))
+    assert all(angle is None for _, angle in replay("pulsing"))
     page.emulate_media(reduced_motion="no-preference")
 
     leika_server.stop()

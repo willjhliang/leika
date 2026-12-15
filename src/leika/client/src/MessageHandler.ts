@@ -94,10 +94,8 @@ function handleMessage(viewer: ViewerContextContents, message: Message): void {
       return viewport.updatePage(message.page_id, message.name);
     case "PageCatalogMessage":
       return viewport.finishPageCatalog(message.page_ids);
-    case "PageStreamBeginMessage":
-      return viewport.beginPageStream(message.page_id, message.generation);
-    case "PageStreamReadyMessage":
-      return viewport.finishPageStream(message.page_id, message.generation);
+    case "ReplayCompleteMessage":
+      return viewport.completeReplay();
     case "ThemeConfigurationMessage":
       guiActions.setTheme(message);
       return applyConfiguredTheme(viewer, message.theme);

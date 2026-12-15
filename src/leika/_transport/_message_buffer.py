@@ -7,10 +7,10 @@ import contextlib
 import dataclasses
 import threading
 from bisect import bisect_right
-from collections import deque
 from collections.abc import AsyncGenerator, Iterator, Sequence
+from typing import cast
 
-from .._messages import Message
+from .._messages import Message, ReplayCompleteMessage
 
 _FILE_TRANSFER_BUFFER_BYTES = 8 * 1024 * 1024
 """Maximum queued file payload per client."""
@@ -47,6 +47,9 @@ class QueuedMessage:
         )
 
 
+_REPLAY_COMPLETE = QueuedMessage.prepare(ReplayCompleteMessage())
+
+
 @dataclasses.dataclass(frozen=True)
 class MessageWindow:
     """One outgoing batch and the file capacity it owns until it is sent."""
@@ -57,20 +60,14 @@ class MessageWindow:
     file_parts: int = 0
 
 
-@dataclasses.dataclass(frozen=True, eq=False)
-class _ScopeRequest:
-    scope: str
-    begin: QueuedMessage
-    ready: QueuedMessage
-
-
 class AsyncMessageBuffer:
     """Thread-safe queue of outgoing messages for one or all clients.
 
     A newer message replaces a queued one with the same redundancy key, and a
     removal purges its entity's messages. A persistent buffer retains state
-    for clients that connect later and tracks each client's delivery; a
-    connection-local buffer drops each message once it is in a window.
+    for clients that connect later and tracks each client's delivery and
+    viewed page; a connection-local buffer drops each message once it is in a
+    window.
     """
 
     def __init__(
@@ -102,7 +99,9 @@ class AsyncMessageBuffer:
         self._tombstones: dict[int, None] = {}
         """Retained removals, in ID order, until every connected client has them."""
         self._sent_through: dict[int, int] = {}
-        self._scope_requests: dict[int, _ScopeRequest] = {}
+        self._replay_through: dict[int, int] = {}
+        """Each client's newest retained message when it registered."""
+        self._viewed_pages: dict[int, str | None] = {}
         self._file_bytes = 0
         self._file_parts = 0
 
@@ -175,16 +174,19 @@ class AsyncMessageBuffer:
                 self._remove_locked(oldest)
 
     def register_client(self, client_id: int) -> None:
-        """Track a connected client's delivery of retained removals."""
+        """Track a connected client's delivery of retained removals, and the
+        retained state its replay ends with."""
         if self.persistent_messages:
             with self._lock:
                 self._sent_through.setdefault(client_id, -1)
+                self._replay_through.setdefault(client_id, self._next_id - 1)
 
     def unregister_client(self, client_id: int) -> None:
         if self.persistent_messages:
             with self._lock:
                 self._sent_through.pop(client_id, None)
-                self._scope_requests.pop(client_id, None)
+                self._replay_through.pop(client_id, None)
+                self._viewed_pages.pop(client_id, None)
                 self._prune_tombstones_locked()
 
     def mark_messages_sent(self, client_id: int, last_message_id: int) -> None:
@@ -195,28 +197,21 @@ class AsyncMessageBuffer:
                     self._sent_through[client_id] = last_message_id
                     self._prune_tombstones_locked()
 
-    def request_delivery_scope(
-        self, client_id: int, scope: str, begin_message: Message, ready_message: Message
-    ) -> bool:
-        """Switch one client to a retained scope, framed by begin and ready."""
-        request = _ScopeRequest(
-            scope,
-            QueuedMessage.prepare(begin_message),
-            QueuedMessage.prepare(ready_message),
-        )
+    def view_page(self, client_id: int, page_id: str | None) -> bool:
+        """Record the page one client shows, None for none, and send its
+        deferred messages at once."""
         with self._lock:
             if self.done or client_id not in self._sent_through:
                 return False
-            # The browser waits on this page, so it skips the batching delay.
+            self._viewed_pages[client_id] = page_id
+            # The browser now shows this page, so it skips the batching delay.
             self._wake_locked()
             self._schedule_locked(self.flush_event)
-            self._scope_requests[client_id] = request
             return True
 
-    def delivery_scope_from_client(self, client_id: int) -> str | None:
+    def viewed_page(self, client_id: int) -> str | None:
         with self._lock:
-            request = self._scope_requests.get(client_id)
-        return None if request is None else request.scope
+            return self._viewed_pages.get(client_id)
 
     def reserve_file_bytes(self, size: int) -> bool:
         """Reserve outgoing file capacity, blocking until it is available.
@@ -294,46 +289,71 @@ class AsyncMessageBuffer:
             self._id_from_key.clear()
             self._ids_from_entity.clear()
             self._tombstones.clear()
-            self._scope_requests.clear()
+            self._viewed_pages.clear()
             self._file_condition.notify_all()
         # The loop may already be closed during teardown.
         with contextlib.suppress(RuntimeError):
             self.event_loop.call_soon_threadsafe(self.message_event.set)
             self.event_loop.call_soon_threadsafe(self.flush_event.set)
 
-    def _ids_locked(self, after: int, through: int, scope: str | None = None) -> Iterator[int]:
-        """Queued IDs in order; given a scope, only that scope's."""
+    def _ids_locked(self, after: int, through: int) -> Iterator[int]:
+        """Queued IDs in order."""
         # Removals may compact ``_ids`` during iteration; keep this generation.
         ids = self._ids
         for index in range(bisect_right(ids, after), len(ids)):
             if ids[index] > through:
                 break
-            record = self._queued.get(ids[index])
-            if record is not None and (scope is None or record.delivery_scope == scope):
+            if ids[index] in self._queued:
                 yield ids[index]
 
     async def window_generator(self, client_id: int) -> AsyncGenerator[MessageWindow, None]:
         """Yield ordered windows for one client until the buffer closes.
 
-        A scope request first drains earlier global messages, then sends its
-        begin message, the scope's retained messages and its ready message, all
-        on this one ordered stream; live messages of other scopes are skipped.
+        A persistent buffer sends the state it retained when the client
+        registered, then a ``ReplayCompleteMessage``. After that, a page-scoped
+        message of an entity the client already has waits while the client
+        views another page, unless it is a removal; viewing that page first
+        sends its waiting messages still queued, in order. So a new pane shows
+        at once, while replaced content of unseen pages waits and coalesces.
         """
         self.register_client(client_id)
-        cursor = -1  # The last message ID sent or skipped.
-        scope: str | None = None
-        request: _ScopeRequest | None = None  # Replaying or in effect.
-        # A scope switch in progress: its first ``prefix`` items are the global
-        # messages through ``cutoff``, then begin, the scope's messages and ready.
-        replay: deque[int | QueuedMessage] = deque()
-        prefix = cutoff = 0
+        with self._lock:
+            replay_through = self._replay_through.get(client_id, -1)
+        replay_complete = _REPLAY_COMPLETE if self.persistent_messages else None
+        cursor = -1  # The last message ID sent or deferred.
+        # Per scope, the entities this client has been sent since their last
+        # removal, and the IDs of each it skipped while viewing another page.
+        sent: dict[str, set[object]] = {}
+        deferred: dict[str, dict[object, list[int]]] = {}
         next_start = 0.0  # The next window's slot, on the loop's clock.
         early = self.window_duration_sec / 4
         flush_wait = self.event_loop.create_task(self.flush_event.wait())
+
+        def defer(scope: str, message_id: int) -> None:
+            entity = self._queued[message_id].entity
+            ids = deferred.setdefault(scope, {}).setdefault(entity, [])
+            # Superseded IDs have left the queue; dropping them keeps this
+            # proportional to entities.
+            ids[:] = [i for i in ids if i in self._queued]
+            ids.append(message_id)
+
+        def note_sent(record: QueuedMessage) -> None:
+            scope = record.delivery_scope
+            if scope is None or record.entity is None:
+                return
+            entities = sent.setdefault(scope, set())
+            if not record.removal:
+                entities.add(record.entity)
+                return
+            for entity in (record.entity, *record.purge_entities):
+                entities.discard(entity)
+                deferred.get(scope, {}).pop(entity, None)
+
         try:
             while not self.done:
                 records: list[QueuedMessage] = []
                 size = 0
+                backlog = False  # Deferred messages of the viewed page still wait.
 
                 def add(record: QueuedMessage) -> bool:
                     nonlocal size
@@ -348,45 +368,43 @@ class AsyncMessageBuffer:
 
                 with self._lock:
                     high_water = self._next_id - 1
-                    latest = None if self.atomic_counter else self._scope_requests.get(client_id)
-                    if latest is not None and latest is not request:
-                        globals_ = [
-                            message_id
-                            for message_id in self._ids_locked(cursor, high_water)
-                            if self._queued[message_id].delivery_scope is None
-                        ]
-                        scoped = self._ids_locked(-1, high_water, latest.scope)
-                        replay = deque([*globals_, latest.begin, *scoped, latest.ready])
-                        request, prefix, cutoff = latest, len(globals_), high_water
-                    if self.atomic_counter:
-                        pass
-                    elif replay:
-                        while replay:
-                            item = replay[0]
-                            record = (
-                                item if isinstance(item, QueuedMessage) else self._queued.get(item)
-                            )
-                            if record is not None and not add(record):
+                    viewed = self._viewed_pages.get(client_id)
+                    if not self.atomic_counter:
+                        held = deferred.pop(viewed, {}) if viewed is not None else {}
+                        waiting = sorted(
+                            i for ids in held.values() for i in ids if i in self._queued
+                        )
+                        for index, message_id in enumerate(waiting):
+                            if not add(self._queued[message_id]):
+                                for later in waiting[index:]:
+                                    defer(cast(str, viewed), later)
+                                backlog = True
                                 break
-                            replay.popleft()
-                            if prefix and isinstance(item, int):
-                                prefix -= 1
-                                cursor = item
-                        if not prefix:
-                            cursor = max(cursor, cutoff)
-                        if not replay and request is not None:
-                            scope = request.scope
-                    else:
-                        for message_id in self._ids_locked(cursor, high_water):
-                            record = self._queued[message_id]
-                            wanted = record.delivery_scope is None or record.delivery_scope == scope
-                            if wanted and not add(record):
-                                break
-                            if not self.persistent_messages:
-                                self._remove_locked(message_id)
-                            cursor = message_id
-                        else:
-                            cursor = high_water
+                        if not backlog:
+                            for message_id in self._ids_locked(cursor, high_water):
+                                record = self._queued[message_id]
+                                scope = record.delivery_scope
+                                if (
+                                    self.persistent_messages
+                                    and message_id > replay_through
+                                    and scope is not None
+                                    and scope != viewed
+                                    and not record.removal
+                                    and record.entity in sent.get(scope, ())
+                                ):
+                                    defer(scope, message_id)
+                                elif not add(record):
+                                    break
+                                else:
+                                    if not self.persistent_messages:
+                                        self._remove_locked(message_id)
+                                    note_sent(record)
+                                cursor = message_id
+                            else:
+                                cursor = high_water
+                        if replay_complete is not None and cursor >= replay_through:
+                            records.append(replay_complete)
+                            replay_complete = None
 
                 # A window that catches up holds the next one back until its
                 # slot; a message waking an idle stream goes at once. Slots
@@ -395,8 +413,8 @@ class AsyncMessageBuffer:
                 # quarter delay early (the generic cell rate algorithm), so
                 # timer lateness neither builds up nor merges a steady 60 Hz
                 # stream's updates. Windows sent earlier than that, flushed or
-                # replayed, take no slot.
-                caught_up = bool(records) and not replay and cursor == high_water
+                # with deferred messages still waiting, take no slot.
+                caught_up = bool(records) and not backlog and cursor == high_water
                 if records:
                     now = self.event_loop.time()
                     if now >= next_start - early:

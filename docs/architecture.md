@@ -23,8 +23,8 @@ turned away instead of misreading messages.
 Python owns the controls and, as [Pages and panes](panes.md) describes, the
 pages, the panes, their content and where each pane first appears. Each
 browser owns the rest, such as the selected page, pane arrangements, zoom and
-settings. Selecting a page only subscribes the connection to that page's pane
-payloads and runs no Python callback.
+settings. Selecting a page happens in the browser and runs no Python
+callback.
 
 Each page's controls and commands live in a root container named
 `page:<page_id>`, so renaming a page keeps them, and `client.gui` adds to the
@@ -62,14 +62,23 @@ page before it starts listening, so no browser sees a partial workspace.
 
 ## Flow
 
-A page switch sends a generation-tagged subscription. The server replays that
-page's retained state between stream begin and ready messages, then streams its
-live updates, and the browser applies pane messages only from the stream it
-subscribed to, so stale frames from a rapid switch are ignored. Until the
-matching ready message the browser shows a snapshot, the cached target or the
-outgoing page, inert; then it shows the replayed page at once. It keeps the
-last page shown as a warm cache, a model without renderer DOM or Viser
-connection.
+A browser receives every page's state once, when it connects: the server
+replays what it retains, then a replay-complete message. Until that message a
+first load shows the panel but no page, so no page appears half-built. Every
+page's panes are created then, or when Python adds them, and stay mounted for
+the life of the page. Each page is laid out at the workspace's size, and the
+pages not shown are hidden and frozen: they keep their elements, sizes, Viser
+connections and video positions, render nothing while hidden, and render
+their latest state once when shown, so a switch is instant and loads nothing.
+A hidden page's playing videos pause and resume where they were.
+
+The browser tells the server which page it shows, or none while its tab is
+hidden. After the replay, a page-scoped update to a pane the browser already
+has waits while the browser shows another page, coalescing to the newest, and
+showing the page sends what waited first. New panes, removals and each page's
+list of pane IDs always go at once, so a new Viser scene starts loading on a
+hidden page and nothing stale lingers. `pane.has_viewers` is true while some
+browser shows the pane's page.
 
 A GUI input updates the browser's state before its event reaches Python, and
 the event names the edit with a random number. Python answers every edit it
@@ -90,10 +99,10 @@ once. Otherwise each batch waits for its slot: slots come 1/60 s apart, counted
 from the previous slot rather than from a late send, and a batch may take its
 slot a quarter of that early, so a stream of updates leaves at most 60 times a
 second and a steady 60 Hz stream keeps every update. A flush or a page
-subscription sends at once, and a batch it sends early takes no slot. A batch
+switch sends at once, and a batch it sends early takes no slot. A batch
 carries at most 128 messages, closing once its encoded messages pass 8 MiB. The
 browser opens its connection once the page's typeface has loaded, and decodes
-each frame as it arrives. Until the displayed page's stream is ready it applies
+each frame as it arrives. Until the replay is complete it applies
 each frame's messages at once, so the panel, which comes first, renders before
 the panes, in its own face. Then it applies the queued messages once per
 animation frame, so a burst renders once, or on a 100 ms timer while the tab is
@@ -109,13 +118,14 @@ while the machine sleeps, so a page waking from a longer sleep reconnects at
 once. The 30 seconds let an 8 MiB batch cross a link of about 2 Mbit/s; a
 slower link reconnects in the middle of one.
 
-After a retryable connection loss the browser keeps the displayed page while a
-fresh catalog and page stream replay. Panes whose IDs and sources match keep
-their mounted elements, including local video playback and Viser's iframe, but
-replayed state wins: removed panes disappear, changed sources update, and a
-different server or workspace clears the page. The panel keeps the previous
-connection's controls on screen, inert, until the new connection's have all
-arrived and replace them at once. Transfers, previews and notifications reset
+After a retryable connection loss the browser keeps every page and pane on
+screen, frozen, while the new connection replays, then shows the result at
+once. Panes whose IDs and content are unchanged keep their elements and
+render nothing, including a video's playback and Viser's iframe; otherwise
+replayed state wins: removed panes and pages disappear and changed content
+updates. A different server or workspace clears the pages. The panel keeps the
+previous connection's controls on screen, inert, until the new connection's
+have all arrived and replace them at once. Transfers, previews and notifications reset
 per connection, except that a tab keeps closed, through reconnects and
 reloads, each notification it closed itself.
 
@@ -136,9 +146,9 @@ neither. GUI plots and Plotly panes share one serializer, which stores a
 figure's JSON and a private copy of its config, so the getter rebuilds an
 independent figure. The first figure serves Plotly's browser runtime as a
 pinned HTTP asset, outside the asset cache's evictions and gzipped, and queues
-its URL once as a retained message. A browser loads the script only when it
-first draws a plot, so a page that shows none never fetches it, and the HTTP
-cache keeps it across visits.
+its URL once as a retained message. A browser loads the script once some page
+has a plot, so a workspace without one never fetches it, and the HTTP cache
+keeps it across visits.
 
 In the browser, `createGuiState()` and `createViewportState()` build complete
 GUI and viewport sessions without React, so tests drive the same actions and

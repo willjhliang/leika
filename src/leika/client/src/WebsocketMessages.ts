@@ -738,32 +738,21 @@ export interface PageCatalogMessage {
   type: "PageCatalogMessage";
   page_ids: string[];
 }
-/** Select the one page whose retained payload this browser receives.
+/** The page this browser shows, or None while its tab is hidden. Replaced
+ * content of the pages it does not show waits until it does.
  *
  * (automatically generated)
  */
-export interface PageSubscribeMessage {
-  type: "PageSubscribeMessage";
-  page_id: string;
-  generation: number;
+export interface PageViewMessage {
+  type: "PageViewMessage";
+  page_id: string | null;
 }
-/** Open a generation before its retained page replay.
+/** Ends the state the server held when this connection opened.
  *
  * (automatically generated)
  */
-export interface PageStreamBeginMessage {
-  type: "PageStreamBeginMessage";
-  page_id: string;
-  generation: number;
-}
-/** Mark one page generation complete enough to render.
- *
- * (automatically generated)
- */
-export interface PageStreamReadyMessage {
-  type: "PageStreamReadyMessage";
-  page_id: string;
-  generation: number;
+export interface ReplayCompleteMessage {
+  type: "ReplayCompleteMessage";
 }
 /** Update a page's display name without changing its stable identity.
  *
@@ -1017,9 +1006,8 @@ export type Message =
   | WorkspaceConfigurationMessage
   | PageCreateMessage
   | PageCatalogMessage
-  | PageSubscribeMessage
-  | PageStreamBeginMessage
-  | PageStreamReadyMessage
+  | PageViewMessage
+  | ReplayCompleteMessage
   | PageUpdateMessage
   | ThemeConfigurationMessage
   | FileTransferStartUpload
@@ -1089,4 +1077,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "2fad5ebbcf14";
+export const LEIKA_PROTOCOL = "3a2cefa26c04";

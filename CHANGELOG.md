@@ -3,6 +3,15 @@
 Notable user-facing changes are recorded here. This project follows semantic
 versioning.
 
+## Unreleased
+
+- Pages: every page loads once, when the browser connects, and switching pages
+  is instant and loads nothing: Viser scenes keep their connection and camera,
+  videos their position and plots their state. Hidden pages render nothing
+  while hidden, their playing videos pause until shown, and the server holds
+  back their replaced content, and every page's while the tab is hidden,
+  until they show. A reconnect keeps unchanged panes as they are.
+
 ## 0.5.0 — 2026-12-14
 
 149 commits since v0.4.0. Items marked breaking need call sites updated.

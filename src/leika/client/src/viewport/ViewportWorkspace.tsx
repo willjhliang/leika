@@ -30,14 +30,13 @@ import {
   sameLayout,
 } from "./layout";
 import {
-  displayedViewportPage,
-  displayedViewportPane,
-  isViewportPageReady,
   paneNames,
   paneTitle,
   samePaneNames,
+  type ViewportState,
   zoomedViewportPaneId,
 } from "./ViewportState";
+import { ViewportPageContext, useFrozenView } from "./ViewportPageContext";
 import { type PaneTitleHandlers, ViewportPaneHost } from "./ViewportPaneHost";
 import { ViewportDivider } from "./ViewportDivider";
 
@@ -162,62 +161,133 @@ const geometryTransition = (ms: number) =>
 /** The pane a zoom hotkey means: after keyboard input, the one whose title
  * row has focus; after pointer input, the one under the pointer. Either
  * falls back to the other. */
-function zoomHotkeyTarget(root: HTMLElement, keyboardLast: boolean) {
+function zoomHotkeyTarget(canvas: HTMLElement, keyboardLast: boolean) {
   const focused = document.activeElement?.closest<HTMLElement>(
     "[data-viewport-pane-title]",
   );
   const focusedPane =
-    (focused && root.contains(focused) && focused.dataset.viewportPaneTitle) ||
+    (focused &&
+      canvas.contains(focused) &&
+      focused.dataset.viewportPaneTitle) ||
     null;
   const hoveredPane =
-    root.querySelector<HTMLElement>("[data-viewport-pane]:hover")?.dataset
+    canvas.querySelector<HTMLElement>("[data-viewport-pane]:hover")?.dataset
       .viewportPane ?? null;
   return keyboardLast
     ? (focusedPane ?? hoveredPane)
     : (hoveredPane ?? focusedPane);
 }
 
-/** The pane workspace: the displayed page's panes tiled on a grid, with
- * dividers to resize them, title drags to rearrange them, and zoom. */
+/** The pane workspace: a canvas for every page, so a page switch keeps
+ * every pane mounted as it was, of which only the active page's shows. */
 export function ViewportWorkspace() {
-  const viewer = useViewer();
-  const { viewportActions: actions, useViewport } = viewer;
-  const pageId = useViewport((s) => displayedViewportPage(s)?.pageId ?? null);
-  const layout = useViewport(
-    (s) => displayedViewportPage(s)?.layout ?? EMPTY_LAYOUT,
-  );
-  // Visibility changes layout, not renderer ownership: a hidden pane keeps
-  // its renderer, so an iframe does not reconnect and a video keeps its time
-  // and manual pause.
-  const paneIds = useViewport(
-    (s) => Object.keys(displayedViewportPage(s)?.panes ?? {}),
-    (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
-  );
-  const names = useViewport(
-    (s) => paneNames(displayedViewportPage(s)),
-    samePaneNames,
-  );
-  const interactive = useViewport(isViewportPageReady);
-  const epoch = useViewport((s) => s.interactionEpoch);
-  // Rearranging and resizing are off while a pane is zoomed: the tiled
-  // geometry they act on is not on screen.
-  const zoomedPaneId = useViewport(zoomedViewportPaneId);
-  const rearrangeable = interactive && zoomedPaneId === null;
-  const compact = viewer.useSettings((s) => s.style === "compact");
+  const { useViewport } = useViewer();
+  const pageOrder = useViewport((s) => s.pageOrder);
+  const activePageId = useViewport((s) => s.activePageId);
+  const replay = useViewport((s) => s.replay);
   const rootRef = React.useRef<HTMLDivElement>(null);
-  const canvasRef = React.useRef<HTMLDivElement>(null);
   // Set for the next render when it moves panes in answer to the keyboard or
   // to a workspace resize: those land at once. Pointer rearranges, pointer
   // zoom and server layouts ease.
   const snapRef = React.useRef(false);
   const size = useWorkspaceSize(rootRef, snapRef);
+  const [announcement, setAnnouncement] = React.useState("");
+  const handleDescription = React.useId();
+  return (
+    <div
+      ref={rootRef}
+      data-viewport-workspace
+      aria-busy={replay !== "complete"}
+      className="relative isolate size-full overflow-hidden bg-background"
+      style={{ padding: WORKSPACE_PADDING }}
+    >
+      {/* A first load shows no page until the replay is complete. */}
+      {replay !== "loading" &&
+        pageOrder.map((pageId) => (
+          <ViewportPage
+            key={pageId}
+            pageId={pageId}
+            active={pageId === activePageId}
+            replay={replay}
+            size={size}
+            snapRef={snapRef}
+            announce={setAnnouncement}
+            handleDescription={handleDescription}
+          />
+        ))}
+      <p id={handleDescription} hidden>
+        Drag onto another pane to swap with it, or onto its edge to split it.
+        Shift and an arrow key swap with the neighboring pane.
+      </p>
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </div>
+    </div>
+  );
+}
+
+/** One page's panes tiled on a grid that fills the workspace. The active
+ * page's take dividers to resize them, title drags to rearrange them, and
+ * zoom; any other page is laid out the same, out of sight, inert and frozen:
+ * its panes keep their size and do not render until it shows. */
+function ViewportPage({
+  pageId,
+  active,
+  replay,
+  size,
+  snapRef,
+  announce,
+  handleDescription,
+}: {
+  pageId: string;
+  active: boolean;
+  replay: ViewportState["replay"];
+  size: Size;
+  snapRef: React.RefObject<boolean>;
+  announce: (message: string) => void;
+  /** The ID of the drag handles' instructions. */
+  handleDescription: string;
+}) {
+  const viewer = useViewer();
+  const { viewportActions: actions } = viewer;
+  // A reconnect's replay renders once it is complete, so the replay's
+  // intermediate states never show. A hidden page takes its latest then, and
+  // whenever it gains or loses a pane, so each pane loads when created.
+  const livePaneIds = viewer.useViewport((s) =>
+    JSON.stringify(Object.keys(s.pages[pageId]?.panes ?? {})),
+  );
+  const useViewport = useFrozenView(
+    viewer.useViewport,
+    !active || replay !== "complete",
+    replay === "complete" ? livePaneIds : replay,
+  );
+  const scope = React.useMemo(
+    () => ({ pageId, active, useViewport }),
+    [pageId, active, useViewport],
+  );
+  const layout = useViewport((s) => s.pages[pageId]?.layout ?? EMPTY_LAYOUT);
+  // Visibility changes layout, not renderer ownership: a hidden pane keeps
+  // its renderer, so an iframe does not reconnect and a video keeps its time
+  // and manual pause.
+  const paneIds = useViewport(
+    (s) => Object.keys(s.pages[pageId]?.panes ?? {}),
+    (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
+  );
+  const names = useViewport((s) => paneNames(s.pages[pageId]), samePaneNames);
+  const interactive = active && replay === "complete";
+  const epoch = useViewport((s) => s.interactionEpoch);
+  // Rearranging and resizing are off while a pane is zoomed: the tiled
+  // geometry they act on is not on screen.
+  const zoomedPaneId = useViewport((s) => zoomedViewportPaneId(s, pageId));
+  const rearrangeable = interactive && zoomedPaneId === null;
+  const compact = viewer.useSettings((s) => s.style === "compact");
+  const canvasRef = React.useRef<HTMLDivElement>(null);
   const gestureRef = React.useRef<Gesture | null>(null);
   // A copy of the gesture for rendering, taken whenever what it shows changes.
   const [view, setView] = React.useState<Gesture | null>(null);
   const indicatorRef = React.useRef<HTMLDivElement>(null);
   // How far a pane gesture's pointer is from its press, as a CSS `translate`.
   const carryRef = React.useRef("0px 0px");
-  const [announcement, setAnnouncement] = React.useState("");
   const motion = !prefersReducedMotion() && !snapRef.current;
   React.useLayoutEffect(() => {
     snapRef.current = false;
@@ -242,7 +312,6 @@ export function ViewportWorkspace() {
   );
 
   const name = (paneId: string) => names[paneId] ?? "Pane";
-  const handleDescription = React.useId();
 
   /** What moving `divider` to grid line `line` announces. */
   const resizeMessage = (divider: Divider, line: number) => {
@@ -261,7 +330,7 @@ export function ViewportWorkspace() {
     if (sameLayout(next, current)) return;
     if (keyboard) snapRef.current = true;
     actions.commitUserLayout(next);
-    setAnnouncement(message);
+    announce(message);
   };
 
   const clearGesture = React.useCallback(() => {
@@ -354,13 +423,14 @@ export function ViewportWorkspace() {
     clearGesture();
     // A press that never became a drag is a click.
     if (gesture.kind === "pane" && !gesture.dragging) return;
-    if (cancelled) return setAnnouncement("Drag cancelled.");
+    if (cancelled) return announce("Drag cancelled.");
     // The page or layout the gesture started from may be gone.
-    const state = useViewport.get();
+    const state = viewer.useViewport.get();
     if (
       state.interactionEpoch !== gesture.startEpoch ||
-      !isViewportPageReady(state) ||
-      !sameLayout(state.pages[state.activePageId!].layout, gesture.startLayout)
+      state.replay !== "complete" ||
+      state.activePageId !== pageId ||
+      !sameLayout(state.pages[pageId].layout, gesture.startLayout)
     )
       return;
     if (gesture.kind === "divider") {
@@ -485,7 +555,7 @@ export function ViewportWorkspace() {
 
   /** Zoom a pane, or restore it if zoomed; from the keyboard, at once. */
   const toggleZoom = (paneId: string, keyboard: boolean) => {
-    const zoomed = zoomedViewportPaneId(useViewport.get());
+    const zoomed = zoomedViewportPaneId(viewer.useViewport.get());
     if (keyboard) snapRef.current = true;
     actions.setZoomedPane(zoomed === paneId ? null : paneId);
   };
@@ -500,7 +570,7 @@ export function ViewportWorkspace() {
           kind: "pane",
           paneId,
           title: paneTitle(
-            displayedViewportPane(useViewport.get(), pageId, paneId)!,
+            viewer.useViewport.get().pages[pageId].panes[paneId],
           ),
           geometry,
           start: [event.clientX, event.clientY],
@@ -523,6 +593,7 @@ export function ViewportWorkspace() {
   // the command palette's hotkeys they listen on the window, and they skip
   // keys typed into fields or already handled by a popup, menu or dialog.
   React.useEffect(() => {
+    if (!active) return;
     // Whether the latest navigation input was the keyboard rather than the
     // pointer. Modifiers and the hotkeys themselves do not count.
     let keyboardLast = false;
@@ -535,9 +606,9 @@ export function ViewportWorkspace() {
         if (!MODIFIER_KEYS.has(event.key)) keyboardLast = true;
         return;
       }
-      const root = rootRef.current;
+      const canvas = canvasRef.current;
       if (
-        root === null ||
+        canvas === null ||
         event.defaultPrevented ||
         isFormElement(event.target)
       )
@@ -547,7 +618,7 @@ export function ViewportWorkspace() {
       // Either key restores a zoom; only Mod+E zooms.
       const zoomed = zoomedViewportPaneId(viewer.useViewport.get()) !== null;
       const target =
-        zoomed || !zoomKey ? null : zoomHotkeyTarget(root, keyboardLast);
+        zoomed || !zoomKey ? null : zoomHotkeyTarget(canvas, keyboardLast);
       if (!zoomed && target === null) return;
       event.preventDefault();
       snapRef.current = true;
@@ -559,26 +630,28 @@ export function ViewportWorkspace() {
       window.addEventListener(type, onPointer, { passive: true, signal });
     window.addEventListener("keydown", onKeyDown, { signal });
     return () => listening.abort();
-  }, [viewer]);
+  }, [viewer, active, snapRef]);
 
   const hint = view?.kind === "pane" ? view.hint : null;
   const drag = view?.kind === "pane" && view.dragging ? view : null;
   return (
-    <div
-      ref={rootRef}
-      data-viewport-workspace
-      aria-busy={!interactive}
-      className="relative isolate size-full overflow-hidden bg-background"
-      style={{ padding: WORKSPACE_PADDING }}
-    >
+    <ViewportPageContext value={scope}>
       <div
         ref={canvasRef}
         data-viewport-grid-canvas
+        data-viewport-page={pageId}
         inert={!interactive}
-        className="relative min-h-full min-w-full overflow-hidden"
+        aria-hidden={!active || undefined}
+        className="absolute overflow-hidden"
         style={{
+          // Over the workspace's content box, which every page fills.
+          left: WORKSPACE_PADDING,
+          top: WORKSPACE_PADDING,
+          minWidth: size.width,
+          minHeight: size.height,
           width: grid.columns * grid.cellWidth,
           height: grid.rows * grid.cellHeight,
+          visibility: active ? undefined : "hidden",
           // Compact panes share one card surface; comfortable ones sit on
           // the chrome.
           background:
@@ -587,8 +660,7 @@ export function ViewportWorkspace() {
       >
         {paneIds.map((paneId) => (
           <ViewportPaneHost
-            key={`${pageId ?? "none"}:${paneId}`}
-            pageId={pageId}
+            key={paneId}
             paneId={paneId}
             name={name(paneId)}
             handleDescription={handleDescription}
@@ -613,7 +685,8 @@ export function ViewportWorkspace() {
           />
         ))}
 
-        {zoomedPaneId === null &&
+        {active &&
+          zoomedPaneId === null &&
           geometry.dividers.map((divider) => {
             const [before, after] = dividerShares(divider);
             const [first, second] = [
@@ -622,9 +695,7 @@ export function ViewportWorkspace() {
             ];
             return (
               <ViewportDivider
-                // Like the panes, a page's own: a page switch must not ease
-                // the previous page's divider into the next one's.
-                key={`${pageId ?? "none"}:${divider.key}`}
+                key={divider.key}
                 divider={divider}
                 grid={grid}
                 compact={compact}
@@ -694,14 +765,6 @@ export function ViewportWorkspace() {
           </div>,
           document.body,
         )}
-
-      <p id={handleDescription} hidden>
-        Drag onto another pane to swap with it, or onto its edge to split it.
-        Shift and an arrow key swap with the neighboring pane.
-      </p>
-      <div aria-live="polite" aria-atomic="true" className="sr-only">
-        {announcement}
-      </div>
-    </div>
+    </ViewportPageContext>
   );
 }

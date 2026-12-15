@@ -54,10 +54,20 @@ def _decode_frame(frame: bytes | str) -> list[dict[str, Any]]:
 
 
 def _close_code(websocket: ClientConnection) -> tuple[int, str]:
+    """The close code and reason, after any frames sent before the close."""
     with pytest.raises(ConnectionClosed) as closed:
-        websocket.recv(timeout=2)
+        while True:
+            websocket.recv(timeout=2)
     assert closed.value.rcvd is not None
     return closed.value.rcvd.code, closed.value.rcvd.reason
+
+
+def _replayed(websocket: ClientConnection) -> list[dict[str, Any]]:
+    """The messages a new connection receives through its ``ReplayCompleteMessage``."""
+    received: list[dict[str, Any]] = []
+    while not received or received[-1]["type"] != "ReplayCompleteMessage":
+        received.extend(_decode_frame(websocket.recv(timeout=2)))
+    return received
 
 
 def _ping(sent_ms: float = 1.0) -> bytes:
@@ -170,6 +180,7 @@ def test_peer_close_cancels_blocked_work_and_runs_disconnect(
         with _connect(server) as websocket:
             if blocked == "failing connect callback":
                 # A failed connect callback is reported; the connection stays live.
+                assert _replayed(websocket)
                 assert server.queue_message(_messages.PlotlyRuntimeMessage("still live"))
                 server.flush()
                 assert _decode_frame(websocket.recv(timeout=2))[-1]["url"] == "still live"
@@ -203,6 +214,7 @@ def test_keepalives_reach_a_browser_while_python_is_busy_with_it(
         server.register_handler(_messages.ClientPingMessage, block)
         with _connect(server) as websocket:
             if blocked == "handler":
+                assert _replayed(websocket)
                 websocket.send(_ping())
             assert started.wait(2)
             assert [_decode_frame(websocket.recv(timeout=2)) for _ in range(3)] == [[]] * 3
@@ -247,6 +259,7 @@ def test_bad_input_closes_only_its_connection(
     monkeypatch.setattr(websocket_impl, "_INCOMING_MESSAGE_LIMIT_BYTES", 1024)
     with serving() as server:
         with _connect(server) as healthy, _connect(server) as websocket:
+            assert _replayed(healthy)
             # The server may close before an oversized frame is written.
             with contextlib.suppress(ConnectionClosed):
                 websocket.send(payload)
@@ -287,51 +300,54 @@ def test_rejected_connections_get_a_reason_and_release_their_slot(
         wait_for(lambda: _admitted(server))
 
 
-def test_delivery_scope_filters_real_websocket_transport() -> None:
+def test_page_views_defer_unseen_updates_over_real_websocket_transport() -> None:
     connections: dict[ClientId, WebsockClientConnection] = {}
 
     async def remember(connection: WebsockClientConnection) -> None:
         connections[connection.client_id] = connection
 
-    def subscribe(client_id: ClientId, message: _messages.PageSubscribeMessage) -> None:
-        page_id, generation = message.page_id, message.generation
-        assert connections[client_id].request_delivery_scope(
-            page_id,
-            _messages.PageStreamBeginMessage(page_id, generation),
-            _messages.PageStreamReadyMessage(page_id, generation),
-        )
+    def view(client_id: ClientId, message: _messages.PageViewMessage) -> None:
+        assert connections[client_id].view_page(message.page_id)
 
-    def snapshot(page_id: str, pane_id: str) -> _messages.ViewportPaneSnapshotMessage:
-        return _messages.ViewportPaneSnapshotMessage(page_id, (pane_id,))
+    def update(page_id: str, title: str) -> _messages.ViewportPaneUpdateMessage:
+        return _messages.ViewportPaneUpdateMessage(page_id, "pane", {"title": title})
 
-    def types(frame: list[dict[str, Any]]) -> list[str]:
-        return [message["type"].removesuffix("Message") for message in frame]
+    def receive(websocket: ClientConnection) -> list[tuple[str, Any]]:
+        return [
+            (message["type"].removesuffix("Message"), message.get("updates"))
+            for message in _decode_frame(websocket.recv(timeout=2))
+        ]
 
-    with serving(on_connect=remember) as server, _connect(server) as websocket:
-        server.register_handler(_messages.PageSubscribeMessage, subscribe)
-        for message in (
-            _messages.PageCatalogMessage(("a", "b")),
-            snapshot("a", "1"),
-            snapshot("b", "2"),
-        ):
-            assert server.queue_message(message)
-        assert types(_decode_frame(websocket.recv(timeout=2))) == ["PageCatalog"]
+    with serving(on_connect=remember) as server:
+        server.register_handler(_messages.PageViewMessage, view)
+        assert server.queue_message(update("a", "a1")) and server.queue_message(update("b", "b1"))
+        with _connect(server) as websocket:
+            assert [message.get("updates") for message in _replayed(websocket)] == [
+                {"title": "a1"},
+                {"title": "b1"},
+                None,
+            ]
+            connection = connections[ClientId(0)]
+            websocket.send(_messages.PageViewMessage("a").encode())
+            wait_for(lambda: connection.viewed_page() == "a")
 
-        websocket.send(_messages.PageSubscribeMessage("a", 1).encode())
-        received: list[dict[str, Any]] = []
-        while not received or received[-1]["type"] != "PageStreamReadyMessage":
-            received.extend(_decode_frame(websocket.recv(timeout=2)))
-        assert types(received) == ["PageStreamBegin", "ViewportPaneSnapshot", "PageStreamReady"]
-        assert received[1]["pane_ids"] == ["1"]
-        assert connections[ClientId(0)].delivery_scope() == "a"
+            assert server.queue_message(update("b", "b2"))
+            server.flush()
+            with pytest.raises(TimeoutError):
+                websocket.recv(timeout=0.2)
+            assert server.queue_message(update("a", "a2"))
+            server.flush()
+            assert receive(websocket) == [("ViewportPaneUpdate", {"title": "a2"})]
+            websocket.send(_messages.PageViewMessage("b").encode())
+            assert receive(websocket) == [("ViewportPaneUpdate", {"title": "b2"})]
 
-        assert server.queue_message(snapshot("b", "live"))
-        server.flush()
-        with pytest.raises(TimeoutError):
-            websocket.recv(timeout=0.2)
-        assert server.queue_message(snapshot("a", "live"))
-        server.flush()
-        assert _decode_frame(websocket.recv(timeout=2))[0]["pane_ids"] == ["live"]
+            # A hidden tab views no page.
+            websocket.send(_messages.PageViewMessage(None).encode())
+            wait_for(lambda: connection.viewed_page() is None)
+            assert server.queue_message(update("b", "b3"))
+            server.flush()
+            with pytest.raises(TimeoutError):
+                websocket.recv(timeout=0.2)
 
 
 @run_async
@@ -377,7 +393,11 @@ class _RecordingSocket:
     async def values(self) -> list[object]:
         """The slider values in the next frame."""
         frame = _decode_frame(await asyncio.wait_for(self.frames.get(), timeout=1))
-        return [message["updates"]["value"] for message in frame]
+        return [
+            message["updates"]["value"]
+            for message in frame
+            if message["type"] != "ReplayCompleteMessage"
+        ]
 
 
 @run_async

@@ -59,13 +59,15 @@ export function PlaybackComponent({ uuid, props }: GuiPlaybackMessage) {
   );
 }
 
-/** Controls for the videos of one sync group, kept alive while shown. */
+/** Controls for the videos of one sync group on the active page, kept alive
+ * while shown. */
 export function VideoControlsComponent({
   uuid,
   props,
 }: GuiVideoControlsMessage) {
   const viewer = useViewer();
-  const key = groupPlaybackKey(props.sync_group);
+  const pageId = viewer.useViewport((state) => state.activePageId ?? "");
+  const key = groupPlaybackKey(pageId, props.sync_group);
   React.useEffect(() => viewer.videoPlayback.retain(key), [viewer, key]);
   return (
     <GuiInputRow uuid={uuid} label={props.label} associateLabel={false}>

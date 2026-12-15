@@ -129,17 +129,14 @@ class WebsockClientConnection(WebsockMessageHandler):
         self.client_id = client_id
         self._broadcast_buffer = broadcast
 
-    def request_delivery_scope(
-        self, scope: str, begin_message: Message, ready_message: Message
-    ) -> bool:
-        """Replace the retained delivery scope for this connection."""
-        return self._broadcast_buffer.request_delivery_scope(
-            self.client_id, scope, begin_message, ready_message
-        )
+    def view_page(self, page_id: str | None) -> bool:
+        """Record the page this browser shows, None while it shows none, sending
+        its deferred messages at once."""
+        return self._broadcast_buffer.view_page(self.client_id, page_id)
 
-    def delivery_scope(self) -> str | None:
-        """This connection's latest requested retained scope."""
-        return self._broadcast_buffer.delivery_scope_from_client(self.client_id)
+    def viewed_page(self) -> str | None:
+        """The page this browser last reported showing."""
+        return self._broadcast_buffer.viewed_page(self.client_id)
 
 
 class WebsockServer(WebsockMessageHandler):

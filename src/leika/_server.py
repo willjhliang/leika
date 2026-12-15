@@ -143,7 +143,7 @@ class Server:
         )
         self._websock_server = server
         self._event_loop = server._broadcast_buffer.event_loop
-        server.register_handler(_messages.PageSubscribeMessage, self._handle_page_subscribe)
+        server.register_handler(_messages.PageViewMessage, self._handle_page_view)
         server.register_handler(_messages.ClientPingMessage, self._handle_client_ping)
         server.register_handler(_messages.FileTransferAbort, self._handle_file_transfer_abort)
 
@@ -248,27 +248,11 @@ class Server:
         if client is not None:
             client._cancel_outgoing_file_transfer(message.transfer_uuid)
 
-    def _handle_page_subscribe(
-        self, client_id: ClientId, message: _messages.PageSubscribeMessage
-    ) -> None:
-        """Replace one browser's private active-page stream."""
-        if message.generation < 0:
-            return
-        with self.pages._lock:
-            page = self.pages._page_from_page_id.get(message.page_id)
+    def _handle_page_view(self, client_id: ClientId, message: _messages.PageViewMessage) -> None:
+        """Record the page one browser shows; its deferred pane updates go at once."""
         client = self._client(client_id)
-        if page is None or client is None:
-            return
-        with page.panes._lock:
-            client._websock_connection.request_delivery_scope(
-                message.page_id,
-                _messages.PageStreamBeginMessage(
-                    page_id=message.page_id, generation=message.generation
-                ),
-                _messages.PageStreamReadyMessage(
-                    page_id=message.page_id, generation=message.generation
-                ),
-            )
+        if client is not None:
+            client._websock_connection.view_page(message.page_id)
 
     def _handle_client_ping(
         self, client_id: ClientId, message: _messages.ClientPingMessage

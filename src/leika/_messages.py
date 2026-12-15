@@ -203,8 +203,9 @@ class Message:
         return (entity,) if entity is not None and self.lifecycle_phase == "remove" else ()
 
     def delivery_scope(self) -> str | None:
-        """Retained scope, such as a page, whose subscribers alone receive this
-        message; None sends it to every client."""
+        """Page this message belongs to: a browser showing another page gets a
+        replacement of content it has only once it shows this one. None sends
+        it to every client at once."""
         return None
 
     def encode(self) -> bytes:
@@ -1078,7 +1079,7 @@ class ViewportImageProps(ViewportEmptyProps):
 
 
 class _PageScopedMessage(Message):
-    """Retained payload delivered only while its page is subscribed."""
+    """Pane payload whose replacements wait for browsers that do not show its page."""
 
     @override
     def delivery_scope(self) -> str:
@@ -1272,27 +1273,16 @@ class PageCatalogMessage(Message):
 
 
 @dataclasses.dataclass
-class PageSubscribeMessage(Message):
-    """Select the one page whose retained payload this browser receives."""
+class PageViewMessage(Message):
+    """The page this browser shows, or None while its tab is hidden. Replaced
+    content of the pages it does not show waits until it does."""
 
-    page_id: str
-    generation: int
-
-
-@dataclasses.dataclass
-class PageStreamBeginMessage(Message):
-    """Open a generation before its retained page replay."""
-
-    page_id: str
-    generation: int
+    page_id: Optional[str]
 
 
 @dataclasses.dataclass
-class PageStreamReadyMessage(Message):
-    """Mark one page generation complete enough to render."""
-
-    page_id: str
-    generation: int
+class ReplayCompleteMessage(Message):
+    """Ends the state the server held when this connection opened."""
 
 
 @dataclasses.dataclass

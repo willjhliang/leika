@@ -642,7 +642,8 @@ export function slotPx(rect: GridRect, { cellWidth, cellHeight }: GridSpec) {
   };
 }
 
-/** A grid slot's card: the slot inset by half a gap on every side. */
+/** A grid slot's card: the slot inset by half a gap on every side, hidden
+ * until the grid has a size and otherwise as visible as its page. */
 export function cardStyle(rect: GridRect, grid: GridSpec): CSSProperties {
   const { left, top, width, height } = slotPx(rect, grid);
   return {
@@ -652,7 +653,7 @@ export function cardStyle(rect: GridRect, grid: GridSpec): CSSProperties {
     width: `calc(${width}px - var(--leika-pane-gap))`,
     height: `calc(${height}px - var(--leika-pane-gap))`,
     visibility:
-      grid.cellWidth > 0 && grid.cellHeight > 0 ? "visible" : "hidden",
+      grid.cellWidth > 0 && grid.cellHeight > 0 ? undefined : "hidden",
   };
 }
 

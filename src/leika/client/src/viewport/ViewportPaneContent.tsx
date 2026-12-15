@@ -13,11 +13,11 @@ import { PANE_OVERLAY_ROW } from "./paneOverlay";
 import { PlotlyPlot } from "./PlotlyPlot";
 import { videoPlaybackKey } from "./videoPlayback";
 import {
-  displayedViewportPage,
   type ViewportPane,
   type ViewportVideoPane,
   zoomedViewportPaneId,
 } from "./ViewportState";
+import { useViewportPage } from "./ViewportPageContext";
 
 /** A pane's status overlay, hiding its content: a spinner and what is
  * loading, when that is known, or an alert icon and what failed. A live
@@ -189,23 +189,21 @@ const VideoPane = React.memo(function VideoPane({
   name: string;
 }) {
   const viewer = useViewer();
-  const pageId = viewer.useViewport(
-    (state) => displayedViewportPage(state)?.pageId ?? "",
-  );
+  const { pageId, active, useViewport } = useViewportPage();
   const key = videoPlaybackKey(pane, pageId);
   const playback = viewer.videoPlayback.get(key);
   const ref = React.useRef<HTMLVideoElement>(null);
   const [error, setError] = React.useState(false);
   const { paneId, props: options } = pane;
   const objectFit = useObjectFit(options.fit);
-  // A player hidden behind another pane's zoom pauses like an offscreen one,
-  // and catches up when the zoom ends.
-  const hiddenByZoom = viewer.useViewport((state) => {
-    const zoomed = zoomedViewportPaneId(state);
+  // A player on a hidden page, or behind another pane's zoom, pauses like an
+  // offscreen one, and catches up when it shows again.
+  const hiddenByZoom = useViewport((state) => {
+    const zoomed = zoomedViewportPaneId(state, pageId);
     return zoomed !== null && zoomed !== paneId;
   });
   const shown = React.useRef(false);
-  shown.current = options.visible && !hiddenByZoom;
+  shown.current = active && options.visible && !hiddenByZoom;
   const sync = React.useRef(() => {});
   React.useEffect(() => viewer.videoPlayback.retain(key), [viewer, key]);
   React.useEffect(() => {
@@ -223,7 +221,7 @@ const VideoPane = React.memo(function VideoPane({
       attached.remove();
     };
   }, [playback, paneId]);
-  React.useEffect(() => sync.current(), [hiddenByZoom]);
+  React.useEffect(() => sync.current(), [hiddenByZoom, active]);
   return (
     <div className="@container relative size-full">
       <video

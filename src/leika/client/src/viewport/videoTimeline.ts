@@ -1,5 +1,6 @@
 import type { Store } from "../store";
 import type { GuiState } from "../ControlPanel/GuiState";
+import type { ViewportState } from "./ViewportState";
 import type { GuiVideoTimelineMessage } from "../WebsocketMessages";
 import {
   frameAt,
@@ -94,28 +95,37 @@ export function reportVideoTimeline(
 }
 
 /** Report every group whose timeline Python asked for, as GUI state lists
- * them, until the returned function stops them all. */
+ * them, on the active page, until the returned function stops them all. */
 export function reportVideoTimelines(
   gui: Store<GuiState>,
+  viewport: Store<ViewportState>,
   registry: VideoPlaybackRegistry,
   send: (message: GuiVideoTimelineMessage) => void,
 ): () => void {
-  const reporters = new Map<string, { group: string; stop: () => void }>();
-  const sync = (wanted: GuiState["videoTimelines"]) => {
-    for (const [uuid, { group, stop }] of reporters) {
-      if (wanted[uuid] === group) continue;
+  const reporters = new Map<string, { key: string; stop: () => void }>();
+  const sync = () => {
+    const pageId = viewport.get().activePageId;
+    const wanted = new Map(
+      pageId === null
+        ? []
+        : Object.entries(gui.get().videoTimelines).map(([uuid, group]) => [
+            uuid,
+            groupPlaybackKey(pageId, group),
+          ]),
+    );
+    for (const [uuid, { key, stop }] of reporters) {
+      if (wanted.get(uuid) === key) continue;
       stop();
       reporters.delete(uuid);
     }
-    for (const [uuid, group] of Object.entries(wanted)) {
+    for (const [uuid, key] of wanted) {
       if (reporters.has(uuid)) continue;
-      const key = groupPlaybackKey(group);
       const release = registry.retain(key);
       const stop = reportVideoTimeline(registry.get(key), (timeline) =>
         send({ type: "GuiVideoTimelineMessage", uuid, ...timeline }),
       );
       reporters.set(uuid, {
-        group,
+        key,
         stop: () => {
           stop();
           release();
@@ -123,10 +133,11 @@ export function reportVideoTimelines(
       });
     }
   };
-  sync(gui.get().videoTimelines);
-  const unsubscribe = gui.subscribe(() => sync(gui.get().videoTimelines));
+  sync();
+  const unsubscribe = [gui.subscribe(sync), viewport.subscribe(sync)];
   return () => {
-    unsubscribe();
-    sync({});
+    unsubscribe.forEach((stop) => stop());
+    for (const { stop } of reporters.values()) stop();
+    reporters.clear();
   };
 }

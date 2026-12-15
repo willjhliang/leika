@@ -1,9 +1,5 @@
 import { createStore } from "../store";
-import {
-  displayedViewportPage,
-  type ViewportState,
-  type ViewportVideoPane,
-} from "./ViewportState";
+import type { ViewportState, ViewportVideoPane } from "./ViewportState";
 import type { PlaybackState } from "./PlaybackControls";
 
 export type VideoPlaybackState = PlaybackState & {
@@ -65,7 +61,7 @@ export class VideoPlayback {
       this.freeze();
       this.stop(...this.members.values());
     }
-    // Unknown until the displayed page shows the clock's videos.
+    // Unknown until the clock has videos.
     const fps = first?.props.fps;
     this.state.set({
       fps: [...panes.values()].every((p) => p.props.fps === fps) ? fps : null,
@@ -164,7 +160,7 @@ export class VideoPlayback {
     this.state.set({ leader: null });
   }
 
-  /** Whether the displayed page shows any of this clock's videos. */
+  /** Whether any page has this clock's videos. */
   get showsVideos(): boolean {
     return this.expected.size > 0;
   }
@@ -324,20 +320,21 @@ function frameMiddle(time: number, fps: number): number {
   return (frameAt(time, fps) + 0.5) / fps;
 }
 
+/** The clock of a video on `pageId`: its own, or its page's group's. */
 export function videoPlaybackKey(
   pane: ViewportVideoPane,
   pageId: string,
 ): string {
   return pane.props.sync_group === null
     ? JSON.stringify(["pane", pageId, pane.paneId])
-    : groupPlaybackKey(pane.props.sync_group);
+    : groupPlaybackKey(pageId, pane.props.sync_group);
 }
-export function groupPlaybackKey(group: string): string {
-  return JSON.stringify(["group", group]);
+export function groupPlaybackKey(pageId: string, group: string): string {
+  return JSON.stringify(["group", pageId, group]);
 }
 
-/** Clocks shared by panes and GUI controls. A clock lives while something
- * retains it or the displayed page shows its videos. */
+/** Clocks shared by panes and GUI controls, one per page's group. A clock
+ * lives while something retains it or a page has its videos. */
 export class VideoPlaybackRegistry {
   private entries = new Map<
     string,
@@ -360,14 +357,14 @@ export class VideoPlaybackRegistry {
     };
   }
   reconcile(state: ViewportState): void {
-    const page = displayedViewportPage(state);
     const groups = new Map<string, Map<string, ViewportVideoPane>>();
-    for (const pane of Object.values(page?.panes ?? {})) {
-      if (pane.kind !== "video") continue;
-      const key = videoPlaybackKey(pane, page!.pageId);
-      groups.set(key, (groups.get(key) ?? new Map()).set(pane.paneId, pane));
-      this.entry(key);
-    }
+    for (const { pageId, panes } of Object.values(state.pages))
+      for (const pane of Object.values(panes)) {
+        if (pane.kind !== "video") continue;
+        const key = videoPlaybackKey(pane, pageId);
+        groups.set(key, (groups.get(key) ?? new Map()).set(pane.paneId, pane));
+        this.entry(key);
+      }
     for (const [key, { clock }] of this.entries)
       clock.configure(groups.get(key) ?? new Map());
     queueMicrotask(() => this.prune());

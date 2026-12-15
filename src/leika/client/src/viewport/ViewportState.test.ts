@@ -4,15 +4,11 @@ import { dropPane, layoutPaneIds } from "./layout";
 import {
   activeViewportPageStorageKey,
   createViewportState,
-  displayedViewportPage,
-  displayedViewportPane,
-  isViewportPageReady,
   paneNames,
   showsViewportPanes,
   type ViewportPageState,
   type ViewportPane,
   type ViewportPaneCreateMessage,
-  type ViewportSession,
   type ViewportState,
   viewportLayoutStorageKey,
   zoomedViewportPaneId,
@@ -21,7 +17,6 @@ import {
 const MAIN = "default";
 const LAYOUT_KEY = viewportLayoutStorageKey("ws://server", "workspace", MAIN);
 
-type Actions = ViewportSession["actions"];
 type Message<T> = Extract<ViewportPaneCreateMessage, { type: T }>;
 
 function memoryStorage() {
@@ -70,11 +65,13 @@ const declare = (
   props: { title: paneId, visible, loading: false },
 });
 
-/** A workspace whose finished catalog lists `pageIds`. */
+/** A workspace whose replay listed `pageIds` and, unless `replayed` is
+ * false, is complete. */
 function openPages(
   pageIds: readonly string[] = [MAIN],
   storage: ReturnType<typeof memoryStorage> | null = null,
   workspace = "workspace",
+  replayed = true,
 ) {
   const { actions, store } = createViewportState(storage);
   actions.setPersistenceServer("ws://server");
@@ -82,51 +79,24 @@ function openPages(
   for (const pageId of pageIds)
     actions.addPage(pageId, pageId, pageId === MAIN);
   actions.finishPageCatalog(pageIds);
+  if (replayed) actions.completeReplay();
   const state = store.get;
   return {
     actions,
     state,
     paneIds: (pageId = MAIN) => layoutPaneIds(state().pages[pageId].layout),
-    pane: (paneId: string) => state().pages[MAIN].panes[paneId],
-    /** What is on screen, and what is cached. */
-    view: () => {
-      const shown = displayedViewportPage(state());
-      const panes = Object.keys(shown?.panes ?? {}).join(" ");
-      return [
-        `active ${state().activePageId}`,
-        `showing ${shown?.pageId ?? "nothing"} [${panes}]`,
-        `warm ${state().warmPage?.pageId ?? "none"}`,
-        isViewportPageReady(state()) ? "ready" : "busy",
-      ].join(", ");
+    pane: (paneId: string, pageId = MAIN) =>
+      state().pages[pageId].panes[paneId],
+    /** Add an image pane for each of `paneIds` to `pageId`. */
+    add: (pageId: string, ...paneIds: string[]) => {
+      for (const paneId of paneIds) actions.addPane(image(paneId, pageId));
     },
   };
 }
 
-/** Open `generation` of `pageId`, stream image panes into it and, unless
- * `finish` is false, complete it. */
-function stream(
-  actions: Actions,
-  pageId: string,
-  generation: number,
-  paneIds: readonly string[] = [],
-  finish = true,
-): void {
-  actions.beginPageSubscription(pageId, generation);
-  actions.beginPageStream(pageId, generation);
-  for (const paneId of paneIds) actions.addPane(image(paneId, pageId));
-  if (finish) actions.finishPageStream(pageId, generation);
-}
-
-/** A workspace streaming its one page, not yet complete. */
-function openStream() {
-  const workspace = openPages();
-  stream(workspace.actions, MAIN, 1, [], false);
-  return workspace;
-}
-
 describe("panes", () => {
   it("lays out exactly the visible panes", () => {
-    const { actions, paneIds } = openStream();
+    const { actions, paneIds } = openPages();
     actions.addPane(image("first"));
     actions.addPane(image("second"));
     expect(paneIds()).toEqual(["first", "second"]);
@@ -140,7 +110,7 @@ describe("panes", () => {
   });
 
   it("updates and replaces content in place without touching the layout", () => {
-    const { actions, state, pane } = openStream();
+    const { actions, state, pane } = openPages();
     const common = { title: "", visible: true, loading: false };
     actions.addPane(image("image"));
     actions.addPane({
@@ -179,7 +149,7 @@ describe("panes", () => {
   });
 
   it("replaces a pane's content kind in place, keeping a declared placement", () => {
-    const { actions, state, pane } = openStream();
+    const { actions, state, pane } = openPages();
     actions.addPane(image("a"));
     // Only a declaration carries a placement.
     actions.addPane({
@@ -215,7 +185,7 @@ describe("panes", () => {
   });
 
   it("detaches retained image bytes from the websocket frame backing store", () => {
-    const { actions, state, pane } = openStream();
+    const { actions, state, pane } = openPages();
     const frame = new ArrayBuffer(1024 * 1024);
     const oneByte = new Uint8Array(frame, 128, 1) as Uint8Array<ArrayBuffer>;
     actions.addPane(image("image", MAIN, { _data: oneByte }));
@@ -241,7 +211,7 @@ describe("panes", () => {
   });
 
   it("treats each snapshot as exact authority without inventing panes", () => {
-    const { actions, pane, paneIds } = openStream();
+    const { actions, pane, paneIds } = openPages();
     actions.addPane(image("keep"));
     actions.addPane(image("remove"));
     actions.setPaneSnapshot(MAIN, ["keep", "future"]);
@@ -252,8 +222,8 @@ describe("panes", () => {
   });
 
   it("holds a pane bound to an input until content answers the latest request", () => {
-    const { actions, pane } = openPages();
-    stream(actions, MAIN, 1, ["camera"]);
+    const { actions, pane, add } = openPages();
+    add(MAIN, "camera");
     const update = (data: number, revision: number, requests: string[]) =>
       actions.updatePane(MAIN, "camera", {
         _data: new Uint8Array([data]),
@@ -307,7 +277,7 @@ describe("persistence", () => {
   it("namespaces saved layouts by server and workspace", () => {
     const storage = memoryStorage();
     const first = openPages([MAIN], storage, "workspace-a");
-    stream(first.actions, MAIN, 1, ["a", "b"]);
+    first.add(MAIN, "a", "b");
     const layout = first.state().pages[MAIN].layout;
     first.actions.commitUserLayout(dropPane(layout, "a", "b", "center"));
     expect(first.paneIds()).toEqual(["b", "a"]);
@@ -318,7 +288,7 @@ describe("persistence", () => {
     expect(openPages([MAIN], storage, "workspace-b").paneIds()).toEqual([]);
     const again = openPages([MAIN], storage, "workspace-a");
     expect(again.paneIds()).toEqual(["b", "a"]);
-    stream(again.actions, MAIN, 1, ["a", "b"], false);
+    again.add(MAIN, "a", "b");
     again.actions.setPaneSnapshot(MAIN, ["a", "b"]);
     expect(again.paneIds()).toEqual(["b", "a"]);
   });
@@ -337,7 +307,6 @@ describe("persistence", () => {
     expect([paneIds(), paneIds("analysis")]).toEqual([["saved"], []]);
     // A live client sees PageCreate and the page's empty baseline before the
     // caller can add panes.
-    stream(actions, MAIN, 1, [], false);
     actions.setPaneSnapshot(MAIN, []);
     expect(paneIds()).toEqual([]);
     actions.addPane(image("saved"));
@@ -367,7 +336,7 @@ describe("persistence", () => {
       expect(store.get()).toMatchObject({
         activePageId: active,
         catalogReady: true,
-        stream: null,
+        replay: "loading",
       });
     },
   );
@@ -381,71 +350,100 @@ describe("persistence", () => {
   });
 });
 
-describe("page streams", () => {
-  it("shows only a complete stream of the subscribed generation", () => {
-    const { actions, state, view } = openPages();
-    actions.beginPageSubscription(MAIN, 7);
-    actions.beginPageStream(MAIN, 6);
-    actions.beginPageStream("analysis", 7);
-    actions.finishPageStream(MAIN, 7);
-    expect(state().stream).toMatchObject({ phase: "subscribed" });
-
-    actions.beginPageStream(MAIN, 7);
-    actions.addPane(image("main"));
-    actions.finishPageStream(MAIN, 6);
-    actions.finishPageStream("analysis", 7);
-    expect(view()).toBe("active default, showing nothing [], warm none, busy");
-    actions.finishPageStream(MAIN, 7);
-    expect(view()).toBe(
-      "active default, showing default [main], warm none, ready",
-    );
+describe("pages and replay", () => {
+  it("marks the replay loading, then complete, then refreshing on a reconnect", () => {
+    const { actions, state } = openPages([MAIN], null, "workspace", false);
+    expect(state().replay).toBe("loading");
+    // A reconnect before the first replay completes is still a first load.
+    actions.reconnect();
+    expect(state().replay).toBe("loading");
+    actions.completeReplay();
+    expect(state().replay).toBe("complete");
+    actions.reconnect();
+    expect(state()).toMatchObject({
+      replay: "refreshing",
+      catalogReady: false,
+    });
+    actions.completeReplay();
+    actions.clearPages();
+    expect(state().replay).toBe("loading");
   });
 
-  it("applies pane messages only to the accepting page stream", () => {
-    const { actions, state, pane } = openPages([MAIN, "analysis"]);
-    stream(actions, MAIN, 1, ["shared"], false);
-    actions.addPane(image("shared", "analysis"));
+  it("applies pane messages to every page, active or not", () => {
+    const { actions, state, pane, paneIds, add } = openPages([
+      MAIN,
+      "analysis",
+    ]);
+    add(MAIN, "shared");
+    add("analysis", "shared", "chart");
     actions.updatePane("analysis", "shared", { title: "Result" });
-    actions.setPaneSnapshot("analysis", []);
-    actions.removePane("analysis", "shared");
-    expect(state().pages.analysis.panes.shared).toBeUndefined();
+    expect(pane("shared", "analysis").props.title).toBe("Result");
     expect(pane("shared").props.title).toBe("shared");
-
-    // A newer subscription closes the stream until its own begin arrives, so
-    // frames still in flight from the old generation are ignored.
-    actions.beginPageSubscription(MAIN, 2);
-    actions.addPane(image("stale"));
-    actions.beginPageStream(MAIN, 1);
-    actions.addPane(image("stale"));
-    expect(pane("stale")).toBeUndefined();
-    actions.beginPageStream(MAIN, 2);
-    actions.addPane(image("current"));
-    expect(pane("current").kind).toBe("image");
+    actions.removePane("analysis", "chart");
+    expect(paneIds("analysis")).toEqual(["shared"]);
+    actions.setPaneSnapshot("analysis", []);
+    expect(state().pages.analysis.panes).toEqual({});
+    expect(paneIds()).toEqual(["shared"]);
+    // Messages for a page the catalog does not list are ignored.
+    add("unknown", "pane");
+    expect(state().pages.unknown).toBeUndefined();
   });
 
-  it("retains one displayed snapshot and the catalog across reconnects until a fresh replay completes", () => {
-    const { actions, state, view } = openPages();
-    stream(actions, MAIN, 1, ["keep", "removed"]);
-    const displayed = state().pages[MAIN];
-    actions.reconnect();
-    actions.reconnect();
-    expect(state()).toMatchObject({ pageOrder: [MAIN], catalogReady: false });
-    expect(state().pages[MAIN].panes).toEqual({});
-    expect(state().transitionPage).toBe(displayed);
-    expect(view()).toBe(
-      "active default, showing default [keep removed], warm none, busy",
-    );
+  it("switches pages at once, keeping each page's panes", () => {
+    const { actions, state, add } = openPages([MAIN, "analysis"]);
+    add(MAIN, "main");
+    add("analysis", "chart");
+    const pages = state().pages;
+    actions.setActivePage("analysis");
+    expect(state().activePageId).toBe("analysis");
+    expect(state().pages).toBe(pages);
+    actions.setActivePage("absent");
+    expect(state().activePageId).toBe("analysis");
+  });
 
-    actions.addPage(MAIN, "Main", true);
-    actions.finishPageCatalog([MAIN]);
-    stream(actions, MAIN, 2, ["keep", "added"], false);
-    expect(state().transitionPage).toBe(displayed);
-    actions.finishPageStream(MAIN, 1);
-    expect(isViewportPageReady(state())).toBe(false);
-    actions.finishPageStream(MAIN, 2);
-    expect(view()).toBe(
-      "active default, showing default [keep added], warm none, ready",
-    );
+  it("keeps every page and pane through a reconnect, pruning what the replay drops", () => {
+    const { actions, state, pane, paneIds, add } = openPages([
+      MAIN,
+      "analysis",
+    ]);
+    add(MAIN, "keep", "removed");
+    add("analysis", "chart", "gone");
+    const before = state().pages;
+    actions.reconnect();
+    expect(state().pages).toBe(before);
+
+    // The replay: each page, its panes and its snapshot.
+    actions.addPage(MAIN, MAIN, true);
+    actions.addPage("analysis", "analysis", false);
+    expect(state().pages).toEqual(before);
+    actions.setPaneSnapshot(MAIN, ["keep", "added"]);
+    add(MAIN, "keep", "added");
+    actions.setPaneSnapshot("analysis", ["chart"]);
+    add("analysis", "chart");
+    actions.finishPageCatalog([MAIN, "analysis"]);
+    actions.completeReplay();
+
+    expect(paneIds()).toEqual(["keep", "added"]);
+    expect(paneIds("analysis")).toEqual(["chart"]);
+    // An equal pane keeps its identity, so nothing re-renders it.
+    expect(pane("keep")).toBe(before[MAIN].panes.keep);
+    expect(pane("chart", "analysis")).toBe(before.analysis.panes.chart);
+  });
+
+  it("keeps a pane's identity when the replay ends where it began", () => {
+    const { actions, pane, add } = openPages();
+    add(MAIN, "image");
+    const before = pane("image");
+    actions.reconnect();
+    // A creation with older props, then the update that brings them back.
+    actions.addPane(image("image", MAIN, { title: "older" }));
+    expect(pane("image").props.title).toBe("older");
+    actions.updatePane(MAIN, "image", { title: "image" });
+    expect(pane("image")).toBe(before);
+    actions.completeReplay();
+    // Live content is new content.
+    actions.addPane(image("image", MAIN, { title: "image" }));
+    expect(pane("image")).not.toBe(before);
   });
 
   it("orders the catalog as the server lists it, dropping pages it no longer has", () => {
@@ -464,8 +462,8 @@ describe("page streams", () => {
   it.each(["server", "workspace", "page"])(
     "discards reconnect content when its %s disappears",
     (owner) => {
-      const { actions, state } = openPages();
-      stream(actions, MAIN, 1, ["old"]);
+      const { actions, state, add } = openPages();
+      add(MAIN, "old");
       actions.reconnect();
       if (owner === "server") actions.setPersistenceServer("ws://different");
       else if (owner === "workspace") actions.setPersistenceWorkspace("other");
@@ -473,91 +471,18 @@ describe("page streams", () => {
         actions.addPage("different", "Different", true);
         actions.finishPageCatalog(["different"]);
       }
-      expect(displayedViewportPage(state())).toBeUndefined();
+      expect(state().pages[MAIN]).toBeUndefined();
     },
   );
 
-  it("keeps the outgoing page until an uncached target is ready, then keeps it warm", () => {
-    const { actions, state, view } = openPages([MAIN, "analysis"]);
-    stream(actions, MAIN, 1, ["main"]);
-    const epoch = state().interactionEpoch;
-    actions.setActivePage("analysis");
-    expect(state().interactionEpoch).toBe(epoch + 1);
-    stream(actions, "analysis", 2, ["chart"], false);
-    expect(view()).toBe(
-      "active analysis, showing default [main], warm none, busy",
-    );
-    expect(state().pages[MAIN].panes).toEqual({});
-    actions.finishPageStream("analysis", 2);
-    expect(view()).toBe(
-      "active analysis, showing analysis [chart], warm default, ready",
-    );
-    // Each page keeps its own layout.
-    expect(layoutPaneIds(state().pages[MAIN].layout)).toEqual(["main"]);
-
-    // A cached target shows at once and keeps the cache through its refresh.
-    actions.setActivePage(MAIN);
-    stream(actions, MAIN, 3, [], false);
-    expect(view()).toBe(
-      "active default, showing default [main], warm analysis, busy",
-    );
-    expect(state().warmPage?.panes.chart?.kind).toBe("image");
-    expect(state().pages.analysis.panes).toEqual({});
-    actions.finishPageStream(MAIN, 3);
-    expect(isViewportPageReady(state())).toBe(true);
-  });
-
-  it("evicts an older warm page for a cold third page", () => {
-    const { actions, view } = openPages([MAIN, "analysis", "diagnostics"]);
-    stream(actions, MAIN, 1, ["main"]);
-    actions.setActivePage("analysis");
-    stream(actions, "analysis", 2, ["chart"]);
-    actions.setActivePage(MAIN);
-    stream(actions, MAIN, 3, ["main"]);
-    actions.setActivePage("diagnostics");
-    stream(actions, "diagnostics", 4, ["diagnostic"], false);
-    expect(view()).toBe(
-      "active diagnostics, showing default [main], warm none, busy",
-    );
-    actions.finishPageStream("diagnostics", 4);
-    expect(view()).toBe(
-      "active diagnostics, showing diagnostics [diagnostic], warm default, ready",
-    );
-  });
-
-  it("never promotes an abandoned partial refresh into the warm cache", () => {
-    const { actions, state, view } = openPages([MAIN, "analysis"]);
-    stream(actions, MAIN, 1, ["main"]);
-    actions.setActivePage("analysis");
-    stream(actions, "analysis", 2, ["partial"], false);
-    actions.setActivePage(MAIN);
-    actions.finishPageStream("analysis", 2);
-    actions.setActivePage("analysis");
-    actions.beginPageSubscription("analysis", 3);
-    expect(view()).toBe(
-      "active analysis, showing default [main], warm none, busy",
-    );
-    expect(state().pages.analysis.panes).toEqual({});
-  });
-
-  it("gives a host of the previous page nothing of the new page", () => {
-    const { actions, state } = openPages([MAIN, "analysis"]);
-    stream(actions, MAIN, 1, ["shared"]);
-    actions.setActivePage("analysis");
-    stream(actions, "analysis", 2, ["shared"]);
-    expect(displayedViewportPane(state(), MAIN, "shared")).toBeUndefined();
-    expect(displayedViewportPane(state(), "analysis", "shared")).toBe(
-      state().pages.analysis.panes.shared,
-    );
-  });
-
-  it("ignores layout commits while a transition page is displayed", () => {
-    const { actions, state } = openPages([MAIN, "analysis"]);
-    stream(actions, MAIN, 1, ["a", "b"]);
-    actions.setActivePage("analysis");
+  it("ignores layout commits until the replay is complete", () => {
+    const { actions, state, add } = openPages();
+    add(MAIN, "a", "b");
+    actions.reconnect();
     const before = state();
-    const shown = before.transitionPage!.layout;
-    actions.commitUserLayout(dropPane(shown, "a", "b", "center"));
+    actions.commitUserLayout(
+      dropPane(before.pages[MAIN].layout, "a", "b", "center"),
+    );
     expect(state()).toBe(before);
   });
 });
@@ -565,14 +490,15 @@ describe("page streams", () => {
 describe("pane zoom", () => {
   function zoomable(storage: ReturnType<typeof memoryStorage> | null = null) {
     const workspace = openPages([MAIN, "analysis"], storage);
-    stream(workspace.actions, MAIN, 1, ["left", "right"]);
+    workspace.add(MAIN, "left", "right");
     return {
       ...workspace,
-      zoomed: () => zoomedViewportPaneId(workspace.state()),
+      zoomed: (pageId?: string) =>
+        zoomedViewportPaneId(workspace.state(), pageId),
     };
   }
 
-  it("zooms one pane of the displayed page and restores it", () => {
+  it("zooms one pane of the active page and restores it", () => {
     const { actions, state, paneIds, zoomed } = zoomable();
     expect(zoomed()).toBeNull();
     const epoch = state().interactionEpoch;
@@ -588,27 +514,25 @@ describe("pane zoom", () => {
     expect(paneIds()).toEqual(["left", "right"]);
   });
 
-  it("ignores zoom until the page is interactive", () => {
-    const { actions, state } = openStream();
-    actions.addPane(image("only"));
+  it("ignores zoom until the replay is complete", () => {
+    const { actions, state, add } = openPages([MAIN], null, "workspace", false);
+    add(MAIN, "only");
     actions.setZoomedPane("only");
     expect(state().zoomedPanes).toEqual({});
   });
 
   it("keeps each page's zoom across switches and reconnects without persisting it", () => {
     const storage = memoryStorage();
-    const { actions, state, zoomed } = zoomable(storage);
+    const { actions, state, zoomed, add } = zoomable(storage);
     const stored = new Map(storage.values);
     actions.setZoomedPane("right");
     expect(storage.values).toEqual(stored);
 
     actions.setActivePage("analysis");
-    stream(actions, "analysis", 2, ["chart"]);
+    add("analysis", "chart");
     expect(zoomed()).toBeNull();
-    // The retained snapshot shows its zoom while the page replays.
+    expect(zoomed(MAIN)).toBe("right");
     actions.setActivePage(MAIN);
-    expect(zoomed()).toBe("right");
-    stream(actions, MAIN, 3, ["left", "right"]);
     expect(zoomed()).toBe("right");
     actions.reconnect();
     expect(zoomed()).toBe("right");
@@ -646,9 +570,7 @@ describe("layout reset", () => {
       declare("b", "bottom", "a"),
       declare("c", "right", "b", ["b"]),
     ];
-    stream(actions, MAIN, 1, [], false);
     for (const message of declared) actions.addPane(message);
-    actions.finishPageStream(MAIN, 1);
     actions.commitUserLayout(dropPane(layout(state), "a", "c", "center"));
     actions.setZoomedPane("b");
     // Added after the viewer's rearrangement: one beside its anchor there,
@@ -663,11 +585,9 @@ describe("layout reset", () => {
     // What the server replays to a browser that never saw the page: the
     // declarations in creation order, then the later update.
     const fresh = openPages();
-    stream(fresh.actions, MAIN, 1, [], false);
     for (const message of [...declared, ...added])
       fresh.actions.addPane(message);
     fresh.actions.updatePane(MAIN, "e", { visible: true });
-    fresh.actions.finishPageStream(MAIN, 1);
     expect(layout(state)).not.toEqual(layout(fresh.state));
 
     const epoch = state().interactionEpoch;
@@ -679,22 +599,24 @@ describe("layout reset", () => {
     expect(layout(openPages([MAIN], storage).state)).toEqual(layout(state));
   });
 
-  it("is offered while the page on screen shows a pane", () => {
-    const { actions, state } = openPages([MAIN, "empty"]);
+  it("is offered while the active page shows a pane, once it can show", () => {
+    const { actions, state, add } = openPages(
+      [MAIN, "empty"],
+      null,
+      "workspace",
+      false,
+    );
+    add(MAIN, "a");
     expect(showsViewportPanes(state())).toBe(false);
-    stream(actions, MAIN, 1, ["a"]);
+    actions.completeReplay();
     expect(showsViewportPanes(state())).toBe(true);
-    // The page switched from stays on screen until the next one is ready.
     actions.setActivePage("empty");
-    stream(actions, "empty", 2, [], false);
-    expect(showsViewportPanes(state())).toBe(true);
-    actions.finishPageStream("empty", 2);
     expect(showsViewportPanes(state())).toBe(false);
   });
 
-  it("resets only the shown page's visible panes, once it is ready", () => {
-    const { actions, state, paneIds } = openPages([MAIN, "analysis"]);
-    stream(actions, MAIN, 1, ["a", "b", "hidden"]);
+  it("resets only the active page's visible panes, once replayed", () => {
+    const { actions, state, paneIds, add } = openPages([MAIN, "analysis"]);
+    add(MAIN, "a", "b", "hidden");
     actions.updatePane(MAIN, "hidden", { visible: false });
     actions.commitUserLayout(dropPane(layout(state), "a", "b", "center"));
     expect(paneIds()).toEqual(["b", "a"]);
@@ -702,15 +624,17 @@ describe("layout reset", () => {
     expect(paneIds()).toEqual(["a", "b"]);
 
     actions.setActivePage("analysis");
-    stream(actions, "analysis", 2, ["x", "y"], false);
-    const before = state();
-    actions.resetLayout();
-    expect(state()).toBe(before);
-    actions.finishPageStream("analysis", 2);
+    add("analysis", "x", "y");
     actions.commitUserLayout(
       dropPane(layout(state, "analysis"), "x", "y", "center"),
     );
+    actions.reconnect();
+    const before = state();
+    actions.resetLayout();
+    expect(state()).toBe(before);
+    actions.completeReplay();
     actions.resetLayout();
     expect(paneIds("analysis")).toEqual(["x", "y"]);
+    expect(paneIds()).toEqual(["a", "b"]);
   });
 });

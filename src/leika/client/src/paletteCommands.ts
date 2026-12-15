@@ -25,7 +25,7 @@ const RESET_PANES = {
 
 /** What the palette offers: the selected page's commands, then Leika's own
  * Reset panes while the page on screen shows a pane; like zoom, it acts once
- * the selected page is ready. With none, the palette, its button and its
+ * the connection's replay is complete. With none, the palette, its button and its
  * shortcuts are absent. */
 export function usePaletteCommands(): readonly PaletteCommand[] {
   const viewer = useViewer();

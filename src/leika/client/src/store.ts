@@ -2,26 +2,26 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 
 type Listener = () => void;
 
-export interface Store<T> {
+export interface ReadableStore<T> {
   /** React hook: subscribe to the whole state, or to a selected slice. */
   (): T;
   <U>(selector: (state: T) => U, equalityFn?: (a: U, b: U) => boolean): U;
   get: () => T;
-  /** Merge a partial state or an updater's result; listeners run only when a
-   * field changed. */
-  set: (arg: Partial<T> | ((prev: T) => Partial<T>)) => void;
   subscribe: (listener: Listener) => () => void;
 }
 
-export function createStore<T extends object>(initialState: T): Store<T> {
-  let state = initialState;
-  const listeners = new Set<Listener>();
+export interface Store<T> extends ReadableStore<T> {
+  /** Merge a partial state or an updater's result; listeners run only when a
+   * field changed. */
+  set: (arg: Partial<T> | ((prev: T) => Partial<T>)) => void;
+}
 
-  function subscribe(listener: Listener): () => void {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }
-
+/** The React hook reading `get`'s state, re-rendering when `subscribe`'s
+ * listeners run and the selected slice changed. */
+function readable<T>(
+  get: () => T,
+  subscribe: (listener: Listener) => () => void,
+): ReadableStore<T> {
   function useStore<U>(
     selector?: (state: T) => U,
     equalityFn?: (a: U, b: U) => boolean,
@@ -33,6 +33,7 @@ export function createStore<T extends object>(initialState: T): Store<T> {
       value: U;
     } | null>(null);
     const getSnapshot = () => {
+      const state = get();
       if (!selector) return state;
       // React may read a snapshot repeatedly without a store update; a
       // selector that allocates must still return the same value, or
@@ -55,17 +56,62 @@ export function createStore<T extends object>(initialState: T): Store<T> {
     };
     return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   }
-
-  useStore.get = () => state;
-  useStore.set = (arg: Partial<T> | ((prev: T) => Partial<T>)) => {
-    const partial = typeof arg === "function" ? arg(state) : arg;
-    const keys = Object.keys(partial) as (keyof T)[];
-    if (keys.every((key) => Object.is(state[key], partial[key]))) return;
-    state = { ...state, ...partial };
-    listeners.forEach((listener) => listener());
-  };
+  useStore.get = get;
   useStore.subscribe = subscribe;
-  return useStore as Store<T>;
+  return useStore as ReadableStore<T>;
+}
+
+export function createStore<T extends object>(initialState: T): Store<T> {
+  let state = initialState;
+  const listeners = new Set<Listener>();
+  const subscribe = (listener: Listener): (() => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  return Object.assign(
+    readable(() => state, subscribe),
+    {
+      set: (arg: Partial<T> | ((prev: T) => Partial<T>)) => {
+        const partial = typeof arg === "function" ? arg(state) : arg;
+        const keys = Object.keys(partial) as (keyof T)[];
+        if (keys.every((key) => Object.is(state[key], partial[key]))) return;
+        state = { ...state, ...partial };
+        listeners.forEach((listener) => listener());
+      },
+    },
+  );
+}
+
+export interface FreezableStore<T> extends ReadableStore<T> {
+  /** Read the store's state as it is now and notify; while `frozen`, keep
+   * reading that state and notify nothing, so subscribers do not re-render. */
+  freeze: (frozen: boolean) => void;
+}
+
+/** A view of `store` that can be frozen, for a subtree that need not follow
+ * the store while it is out of sight. */
+export function freezableStore<T>(store: ReadableStore<T>): FreezableStore<T> {
+  let frozen: { state: T } | null = null;
+  const listeners = new Set<Listener>();
+  const view = readable(
+    () => (frozen === null ? store.get() : frozen.state),
+    (listener) => {
+      listeners.add(listener);
+      const stop = store.subscribe(() => {
+        if (frozen === null) listener();
+      });
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    },
+  );
+  return Object.assign(view, {
+    freeze: (value: boolean) => {
+      frozen = value ? { state: store.get() } : null;
+      listeners.forEach((listener) => listener());
+    },
+  });
 }
 
 /** Values subscribed to one key at a time, so an update re-renders only the

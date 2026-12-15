@@ -7,15 +7,21 @@ from playwright.sync_api import Locator, Page, expect
 import leika
 
 from .utils import (
+    CLIP,
     MARK,
+    READY,
     box,
+    find_free_port,
     find_gui_input,
     find_gui_row,
-    mark_look,
     mark_name,
     open_leika,
+    require_webgl,
     wait_until,
 )
+
+# The page the workspace shows; the others are laid out, hidden.
+SHOWN_PAGE = "[data-viewport-page]:not([aria-hidden])"
 
 
 def selector(page: Page) -> Locator:
@@ -52,7 +58,7 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     white = np.full((8, 8, 3), 255, np.uint8)
     analysis.panes.add_image(white, pane_id="shared", title="Analysis pane")
     analysis.gui.add_checkbox("Analysis control", initial_value=True)
-    shared_title = page.locator('[data-viewport-pane-title="shared"]')
+    shared_title = page.locator(f'{SHOWN_PAGE} [data-viewport-pane-title="shared"]')
 
     # The pill takes the title's place after Leika's mark at the start of the
     # header row, its name where the title's was, level with the settings
@@ -82,7 +88,7 @@ def test_the_page_menu_switches_scoped_panes_and_restores_the_active_page(leika_
     page.get_by_role("option", name="Analysis", exact=True).click()
     expect(trigger).to_have_attribute("aria-label", "Page: Analysis")
     expect(trigger).to_have_attribute("aria-expanded", "false")
-    expect(page.locator('[data-viewport-pane="shared"]')).to_have_count(1)
+    expect(page.locator(f'{SHOWN_PAGE} [data-viewport-pane="shared"]')).to_have_count(1)
     expect(shared_title).to_have_text("Analysis pane")
 
     # The choice returns after the replay, though the default page is declared first.
@@ -274,103 +280,145 @@ def center_pixel(page: Page, pane_id: str) -> tuple[int, ...]:
     )
 
 
-def watch_pane_hosts(page: Page) -> None:
-    """Record the workspace's pane count at every mutation from now on."""
-    page.evaluate(
-        """() => {
-            const workspace = document.querySelector("[data-viewport-workspace]");
-            const count = () => workspace.querySelectorAll("[data-viewport-pane]").length;
-            window.__leikaPaneHostCounts = [count()];
-            window.__leikaPaneHostObserver ??= new MutationObserver(
-                () => window.__leikaPaneHostCounts.push(count()),
-            );
-            window.__leikaPaneHostObserver.observe(workspace, {childList: true, subtree: true});
-        }"""
+def content_box(page: Page, pane_id: str) -> list[float]:
+    """A pane's content box, laid out whether or not its page shows."""
+    return page.locator(f'[data-viewport-pane-content="{pane_id}"]').evaluate(
+        "e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
     )
 
 
-def assert_workspace_never_emptied(page: Page) -> None:
-    counts = page.evaluate("() => window.__leikaPaneHostCounts")
-    assert counts and min(counts) > 0, counts
-
-
-def assert_page_refreshing(page: Page, refreshing: bool) -> None:
-    mark = page.locator(MARK)
-    live_status = page.locator('span[role="status"][aria-live="polite"][aria-atomic="true"]')
-    workspace = page.locator("[data-viewport-workspace]")
-    canvas = page.locator("[data-viewport-grid-canvas]")
-    expect(live_status).to_have_count(1)
-    status = "Loading page" if refreshing else "Connected"
-    expect(mark).to_have_attribute("aria-label", mark_name(status))
-    expect(live_status).to_have_text("Loading page" if refreshing else "")
-    expect(workspace).to_have_attribute("aria-busy", "true" if refreshing else "false")
-    # The tests' reduced motion pulses the mark rather than turning it.
-    wait_until(lambda: mark_look(mark) == ("pulsing" if refreshing else "normal"))
-    if refreshing:
-        expect(canvas).to_have_attribute("inert", "")
-    else:
-        expect(canvas).not_to_have_attribute("inert", "")
-
-
-def test_page_switch_keeps_pixels_visible_and_revalidates_a_cached_page(leika_server, page):
-    """While a switch waits on the server's replay, the workspace keeps
-    painting: the outgoing page for a page never loaded, the cached copy for
-    one that was, which the replay then brings up to date."""
-    old_main_pixel = (16, 32, 48, 255)
-    latest_main_pixel = (224, 112, 40, 255)
-    analysis_pixel = (80, 144, 208, 255)
-    main = leika_server.panes.add_image(
-        np.full((16, 16, 4), old_main_pixel, dtype=np.uint8),
-        pane_id="main-image",
-        title="Main image",
-        format="png",
+def test_a_page_switch_is_instant_and_keeps_every_pane_as_it_was(leika_server, page):
+    """Every page is laid out at once, the hidden ones out of sight at their
+    own size, so a switch shows the next page's panes as they were, with no
+    replay to wait for, and keeps the page it leaves."""
+    main_pixel = (16, 32, 48, 255)
+    leika_server.panes.add_image(
+        np.full((16, 16, 4), main_pixel, dtype=np.uint8), pane_id="main-image", format="png"
     )
     analysis = leika_server.pages.add("Analysis", page_id="analysis")
-    analysis.panes.add_image(
-        np.full((16, 16, 4), analysis_pixel, dtype=np.uint8),
-        pane_id="analysis-image",
-        title="Analysis image",
-        format="png",
-    )
+    row = analysis.panes.add_row()
+    row.add_image(np.zeros((16, 16, 3), np.uint8), pane_id="left", format="png")
+    row.add_image(np.zeros((16, 16, 3), np.uint8), pane_id="right", format="png")
     open_leika(page, leika_server.url)
-    main_title = page.locator('[data-viewport-pane-title="main-image"]')
-    mark = page.locator(MARK)
-    expect(main_title).to_have_text("Main image")
-    assert center_pixel(page, "main-image") == old_main_pixel
-    settled_mark = box(mark)
-
-    def switch_with_replay_paused(name: str) -> None:
-        watch_pane_hosts(page)
-        with leika_server.atomic():
-            choose_page(page, name)
-            page.wait_for_timeout(50)
-            expect(main_title).to_have_text("Main image")
-            assert center_pixel(page, "main-image") == old_main_pixel
-            assert_workspace_never_emptied(page)
-            assert_page_refreshing(page, True)
-            assert box(mark) == settled_mark
-
-    switch_with_replay_paused("Analysis")
-    expect(page.locator('[data-viewport-pane-title="analysis-image"]')).to_have_text(
-        "Analysis image"
+    hidden = page.locator('[data-viewport-page="analysis"]')
+    expect(hidden).to_have_attribute("aria-hidden", "true")
+    expect(hidden).to_have_attribute("inert", "")
+    expect(hidden).to_have_css("visibility", "hidden")
+    expect(page.locator('[data-viewport-pane-content="left"] img')).to_be_hidden()
+    sizes = {pane_id: content_box(page, pane_id) for pane_id in ("main-image", "left", "right")}
+    assert sizes["left"][2] > 100 and sizes["left"][3] > 100, sizes
+    page.locator("[data-viewport-pane-content] img").evaluate_all(
+        "images => { window.keptImages = images; }"
     )
-    assert_page_refreshing(page, False)
-    assert center_pixel(page, "analysis-image") == analysis_pixel
-    assert_workspace_never_emptied(page)
 
-    # Main changes while it is not shown.
-    main.update(np.full((16, 16, 4), latest_main_pixel, dtype=np.uint8))
+    choose_page(page, "Analysis")
+    # Nothing waits on the server: the workspace stays ready throughout.
+    expect(page.locator(READY)).to_be_visible()
+    expect(page.locator('[data-viewport-pane-content="left"] img')).to_be_visible()
+    expect(page.locator('[data-viewport-page="default"]')).to_have_css("visibility", "hidden")
+    choose_page(page, "Main")
+    assert page.evaluate(
+        """() => {
+            const images = [...document.querySelectorAll("[data-viewport-pane-content] img")];
+            return images.length === window.keptImages.length
+                && images.every((image, index) => image === window.keptImages[index]);
+        }"""
+    )
+    assert {pane_id: content_box(page, pane_id) for pane_id in sizes} == sizes
+    assert center_pixel(page, "main-image") == main_pixel
+
+
+def test_an_image_updated_while_its_page_is_hidden_shows_its_latest_on_return(leika_server, page):
+    """A hidden page renders nothing while its content changes, and shows the
+    latest content once it shows again."""
+    old_pixel = (16, 32, 48, 255)
+    latest_pixel = (224, 112, 40, 255)
+    main = leika_server.panes.add_image(
+        np.full((16, 16, 4), old_pixel, dtype=np.uint8), pane_id="main-image", format="png"
+    )
+    leika_server.pages.add("Analysis", page_id="analysis")
+    open_leika(page, leika_server.url)
+    assert center_pixel(page, "main-image") == old_pixel
+    choose_page(page, "Analysis")
+    for value in (100, 160, 224):
+        main.update(np.full((16, 16, 4), (value, 112, 40, 255), dtype=np.uint8))
     main.title = "Updated main image"
-    switch_with_replay_paused("Main")
-    expect(main_title).to_have_text("Updated main image")
-    assert_page_refreshing(page, False)
-    wait_until(lambda: center_pixel(page, "main-image") == latest_main_pixel)
-    assert_workspace_never_emptied(page)
+    page.wait_for_timeout(300)
+    title = page.locator('[data-viewport-pane-title="main-image"]')
+    expect(title).not_to_have_text("Updated main image")
+    assert center_pixel(page, "main-image") == old_pixel
+    choose_page(page, "Main")
+    expect(title).to_have_text("Updated main image")
+    wait_until(lambda: center_pixel(page, "main-image") == latest_pixel)
 
 
-def test_plotly_loads_once_when_a_plot_first_shows_and_survives_a_reconnect(leika_server, page):
-    """Plotly's script loads only when a page shows a plot: once for every plot,
-    and not again after a reconnect to a restarted server."""
+def test_a_viser_scene_loads_once_and_survives_page_switches(leika_server, page):
+    """Switching away from a live Viser scene and back keeps its frame, its
+    connection and its size: the scene loads once."""
+    require_webgl(page)
+    import viser
+
+    scene = viser.ViserServer(host="127.0.0.1", port=find_free_port())
+    try:
+        scene.scene.add_box("/box", color=(200, 80, 20), dimensions=(0.1, 0.1, 0.1))
+        handle = leika_server.panes.add_viser(scene, pane_id="scene", title="Scene")
+        leika_server.pages.add("Analysis", page_id="analysis").panes.add_image(
+            np.zeros((8, 8, 3), np.uint8), pane_id="analysis-image"
+        )
+        requests: list[str] = []
+        page.on(
+            "request",
+            lambda request: requests.append(request.url) if handle.url in request.url else None,
+        )
+        open_leika(page, leika_server.url)
+        frame = page.frame_locator('iframe[title="Scene"]')
+        expect(frame.locator("canvas[data-engine]")).to_be_visible(timeout=30_000)
+        wait_until(lambda: len(scene.get_clients()) == 1, timeout=30)
+        clients = set(scene.get_clients())
+        iframe = page.locator('iframe[title="Scene"]')
+        iframe.evaluate("frame => { window.keptFrame = frame; }")
+        frame.locator("body").evaluate("() => { window.sceneDocument = document; }")
+        size = content_box(page, "scene")
+        loaded = len(requests)
+
+        for name in ("Analysis", "Main", "Analysis", "Main"):
+            choose_page(page, name)
+        expect(iframe).to_be_visible()
+        assert iframe.evaluate("frame => frame === window.keptFrame")
+        assert frame.locator("body").evaluate("() => window.sceneDocument === document")
+        assert content_box(page, "scene") == size
+        page.wait_for_timeout(500)
+        assert len(requests) == loaded, requests[loaded:]
+        assert set(scene.get_clients()) == clients
+    finally:
+        page.close()
+        scene.stop()
+
+
+def test_a_video_keeps_its_position_across_a_page_switch(leika_server, page):
+    """A video on a page switched away from pauses where it was, and plays on
+    from there when its page shows again."""
+    leika_server.panes.add_video(CLIP, pane_id="video", title="Task")
+    leika_server.pages.add("Analysis", page_id="analysis")
+    open_leika(page, leika_server.url)
+    video = page.locator("video")
+    page.wait_for_function("v => !v.paused && v.currentTime > .2", arg=video.element_handle())
+    video.evaluate("v => { window.keptVideo = v; }")
+    choose_page(page, "Analysis")
+    page.wait_for_function("v => v.paused", arg=video.element_handle())
+    time = video.evaluate("v => v.currentTime")
+    page.wait_for_timeout(300)
+    assert video.evaluate("v => v.paused && v.currentTime") == time
+    choose_page(page, "Main")
+    page.wait_for_function("v => !v.paused", arg=video.element_handle())
+    position = video.evaluate("v => v === window.keptVideo && v.currentTime")
+    assert position is not False and abs(position - time) < 0.5, (position, time)
+
+
+def test_plotly_loads_once_when_a_plot_first_draws_and_survives_a_reconnect(leika_server, page):
+    """Plotly's script loads only once a page has a plot, which draws on
+    arrival whether or not its page shows: once for every plot, and not again
+    after a reconnect to a restarted server."""
     go = pytest.importorskip("plotly.graph_objects")
     mark = page.locator(MARK)
     scripts: list[str] = []
@@ -384,15 +432,15 @@ def test_plotly_loads_once_when_a_plot_first_shows_and_survives_a_reconnect(leik
         plots.panes.add_plotly(go.Figure(go.Scatter(y=[3, 4])), pane_id="plot")
         plots.panes.add_plotly(go.Figure(go.Bar(y=[1, 2])), pane_id="bars")
 
-    declare(leika_server)
     open_leika(page, leika_server.url)
     page.wait_for_timeout(300)
     assert scripts == []
     assert page.evaluate("() => window.Plotly === undefined")
 
-    choose_page(page, "Plots")
+    declare(leika_server)
     expect(page.locator(".js-plotly-plot")).to_have_count(2, timeout=15_000)
     assert len(scripts) == 1
+    choose_page(page, "Plots")
     choose_page(page, "Main")
     leika_server.stop()
     expect(mark).to_have_attribute("aria-label", mark_name("Connecting…"), timeout=15_000)

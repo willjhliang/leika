@@ -132,13 +132,13 @@ def test_update_sends_content_and_loading_together_or_not_at_all(
     assert pane._props == props
 
 
-def test_has_viewers_follows_visibility_and_page_subscriptions(server: leika.Server) -> None:
+def test_has_viewers_follows_visibility_and_viewed_pages(server: leika.Server) -> None:
     pane = server.panes.add_image(FRAME)
-    scope: list[str | None] = [None]
-    connection = SimpleNamespace(delivery_scope=lambda: scope[0])
+    viewed: list[str | None] = [None]
+    connection = SimpleNamespace(viewed_page=lambda: viewed[0])
     server._connected_clients[1] = SimpleNamespace(_websock_connection=connection)  # type: ignore[assignment]
     seen = []
-    for scope[0], visible in (
+    for viewed[0], visible in (
         (None, True),
         ("other-page", True),
         ("default", True),

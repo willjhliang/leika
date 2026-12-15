@@ -10,7 +10,7 @@ import {
   type ViewerContextContents,
   warnDisconnectedSend,
 } from "./ViewerContext";
-import { isViewportPageReady } from "./viewport/ViewportState";
+import { isViewportReplayed } from "./viewport/ViewportState";
 import { LEIKA_PROTOCOL, type Message } from "./WebsocketMessages";
 
 const RETRY_INTERVAL_MS = 1000;
@@ -65,8 +65,9 @@ const zstdReady = zstd.init();
 /** Own the viewer's websocket until the returned function closes it: connect
  * once the page's typeface is ready, retry while the page is visible, replace
  * a socket that has gone silent, decode frames, apply their messages (each
- * frame's at once while a page replays, then once per animation frame), and
- * measure the connection while someone watches. */
+ * frame's at once until the connection's replay is complete, then once per
+ * animation frame), tell the server which page shows, and measure the
+ * connection while someone watches. */
 export function connectViewer(viewer: ViewerContextContents): () => void {
   const { server, useGui, guiActions, useViewport, viewportActions, mutable } =
     viewer;
@@ -87,15 +88,16 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   // On the wall clock, which runs on while the machine sleeps; timers and
   // `performance.now()` may not.
   let lastFrameMs = 0;
-  let requestedPageId: string | null = null;
-  let pageGeneration = 0;
+  /** The page the server was last told this browser shows, null for none
+   * while the tab is hidden, or undefined before this connection told it. */
+  let viewedPageId: string | null | undefined;
   // Counted for the life of the page, across reconnects.
   const counters = emptyCounters(performance.now());
   let opened = 0;
   let statsTimer: ReturnType<typeof setInterval> | null = null;
 
-  // Until the page's stream is ready, each frame applies as it arrives, so
-  // what came first, such as the panel, renders before the rest. Then a burst
+  // Until the replay is complete, each frame applies as it arrives, so what
+  // came first, such as the panel, renders before the rest. Then a burst
   // of frames applies once, on the next animation frame; a timer drains
   // hidden tabs, which get no animation frames.
   let queue: Message[] = [];
@@ -114,14 +116,14 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     handleMessages(viewer, messages);
     // Another workspace's GUI shows as it arrives, like its panes.
     if (useGui.get().workspaceId !== workspaceId) guiActions.release();
-    // A page stream ends after all the GUI the server held when it began.
-    if (isViewportPageReady(useViewport.get())) guiActions.completeReplay();
+    // The replay ends after all the GUI the server held when it began.
+    if (isViewportReplayed(useViewport.get())) guiActions.completeReplay();
   };
 
-  /** End the connection's work. `retain` keeps the GUI and the displayed
-   * page on screen until the next connection's replace them. */
+  /** End the connection's work. `retain` keeps the GUI and the pages on
+   * screen until the next connection's replay updates them. */
   const resetConnection = (retain: boolean) => {
-    requestedPageId = null;
+    viewedPageId = undefined;
     cancelDrain();
     queue = [];
     if (retain) {
@@ -238,7 +240,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
       }
       // A keepalive's frame is empty, and a pong's applies nothing.
       if (queue.length === 0) return;
-      if (!isViewportPageReady(useViewport.get())) return drain();
+      if (!isViewportReplayed(useViewport.get())) return drain();
       if (drainFrame !== null) return;
       drainFrame = requestAnimationFrame(drain);
       drainTimer = setTimeout(drain, 100);
@@ -257,24 +259,18 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     };
   }
 
-  const unsubscribePages = useViewport.subscribe(() => {
+  /** Tell the server the page this browser shows, once the catalog has
+   * chosen one, or none while the tab is hidden, so it holds back the
+   * content those pages replace meanwhile. */
+  const sendPageView = () => {
     const { activePageId, catalogReady } = useViewport.get();
-    if (
-      !connected ||
-      !catalogReady ||
-      activePageId === null ||
-      activePageId === requestedPageId
-    )
-      return;
-    requestedPageId = activePageId;
-    pageGeneration += 1;
-    viewportActions.beginPageSubscription(activePageId, pageGeneration);
-    mutable.current.sendMessage({
-      type: "PageSubscribeMessage",
-      page_id: activePageId,
-      generation: pageGeneration,
-    });
-  });
+    if (!connected || !catalogReady || activePageId === null) return;
+    const pageId = document.visibilityState === "hidden" ? null : activePageId;
+    if (pageId === viewedPageId) return;
+    viewedPageId = pageId;
+    mutable.current.sendMessage({ type: "PageViewMessage", page_id: pageId });
+  };
+  const unsubscribePages = useViewport.subscribe(sendPageView);
 
   // The connection is pinged only while something watches it. Each tick
   // reports the round trip the previous tick's ping measured.
@@ -312,6 +308,7 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   const onVisibilityChange = () => {
     dropSilentSocket();
     updateRetries();
+    sendPageView();
   };
   void Promise.all([zstdReady, fontReady]).then(() => {
     if (!active) return;
