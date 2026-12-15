@@ -75,7 +75,8 @@ pane.clear()
 ```
 
 A hidden pane leaves the layout but keeps its renderer, so a Viser scene or a
-video's position survives. When an input changes what a pane means, bind it
+video's position survives. A Viser scene keeps the light or dark theme it
+loaded in, since Viser has no way to change it live. When an input changes what a pane means, bind it
 with {meth}`~leika.PaneHandle.invalidate_on` so the browser hides stale content
 the moment the input changes; it shows the pane again with the first update
 after the edit, or with what it already has once the callback returns. Updates waiting for a slow browser coalesce to

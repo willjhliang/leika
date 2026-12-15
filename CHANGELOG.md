@@ -22,7 +22,8 @@ versioning.
 - Plotly: the light and dark templates arrive once per connection instead of
   with every plot.
 - Viser: browsers revalidate a scene's client instead of fetching it again on
-  an open server.
+  an open server, and changing the theme no longer reloads a scene, which keeps
+  the theme it loaded in.
 
 ## 0.5.0 — 2026-12-14
 

@@ -10,7 +10,7 @@ from playwright.sync_api import Route, expect
 
 import leika
 
-from .utils import find_free_port, require_webgl, serve_scene, wait_until
+from .utils import find_free_port, require_webgl, serve_scene, wait_for_scheme, wait_until
 
 
 def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
@@ -69,6 +69,32 @@ def test_viser_pane_renders_an_iframe_and_repoints(leika_page, leika_server):
     expect(iframe).to_have_attribute("src", leika_server.url + handle.url)
     handle.remove()
     expect(pane).to_have_count(0)
+
+
+def test_a_theme_flip_keeps_a_viser_scene_and_the_next_scene_loads_in_the_new_theme(
+    leika_page, leika_server
+):
+    """Viser reads its theme from its URL once, as it starts, so a scene keeps
+    the theme it loaded in rather than reloading; the next scene loads in the
+    current one."""
+    scene = serve_scene(leika_page, "http://scene.test/")
+    handle = leika_server.panes.add_viser(scene, pane_id="viser", title="Scene")
+    iframe = leika_page.locator('iframe[title="Scene"]')
+    expect(iframe).to_have_attribute("src", scene)
+    frame = iframe.element_handle().content_frame()
+    assert frame is not None
+    frame.wait_for_load_state()
+    frame.evaluate("window.sceneMarker = document")
+
+    leika_page.emulate_media(color_scheme="dark")
+    wait_for_scheme(leika_page, "dark")
+    leika_page.wait_for_timeout(300)
+    expect(iframe).to_have_attribute("src", scene)
+    assert frame.evaluate("window.sceneMarker === document")
+
+    other = serve_scene(leika_page, "http://scene.test/other")
+    handle.update(other)
+    expect(iframe).to_have_attribute("src", f"{other}?darkMode=")
 
 
 def test_password_protects_native_viser_embedding(page):

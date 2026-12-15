@@ -5,7 +5,7 @@ import { cn } from "../lib/utils";
 import { MediaImage } from "../components/MediaImage";
 import { useObjectUrl } from "../components/useObjectUrl";
 import { Spinner } from "../components/ui/spinner";
-import { useColorScheme } from "../hooks/useColorScheme";
+import { type ColorScheme, useColorScheme } from "../hooks/useColorScheme";
 import { serverUrl } from "../SearchParamsUtils";
 import { useViewer } from "../ViewerContext";
 import { PlaybackControls } from "./PlaybackControls";
@@ -135,26 +135,35 @@ function PaneImage(props: {
 }
 
 /** A live Viser scene: Viser's own client in an iframe. Re-pointing the
- * pane, or flipping the theme, which Viser reads from its URL, loads a new
- * frame and so resets the scene connection and camera. */
+ * pane loads a new frame and so resets the scene connection and camera.
+ * Viser reads its theme from its URL once, as it starts, so a frame keeps
+ * the theme it loaded in: flipping the theme reloads nothing, and the next
+ * frame loads in the theme of its time. */
 function ViserPane({ url, title }: { url: string; title: string }) {
   const { server } = useViewer();
   const colorScheme = useColorScheme();
-  const src = React.useMemo(() => {
-    try {
-      // `darkMode` is presence-based, so the light theme removes it.
-      const parsed = new URL(serverUrl(server, url));
-      if (colorScheme === "dark") parsed.searchParams.set("darkMode", "");
-      else parsed.searchParams.delete("darkMode");
-      return parsed.toString();
-    } catch {
-      // Python accepts URLs the browser cannot parse. As a plain src such a
-      // target fails to load instead of taking down the workspace.
-      return url;
-    }
-  }, [server, url, colorScheme]);
+  const [frame, setFrame] = React.useState(() =>
+    viserFrame(server, url, colorScheme),
+  );
+  if (frame.server !== server || frame.url !== url)
+    setFrame(viserFrame(server, url, colorScheme));
   // Keyed, so each frame shows the overlay until its own load.
-  return <ViserFrame key={src} src={src} title={title} />;
+  return <ViserFrame key={frame.src} src={frame.src} title={title} />;
+}
+
+/** The frame for the Viser scene at `url`, in `colorScheme`. */
+function viserFrame(server: string, url: string, colorScheme: ColorScheme) {
+  try {
+    // `darkMode` is presence-based, so the light theme leaves it out.
+    const parsed = new URL(serverUrl(server, url));
+    if (colorScheme === "dark") parsed.searchParams.set("darkMode", "");
+    else parsed.searchParams.delete("darkMode");
+    return { server, url, src: parsed.toString() };
+  } catch {
+    // Python accepts URLs the browser cannot parse. As a plain src such a
+    // target fails to load instead of taking down the workspace.
+    return { server, url, src: url };
+  }
 }
 
 function ViserFrame({ src, title }: { src: string; title: string }) {
