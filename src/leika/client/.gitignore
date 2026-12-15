@@ -2,3 +2,5 @@
 /node_modules
 # Vite's local env files, which may hold secrets.
 .env*.local
+# TypeScript's incremental build state.
+*.tsbuildinfo
