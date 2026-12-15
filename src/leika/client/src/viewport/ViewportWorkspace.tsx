@@ -248,11 +248,16 @@ export function ViewportWorkspace() {
  * zoom; any other page is laid out the same, out of sight, inert and frozen:
  * its panes keep their size and do not render until it shows. A hidden page
  * keeps the workspace size it was laid out at, and takes a new one when it
- * shows, so a resize renders only the page in sight. */
+ * shows, so a resize renders only the page in sight; one never laid out at a
+ * real size takes the first, so its panes have their size before it shows. */
 const ViewportPage = React.memo(ViewportPageCanvas, (previous, next) =>
   (Object.keys(next) as (keyof typeof next)[]).every(
     (key) =>
-      Object.is(previous[key], next[key]) || (key === "size" && !next.active),
+      Object.is(previous[key], next[key]) ||
+      (key === "size" &&
+        !next.active &&
+        previous.size.width > 0 &&
+        previous.size.height > 0),
   ),
 );
 
