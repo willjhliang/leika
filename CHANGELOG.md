@@ -14,6 +14,8 @@ versioning.
 - Panes: a pane bound with `invalidate_on` keeps its content mounted under
   the loading overlay, so a refresh no longer reloads a Viser scene or restarts
   a video.
+- Viser: browsers revalidate a scene's client instead of fetching it again on
+  an open server.
 
 ## 0.5.0 — 2026-12-14
 

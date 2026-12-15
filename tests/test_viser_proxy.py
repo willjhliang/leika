@@ -247,3 +247,21 @@ def test_importing_leika_defers_the_proxy_http_client() -> None:
     """httpcore costs about a second to import; only a Viser pane needs it."""
     code = "import sys, leika; assert 'httpcore' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_an_open_server_revalidates_a_scene_page_instead_of_sending_it_again():
+    """A Viser client page is rebased, tagged by its rebased text and
+    revalidated, so a scene loaded again moves no unchanged bytes."""
+    page = Response(
+        200, "OK", Headers({"Content-Type": "text/html"}), b'<script src="/assets/a.js">'
+    )
+    with leika.Server(host="127.0.0.1", port=0, verbose=False) as server:
+        with backend(page) as (target, requests, _):
+            pane = server.panes.add_viser(target)
+            status, headers, body = get(server, pane.url)
+            assert (status, headers["cache-control"]) == (200, "no-cache")
+            assert pane.url.encode() in body
+            tag = headers["etag"]
+            status, headers, body = get(server, pane.url, {"If-None-Match": f'"other", {tag}'})
+            assert (status, body, headers["etag"]) == (304, b"", tag)
+            assert len(requests) == 2

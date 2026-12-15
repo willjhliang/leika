@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import http
 import importlib
 import re
@@ -164,12 +165,18 @@ class ViserProxy:
         )
         outgoing = _sent_once(upstream_headers, _RESPONSE_HEADERS)
         outgoing["Content-Security-Policy"] = "frame-ancestors 'self'"
-        outgoing["Cache-Control"] = "no-store"
+        # Revalidated, so an iframe that loads again moves no unchanged bytes;
+        # behind a password the app's policy keeps no copy at all.
+        outgoing["Cache-Control"] = "no-cache"
         if rebase and outgoing.get("Content-Type", "").partition(";")[0] in _TEXT_TYPES:
             if outgoing.get("Content-Encoding", "identity") != "identity":
                 return response(http.HTTPStatus.BAD_GATEWAY)
             payload = _rebase_assets(payload, endpoint.path)
-            outgoing.pop("ETag", None)
+            # Tagged by what the browser receives, the rebased text.
+            outgoing["ETag"] = f'"{hashlib.sha256(payload).hexdigest()[:32]}"'
+            tags = ",".join(request.headers.get_all("If-None-Match")).split(",")
+            if upstream.status == 200 and outgoing["ETag"] in map(str.strip, tags):
+                return Response(http.HTTPStatus.NOT_MODIFIED, "", Headers(outgoing), b"")
         return Response(upstream.status, "", Headers(outgoing), payload)
 
     async def websocket(self, connection: WebSocketServerProtocol) -> None:
