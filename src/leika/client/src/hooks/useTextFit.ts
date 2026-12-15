@@ -102,8 +102,10 @@ export function contentWidth(element: Element): number {
 }
 
 /** Whether text fits, in its font, the content box of the element that
- * `ref` is attached to. The predicate is new whenever the box resizes or web
- * fonts load, and passes every text until the element is measured. */
+ * `ref` is attached to. The predicate is new whenever the box's width changes
+ * or web fonts load, and passes every text until the element is measured. A
+ * hidden element keeps the predicate it had, so showing it again at the same
+ * width renders nothing. */
 export function useTextFit<T extends HTMLElement>() {
   const [element, ref] = React.useState<T | null>(null);
   const [fits, setFits] = React.useState<(text: string) => boolean>(
@@ -113,9 +115,12 @@ export function useTextFit<T extends HTMLElement>() {
   React.useLayoutEffect(() => {
     if (element === null) return;
     let mounted = true;
-    const measure = () => {
+    let measuredRoom: number | null = null;
+    const measure = (fontsLoaded: boolean) => {
       if (!mounted) return;
       const room = contentWidth(element);
+      if (room <= 0 || (room === measuredRoom && !fontsLoaded)) return;
+      measuredRoom = room;
       const width = textMeasure(element);
       // Text no wider than its characters set side by side, with a digit to
       // spare for kerning, fits for sure. Each character is measured once
@@ -127,8 +132,11 @@ export function useTextFit<T extends HTMLElement>() {
       };
       setFits(() => (text: string) => fitsApart(text) || width(text) <= room);
     };
-    const unobserve = observeElementSize(element, measure);
-    void document.fonts.ready.then(measure);
+    const unobserve = observeElementSize(element, ({ width }) => {
+      // A hidden element has no box.
+      if (width > 0) measure(false);
+    });
+    void document.fonts.ready.then(() => measure(true));
     return () => {
       mounted = false;
       unobserve();
