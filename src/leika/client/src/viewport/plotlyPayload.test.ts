@@ -8,6 +8,11 @@ import {
   themedFigure,
 } from "./plotlyPayload";
 
+// Node 24 lacks the browsers' Uint8Array.fromBase64; this one also throws on
+// text that is not base64.
+Uint8Array.fromBase64 ??= (base64) =>
+  Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+
 const templates = JSON.parse(
   '{"light":{"name":"white"},"dark":{"name":"dark","layout":{"margin":{"l":48,"t":40}}}}',
 ) as ThemeTemplates;

@@ -54,6 +54,13 @@ const TYPED_ARRAYS: Record<string, TypedArrayType | undefined> = {
   float64: Float64Array,
 };
 
+declare global {
+  // In every supported browser, but not yet in TypeScript's library.
+  interface Uint8ArrayConstructor {
+    fromBase64(base64: string): Uint8Array<ArrayBuffer>;
+  }
+}
+
 /** What a Plotly typed-array spec, `{dtype, bdata, shape?}`, stands for, as
  * Plotly decodes it: a typed array, or for two or three dimensions, rows of
  * them. Undefined for a spec Plotly would refuse, left for Plotly to report. */
@@ -65,9 +72,7 @@ function decodeSpec({ dtype, bdata, shape }: Record<string, unknown>): unknown {
   const dims = shape === undefined ? [] : String(shape).split(",").map(Number);
   if (dims.length > 3) return undefined;
   try {
-    const binary = atob(bdata);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const bytes = Uint8Array.fromBase64(bdata);
     if (dims.length <= 1) return new Typed(bytes.buffer);
     const rowBytes = dims.at(-1)! * Typed.BYTES_PER_ELEMENT;
     let at = 0;
