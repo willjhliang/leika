@@ -9,6 +9,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+import numpy as np
 import pytest
 from playwright.sync_api import expect
 
@@ -229,6 +230,27 @@ def test_a_reconnect_keeps_the_controls_and_pages_inert_until_the_new_ones_have_
     # The same server's controls are the same controls, never remounted.
     assert find_gui_row(page, "Gain").evaluate("row => row === window.keptRow")
     set_slider(page, slider, "Gain")
+
+
+def test_a_reconnect_keeps_a_gui_image_sent_again_without_decoding_it_again(leika_server, page):
+    """An image the new connection sends again, unchanged, keeps its object
+    URL and element, so the browser decodes nothing."""
+    server = leika_server
+    server.gui.add_image(np.full((8, 8, 3), 200, np.uint8), label="Preview")
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, server.url)
+    image = page.locator("[data-leika-generated-gui] img")
+    expect(image).to_be_visible()
+    image.evaluate("img => { window.keptImage = img; window.keptSrc = img.src; }")
+
+    # Hidden, the page waits to reconnect until it is shown.
+    set_visibility(page, "hidden")
+    page.evaluate("() => window.connectionTestSockets.at(-1).close()")
+    wait_until(lambda: not server.clients)
+    server.gui.add_checkbox("Added", initial_value=True)
+    set_visibility(page, "visible")
+    expect(page.get_by_role("checkbox", name="Added")).to_be_visible(timeout=15_000)
+    assert image.evaluate("img => img === window.keptImage && img.src === window.keptSrc")
 
 
 def test_a_reconnect_keeps_a_modal_inert_and_shows_it_open_while_python_keeps_it(

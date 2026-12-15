@@ -307,24 +307,28 @@ describe("createGuiState", () => {
     expect(gui.store.get().lastFormSubmit).toEqual({ uuid: "form", count: 2 });
   });
 
-  it("detaches retained image bytes from a much larger websocket frame", () => {
-    const oneByte = new Uint8Array(new ArrayBuffer(1 << 20), 512, 1);
-    const gui = session({
+  const image = (data: Uint8Array) =>
+    ({
       type: "GuiImageMessage",
       uuid: "image",
       container_uuid: ROOT,
       props: {
         order: 0,
         label: null,
-        _data: oneByte as Uint8Array<ArrayBuffer>,
+        _data: data as Uint8Array<ArrayBuffer>,
         _format: "png",
         _width: 1,
         _height: 1,
         visible: true,
       },
-    });
-    const bytes = () =>
-      (gui.configStore.get("image") as GuiImageMessage).props._data;
+    }) satisfies GuiImageMessage;
+  const imageBytes = (gui: ReturnType<typeof session>) =>
+    (gui.configStore.get("image") as GuiImageMessage).props._data;
+
+  it("detaches retained image bytes from a much larger websocket frame", () => {
+    const oneByte = new Uint8Array(new ArrayBuffer(1 << 20), 512, 1);
+    const gui = session(image(oneByte));
+    const bytes = () => imageBytes(gui);
     const retained = bytes();
     expect(retained).not.toBe(oneByte);
     expect(retained.buffer.byteLength).toBe(1);
@@ -339,6 +343,21 @@ describe("createGuiState", () => {
     expect(bytes()).not.toBe(oneByte);
     expect(bytes().buffer.byteLength).toBe(1);
     expect(bytes()[0]).toBe(99);
+  });
+
+  it("keeps an image's bytes through a reconnect that sends them again", () => {
+    const gui = session(image(new Uint8Array([1, 2])));
+    gui.actions.completeReplay();
+    const kept = imageBytes(gui);
+    gui.actions.retain();
+    gui.actions.applyMessages([image(new Uint8Array([1, 2]))]);
+    gui.actions.completeReplay();
+    expect(imageBytes(gui)).toBe(kept);
+
+    gui.actions.retain();
+    gui.actions.applyMessages([image(new Uint8Array([1, 3]))]);
+    gui.actions.completeReplay();
+    expect([...imageBytes(gui)]).toEqual([1, 3]);
   });
 
   it("keeps upload progress scoped to the transfer that owns the control", () => {

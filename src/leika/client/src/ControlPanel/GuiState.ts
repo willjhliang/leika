@@ -1,6 +1,7 @@
 import React from "react";
 
 import { createKeyedStore, createStore } from "../store";
+import { sameBytes } from "../utils/sameBytes";
 import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import { useViewer } from "../ViewerContext";
 import type { ViewportState } from "../viewport/ViewportState";
@@ -130,21 +131,24 @@ function applyGuiConfigUpdate(
 }
 
 /** Image bytes arrive as views into their whole websocket frame; a retained
- * control keeps only its own bytes. Unchanged bytes keep their identity so the
- * image is not decoded again. */
+ * control keeps only its own bytes. Bytes equal to `previous`'s, as a
+ * reconnect's replay sends them, keep its copy, so the image is not decoded
+ * again. */
 function ownImageBytes(
   config: GuiComponentMessage,
   previous: GuiComponentMessage | undefined,
 ): GuiComponentMessage {
-  if (
-    config.type !== "GuiImageMessage" ||
-    (previous?.type === "GuiImageMessage" &&
-      config.props._data === previous.props._data)
-  )
-    return config;
+  if (config.type !== "GuiImageMessage") return config;
+  const data = config.props._data;
+  const kept =
+    previous?.type === "GuiImageMessage" ? previous.props._data : undefined;
+  if (data === kept) return config;
   return {
     ...config,
-    props: { ...config.props, _data: config.props._data.slice() },
+    props: {
+      ...config.props,
+      _data: kept !== undefined && sameBytes(data, kept) ? kept : data.slice(),
+    },
   };
 }
 
@@ -174,7 +178,12 @@ export function createGuiState() {
   // The viewer's latest edit of each control that Python has yet to answer.
   const unansweredEdits = new Map<string, number>();
 
-  const apply = (messages: readonly GuiStateMessage[]) => {
+  /** Apply `messages`; `retained` holds the controls a reconnect's GUI
+   * replaces, whose image bytes the new ones may reuse. */
+  const apply = (
+    messages: readonly GuiStateMessage[],
+    retained?: ReadonlyMap<string, GuiComponentMessage | undefined>,
+  ) => {
     if (messages.length === 0) return;
     const state = store.get();
     // A Map, so any UUID is a key, even `__proto__`.
@@ -217,7 +226,10 @@ export function createGuiState() {
           move(message.uuid, previous?.container_uuid, message.container_uuid);
         else if (previous.props.order !== message.props.order)
           reordered.add(message.container_uuid);
-        configUpdates.set(message.uuid, ownImageBytes(message, previous));
+        configUpdates.set(
+          message.uuid,
+          ownImageBytes(message, previous ?? retained?.get(message.uuid)),
+        );
         continue;
       }
       switch (message.type) {
@@ -323,8 +335,13 @@ export function createGuiState() {
   const release = () => {
     if (store.get().replay !== "retained") return;
     const messages = held;
+    const retained = new Map(
+      messages
+        .filter(isGuiComponentMessage)
+        .map(({ uuid }) => [uuid, configStore.get(uuid)]),
+    );
     reset();
-    apply(messages);
+    apply(messages, retained);
   };
 
   const actions = {

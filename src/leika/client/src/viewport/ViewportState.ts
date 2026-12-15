@@ -13,6 +13,7 @@ import {
 } from "./layout";
 import { parseBoundedPersistedJson } from "../persistenceLimits";
 import { browserStorage, type PersistedStorage } from "../utils/persisted";
+import { sameBytes } from "../utils/sameBytes";
 import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import type { Message, ViewportPaneMessage } from "../WebsocketMessages";
 
@@ -205,11 +206,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
   if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
-    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
-    const bytes = (view: ArrayBufferView) =>
-      new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    const [x, y] = [bytes(a), bytes(b)];
-    return x.length === y.length && x.every((byte, index) => byte === y[index]);
+    return ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && sameBytes(a, b);
   }
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   return [...keys].every((key) =>

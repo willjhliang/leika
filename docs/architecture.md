@@ -128,7 +128,8 @@ render nothing, including a video's playback and Viser's iframe; otherwise
 replayed state wins: removed panes and pages disappear and changed content
 updates. A different server or workspace clears the pages. The panel keeps the
 previous connection's controls on screen, inert, until the new connection's
-have all arrived and replace them at once. Transfers, previews and notifications reset
+have all arrived and replace them at once; an image control whose bytes are
+unchanged keeps its decoded image. Transfers, previews and notifications reset
 per connection, except that a tab keeps closed, through reconnects and
 reloads, each notification it closed itself.
 
