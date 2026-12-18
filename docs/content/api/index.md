@@ -1,6 +1,5 @@
 ---
-title: API reference
-nav: Overview
+title: API
 description: Every public name in leika, generated from its docstrings, grouped by the server, pages, panes, the GUI and icons.
 ---
 
