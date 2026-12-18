@@ -16,6 +16,9 @@ versioning.
   are removed, and the group event's `rate` is now `speed`. `advance()`
   returns the new time. Removed: `GuiVideoControlsHandle`,
   `VideoTimelineEvent`, `PlaybackState` and `GuiPlaybackHandle.state`.
+- Server: `sleep_forever()` returns on Ctrl+C instead of raising
+  `KeyboardInterrupt`, so a script that ends with it stops without a
+  traceback.
 - Video groups: a group starting on a busy page plays, instead of seeking its
   videos back to its stopped clock over and over.
 - Video groups: a looping group keeps playing when a video ends just before

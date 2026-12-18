@@ -261,6 +261,14 @@ class _RichStr(str):
     pass
 
 
+def test_sleep_forever_returns_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(server_impl.time, "sleep", interrupt)
+    _unstarted_server("127.0.0.1").sleep_forever()
+
+
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [

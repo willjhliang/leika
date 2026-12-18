@@ -455,6 +455,9 @@ class Server:
         return self._event_loop
 
     def sleep_forever(self) -> None:
-        """Block the calling thread forever, keeping the server running."""
-        while True:
-            time.sleep(3600)
+        """Block the calling thread, keeping the server running, until Ctrl+C."""
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
