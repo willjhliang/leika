@@ -21,10 +21,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { python-version: "3.10", browser: chromium }
-          - { python-version: "3.14", browser: chromium }
-          - { python-version: "3.12", browser: firefox }
-          - { python-version: "3.12", browser: webkit }
+          - { python-version: "3.10", browser: chromium, workers: auto }
+          - { python-version: "3.14", browser: chromium, workers: auto }
+          - { python-version: "3.12", browser: firefox, workers: auto }
+          # WebKit renders in software: on the runner's four cores, four
+          # workers starve its pages of the frames the timing tests sample.
+          - { python-version: "3.12", browser: webkit, workers: 2 }
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -35,8 +37,9 @@ jobs:
       - run: python -m playwright install "$PLAYWRIGHT_BROWSER" --with-deps
         env:
           PLAYWRIGHT_BROWSER: ${{ matrix.browser }}
-      - run: make build-client test-e2e E2E_WORKERS=auto
+      - run: make build-client test-e2e
         env:
+          E2E_WORKERS: ${{ matrix.workers }}
           PYTEST_ADDOPTS: --browser ${{ matrix.browser }}
       - name: Failure artifacts
         if: failure()
