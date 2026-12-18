@@ -123,7 +123,8 @@ weekly; CI publishes `main` to GitHub Pages.
   light and dark by the system's setting, and `site.js`, the site's only
   script, for search and copying code. Pages read in full without it. The
   sidebar holds the brand, search and the nav, whose sections space alone sets
-  apart.
+  apart; the home page's title is Leika's name and tagline over its logo,
+  blurred and grained, whose petals fan open and then flutter.
 - **For agents**, the build writes each page's Markdown beside its HTML, with
   absolute links, and names it in the page's
   `<link rel="alternate" type="text/markdown">`; `llms.txt`, an index of

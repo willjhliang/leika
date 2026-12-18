@@ -36,12 +36,14 @@
 
 /* Leika's own tokens, named and valued as in the client's `index.css`: the
  * page is the chrome (`background`), and code, tables and cards are panes on
- * it. `soft` is the article's text, a step below the foreground. */
+ * it. `soft` is the article's text, a step below the foreground.
+ * `hero-glow` is the strength of the home page's glow, fainter in light. */
 :root {
   color-scheme: light dark;
   --background: #f8f8f8;
   --foreground: oklch(0.145 0 0);
   --soft: color-mix(in srgb, var(--foreground) 62%, transparent);
+  --hero-glow: 0.2;
   --card: #ffffff;
   --muted: #efefef;
   --muted-foreground: oklch(0.55 0 0);
@@ -78,6 +80,7 @@
   :root {
     --background: #1c1c1d;
     --foreground: oklch(0.985 0 0);
+    --hero-glow: 1;
     --card: #252527;
     --muted: #333335;
     --muted-foreground: oklch(0.708 0 0);
@@ -121,15 +124,20 @@
   corner-shape: squircle;
 }
 
+/* The body clips what reaches past the window's sides, such as the home
+ * page's glow. The root clips too, or the body's clip would pass to the
+ * window, which clips nothing: phones would widen the page to the glow. */
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scroll-padding-top: 40px;
+  overflow-x: clip;
   background: var(--background);
 }
 
 body {
   margin: 0;
+  overflow-x: clip;
   color: var(--foreground);
   font: 400 15px/1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -407,6 +415,162 @@ h1 {
   font-size: 28px;
   line-height: 1.15;
   letter-spacing: -0.02em;
+}
+
+/* The home page's hero: Leika's name and tagline over its logo as a glow.
+ * The glow centers on the text and takes no room, so what follows starts
+ * just below the text and covers the glow's lower half. Above the text is
+ * room for its upper half, which reaches 30.5% of the column's width above
+ * the text's center (half its box, below), less half a two-line tagline and
+ * the glow's faintest 16px, which run off the top of the page. */
+.hero {
+  margin-bottom: 64px;
+  padding-top: max(0px, 30.5% - 82px);
+}
+
+.hero-text {
+  position: relative;
+  isolation: isolate;
+  text-align: center;
+}
+
+.hero h1 {
+  padding: 0;
+  opacity: 0.7;
+  font: 400 28px/1 "Almarai", var(--font-sans);
+  letter-spacing: -0.03em;
+}
+
+.hero p {
+  margin: 16px 0 0;
+  color: var(--foreground);
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+/* The glow: the logo across the column, blurred and dithered with grain,
+ * fading out on every side from the top of the bloom, its lower part cut
+ * away. Its box reaches past the column and the page's top padding, so the
+ * mask leaves room for the blur. The grain is a texture drawn once and laid
+ * over the glow: over the page's own color, which the box is filled with, it
+ * all but vanishes, so it shows on the colors, and it fades out before the
+ * glow does, so it draws no edge of its own. */
+.hero-glow {
+  position: absolute;
+  z-index: -1;
+  top: calc(50% - 32px);
+  right: -160px;
+  left: -160px;
+  translate: 0 -50%;
+  display: flow-root;
+  padding: 64px 160px 0;
+  background: var(--background);
+  mask-image: radial-gradient(ellipse 50% 55% at 50% 40%, #000 40%, transparent);
+}
+
+.hero-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  opacity: 0.5;
+  mask-image: radial-gradient(ellipse 40% 45% at 50% 40%, #000 50%, transparent);
+}
+
+/* The SVG reaches `--pad` past the bloom on every side (see build.py), and
+ * its margins take that back, so the bloom spans the column. It catches no
+ * pointer, since it reaches over the page around the column. */
+.hero-glow svg {
+  display: block;
+  width: calc(100% + 2 * var(--pad));
+  height: auto;
+  margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) calc(-39% - var(--pad));
+  opacity: var(--hero-glow);
+  filter: blur(40px);
+  pointer-events: none;
+}
+
+/* The flower opens as the page does: its petals start stacked on the top
+ * one and fan around into place, and then each flutters as if in a breeze.
+ * Each petal has its own rhythm and its own light, which flares and ebbs as
+ * it arrives, and its own warp, a slight stretch and shear as it sways
+ * (fixed values that read as random), so no two move, bend or shine
+ * together. */
+.hero use {
+  transform-box: view-box;
+  transform-origin: 180.955px 178.5px;
+  animation:
+    fan 1700ms cubic-bezier(0.77, 0, 0.175, 1) backwards,
+    flutter var(--flutter) ease-in-out 1700ms infinite;
+}
+
+.hero use:nth-of-type(1) {
+  --flare: 1; --ebb: 0.8; --flutter: 3.4s; --glow-a: 0.82; --glow-b: 0.95;
+  --warp-a: scale(1.03, 0.98) skew(2deg, -1deg); --warp-b: scale(0.98, 1.02) skew(-1.5deg, 1deg);
+}
+.hero use:nth-of-type(2) {
+  --fan: -60deg; --flare: 0.75; --ebb: 0.95; --flutter: 4.1s; --glow-a: 0.93; --glow-b: 0.78;
+  --warp-a: scale(0.97, 1.03) skew(-2deg, 1deg); --warp-b: scale(1.02, 0.99) skew(1deg, -1.5deg);
+}
+.hero use:nth-of-type(3) {
+  --fan: -120deg; --flare: 0.9; --ebb: 0.7; --flutter: 3.7s; --glow-a: 0.75; --glow-b: 0.9;
+  --warp-a: scale(1.02, 1.01) skew(1.5deg, 1.5deg); --warp-b: scale(0.99, 0.97) skew(-2deg, -0.5deg);
+}
+.hero use:nth-of-type(4) {
+  --fan: -180deg; --flare: 0.7; --ebb: 1; --flutter: 4.4s; --glow-a: 0.9; --glow-b: 0.8;
+  --warp-a: scale(0.98, 1.02) skew(-1deg, -2deg); --warp-b: scale(1.03, 1) skew(2deg, 0.5deg);
+}
+.hero use:nth-of-type(5) {
+  --fan: -240deg; --flare: 1; --ebb: 0.85; --flutter: 3.1s; --glow-a: 0.85; --glow-b: 0.97;
+  --warp-a: scale(1.01, 0.97) skew(2.5deg, 0.5deg); --warp-b: scale(0.98, 1.02) skew(-1deg, 1.5deg);
+}
+.hero use:nth-of-type(6) {
+  --fan: -300deg; --flare: 0.8; --ebb: 0.9; --flutter: 3.9s; --glow-a: 0.78; --glow-b: 0.92;
+  --warp-a: scale(0.99, 1.03) skew(-1.5deg, -1deg); --warp-b: scale(1.02, 0.98) skew(1.5deg, 1deg);
+}
+
+@keyframes fan {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--fan, 0deg)) scale(0.6);
+  }
+  25% {
+    opacity: var(--flare);
+  }
+  60% {
+    opacity: var(--ebb);
+  }
+}
+
+@keyframes flutter {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    opacity: var(--glow-a);
+    transform: rotate(2deg) var(--warp-a);
+  }
+  65% {
+    opacity: var(--glow-b);
+    transform: rotate(-1.2deg) var(--warp-b);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero use {
+    animation: fade-in 1700ms ease-out backwards;
+  }
 }
 
 h2 {

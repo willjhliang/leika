@@ -1,5 +1,6 @@
 // The site's script: search over search.json (/ or Cmd+K), a copy button on
-// code blocks and the brand's turn. Every page reads in full without it.
+// code blocks, the brand's turn and the home page flower's rustle. Every page
+// reads in full without it.
 (() => {
   const root = document.documentElement.dataset.root || "";
   const button = document.querySelector("[data-search]");
@@ -139,5 +140,76 @@
       });
     });
     block.append(copy);
+  }
+
+  // The home page's flower rustles where the cursor brushes it: a sweep over
+  // a petal pushes it along, the nearer the harder, and it springs back to
+  // rest with a rhythm of its own. A mouse only, and not with reduced motion.
+  const flower = document.querySelector(".hero-glow svg");
+  if (flower) {
+    const CENTER = [180.955, 178.5]; // The bloom's center, in the logo's units.
+    // A petal feels a sweep most at its own spot, FEEL from the center, out
+    // past the core where every petal overlaps, and to about ALONG and ACROSS
+    // from that spot, all in units.
+    const FEEL = 110, ALONG = 50, ACROSS = 35;
+    const PUSH = 1.6; // Units a second of push per unit swept over a petal's spot.
+    const FASTEST = 150; // Units a second, so a scribble cannot fling a petal away.
+    const DAMPING = 0.3;
+    const petals = [...flower.querySelectorAll("use")].map((use, i) => {
+      const angle = (i * Math.PI) / 3; // Clockwise from the top petal.
+      const ux = Math.sin(angle), uy = -Math.cos(angle);
+      return {
+        use, ux, uy,
+        x: CENTER[0] + FEEL * ux, y: CENTER[1] + FEEL * uy, // Its spot.
+        rate: 2 * Math.PI * [0.9, 1.15, 1, 1.25, 0.95, 1.1][i], // Its frequency, radians a second.
+        dx: 0, dy: 0, vx: 0, vy: 0, // Its offset in units, and its velocity.
+      };
+    });
+    let last = null, frame = 0, then = 0;
+    const sway = (now) => {
+      // A frame's time can precede the move that started the sway.
+      const dt = Math.max(0, Math.min((now - then) / 1000, 1 / 30));
+      then = now;
+      let moving = false;
+      for (const p of petals) {
+        const stiff = p.rate * p.rate, damp = 2 * DAMPING * p.rate;
+        p.vx -= (stiff * p.dx + damp * p.vx) * dt;
+        p.vy -= (stiff * p.dy + damp * p.vy) * dt;
+        p.dx += p.vx * dt;
+        p.dy += p.vy * dt;
+        if (Math.hypot(p.dx, p.dy) < 0.05 && Math.hypot(p.vx, p.vy) < 0.5) p.dx = p.dy = p.vx = p.vy = 0;
+        else moving = true;
+        p.use.style.translate = p.dx || p.dy ? `${p.dx.toFixed(2)}px ${p.dy.toFixed(2)}px` : "";
+      }
+      frame = moving ? requestAnimationFrame(sway) : 0;
+    };
+    document.querySelector(".hero").addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse" || reduce.matches) return;
+      const box = flower.getBoundingClientRect();
+      const scale = flower.viewBox.baseVal.width / box.width;
+      const x = flower.viewBox.baseVal.x + (event.clientX - box.left) * scale;
+      const y = flower.viewBox.baseVal.y + (event.clientY - box.top) * scale;
+      if (last && event.timeStamp - last.time < 100) {
+        const sx = x - last.x, sy = y - last.y;
+        for (const p of petals) {
+          // The cursor's place along the petal and across it, from its spot.
+          const along = (x - p.x) * p.ux + (y - p.y) * p.uy;
+          const across = (x - p.x) * p.uy - (y - p.y) * p.ux;
+          const near = Math.exp(-((along / ALONG) ** 2 + (across / ACROSS) ** 2) / 2);
+          p.vx += PUSH * near * sx;
+          p.vy += PUSH * near * sy;
+          const speed = Math.hypot(p.vx, p.vy);
+          if (speed > FASTEST) {
+            p.vx *= FASTEST / speed;
+            p.vy *= FASTEST / speed;
+          }
+        }
+        if (!frame) {
+          then = performance.now();
+          frame = requestAnimationFrame(sway);
+        }
+      }
+      last = { x, y, time: event.timeStamp };
+    });
   }
 })();

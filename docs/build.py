@@ -54,7 +54,11 @@ SITE_URL = "https://willjhliang.github.io/leika/"
 REPOSITORY = "https://github.com/willjhliang/leika"
 RAW_URL = "https://raw.githubusercontent.com/willjhliang/leika/main/"
 PYPI_URL = "https://pypi.org/project/leika/"
+TAGLINE = "A lightweight canvas for interactive Python visualizations"
 SOCIAL_IMAGE = "_static/showcase-light.png"
+# The logo's units of room around the home page's bloom inside the SVG's own
+# box, for its blur and its petals' sway, which a browser may cut at that box.
+HERO_PAD = 96
 FRONT_MATTER_KEYS = {"title", "description", "nav", "include"}
 # Sphinx pages that have no counterpart, sent where their content went.
 REDIRECTS = {
@@ -464,6 +468,18 @@ class Theme:
     def __init__(self, dev: bool) -> None:
         self.page = Template((THEME / "page.html").read_text(encoding="utf-8"))
         self.assets = {name: (THEME / name).read_bytes() for name in ("site.css", "site.js")}
+        # The logo inline, so the home page can animate its petals, its
+        # viewBox widened by HERO_PAD a side. The page's CSS takes the room
+        # back as `--pad`, its share of the bloom's width.
+        logo = (STATIC / "leika.svg").read_text(encoding="utf-8")
+        logo = re.sub(r"<!--.*?-->\s*", "", logo, flags=re.S)
+
+        def pad(match: re.Match[str]) -> str:
+            x, y, width, height = map(float, match[1].split())
+            box = f"{x - HERO_PAD:g} {y - HERO_PAD:g} {width + 2 * HERO_PAD:g} {height + 2 * HERO_PAD:g}"
+            return f'viewBox="{box}" style="--pad: {HERO_PAD / width:.4%}"'
+
+        self.logo = re.sub(r'viewBox="([^"]*)"', pad, logo, count=1)
         self.dev = dev
 
     def asset(self, name: str) -> str:
@@ -495,10 +511,15 @@ class Theme:
         }
         return self.page.substitute(values)
 
-    @staticmethod
-    def _heading(page: Page) -> str:
-        """The page title."""
-        return f"<h1>{html.escape(page.title)}</h1>"
+    def _heading(self, page: Page) -> str:
+        """The page title. The home page's is Leika's name and tagline over its
+        logo, inline so its petals can animate."""
+        if page.id != "index":
+            return f"<h1>{html.escape(page.title)}</h1>"
+        return (
+            f'<div class="hero"><div class="hero-text"><div class="hero-glow" aria-hidden="true">'
+            f"{self.logo}</div><h1>leika</h1><p>{TAGLINE}</p></div></div>"
+        )
 
     @staticmethod
     def _nav(current: Page, pages: list[Page], root: str) -> str:
