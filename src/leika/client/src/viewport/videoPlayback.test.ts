@@ -213,6 +213,39 @@ it("lets the common clock finish when a decoder ends slightly early", async () =
   expect(playback.state.get()).toMatchObject({ time: 2, paused: true });
 });
 
+/** Queue a video's events until the returned function delivers them, as a
+ * busy page can run animation frames before it dispatches media events. */
+function hold(video: Media): () => void {
+  const held: Event[] = [];
+  video.dispatchEvent = (event: Event) => held.push(event) > 0;
+  return () => {
+    video.dispatchEvent = EventTarget.prototype.dispatchEvent;
+    held.forEach((event) => video.dispatchEvent(event));
+  };
+}
+
+it("judges a late pause by whether the media had ended when it paused", async () => {
+  const [video] = start(pane("a"));
+  await frames(0, 0);
+  // The loop wraps before the end's pause event arrives.
+  let release = hold(video);
+  await frames(5);
+  expect(video.currentTime).toBe(0);
+  release();
+  video.finishSeek();
+  await frames(0, 0);
+  expect(playing(video)).toEqual([true]);
+  expect(playback.state.get().paused).toBe(false);
+  // A viewer's pause still pauses the clock when it arrives after a wrap.
+  await frames(4.9);
+  release = hold(video);
+  video.pause();
+  await frames(0.2);
+  expect(video.currentTime).toBe(0);
+  release();
+  expect(playback.state.get().paused).toBe(true);
+});
+
 it("freezes immediately on tab hiding and disables stepping for mixed frame rates", async () => {
   const panes = [pane("a"), pane("b", "/clip.mp4", 30)];
   start(...panes);

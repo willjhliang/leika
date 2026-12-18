@@ -13,8 +13,11 @@ export type VideoPlaybackState = PlaybackState & {
 type Member = {
   video: HTMLVideoElement;
   visible: boolean;
-  /** Pending events the clock caused, by type. */
+  /** Pending pause and play events the clock caused, by type. */
   automatic: Record<string, number>;
+  /** The clock's seeks whose seeking events are pending, in order: whether
+   * the media had ended when each began. */
+  seeks: boolean[];
   starting: boolean;
   remove: () => void;
 };
@@ -79,7 +82,8 @@ export class VideoPlayback {
     const member: Member = {
       video,
       visible: false,
-      automatic: { pause: 0, play: 0, seeking: 0 },
+      automatic: { pause: 0, play: 0 },
+      seeks: [],
       starting: false,
       remove: () => {
         listening.abort();
@@ -90,9 +94,15 @@ export class VideoPlayback {
     };
     // Count the events the clock causes rather than flag them: each seek fires
     // its own seeking event, so an earlier seek's events cannot pass as the user's.
+    // Media that reaches its end pauses at once but fires pause later, and a
+    // seek in between clears `ended`. A pause event that precedes a pending
+    // seek's seeking event was queued before that seek, so the media's state
+    // then, not now, says whether its end paused it.
     const onEvent = ({ type }: Event) => {
-      if (member.automatic[type] > 0) member.automatic[type]--;
-      else if (type === "pause" && !video.ended) this.pause();
+      if (type === "seeking" && member.seeks.length > 0) member.seeks.shift();
+      else if (member.automatic[type] > 0) member.automatic[type]--;
+      else if (type === "pause" && !(member.seeks[0] ?? video.ended))
+        this.pause();
       else if (type === "play") this.play();
       else if (type === "seeking") this.seek(video.currentTime, video);
       else if (type === "ratechange" && video.playbackRate !== this.rate)
@@ -202,7 +212,7 @@ export class VideoPlayback {
     const shown = paused && fps ? frameMiddle(time, fps) : time;
     const target = Math.min(shown, video.duration);
     if (Math.abs(video.currentTime - target) > 0.0001) {
-      member.automatic.seeking++;
+      member.seeks.push(video.ended);
       video.currentTime = target;
     }
   }
