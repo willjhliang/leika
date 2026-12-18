@@ -5,9 +5,9 @@
 
 Internal links and their anchors are checked on the built site
 (``docs/_build/site``), in the HTML pages and in the Markdown copies, whose
-links are absolute. Local links in the repository's own Markdown (the README
-and CONTRIBUTING) are checked as files. Every Python block in that Markdown
-and in the pages' sources must compile, as must every example.
+links are absolute. Local links in the repository's own Markdown (the README,
+CONTRIBUTING and the agent skill) are checked as files. Every Python block in
+that Markdown and in the pages' sources must compile, as must every example.
 """
 
 from __future__ import annotations
@@ -92,7 +92,8 @@ def _source_errors(root: Path) -> tuple[list[Path], list[str]]:
 
     The pages' links are resolved by the site build, which fails on a broken one.
     """
-    linked = [path for path in (root / "README.md", root / "CONTRIBUTING.md") if path.is_file()]
+    own = (root / "README.md", root / "CONTRIBUTING.md", root / "skills" / "leika" / "SKILL.md")
+    linked = [path for path in own if path.is_file()]
     content = root / "docs" / "content"
     pages = sorted(content.rglob("*.md")) if content.is_dir() else []
     errors: list[str] = []

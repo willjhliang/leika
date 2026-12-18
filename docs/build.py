@@ -671,7 +671,10 @@ def llms_txt(pages: list[Page]) -> str:
         f" (for example {SITE_URL}panes.md), and each HTML page names its Markdown"
         ' with `<link rel="alternate" type="text/markdown">`. The whole documentation,'
         f" API reference included, is one file: {SITE_URL}llms-full.txt."
-        f" {SITE_URL}search.json lists every section with its URL and text.",
+        f" {SITE_URL}search.json lists every section with its URL and text. Leika's"
+        " skill for coding agents is"
+        " https://raw.githubusercontent.com/willjhliang/leika/main/skills/leika/SKILL.md;"
+        " `npx skills add willjhliang/leika` installs it.",
     ]
     section = None
     for page in pages:
