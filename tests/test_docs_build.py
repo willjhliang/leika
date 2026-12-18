@@ -180,6 +180,27 @@ def test_quotes_marked_as_callouts_get_a_class_and_label() -> None:
     assert '<strong class="callout-label">Warning</strong> Mind the gap.' in rendered
 
 
+def test_pictures_with_clips_get_them_laid_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build, "STATIC", tmp_path)
+    (tmp_path / "demo-light.mp4").touch()
+    picture = (
+        '<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="../_static/{0}-dark.png" />\n'
+        '  <img src="../_static/{0}-light.png" alt="" />\n</picture>\n'
+    )
+    md = build.markdown()
+
+    # Both themes' clips are needed.
+    assert md.render(picture.format("demo")) == picture.format("demo")
+    (tmp_path / "demo-dark.mp4").touch()
+    assert md.render(picture.format("demo")) == (
+        f'<div class="clip">{picture.format("demo").strip()}<video muted loop playsinline'
+        ' preload="none" aria-hidden="true" data-light="../_static/demo-light.mp4"'
+        ' data-dark="../_static/demo-dark.mp4"></video></div>\n'
+    )
+
+
 def test_static_sync_copies_changes_and_removes_stale_files(tmp_path: Path) -> None:
     source, target = tmp_path / "source", tmp_path / "target"
     (source / "sub").mkdir(parents=True)

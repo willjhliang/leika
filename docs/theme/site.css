@@ -434,6 +434,10 @@ h1 {
   text-align: center;
 }
 
+.hero + .clip {
+  position: relative;
+}
+
 .hero h1 {
   padding: 0;
   opacity: 0.7;
@@ -594,6 +598,32 @@ h4 {
 
 picture {
   display: block;
+}
+
+/* A picture with its clip laid over it, hidden until the clip plays (see
+ * site.js). */
+.clip {
+  display: grid;
+  margin-top: 16px;
+}
+
+.clip > * {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.clip :is(img, video) {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.clip video {
+  opacity: 0;
+}
+
+.clip.playing video {
+  opacity: 1;
 }
 
 article :is(ul, ol) {
@@ -1010,9 +1040,11 @@ article .gallery-card {
 
 /* ------------------------------------------------------------ responsive */
 
-/* Wide screens widen the gallery past the text on both sides, to two columns. */
+/* Wide screens widen the gallery, to two columns, and clips past the text on
+ * both sides. */
 @media (min-width: 1280px) {
-  .gallery-grid {
+  .gallery-grid,
+  .clip {
     margin-inline: -64px;
   }
 }

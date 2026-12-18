@@ -1,6 +1,6 @@
 // The site's script: search over search.json (/ or Cmd+K), a copy button on
-// code blocks, the brand's turn and the home page flower's rustle. Every page
-// reads in full without it.
+// code blocks, the brand's turn, pictures' clips and the home page flower's
+// rustle. Every page reads in full without it.
 (() => {
   const root = document.documentElement.dataset.root || "";
   const button = document.querySelector("[data-search]");
@@ -140,6 +140,33 @@
       });
     });
     block.append(copy);
+  }
+
+  // A picture's clip loops over it from the start and shows once a frame
+  // has played. A change of theme starts the other theme's clip; reduced
+  // motion keeps the picture.
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  for (const clip of document.querySelectorAll(".clip")) {
+    const video = clip.querySelector("video");
+    const show = () => video.paused || clip.classList.add("playing");
+    const start = () => {
+      clip.classList.remove("playing");
+      if (reduce.matches) {
+        video.pause();
+        return;
+      }
+      const src = video.dataset[dark.matches ? "dark" : "light"];
+      if (video.getAttribute("src") !== src) video.src = src;
+      video.currentTime = 0;
+      video
+        .play()
+        .then(() => video.requestVideoFrameCallback?.(show) ?? show())
+        .catch(() => {});
+    };
+    start();
+    dark.addEventListener("change", start);
+    reduce.addEventListener("change", start);
   }
 
   // The home page's flower rustles where the cursor brushes it: a sweep over

@@ -75,6 +75,7 @@ _CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
 _INLINE_LINK = re.compile(r"(\]\()(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)")
 _REFERENCE = re.compile(r"^( {0,3}\[[^\]]+\]:\s*)(\S+)")
 _HTML_URL = re.compile(r"""(\b(?:href|src|srcset)=")([^"]*)(")""")
+_STILL = re.compile(r'<img\b[^>]*\bsrc="((?:[^"]*/)?_static/([^"]+))-light\.png"')
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _EXPLICIT_ID = re.compile(r"\s*\{#([^}\s]+)\}\s*$")
 _DIRECTIVE = re.compile(r"^:::\s+\S")
@@ -391,8 +392,29 @@ def _code(code: str, language: str) -> str:
     return f'<div class="code"{label}><pre><code>{body}</code></pre></div>\n'
 
 
+def _clip(block: str) -> str:
+    """A picture with a clip beside it in `_static/`, its image's name as an
+    `.mp4` in both themes, gets the clip over it, which plays in a loop (see
+    site.js)."""
+    match = _STILL.search(block)
+    if match is None or not all(
+        (STATIC / f"{match.group(2)}-{scheme}.mp4").is_file() for scheme in ("light", "dark")
+    ):
+        return block
+    base = match.group(1)
+    return (
+        f'<div class="clip">{block.strip()}<video muted loop playsinline preload="none" '
+        f'aria-hidden="true" data-light="{base}-light.mp4" data-dark="{base}-dark.mp4">'
+        "</video></div>\n"
+    )
+
+
 def markdown() -> MarkdownIt:
     md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+
+    def html_block(self: Any, tokens: list[Token], index: int, options: Any, env: Any) -> str:
+        block = tokens[index].content
+        return _clip(block) if "<picture" in block else block
 
     def fence(self: Any, tokens: list[Token], index: int, options: Any, env: Any) -> str:
         token = tokens[index]
@@ -412,6 +434,7 @@ def markdown() -> MarkdownIt:
         return self.renderToken(tokens, index, options, env) + "</div>\n"
 
     md.add_render_rule("fence", fence)
+    md.add_render_rule("html_block", html_block)
     md.add_render_rule("heading_close", heading_close)
     md.add_render_rule("table_open", table_open)
     md.add_render_rule("table_close", table_close)
