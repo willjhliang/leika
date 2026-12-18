@@ -272,15 +272,19 @@ export class VideoPlayback {
       this.state.set({ buffering: !paused });
       return;
     }
-    // Correct drift through the same seek barrier the timeline uses.
+    // Correct drift through the same seek barrier the timeline uses. Started
+    // media play on while a stopped clock waits for every member to start, so
+    // until it runs only paused media are measured.
+    const running = this.runningSince !== null;
     const drift = (m: Member) =>
       Math.abs(m.video.currentTime - Math.min(time, m.video.duration));
-    if (active.some((m) => drift(m) > 0.08)) {
+    if (active.some((m) => (running || m.video.paused) && drift(m) > 0.08)) {
       this.moveTo(time);
       this.state.set({ buffering: true });
       return;
     }
     let starting = false;
+    const playing: Member[] = [];
     for (const member of active) {
       this.applyRate(member);
       // A decoder can end a few milliseconds before the shared clock; play()
@@ -291,11 +295,17 @@ export class VideoPlayback {
       }
       if (member.video.paused && !member.starting) this.start(member);
       starting ||= member.starting;
+      playing.push(member);
     }
-    if (this.runningSince === null && starting)
-      this.state.set({ buffering: true });
+    if (!running && starting) this.state.set({ buffering: true });
     else {
-      this.state.set({ time: this.now(), buffering: false });
+      // A starting clock picks up where its media are, which a busy page can
+      // let play well past its time before this frame runs.
+      const from =
+        running || playing.length === 0
+          ? this.now()
+          : Math.min(...playing.map((m) => m.video.currentTime));
+      this.state.set({ time: from, buffering: false });
       this.runningSince = performance.now();
     }
     this.wake();

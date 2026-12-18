@@ -167,6 +167,30 @@ it("resynchronizes a hidden member and corrects drift without changing the chose
   expect(playback.state.get().rate).toBe(2);
 });
 
+it("starts the clock from where its media have played to on a busy page", async () => {
+  const [a, b] = start(pane("a"), pane("b"));
+  // Media play from play(), but a busy page settles its promise, and runs
+  // the frame that starts the clock, only later.
+  const settle: (() => void)[] = [];
+  for (const video of [a, b])
+    video.play = () => {
+      video.paused = false;
+      video.dispatchEvent(new Event("play"));
+      return new Promise<void>((resolve) => settle.push(resolve));
+    };
+  await frames(0, 0.2);
+  expect(playing(a, b)).toEqual([true, true]);
+  settle.forEach((resolve) => resolve());
+  await frames(0.1, 0);
+  expect(playing(a, b)).toEqual([true, true]);
+  expect(playback.state.get().time).toBeCloseTo(0.3);
+  await frames(0.5);
+  expect(playing(a, b)).toEqual([true, true]);
+  expect(playback.state.get().time).toBeCloseTo(0.8);
+  expect(a.currentTime).toBeCloseTo(0.8);
+  expect(b.currentTime).toBeCloseTo(0.8);
+});
+
 it("holds shorter media until the common end then loops through one seek barrier", async () => {
   const [a, b] = start(pane("a"), pane("b"));
   a.duration = 1;
