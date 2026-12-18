@@ -98,7 +98,7 @@ def _source_errors(root: Path) -> tuple[list[Path], list[str]]:
     pages = sorted(content.rglob("*.md")) if content.is_dir() else []
     errors: list[str] = []
     for source in [*linked, *pages]:
-        name = source.relative_to(root)
+        name = source.relative_to(root).as_posix()
         targets, snippets = _markdown_blocks(source.read_text(encoding="utf-8"))
         if source in linked:
             for target in dict.fromkeys(targets):
@@ -130,7 +130,7 @@ def _site_errors(site: Path) -> tuple[int, list[str], set[str]]:
             return
         parts = urlsplit(url)
         path = unquote(parts.path)
-        name = source.relative_to(site)
+        name = source.relative_to(site).as_posix()
         if path.startswith("/"):
             errors.append(f"{name}: root-relative link {url}")
             return
@@ -154,7 +154,7 @@ def _site_errors(site: Path) -> tuple[int, list[str], set[str]]:
                 url = html.unescape(url)
                 if url.startswith("#"):
                     if len(url) > 1 and unquote(url[1:]) not in ids[page]:
-                        errors.append(f"{page.relative_to(site)}: no anchor {url}")
+                        errors.append(f"{page.relative_to(site).as_posix()}: no anchor {url}")
                 elif url:
                     check(page, url, base)
     markdown = sorted({*site.rglob("*.md"), *site.glob("*.txt")})
@@ -197,13 +197,15 @@ def main() -> int:
         try:
             compile(example.read_text(encoding="utf-8"), str(example), "exec")
         except SyntaxError as error:
-            errors.append(f"{example.relative_to(ROOT)}: {error}")
+            errors.append(f"{example.relative_to(ROOT).as_posix()}: {error}")
     checked, external = 0, set()
     if SITE.is_dir():
         checked, site_errors, external = _site_errors(SITE)
         errors += site_errors
     else:
-        errors.append(f"no built site at {SITE.relative_to(ROOT)}; run python docs/build.py")
+        errors.append(
+            f"no built site at {SITE.relative_to(ROOT).as_posix()}; run python docs/build.py"
+        )
     if args.external:
         errors += _external_errors(external)
 
