@@ -10,7 +10,16 @@ import numpy as np
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import CLIP, MARK, READY, box, open_leika, wait_for_scheme, wait_until
+from .utils import (
+    CLIP,
+    MARK,
+    READY,
+    box,
+    open_leika,
+    settle_animations,
+    wait_for_scheme,
+    wait_until,
+)
 
 TRIGGER = "[data-leika-settings-trigger]"
 PANE = "[data-leika-settings-pane]"
@@ -60,13 +69,7 @@ def test_settings_open_in_a_popout_off_the_gear_that_goes_with_the_connection(
     checkbox = leika_page.get_by_role("checkbox", name="Enabled", exact=True)
     expect(checkbox).to_be_visible()
     # Let the folder's opening animation finish before taking the baseline.
-    leika_page.locator('[data-leika-section] [data-slot="accordion-content"]').evaluate(
-        """async element => {
-            await new Promise(requestAnimationFrame);
-            await new Promise(requestAnimationFrame);
-            await Promise.all(element.getAnimations().map(a => a.finished.catch(() => {})));
-        }"""
-    )
+    settle_animations(leika_page.locator('[data-leika-section] [data-slot="accordion-content"]'))
     panel = leika_page.get_by_test_id("control-panel")
     before_panel, before_checkbox = box(panel), box(checkbox)
     assert leika_page.locator(PANE).count() == 0

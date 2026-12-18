@@ -25,6 +25,7 @@ from .utils import (
     find_gui_row,
     open_leika,
     peek_docked_panel,
+    settle_animations,
     shortcut,
     wait_until,
 )
@@ -853,9 +854,9 @@ def test_a_header_popout_grows_from_its_trigger(leika_server, page):
         trigger.click()
         popout = page.locator(popout_selector)
         expect(popout).to_be_visible()
+        settle_animations(popout)
         x, y = popout.evaluate(
-            """async popout => {
-                await Promise.all(popout.getAnimations().map((a) => a.finished));
+            """popout => {
                 const [x, y] = getComputedStyle(popout).transformOrigin.split(" ");
                 return [popout.getBoundingClientRect().left + parseFloat(x), parseFloat(y)];
             }"""

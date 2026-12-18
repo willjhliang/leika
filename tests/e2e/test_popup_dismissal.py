@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from .utils import box, find_gui_row
+from .utils import box, find_gui_row, settle_animations
 
 
 @pytest.fixture(params=["same-origin", "cross-origin"])
@@ -117,10 +117,7 @@ def test_nested_dropdown_selection_and_dismissal(searchable, gui, leika_page, sc
     # popup opens, so a press in its first frames closes the menu alone.
     trigger.click()
     expect(menu).to_be_visible()
-    menu.evaluate(
-        "e => new Promise(requestAnimationFrame)"
-        ".then(() => Promise.all(e.getAnimations().map((a) => a.finished)))"
-    )
+    settle_animations(menu)
     if not searchable:
         # The press lands on the select's backdrop, which the select's closing
         # removes, and the parent takes the click as an outside press only if

@@ -23,6 +23,7 @@ from .utils import (
     record_frames,
     recorded_frames,
     set_visibility,
+    settle_animations,
     wait_until,
 )
 
@@ -64,7 +65,7 @@ def test_leikas_mark_shows_the_connection_and_opens_its_details(leika_server, pa
     expect(popover.get_by_text("Connection", exact=True)).to_be_visible()
     expect(mark).to_have_attribute("aria-expanded", "true")
     # Under the mark, from the header's start, once it has zoomed in.
-    popover.evaluate("e => Promise.all(e.getAnimations().map((a) => a.finished))")
+    settle_animations(popover)
     assert box(popover)["x"] == pytest.approx(box(header)["x"], abs=0.5)
     page.keyboard.press("Escape")
     expect(popover).to_be_hidden()

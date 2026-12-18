@@ -181,6 +181,22 @@ def box(locator: Locator) -> dict[str, float]:
     return value
 
 
+def settle_animations(locator: Locator) -> None:
+    """Wait two frames, for animations about to start, then until the element
+    runs none. A canceled animation, whose ``finished`` rejects, ends the wait
+    as a finished one does."""
+    locator.evaluate(
+        """async element => {
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            let running;
+            while ((running = element.getAnimations().filter(a => a.playState === "running")).length) {
+                await Promise.allSettled(running.map(a => a.finished));
+            }
+        }"""
+    )
+
+
 def peek_docked_panel(page: Page, side: str | None = None) -> Locator:
     """Rest the pointer 24px in from one side of the window, by default the
     collapsed docked panel's own, until the panel peeks over the canvas from
