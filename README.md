@@ -8,12 +8,6 @@
   leika
 </h1>
 
-Leika is a lightweight canvas for interactive Python visualizations. A Python
-program lays out pages of panes (NumPy images, Matplotlib and Plotly figures,
-videos and Viser 3D scenes) beside a panel of controls, and every browser that
-connects to it shows them live. Leika displays the visualizations you make; it
-does not replace libraries such as Matplotlib or Plotly.
-
 <picture>
   <source
     media="(prefers-color-scheme: dark)"
@@ -25,62 +19,70 @@ does not replace libraries such as Matplotlib or Plotly.
   />
 </picture>
 
+Leika is a simple tool for building customizable views of your data. Our canvas
+shows figures, images, videos, and 3D scenes in the browser, and works on both
+local and remote systems. Other features include password-protected sharing,
+notifications, and file previews.
+
 ## Quickstart
 
 ```bash
-pip install leika              # Core functionality
-pip install "leika[examples]"  # Example demo dependencies
+pip install leika
 ```
 
 ```python
-import time
-
 import numpy as np
 import leika
 
-with leika.Server(workspace_id="quickstart", label="Leika quickstart") as server:
-    image = server.panes.add_image(
-        np.zeros((360, 640, 3), dtype=np.uint8),
-        pane_id="camera",
-        title="Live image",
-        fit="fill",
-    )
-    gain = server.gui.add_slider("Gain", min=0.0, max=2.0, step=0.01, initial_value=1.0)
+server = leika.Server()
+x, y = np.meshgrid(np.linspace(0, 1, 320), np.linspace(0, 1, 240))
+colors = np.stack([x, y, 1 - x], axis=-1)  # A 240x320 RGB gradient.
+image = server.panes.add_image(colors, title="Gradient")
+gain = server.gui.add_slider("Gain", 1.0, min=0.0, max=2.0, step=0.1)
 
-    phase = 0.0
-    try:
-        while True:
-            x = np.linspace(0.0, 8.0, 640, dtype=np.float32)
-            signal = 127.5 + 127.5 * np.sin(x + phase) * gain.value
-            frame = np.broadcast_to(signal[None, :, None], (360, 640, 3))
-            image.update(np.clip(frame, 0, 255).astype(np.uint8))
-            phase += 0.08
-            time.sleep(1 / 30)
-    except KeyboardInterrupt:
-        pass
+
+@gain.on_update
+def brighten(event):
+    image.update(np.clip(colors * gain.value, 0, 1))
+
+
+server.sleep_forever()
 ```
 
-Run the script and open the URL it prints, `http://localhost:8080` unless that
-port is taken. For a server on another machine, forward the port
-(`ssh -L 8080:localhost:8080 your_server`) and open the same URL.
+Run it, open the URL it prints and drag the slider: the image follows in
+every browser that has the page open. The
+[examples](https://github.com/willjhliang/leika/tree/main/examples) go
+further, including the robot hand above.
 
-Two more [examples](https://github.com/willjhliang/leika/tree/main/examples)
-run the same way. `showcase.py` replays a recorded simulation of a robot hand
-turning a cube, with a 3D scene and camera clips on one timeline, and needs
-`leika[examples]` with Viser 1.1 or newer (`pip install "viser>=1.1"`).
-`custom_playback.py` uses a playback bar to drive content that Python renders.
+## Learn more
 
-## Documentation
+[Pages and panes](https://willjhliang.github.io/leika/panes.html) covers what
+each pane shows, how layouts and playback work, and how content changes.
+[Controls](https://willjhliang.github.io/leika/gallery.html) shows every
+control, and [Remote access](https://willjhliang.github.io/leika/remote-access.html)
+explains how to reach a server on another machine. The
+[API reference](https://willjhliang.github.io/leika/api/index.html) documents
+every call, and the [changelog](https://willjhliang.github.io/leika/changelog.html)
+lists each release's changes with migration notes. To work on Leika itself,
+read [Architecture](https://willjhliang.github.io/leika/architecture.html) and
+[Development](https://willjhliang.github.io/leika/development.html).
 
-- [Pages and panes](https://willjhliang.github.io/leika/panes.html),
-  [Controls](https://willjhliang.github.io/leika/gallery.html) and
-  [Remote access](https://willjhliang.github.io/leika/remote-access.html)
-  guides, and the [API reference](https://willjhliang.github.io/leika/api/index.html).
-- [Architecture](https://willjhliang.github.io/leika/architecture.html) and
-  [Development](https://willjhliang.github.io/leika/development.html), for
-  contributors.
-- [Changelog](https://github.com/willjhliang/leika/blob/main/CHANGELOG.md),
-  with migration notes.
+## For agents
+
+Leika comes with a skill that teaches coding agents to build viewers with it.
+Add it to Claude Code, Codex, Cursor and most other agents with:
+
+```bash
+npx skills add willjhliang/leika
+```
+
+Or save [SKILL.md](https://github.com/willjhliang/leika/blob/main/skills/leika/SKILL.md)
+as leika/SKILL.md in your agent's skills folder. Every page of the
+documentation is also plain Markdown at the same URL ending in .md.
+[llms.txt](https://willjhliang.github.io/leika/llms.txt) lists every page
+with a one-line summary, and
+[llms-full.txt](https://willjhliang.github.io/leika/llms-full.txt) holds the
+whole documentation in one file.
 
 ## Acknowledgments
 
