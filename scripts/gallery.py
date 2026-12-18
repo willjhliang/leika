@@ -68,7 +68,6 @@ GROUPS = {
             'gui.add_number("Frequency", initial_value=1.2, min=0.2, max=3.0, step=0.05)',
         ),
         Entry("Vector", 'gui.add_vector("Offset", initial_value=(0.0, 0.0), step=0.05)'),
-        Entry("3D vector", 'gui.add_vector("Position", initial_value=(0.0, 0.0, 0.0), step=0.05)'),
         Entry("Text", 'gui.add_text("Title", "Phase sweep")'),
         Entry(
             "Multiline text",
@@ -81,29 +80,16 @@ GROUPS = {
         Entry("List", 'gui.add_list("Watch for", ("phase drift", "edge ringing"))'),
         Entry(
             "Checklist",
-            'gui.add_list("To do", (("Sweep gain", True), "Log results", "Export frames"), mark="check")',
-        ),
-        Entry(
-            "Frozen checklist",
             'gui.add_list("Checks", (("Lint", True), ("Types", True), "Browser"), mark="check", frozen=True)',
         ),
         Entry(
             "Radio list",
-            'gui.add_list("Density", ("Default", ("Comfortable", True), "Compact"), mark="radio")',
-        ),
-        Entry(
-            "Frozen radio list",
             'gui.add_list("Density", ("Default", ("Comfortable", True), "Compact"), mark="radio", frozen=True)',
         ),
         Entry("Checkbox", 'gui.add_checkbox("Animate", initial_value=True)'),
         Entry("Dropdown", 'gui.add_dropdown("Mode", options=("Fast", "Accurate", "Debug"))'),
-        Entry(
-            "Searchable dropdown",
-            'gui.add_dropdown("Theme", options=("plotly", "plotly_dark", "ggplot2", "seaborn"), searchable=True)',
-        ),
         Entry("Toggle group", 'gui.add_toggle(("Ocean", "Magma", "Viridis"), label="Palette")'),
         Entry("Color", 'gui.add_color("Plot line", initial_value=(196, 196, 196))'),
-        Entry("Color with alpha", 'gui.add_color("Tint", initial_value=(20, 90, 210, 45))'),
         Entry("Progress bar", "gui.add_progress_bar(60.0)"),
         Entry("Divider", "gui.add_divider()"),
         Entry("Button", 'gui.add_button("Run")'),
