@@ -22,7 +22,7 @@ def test_empty_slots_release_players_and_keep_layout_on_replay(
     leika_server, leika_page, page_errors
 ):
     page, server = leika_page, leika_server
-    server.gui.add_video_controls(sync_group="episode")
+    server.gui.add_playback(sync_group="episode")
     grid = server.panes.add_grid(columns=2)
     panes = [grid.add_pane(pane_id=f"slot-{i}", title=f"Camera {i}") for i in range(4)]
     expect(page.locator("[data-viewport-pane]")).to_have_count(4)

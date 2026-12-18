@@ -79,7 +79,6 @@ from ._messages import (
     GuiUpdateMessage,
     GuiUploadButtonProps,
     GuiVectorProps,
-    GuiVideoControlsProps,
     Message,
     NotificationProps,
     PlaybackAction,
@@ -1753,61 +1752,132 @@ class GuiDividerHandle(_GuiHandle[None], GuiDividerProps):
     """Handle for a divider."""
 
 
-@dataclasses.dataclass(frozen=True)
-class PlaybackState:
-    """Immutable snapshot of a Python-controlled timeline, with times in seconds."""
-
-    time: float
-    duration: float
-    playing: bool
-    speed: float
-    loop: bool
-    fps: float | None
-    buffering: bool
+_CLOCK_FIELDS = ("time", "duration", "playing", "speed", "loop", "fps", "buffering")
+"""The props of Python's clock, which a video group's bar keeps at their defaults."""
 
 
 @dataclasses.dataclass(frozen=True)
 class PlaybackEvent:
-    """One accepted browser command and its resulting state, before user code runs."""
+    """A browser's playback state: after a command it sent to Python's clock,
+    or as it presents a video group's timeline."""
 
     client: ClientHandle
     client_id: ClientId
     target: GuiPlaybackHandle
-    action: PlaybackAction
-    value: float | None
-    """Requested seek time, step direction (-1/+1), or speed; otherwise None."""
-    state: PlaybackState
+    time: float
+    """Time in seconds: Python's clock after the command, or the media time of
+    the frame the group's leading video presented."""
+    duration: float
+    """Length in seconds; a group's is 0 until its videos' metadata loads."""
+    playing: bool
+    """Whether playback is meant to run; a group's stays true while it buffers."""
+    speed: float
+    loop: bool
+    changed: bool
+    """Whether the timeline changed, rather than playback presenting its next
+    frame. Always true after a command. A group's report is changed when it is
+    a browser's first after it connects or its page becomes visible, follows a
+    play, pause, speed, loop or duration change, or is the frame presented
+    after a seek or new source."""
 
 
 class GuiPlaybackHandle(_GuiHandle[None], GuiPlaybackProps):
-    """Playback controls for a clock that Python owns.
+    """A playback bar, for a video group or for a clock that Python owns.
 
-    Assign ``time``, ``playing``, ``speed``, ``loop``, ``duration``, ``fps`` or
-    ``buffering``, or ``update(...)`` several, without invoking callbacks.
-    Nothing runs in the background: call :meth:`advance` from your render loop
-    or publish the time yourself.
+    A group's bar (``sync_group`` set) drives the group's clock in each
+    browser independently; Python learns it through :meth:`on_update`.
+    ``sync_group`` can move the bar to another group, but not to or from
+    None.
+
+    Without a group, the bar drives Python's clock. Assign ``time``,
+    ``playing``, ``speed``, ``loop``, ``duration``, ``fps`` or ``buffering``,
+    or ``update(...)`` several, without invoking callbacks. Nothing runs in
+    the background: call :meth:`advance` from your render loop or publish the
+    time yourself. A group's bar keeps these members at their defaults, and
+    assigning one or calling :meth:`advance` raises ``ValueError``.
     """
-
-    @property
-    def state(self) -> PlaybackState:
-        """A consistent snapshot; safe to keep after the next update."""
-        props = self._impl.props
-        names = _field_names(PlaybackState)
-        return PlaybackState(**{name: getattr(props, name) for name in names})
 
     def on_update(
         self, func: Callable[[PlaybackEvent], NoneOrCoroutine]
     ) -> Callable[[PlaybackEvent], NoneOrCoroutine]:
-        """Call ``func`` after a browser command has updated the handle. Read
-        ``event.state`` rather than the handle, which may have advanced since."""
-        return self._add_callback(func)
+        """Call ``func`` with each :class:`PlaybackEvent` a browser causes.
+
+        On Python's clock, ``func`` runs after each browser command the bar
+        accepts, with the state it left; read the event rather than the
+        handle, which may have advanced since. Python's own assignments and
+        :meth:`advance` call nothing.
+
+        On a group's bar, while a callback is registered, every browser
+        showing one of the group's videos reports, whether or not the bar is
+        shown or enabled: each frame its leading (first visible) video
+        presents, at most ``fps`` times a second when all videos share one
+        ``fps``; each play, pause, seek, speed, loop or duration change; and
+        once when it starts reporting or its page becomes visible.
+        ``round(event.time * fps)`` is the presented frame's index. A shared
+        scene can follow the browser whose last ``event.changed`` report is
+        the latest. One browser's callbacks run in order, each before its next
+        event is handled, so keep them short.
+        """
+        with self._impl.gui_api._lock:
+            self._add_callback(func)
+            if self.sync_group is not None:
+                self._update({"_timeline": True})
+        return func
 
     def remove_update_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove one update callback, or ``"all"`` of them."""
-        self._remove_callback(callback)
+        """Remove one update callback, or ``"all"`` of them; a group's browsers
+        stop reporting once none remain."""
+        with self._impl.gui_api._lock:
+            self._remove_callback(callback)
+            if self.sync_group is not None and not self._impl.callbacks and not self._impl.removed:
+                self._update({"_timeline": False})
+
+    def advance(self, seconds: float) -> float:
+        """Advance Python's clock by elapsed wall time × speed, respecting
+        pause, buffering and loop, and return the new time. A non-looping
+        timeline stops at its end; a looping one wraps. Callbacks are not
+        called.
+        """
+        if _finite_number(seconds, "seconds") < 0:
+            raise ValueError("seconds must be nonnegative")
+        with self._impl.gui_api._lock:
+            self._check_clock(("advance()",))
+            props = self._impl.props
+            if not props.playing or props.buffering or props.disabled or props.duration == 0:
+                return props.time
+            target = props.time + seconds * props.speed
+            if target < props.duration:
+                self.time = target
+            elif props.loop:
+                self.time = target % props.duration
+            else:
+                self.update(time=props.duration, playing=False)
+            return self.time
+
+    def _check_clock(self, members: Sequence[str]) -> None:
+        """Refuse Python's clock members on a video group's bar."""
+        if members and self._impl.props.sync_group is not None:
+            raise ValueError(
+                f"{members[0]} is for Python's clock: a video group's clock belongs to "
+                "each browser; read it from on_update events."
+            )
+
+    @override
+    def _prepare(self, changes: dict[str, Any]) -> _Change | None:
+        self._check_live()
+        self._check_clock([name for name in _CLOCK_FIELDS if name in changes])
+        return super()._prepare(changes)
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
+        if (props.sync_group is None) != (self._impl.props.sync_group is None):
+            raise ValueError(
+                "sync_group can move a bar from one video group to another, but not "
+                "to or from None, which is Python's clock."
+            )
+        if props.sync_group is not None:
+            validate_layout_id(props.sync_group, "sync_group")
+            return props, value
         duration = _finite_number(props.duration, "duration")
         if not 0 <= _finite_number(props.time, "time") <= duration:
             raise ValueError("playback requires 0 <= time <= duration")
@@ -1824,41 +1894,35 @@ class GuiPlaybackHandle(_GuiHandle[None], GuiPlaybackProps):
 
     @override
     def _accepts_input(self) -> bool:
-        return super()._accepts_input() and self.duration > 0
+        # Each message type has its own rules; see _receive.
+        return not self._impl.removed
 
     @override
     def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
+        props = self._impl.props
+        if isinstance(message, _messages.GuiPlaybackTimelineMessage):
+            # A group's browsers report whether or not the bar is shown or enabled.
+            if props.sync_group is None or not self._impl.callbacks:
+                return None
+            if message.time < 0 or message.duration < 0 or message.speed <= 0:
+                return None
+            report = (message.time, message.duration, message.playing, message.speed, message.loop)
+            event = PlaybackEvent(client, client_id, self, *report, message.changed)
+            return tuple(self._impl.callbacks), event
+        if props.sync_group is not None or not super()._accepts_input() or props.duration <= 0:
+            return None
         try:
             self._command(message.action, message.value)
         except (TypeError, ValueError, OverflowError):
             return None
-        value = message.value if message.action in ("seek", "step", "speed") else None
-        event = PlaybackEvent(client, client_id, self, message.action, value, self.state)
+        props = self._impl.props
+        state = (props.time, props.duration, props.playing, props.speed, props.loop)
+        event = PlaybackEvent(client, client_id, self, *state, changed=True)
         return tuple(self._impl.callbacks), event
-
-    def advance(self, seconds: float) -> PlaybackState:
-        """Advance by elapsed wall time × speed, respecting pause, buffering and
-        loop, and return the resulting state. A non-looping timeline stops at
-        its end; a looping one wraps. Callbacks are not called.
-        """
-        if _finite_number(seconds, "seconds") < 0:
-            raise ValueError("seconds must be nonnegative")
-        with self._impl.gui_api._lock:
-            state = self.state
-            if not state.playing or state.buffering or self.disabled or state.duration == 0:
-                return state
-            target = state.time + seconds * state.speed
-            if target < state.duration:
-                self.time = target
-            elif state.loop:
-                self.time = target % state.duration
-            else:
-                self.update(time=state.duration, playing=False)
-            return self.state
 
     def _command(self, action: PlaybackAction, value: float) -> None:
         """Apply a validated intent against current state, never a stale browser copy."""
-        state = self.state
+        state = self._impl.props
         if action == "play":
             self.update(playing=True, time=0.0 if state.time >= state.duration else state.time)
         elif action == "pause":
@@ -1877,77 +1941,6 @@ class GuiPlaybackHandle(_GuiHandle[None], GuiPlaybackProps):
             self.speed = value
         else:
             self.loop = not state.loop
-
-
-@dataclasses.dataclass(frozen=True)
-class VideoTimelineEvent:
-    """One browser's timeline for a video group, as that browser presents it."""
-
-    client: ClientHandle
-    client_id: ClientId
-    target: GuiVideoControlsHandle
-    time: float
-    """Media time in seconds of the frame the group's leading video presented."""
-    duration: float
-    """Group duration in seconds; 0 until the videos' metadata loads."""
-    playing: bool
-    """Whether playback is meant to run; still true while it buffers."""
-    rate: float
-    loop: bool
-    changed: bool
-    """Whether this browser's timeline changed, as in its first report after it
-    connects or its page becomes visible, a play, pause, rate, loop or duration
-    change, or the frame presented after a seek or new source. False for a
-    frame that playback presented on its own."""
-
-
-class GuiVideoControlsHandle(_GuiHandle[None], GuiVideoControlsProps):
-    """Controls for a video group whose playback belongs to each browser."""
-
-    @override
-    def _validate(self, props: Any, value: None) -> tuple[Any, None]:
-        validate_layout_id(props.sync_group, "sync_group")
-        return props, value
-
-    @override
-    def _accepts_input(self) -> bool:
-        # Browsers report a timeline whether or not the controls are shown.
-        return not self._impl.removed and bool(self._impl.callbacks)
-
-    @override
-    def _receive(self, message: Any, client: ClientHandle, client_id: ClientId) -> _Reaction:
-        if message.time < 0 or message.duration < 0 or message.rate <= 0:
-            return None
-        fields = (message.time, message.duration, message.playing, message.rate, message.loop)
-        event = VideoTimelineEvent(client, client_id, self, *fields, message.changed)
-        return tuple(self._impl.callbacks), event
-
-    def on_timeline(
-        self, func: Callable[[VideoTimelineEvent], NoneOrCoroutine]
-    ) -> Callable[[VideoTimelineEvent], NoneOrCoroutine]:
-        """Call ``func`` with each browser's timeline for this group.
-
-        While a callback is registered, every browser showing one of the
-        group's videos reports, visible controls or not: each frame its leading
-        (first visible) video presents, at most ``fps`` times a second when all
-        videos share one ``fps``; each play, pause, seek, rate, loop or
-        duration change; and once when it starts reporting or its page becomes
-        visible. ``round(event.time * fps)`` is the presented frame's index.
-        A shared scene can follow the browser whose last ``event.changed``
-        report is the latest. One browser's callbacks run in order, each
-        before its next event is handled, so keep them short.
-        """
-        self._add_callback(func)
-        self._update({"_timeline": True})
-        return func
-
-    def remove_timeline_callback(self, callback: Literal["all"] | Callable = "all") -> None:
-        """Remove one timeline callback, or ``"all"`` of them; browsers stop
-        reporting once none remain."""
-        with self._impl.gui_api._lock:
-            self._remove_callback(callback)
-            if not self._impl.callbacks and not self._impl.removed:
-                self._update({"_timeline": False})
 
 
 class GuiPlotlyHandle(_GuiHandle[None], GuiPlotlyProps):

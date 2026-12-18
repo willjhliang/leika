@@ -1,7 +1,7 @@
 import type { Store } from "../store";
 import type { GuiState } from "../ControlPanel/GuiState";
 import type { ViewportState } from "./ViewportState";
-import type { GuiVideoTimelineMessage } from "../WebsocketMessages";
+import type { GuiPlaybackTimelineMessage } from "../WebsocketMessages";
 import {
   frameAt,
   groupPlaybackKey,
@@ -9,7 +9,7 @@ import {
   type VideoPlaybackRegistry,
 } from "./videoPlayback";
 
-export type VideoTimeline = Omit<GuiVideoTimelineMessage, "type" | "uuid">;
+export type VideoTimeline = Omit<GuiPlaybackTimelineMessage, "type" | "uuid">;
 
 /** Report one group's timeline as this browser presents it: each frame its
  * leading video presents (at most `fps` a second, except the frame after a
@@ -42,7 +42,7 @@ export function reportVideoTimeline(
     const position =
       paused || presented === null ? video.currentTime : presented;
     const time = fps ? frameAt(position, fps) / fps : position;
-    send({ time, duration, playing: !paused, rate, loop, changed });
+    send({ time, duration, playing: !paused, speed: rate, loop, changed });
   };
   const onFrame = (now: number, frame: VideoFrameCallbackMetadata) => {
     request = video!.requestVideoFrameCallback(onFrame);
@@ -100,7 +100,7 @@ export function reportVideoTimelines(
   gui: Store<GuiState>,
   viewport: Store<ViewportState>,
   registry: VideoPlaybackRegistry,
-  send: (message: GuiVideoTimelineMessage) => void,
+  send: (message: GuiPlaybackTimelineMessage) => void,
 ): () => void {
   const reporters = new Map<string, { key: string; stop: () => void }>();
   /** Report the groups `pageId` shows; null stops every report. */
@@ -122,7 +122,7 @@ export function reportVideoTimelines(
       if (reporters.has(uuid)) continue;
       const release = registry.retain(key);
       const stop = reportVideoTimeline(registry.get(key), (timeline) =>
-        send({ type: "GuiVideoTimelineMessage", uuid, ...timeline }),
+        send({ type: "GuiPlaybackTimelineMessage", uuid, ...timeline }),
       );
       reporters.set(uuid, {
         key,

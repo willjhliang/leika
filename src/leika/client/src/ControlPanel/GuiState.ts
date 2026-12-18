@@ -46,7 +46,8 @@ export interface GuiState {
   };
   /** Registered command palette actions of every page, keyed by UUID. */
   commands: { [uuid: string]: RegisterCommandMessage };
-  /** Video controls whose timeline Python asked for: UUID to sync group. */
+  /** Group playback bars whose timeline Python asked for: UUID to sync
+   * group. */
   videoTimelines: { [uuid: string]: string };
   /** Whether the connection's GUI has all arrived, which it has once the
    * connection's replay is complete. While "streaming", a page may have controls still
@@ -288,8 +289,8 @@ export function createGuiState() {
 
     for (const [uuid, next] of configUpdates) {
       const group =
-        next?.type === "GuiVideoControlsMessage" && next.props._timeline
-          ? next.props.sync_group
+        next?.type === "GuiPlaybackMessage" && next.props._timeline
+          ? (next.props.sync_group ?? undefined)
           : undefined;
       if ((draft.videoTimelines ?? state.videoTimelines)[uuid] === group)
         continue;

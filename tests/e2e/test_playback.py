@@ -60,7 +60,7 @@ def test_custom_playback_commands_shared_state_and_reconnect(leika_server, page,
         expect(page.get_by_role("group", name="Playback", exact=True)).to_have_count(0)
     finally:
         peer.close()
-    assert [e.state.time for e in events[:5]] == [0.1, 0.2, 0.3, 0.4, 0.5]
+    assert [e.time for e in events[:5]] == [0.1, 0.2, 0.3, 0.4, 0.5]
 
 
 def test_playback_reconnect_after_replacing_duration(leika_server, page):

@@ -5,6 +5,17 @@ versioning.
 
 ## Unreleased
 
+- Playback (breaking): `add_playback(sync_group=...)` replaces
+  `add_video_controls()`, so one method, `GuiPlaybackHandle` and
+  `PlaybackEvent` serve both a video group's bar and Python's clock. Pass
+  exactly one of `sync_group` and `duration`. A group's timeline reaches
+  `on_update()` and `remove_update_callback()` in place of `on_timeline()`
+  and `remove_timeline_callback()`, and a group's bar can be `disabled`.
+  `PlaybackEvent` carries the timeline's `time`, `duration`, `playing`,
+  `speed`, `loop` and `changed` directly; its `action`, `value` and `state`
+  are removed, and the group event's `rate` is now `speed`. `advance()`
+  returns the new time. Removed: `GuiVideoControlsHandle`,
+  `VideoTimelineEvent`, `PlaybackState` and `GuiPlaybackHandle.state`.
 - Startup: the browser opens its connection before its first render, so a
   page over a remote link is ready about one round trip sooner, and
   `import leika` no longer loads Pillow until a JPEG is first encoded.

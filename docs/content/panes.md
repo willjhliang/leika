@@ -149,11 +149,12 @@ different one starts a new player.
 ### Shared playback
 
 Videos that share a `sync_group` on the shown page play on one timeline in each
-browser, driven by [`add_video_controls()`](leika.GuiApi.add_video_controls) in the panel rather
-than a bar of their own:
+browser, driven by a playback bar in the panel,
+[`add_playback(sync_group=...)`](leika.GuiApi.add_playback), rather than a bar
+of their own:
 
 ```python
-server.gui.add_video_controls(sync_group="episode")
+server.gui.add_playback(sync_group="episode")
 grid = server.panes.add_grid(columns=2)
 for index in range(4):
     grid.add_video(Path(f"camera-{index}.mp4"), sync_group="episode", fps=30)
@@ -173,20 +174,20 @@ simultaneously. Set `sync_group=None` on empty placeholders so they do not
 affect the duration, and publish source, loading and membership changes
 together inside `server.atomic()`.
 
-A timeline callback reports the frame each browser shows, for example to pose
-a 3D scene beside the cameras. It reports while its controls are hidden, so a
-group whose bar is on a pane can register one on hidden controls
+The bar's `on_update` reports the frame each browser shows, for example to
+pose a 3D scene beside the cameras. It reports while the bar is hidden or
+disabled, so a group whose bar is on a pane can register one on a hidden bar
 (`visible=False`). A playing 30 fps group sends about 30 events of
 120 bytes a second, and a paused one none. A scene shared by every browser
 should follow the one that changed its timeline most recently:
 
 ```python
-controls = server.gui.add_video_controls(sync_group="episode")
+bar = server.gui.add_playback(sync_group="episode")
 following: int | None = None
 
 
-@controls.on_timeline
-def follow(event: leika.VideoTimelineEvent) -> None:
+@bar.on_update
+def follow(event: leika.PlaybackEvent) -> None:
     global following
     if event.changed:
         following = event.client_id
@@ -206,9 +207,12 @@ playback = server.gui.add_playback(duration=10, fps=30)
 
 @playback.on_update
 async def changed(event: leika.PlaybackEvent):
-    print(event.action, event.state.time)
+    print(event.time, event.playing)
 ```
 
-`on_update` runs after each browser command, never for your own assignments,
-so publishing progress cannot loop back. Seeks clamp to the duration, steps
-pause, and play at the end restarts from zero.
+`on_update` runs after each browser command, with the state it left, never for
+your own assignments or `advance()`, so publishing progress cannot loop back.
+Seeks clamp to the duration, steps pause, and play at the end restarts from
+zero. On a group's bar, `time`, `duration`, `playing`, `speed`, `loop`, `fps`
+and `buffering` stay at their defaults: assigning any of them, or calling
+`advance()`, raises `ValueError`.

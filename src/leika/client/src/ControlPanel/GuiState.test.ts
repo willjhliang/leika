@@ -4,6 +4,7 @@ import type {
   GuiCheckboxMessage,
   GuiFolderMessage,
   GuiImageMessage,
+  GuiPlaybackMessage,
   GuiProgressBarMessage,
   RegisterCommandMessage,
 } from "../WebsocketMessages";
@@ -299,6 +300,48 @@ describe("createGuiState", () => {
     expect(gui.store.get().commands.save.props.label).toBe("Save all");
     gui.actions.applyMessages([{ type: "RemoveCommandMessage", uuid: "save" }]);
     expect(gui.store.get().commands).toEqual({});
+  });
+
+  const playback = (uuid: string, syncGroup: string | null) =>
+    ({
+      type: "GuiPlaybackMessage",
+      uuid,
+      container_uuid: ROOT,
+      props: {
+        order: 0,
+        visible: true,
+        label: null,
+        disabled: false,
+        sync_group: syncGroup,
+        time: 0,
+        duration: 0,
+        playing: false,
+        speed: 1,
+        loop: true,
+        fps: null,
+        buffering: false,
+        _timeline: false,
+      },
+    }) satisfies GuiPlaybackMessage;
+
+  it("reports a group bar's timeline only while Python asks, and never a Python clock's", () => {
+    const gui = session(playback("clock", null), playback("bar", "episode"));
+    const timelines = () => gui.store.get().videoTimelines;
+    expect(timelines()).toEqual({});
+    gui.actions.applyMessages([
+      update("clock", { _timeline: true }),
+      update("bar", { _timeline: true }),
+    ]);
+    expect(timelines()).toEqual({ bar: "episode" });
+    gui.actions.applyMessages([update("bar", { sync_group: "other" })]);
+    expect(timelines()).toEqual({ bar: "other" });
+    gui.actions.applyMessages([update("bar", { _timeline: false })]);
+    expect(timelines()).toEqual({});
+    gui.actions.applyMessages([
+      update("bar", { _timeline: true }),
+      removal("bar"),
+    ]);
+    expect(timelines()).toEqual({});
   });
 
   it("counts form submits so a form's popout can close on each", () => {

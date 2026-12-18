@@ -53,7 +53,14 @@ it("reports once a video leads, then every presented frame up to fps", () => {
   expect(sent).toEqual([]);
   const video = lead();
   expect(sent).toEqual([
-    { time: 0, duration: 2, playing: true, rate: 1, loop: true, changed: true },
+    {
+      time: 0,
+      duration: 2,
+      playing: true,
+      speed: 1,
+      loop: true,
+      changed: true,
+    },
   ]);
   sent.length = 0;
   // A 60 Hz display at rate 2 presents every other 30 fps frame per refresh.
@@ -90,10 +97,10 @@ it("reports state changes with the last presented time, and nothing while hidden
   playback.state.set({ duration: 3 });
   const state = { time: 13 / 30, playing: false, changed: true };
   expect(sent).toEqual([
-    { ...state, duration: 2, rate: 1, loop: true },
-    { ...state, duration: 2, rate: 2, loop: true },
-    { ...state, duration: 2, rate: 2, loop: false },
-    { ...state, duration: 3, rate: 2, loop: false },
+    { ...state, duration: 2, speed: 1, loop: true },
+    { ...state, duration: 2, speed: 2, loop: true },
+    { ...state, duration: 2, speed: 2, loop: false },
+    { ...state, duration: 3, speed: 2, loop: false },
   ]);
   sent.length = 0;
   setHidden(true);
@@ -107,7 +114,7 @@ it("reports state changes with the last presented time, and nothing while hidden
       time: 1,
       duration: 3,
       playing: true,
-      rate: 2,
+      speed: 2,
       loop: false,
       changed: true,
     },

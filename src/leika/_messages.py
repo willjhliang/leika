@@ -614,8 +614,16 @@ PlaybackAction = Literal["play", "pause", "seek", "step", "speed", "loop"]
 
 @dataclasses.dataclass
 class GuiPlaybackProps(GuiLayoutProps):
+    """A playback bar's props: for a video group's clock, which each browser
+    keeps, or for a clock that Python owns, which the fields from ``time`` on
+    describe; a group's bar keeps them at ``add_playback``'s defaults."""
+
     label: str | None
+    """Row label; a labeled bar uses the compact layout."""
     disabled: bool
+    sync_group: str | None
+    """Video group whose clock the bar drives, in each browser independently;
+    None for Python's clock."""
     time: float
     """Current time in seconds, published by the application."""
     duration: float
@@ -627,6 +635,9 @@ class GuiPlaybackProps(GuiLayoutProps):
     """Optional frame rate for frame-sized seeking and stepping."""
     buffering: bool
     """Application is preparing content; controls remain responsive."""
+    _timeline: bool = _default(False)
+    """(Private) Whether browsers report a group's timeline, as they do while
+    the handle has an update callback."""
 
 
 GuiPlaybackMessage = _component_message(GuiPlaybackProps)
@@ -634,27 +645,15 @@ GuiPlaybackMessage = _component_message(GuiPlaybackProps)
 
 @dataclasses.dataclass
 class GuiPlaybackCommandMessage(Message):
+    """Sent client -> server: a viewer's command to Python's clock."""
+
     uuid: str
     action: PlaybackAction
     value: float
 
 
 @dataclasses.dataclass
-class GuiVideoControlsProps(GuiLayoutProps):
-    label: str | None
-    """Row label; labeled controls use the compact layout."""
-    sync_group: str
-    """Playback group driven, in each browser independently."""
-    _timeline: bool = _default(False)
-    """(Private) Whether browsers report their timeline, as they do while the
-    handle has a timeline callback."""
-
-
-GuiVideoControlsMessage = _component_message(GuiVideoControlsProps)
-
-
-@dataclasses.dataclass
-class GuiVideoTimelineMessage(Message):
+class GuiPlaybackTimelineMessage(Message):
     """Sent client -> server: one browser's timeline for a video group."""
 
     uuid: str
@@ -662,7 +661,7 @@ class GuiVideoTimelineMessage(Message):
     """Media time in seconds of the frame the group's leading video presented."""
     duration: float
     playing: bool
-    rate: float
+    speed: float
     loop: bool
     changed: bool
     """Whether the browser's timeline changed, rather than playback presenting

@@ -251,7 +251,11 @@ ADD_ERRORS = [
     (lambda gui: gui.add_playback(duration=1, fps=0), ValueError, "fps"),
     (lambda gui: gui.add_playback(duration=1, speed=float("nan")), ValueError, "speed"),
     (lambda gui: gui.add_playback(duration=True), ValueError, "duration"),
-    (lambda gui: gui.add_video_controls(sync_group=""), ValueError, "empty"),
+    (lambda gui: gui.add_playback(), TypeError, "exactly one of"),
+    (lambda gui: gui.add_playback(sync_group="g", duration=1), TypeError, "exactly one of"),
+    (lambda gui: gui.add_playback(sync_group=""), ValueError, "empty"),
+    (lambda gui: gui.add_playback(sync_group="g", time=1), TypeError, "time= is for Python"),
+    (lambda gui: gui.add_playback(sync_group="g", fps=30), TypeError, "fps= is for Python"),
     # Only documented options: the rest would set private props or internal state.
     (
         lambda gui: gui.add_text(None, "x", editable=False, markdown=True, _source="stale"),
@@ -454,11 +458,14 @@ CHANGE_ERRORS = [
     (_notification, {"auto_close_seconds": MAX_TIMER + 0.001}, ValueError, "within"),
     (lambda gui: gui.add_playback(duration=3, time=2), {"duration": 1}, ValueError, "<= duration"),
     (
-        lambda gui: gui.add_video_controls(sync_group="g"),
+        lambda gui: gui.add_playback(sync_group="g"),
         {"_timeline": True},
         TypeError,
         "settable",
     ),
+    (lambda gui: gui.add_playback(sync_group="g"), {"time": 0}, ValueError, "Python's clock"),
+    (lambda gui: gui.add_playback(sync_group="g"), {"sync_group": None}, ValueError, "None"),
+    (lambda gui: gui.add_playback(duration=1), {"sync_group": "g"}, ValueError, "None"),
     (
         lambda gui: gui.add_upload_button("U"),
         {"value": leika.UploadedFile("b", bytearray())},
@@ -2092,20 +2099,17 @@ def test_dropdown_open_callbacks_follow_input_lifecycle(server: leika.Server) ->
 
 def test_playback_clock_pause_loop_and_buffering(server: leika.Server) -> None:
     bar = server.gui.add_playback(duration=2, fps=20, loop=False)
-    assert bar.advance(1).time == 0
+    assert bar.advance(1) == 0
     bar.update(playing=True, speed=2)
-    assert bar.advance(0.25).time == 0.5
+    assert bar.advance(0.25) == 0.5
     bar.buffering = True
-    assert bar.advance(10).time == 0.5
+    assert bar.advance(10) == 0.5
     bar.buffering = False
-    final = bar.advance(2)
-    assert final.time == 2 and not final.playing
+    assert bar.advance(2) == 2 and not bar.playing
     bar.update(playing=True, loop=True)
-    assert bar.advance(2.25).time == 0.5
+    assert bar.advance(2.25) == 0.5
     bar.disabled = True
-    assert bar.advance(1).time == 0.5
-    with pytest.raises(FrozenInstanceError):
-        final.time = 0  # type: ignore[misc]
+    assert bar.advance(1) == 0.5
     with pytest.raises(ValueError):
         bar.advance(-1)
 
@@ -2127,14 +2131,21 @@ def test_playback_commands_preserve_steps_and_snapshot_events(
     command("speed", 2)
     command("loop")
     command("seek", 1.026)
-    assert [e.state.time for e in events[1:6]] == [0.05, 0.1, 0.15, 0.2, 0.25]
-    assert all(not e.state.playing and e.value == 1 for e in events[1:6])
+    assert [e.time for e in events[1:6]] == [0.05, 0.1, 0.15, 0.2, 0.25]
+    assert all(not e.playing and e.changed for e in events[1:6])
     assert (bar.time, bar.speed, bar.loop) == (1.05, 2, False)
-    assert events[0].state.playing and events[0].state.time == 0 and events[0].value is None
-    assert events[-1].value == 1.026  # Retain intent before frame quantization.
+    assert events[0].playing and events[0].time == 0 and events[0].duration == 2
+    last = events[-1]
+    assert (last.client_id, last.target, last.time) == (1, bar, 1.05)
+    assert (last.speed, last.loop) == (2, False)
+    with pytest.raises(FrozenInstanceError):
+        last.time = 0  # type: ignore[misc]
     bar.time = 0.7
     bar.advance(1)
     assert len(events) == 9  # Publishing progress never feeds back as user input.
+    # A video group's report names no Python clock.
+    _send(server, _messages.GuiPlaybackTimelineMessage(bar.id, 0.5, 2, True, 1, False, True))
+    assert len(events) == 9 and bar.time == 0.7
     bar.update(time=2, playing=False)
     command("play")  # Restarts at the end.
     assert (bar.time, bar.playing) == (0, True)
@@ -2149,6 +2160,7 @@ def test_playback_commands_preserve_steps_and_snapshot_events(
     command("play")
     assert len(events) == 11
     bar.on_update(events.append)
+    assert not bar._timeline  # Only a video group's browsers report.
     bar.remove()
     command("seek", 1)
     assert len(events) == 11
@@ -2177,45 +2189,54 @@ def test_playback_publishes_one_complete_state(
         bar.time = 0.25
 
 
-def test_video_timeline_reports_only_while_a_callback_is_registered(
+def test_group_playback_reports_only_while_a_callback_is_registered(
     server: leika.Server, browser: list[Any]
 ) -> None:
-    controls = server.gui.add_video_controls(sync_group="episode", visible=False)
-    events: list[leika.VideoTimelineEvent] = []
+    bar = server.gui.add_playback(sync_group="episode", visible=False, disabled=True)
+    events: list[leika.PlaybackEvent] = []
 
-    def timeline(time: float, duration: float = 2.0, rate: float = 1.0) -> None:
-        message = _messages.GuiVideoTimelineMessage(
-            controls.id, time, duration, True, rate, False, time == 0.5
+    def report(time: float, duration: float = 2.0, speed: float = 1.0) -> None:
+        message = _messages.GuiPlaybackTimelineMessage(
+            bar.id, time, duration, True, speed, False, time == 0.5
         )
         _send(server, message, client=3)
 
-    assert not controls._timeline
-    timeline(0.5)
-    assert controls.on_timeline(events.append) == events.append and controls._timeline
+    assert not bar._timeline
+    report(0.5)
+    assert bar.on_update(events.append) == events.append and bar._timeline
     assert any(
-        isinstance(m, _messages.GuiUpdateMessage)
-        and m.uuid == controls.id
-        and m.updates["_timeline"]
+        isinstance(m, _messages.GuiUpdateMessage) and m.uuid == bar.id and m.updates["_timeline"]
         for m in _queued(server)
     )
-    timeline(0.5)
+    # Reports arrive whether or not the bar is shown or enabled.
+    report(0.5)
     # The decoder has already refused non-finite numbers.
     for invalid in ((-1, 2, 1), (0.5, -1, 1), (0.5, 2, 0)):
-        timeline(*invalid)
+        report(*invalid)
+    # A command names Python's clock, which a group's bar does not drive.
+    bar.update(visible=True, disabled=False)
+    _send(server, _messages.GuiPlaybackCommandMessage(bar.id, "play", 0))
     [event] = events
-    assert (event.client_id, event.target, event.time, event.duration) == (3, controls, 0.5, 2.0)
-    assert event.playing and event.rate == 1 and not event.loop and event.changed
+    assert (event.client_id, event.target, event.time, event.duration) == (3, bar, 0.5, 2.0)
+    assert event.playing and event.speed == 1 and not event.loop and event.changed
     with pytest.raises(FrozenInstanceError):
         event.time = 0  # type: ignore[misc]
-    controls.remove_timeline_callback(events.append)
-    assert not controls._timeline
-    timeline(1.0)
-    controls.on_timeline(events.append)
-    controls.remove()
-    timeline(1.0)
+    # Python's clock members keep their defaults.
+    assert (bar.time, bar.duration, bar.playing, bar.speed, bar.fps) == (0, 0, False, 1, None)
+    with pytest.raises(ValueError, match="Python's clock"):
+        bar.playing = True
+    with pytest.raises(ValueError, match="Python's clock"):
+        bar.advance(1)
+    bar.sync_group = "other"
+    bar.remove_update_callback(events.append)
+    assert not bar._timeline
+    report(1.0)
+    bar.on_update(events.append)
+    bar.remove()
+    report(1.0)
     assert len(events) == 1
     with pytest.raises(RuntimeError):
-        controls.on_timeline(events.append)
+        bar.on_update(events.append)
 
 
 def test_layout_ids_follow_the_browsers_rules() -> None:

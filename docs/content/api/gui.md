@@ -24,12 +24,6 @@ embedded Viser scene, and consume that click.
 
 ::: leika.GuiContainer
 
-::: leika.GuiVideoControlsHandle
-
-::: leika.VideoTimelineEvent
-
 ::: leika.GuiPlaybackHandle inherited
-
-::: leika.PlaybackState
 
 ::: leika.PlaybackEvent

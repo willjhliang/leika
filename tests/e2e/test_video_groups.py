@@ -33,7 +33,7 @@ def seek_to_frame_5(page, seek) -> None:
 
 
 def setup_group(server):
-    controls = server.gui.add_video_controls(sync_group="episode")
+    controls = server.gui.add_playback(sync_group="episode")
     grid = server.panes.add_grid(columns=2)
     panes = [
         grid.add_video(CLIP, title=f"Camera {i}", sync_group="episode", fps=10) for i in range(4)
@@ -89,9 +89,9 @@ def test_shared_dock_controls_seek_step_and_rate(leika_page, leika_server):
 
 
 def test_a_member_pane_carries_its_groups_bar(leika_page, leika_server):
-    controls = leika_server.gui.add_video_controls(sync_group="episode", visible=False)
+    controls = leika_server.gui.add_playback(sync_group="episode", visible=False, disabled=True)
     events = []
-    controls.on_timeline(events.append)
+    controls.on_update(events.append)
     grid = leika_server.panes.add_grid(columns=2)
     first = grid.add_video(CLIP, title="Camera 0", sync_group="episode", fps=10, controls=True)
     grid.add_video(CLIP, title="Camera 1", sync_group="episode", fps=10)
@@ -109,7 +109,7 @@ def test_a_member_pane_carries_its_groups_bar(leika_page, leika_server):
     seek_to_frame_5(page, bar.get_by_role("slider"))
     bar.get_by_role("button", name="Next frame Camera 0", exact=True).click()
     page.wait_for_function(at_frame(6))
-    # The hidden panel controls still report the timeline.
+    # The hidden, disabled panel bar still reports the timeline.
     page.wait_for_timeout(200)
     assert events and not events[-1].playing and int(events[-1].time * 10 + 1e-6) == 6
     # The bar moves to the panel live, and the group keeps its place.
@@ -117,7 +117,10 @@ def test_a_member_pane_carries_its_groups_bar(leika_page, leika_server):
     controls.visible = True
     expect(bar).to_have_count(0)
     panel_bar = page.get_by_role("group", name="Playback", exact=True)
-    panel_bar.get_by_role("button", name="Next frame", exact=True).click()
+    next_frame = panel_bar.get_by_role("button", name="Next frame", exact=True)
+    expect(next_frame).to_be_disabled()
+    controls.disabled = False
+    next_frame.click()
     page.wait_for_function(at_frame(7))
 
 
@@ -247,12 +250,12 @@ def test_dock_label_selects_standard_row_layout_without_resetting_playback(
 def test_timeline_reports_each_browsers_presented_frames_and_steps(
     leika_page, leika_server, browser_name
 ):
-    controls = leika_server.gui.add_video_controls(sync_group="episode")
+    controls = leika_server.gui.add_playback(sync_group="episode")
     grid = leika_server.panes.add_grid(columns=2)
     for i in range(2):
         grid.add_video(CLIP, title=f"Camera {i}", sync_group="episode", fps=30)
     events = []
-    controls.on_timeline(events.append)
+    controls.on_update(events.append)
     page = leika_page
     wait_for_videos(page, 2, "v.currentTime > .5")
     assert events[0].changed
@@ -269,7 +272,7 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(
     wait_until(lambda: len(presented()) > 5)
     playing = presented()
     assert len({e.client_id for e in events}) == 1
-    assert all(e.duration == 2 and e.rate == 1 for e in playing)
+    assert all(e.duration == 2 and e.speed == 1 for e in playing)
     # Each frame is later than the last, except where the clip loops.
     times = [round(e.time * 30, 2) for e in playing]
     assert all(b.time > a.time or a.time - b.time > 1 for a, b in zip(playing, playing[1:])), times
@@ -297,7 +300,7 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(
         other.goto(leika_server.url)
         wait_for_videos(other, 2, "v.currentTime > .3")
         assert any(e.client_id != events[0].client_id and e.playing for e in events)
-        controls.remove_timeline_callback()
+        controls.remove_update_callback()
         other.wait_for_timeout(200)
         count = len(events)
         other.wait_for_timeout(300)
@@ -342,7 +345,7 @@ def test_group_controls_hold_their_layout_while_the_page_loads(leika_server, pag
     row = leika_server.panes.add_row()
     for index in range(2):
         row.add_video(CLIP, title=f"Camera {index}", sync_group="episode", fps=10, autoplay=False)
-    leika_server.gui.add_video_controls(sync_group="episode")
+    leika_server.gui.add_playback(sync_group="episode")
     page.add_init_script(
         """addEventListener("DOMContentLoaded", () => {
           const frames = (window.__leikaFrames = []);

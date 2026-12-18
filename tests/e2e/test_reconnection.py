@@ -297,7 +297,7 @@ def test_reconnect_preserves_renderers_and_reconciles_content(
     server = leika_server
     group = "episode" if grouped else None
     if grouped:
-        server.gui.add_video_controls(sync_group=group)
+        server.gui.add_playback(sync_group=group)
     video_pane = server.panes.add_video(
         CLIP, pane_id="video", title="Task", sync_group=group, fps=10
     )

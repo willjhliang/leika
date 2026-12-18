@@ -38,6 +38,7 @@ export interface GuiPlaybackMessage {
     visible: boolean;
     label: string | null;
     disabled: boolean;
+    sync_group: string | null;
     time: number;
     duration: number;
     playing: boolean;
@@ -45,17 +46,6 @@ export interface GuiPlaybackMessage {
     loop: boolean;
     fps: number | null;
     buffering: boolean;
-  };
-}
-export interface GuiVideoControlsMessage {
-  type: "GuiVideoControlsMessage";
-  uuid: string;
-  container_uuid: string;
-  props: {
-    order: number;
-    visible: boolean;
-    label: string | null;
-    sync_group: string;
     _timeline: boolean;
   };
 }
@@ -384,7 +374,7 @@ export interface GuiFormSubmitMessage {
   type: "GuiFormSubmitMessage";
   uuid: string;
 }
-/** GuiPlaybackCommandMessage(uuid: 'str', action: 'PlaybackAction', value: 'float')
+/** Sent client -> server: a viewer's command to Python's clock.
  *
  * (automatically generated)
  */
@@ -398,13 +388,13 @@ export interface GuiPlaybackCommandMessage {
  *
  * (automatically generated)
  */
-export interface GuiVideoTimelineMessage {
-  type: "GuiVideoTimelineMessage";
+export interface GuiPlaybackTimelineMessage {
+  type: "GuiPlaybackTimelineMessage";
   uuid: string;
   time: number;
   duration: number;
   playing: boolean;
-  rate: number;
+  speed: number;
   loop: boolean;
   changed: boolean;
 }
@@ -951,7 +941,6 @@ export type Message =
   | GuiFormMessage
   | GuiHtmlMessage
   | GuiPlaybackMessage
-  | GuiVideoControlsMessage
   | GuiDividerMessage
   | GuiProgressBarMessage
   | GuiPlotlyMessage
@@ -977,7 +966,7 @@ export type Message =
   | GuiFormResetMessage
   | GuiFormSubmitMessage
   | GuiPlaybackCommandMessage
-  | GuiVideoTimelineMessage
+  | GuiPlaybackTimelineMessage
   | GuiModalMessage
   | GuiCloseModalMessage
   | GuiButtonHoldMessage
@@ -1025,7 +1014,6 @@ export type GuiComponentMessage =
   | GuiFormMessage
   | GuiHtmlMessage
   | GuiPlaybackMessage
-  | GuiVideoControlsMessage
   | GuiDividerMessage
   | GuiProgressBarMessage
   | GuiPlotlyMessage
@@ -1048,7 +1036,6 @@ const typeSetGuiComponentMessage = new Set([
   "GuiFormMessage",
   "GuiHtmlMessage",
   "GuiPlaybackMessage",
-  "GuiVideoControlsMessage",
   "GuiDividerMessage",
   "GuiProgressBarMessage",
   "GuiPlotlyMessage",
@@ -1076,4 +1063,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "62d8a04c3033";
+export const LEIKA_PROTOCOL = "7bf1fa5b8468";

@@ -58,7 +58,6 @@ from ._gui_handles import (
     GuiToggleGroupHandle,
     GuiUploadButtonHandle,
     GuiVectorHandle,
-    GuiVideoControlsHandle,
     NotificationHandle,
     UploadedFile,
     _announced_file,
@@ -181,7 +180,7 @@ _HANDLE_MESSAGES: dict[type[_messages.Message], type[_GuiHandle[Any]]] = {
     _messages.GuiPreviewReloadMessage: GuiPreviewButtonHandle,
     _messages.GuiPreviewWatchMessage: GuiPreviewButtonHandle,
     _messages.GuiPlaybackCommandMessage: GuiPlaybackHandle,
-    _messages.GuiVideoTimelineMessage: GuiVideoControlsHandle,
+    _messages.GuiPlaybackTimelineMessage: GuiPlaybackHandle,
     _messages.GuiFormSubmitMessage: GuiFormHandle,
     _messages.GuiFormResetMessage: GuiFormHandle,
     _messages.CommandTriggerMessage: CommandHandle,
@@ -781,6 +780,17 @@ class GuiApi:
         """
         return self._add_control(GuiHtmlHandle, content=content, **_options(kwargs, GuiOptions))
 
+    @overload
+    def add_playback(
+        self,
+        label: str | None = None,
+        *,
+        sync_group: str,
+        disabled: bool = False,
+        **kwargs: Unpack[GuiOptions],
+    ) -> GuiPlaybackHandle: ...
+
+    @overload
     def add_playback(
         self,
         label: str | None = None,
@@ -794,20 +804,48 @@ class GuiApi:
         buffering: bool = False,
         disabled: bool = False,
         **kwargs: Unpack[GuiOptions],
-    ) -> GuiPlaybackHandle:
-        """Add play, pause, seek, speed and loop controls for a timeline that
-        Python owns; see :class:`GuiPlaybackHandle`. For videos, whose clock the
-        browser owns, use :meth:`add_video_controls`.
+    ) -> GuiPlaybackHandle: ...
 
-        Browser commands reach ``handle.on_update``. Publish progress with
-        ``handle.time = seconds`` or ``handle.advance(elapsed_seconds)``. State
-        is shared on a page's ``gui`` and private on ``client.gui``.
+    def add_playback(
+        self,
+        label: str | None = None,
+        *,
+        sync_group: str | None = None,
+        duration: float | None = None,
+        time: float = 0.0,
+        playing: bool = False,
+        speed: float = 1.0,
+        loop: bool = True,
+        fps: float | None = None,
+        buffering: bool = False,
+        disabled: bool = False,
+        **kwargs: Unpack[GuiOptions],
+    ) -> GuiPlaybackHandle:
+        """Add a playback bar: play, pause, seek, speed and loop, for a group
+        of videos or for a timeline that Python owns; see
+        :class:`GuiPlaybackHandle`. Pass exactly one of ``sync_group`` and
+        ``duration``.
+
+        With ``sync_group``, the bar drives the videos that share the group,
+        whose clock belongs to each browser, independently of Python and other
+        viewers; a member's pane can carry the same bar instead, with
+        ``add_video(..., controls=True)``. ``handle.on_update`` reports each
+        browser's timeline, even while the bar is hidden or disabled, and
+        hiding or removing the bar does not stop the videos.
+
+        With ``duration``, the bar drives a clock that Python owns, shared on a
+        page's ``gui`` and private on ``client.gui``. Browser commands reach
+        ``handle.on_update``; publish progress with ``handle.time = seconds``
+        or ``handle.advance(elapsed_seconds)``.
 
         Args:
             label: Label for a compact row, or None for a full row that also
                 has frame steps and the time.
-            duration: Length in seconds; 0 disables the controls until content
-                is ready.
+            sync_group: The video group, which videos join by passing the same
+                ``sync_group``; nonempty, at most 1,024 UTF-16 units. Frame
+                steps need every video to declare the same ``fps``.
+            duration: Length in seconds of Python's clock; 0 disables the
+                controls until content is ready.
             time: Starting time in seconds.
             playing: Whether the timeline starts playing.
             speed: Playback rate.
@@ -816,44 +854,28 @@ class GuiApi:
             buffering: Whether content is being prepared; pause and seek still work.
             disabled: Whether the controls are disabled.
         """
+        options = _options(kwargs, GuiOptions)
+        if (sync_group is None) == (duration is None):
+            raise TypeError("add_playback() takes exactly one of sync_group= and duration=.")
+        clock = {"time": time, "playing": playing, "speed": speed, "loop": loop}
+        clock.update(fps=fps, buffering=buffering)
+        if sync_group is not None:
+            # A group's bar keeps Python's clock at these defaults.
+            defaults = (0.0, False, 1.0, True, None, False)
+            passed = [name for (name, value), d in zip(clock.items(), defaults) if value != d]
+            if passed:
+                raise TypeError(
+                    f"{passed[0]}= is for Python's clock; a video group's clock belongs "
+                    "to each browser."
+                )
         return self._add_control(
             GuiPlaybackHandle,
             label=label,
             disabled=disabled,
-            time=time,
-            duration=duration,
-            playing=playing,
-            speed=speed,
-            loop=loop,
-            fps=fps,
-            buffering=buffering,
-            **_options(kwargs, GuiOptions),
-        )
-
-    def add_video_controls(
-        self, label: str | None = None, *, sync_group: str, **kwargs: Unpack[GuiOptions]
-    ) -> GuiVideoControlsHandle:
-        """Add playback controls for a group of videos to the panel.
-
-        A member's pane can carry the group's bar instead, with
-        ``add_video(..., controls=True)``. Playback belongs to each browser,
-        independently of Python and other viewers;
-        :meth:`GuiVideoControlsHandle.on_timeline` reports it to Python, also
-        while the controls are hidden. Hiding or removing the controls does not
-        stop the videos.
-
-        Args:
-            label: Label for a compact row of play, seek, speed and loop, or
-                None for a full row that also has frame steps and the time.
-                Frame steps need every video to declare the same ``fps``.
-            sync_group: The group, which videos join by passing the same
-                ``sync_group``; nonempty, at most 1,024 UTF-16 units.
-        """
-        return self._add_control(
-            GuiVideoControlsHandle,
-            label=label,
             sync_group=sync_group,
-            **_options(kwargs, GuiOptions),
+            duration=0.0 if duration is None else duration,
+            **clock,
+            **options,
         )
 
     def add_divider(self, **kwargs: Unpack[GuiOptions]) -> GuiDividerHandle:

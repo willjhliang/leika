@@ -10,10 +10,7 @@ import FolderComponent, { FormComponent } from "../components/Folder";
 import { guiRowStackClassName } from "../components/guiLabelStyles";
 import ListComponent from "../components/List";
 import { ImageComponent, PlotlyComponent } from "../components/Media";
-import {
-  PlaybackComponent,
-  VideoControlsComponent,
-} from "../components/Playback";
+import { PlaybackComponent } from "../components/Playback";
 import {
   CheckboxComponent,
   DividerComponent,
@@ -57,7 +54,6 @@ const COMPONENTS: {
   GuiToggleGroupMessage: ToggleGroupComponent,
   GuiUploadButtonMessage: UploadButtonComponent,
   GuiVectorMessage: VectorComponent,
-  GuiVideoControlsMessage: VideoControlsComponent,
 };
 
 const NO_CHILDREN: string[] = [];

@@ -320,7 +320,7 @@ def build_signals(
         gui.add_divider()
 
         def signal_csv(_: object) -> bytes:
-            times, values = signal_window(timeline.state.time, trail.value)
+            times, values = signal_window(timeline.time, trail.value)
             rows = "".join(f"{t:.3f},{v:.4f}\n" for t, v in zip(times, values))
             return ("time,signal\n" + rows).encode()
 
@@ -332,13 +332,13 @@ def build_signals(
         )
         gui.add_preview_button(
             "Preview signal report",
-            lambda _: signal_page(*signal_window(timeline.state.time, trail.value)),
+            lambda _: signal_page(*signal_window(timeline.time, trail.value)),
             filename="signal.html",
             icon=leika.Icon.EYE,
         )
         gui.add_preview_button(
             "Preview signal PDF",
-            lambda _: signal_pdf(*signal_window(timeline.state.time, trail.value)),
+            lambda _: signal_pdf(*signal_window(timeline.time, trail.value)),
             filename="signal.pdf",
             icon=leika.Icon.FILE_CHART_LINE,
         )
@@ -419,8 +419,8 @@ def build_signals(
 
     @timeline.on_update
     def _(event: leika.PlaybackEvent) -> None:
-        detail = "" if event.value is None else f" {event.value:g}"
-        last_command.value = f"{event.action}{detail} at {event.state.time:.1f} s"
+        state = "Playing" if event.playing else "Paused"
+        last_command.value = f"{state} at {event.time:.1f} s, {event.speed:g}×"
 
     @reset.on_click
     def _(_) -> None:
@@ -493,9 +493,7 @@ def build_signals(
     def _(_) -> None:
         title = note_title.value.strip() or "Untitled"
         body = f" -- {note_body.value.strip()}" if note_body.value.strip() else ""
-        entries.insert(
-            0, f"- `t={timeline.state.time:5.1f}s` **{title}** ({note_level.value[0]}){body}"
-        )
+        entries.insert(0, f"- `t={timeline.time:5.1f}s` **{title}** ({note_level.value[0]}){body}")
         del entries[3:]
         log.value = "\n".join(entries)
         annotation.reset_form()
@@ -670,7 +668,7 @@ def build_analysis(
 
     gui = page.gui
     with gui.add_folder("Cameras"):
-        camera_controls = gui.add_video_controls(sync_group="cameras")
+        camera_controls = gui.add_playback(sync_group="cameras")
         bar_place = gui.add_toggle(
             ("Panel", "Pane"), label="Bar in", hint="Where the cameras' playback bar sits."
         )
@@ -678,7 +676,7 @@ def build_analysis(
         show_cameras = gui.add_checkbox("Show panes", True)
         fit = gui.add_dropdown("Fit", tuple(FITS), hint="How every clip fills its pane.")
     with gui.add_folder("Third clip"):
-        gui.add_video_controls("Own timeline", sync_group="third")
+        gui.add_playback("Own timeline", sync_group="third")
         clip = gui.add_dropdown(
             "Clip", CLIPS, initial_value="overhead", hint="Lists the clips on disk as it opens."
         )
@@ -691,12 +689,12 @@ def build_analysis(
             initial_value="Image",
         )
 
-    @camera_controls.on_timeline
-    def _(event: leika.VideoTimelineEvent) -> None:
+    @camera_controls.on_update
+    def _(event: leika.PlaybackEvent) -> None:
         state = "playing" if event.playing else "paused"
         frame.value = (
             f"Frame **{round(event.time * FPS)}** of {round(event.duration * FPS)}, "
-            f"{state} at {event.rate:g}×"
+            f"{state} at {event.speed:g}×"
         )
 
     # The group's bar sits in the panel or over its first pane; hidden, the
@@ -781,7 +779,7 @@ def build_analysis(
         # at most once a second, and only while someone shows the page.
         drawn = None
         while not stopping.wait(1.0):
-            key = (timeline.state.time, trail.value)
+            key = (timeline.time, trail.value)
             if key != drawn and histogram_pane.has_viewers:
                 draw_histogram(histogram, signal_window(*key)[1])
                 histogram_pane.update(histogram)
@@ -1026,7 +1024,7 @@ def build(
     build_stress(server.pages.add("Stress", page_id="stress"), stopping)
 
     def tick(frame: int, elapsed: float) -> None:
-        now = timeline.advance(elapsed).time
+        now = timeline.advance(elapsed)
         spin_with(now)
         render(frame, now)
 

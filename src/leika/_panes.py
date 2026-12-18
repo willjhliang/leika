@@ -993,10 +993,11 @@ class _PaneAdder:
         """Add a browser-native video player.
 
         Autoplay needs muted audio, and offscreen players pause. Videos sharing a
-        ``sync_group`` on the shown page play on one timeline per browser, which
-        :meth:`GuiApi.add_video_controls` in the panel, or the bar of a member
-        added with ``controls=True``, controls: the first member sets autoplay and
-        looping, and the longest clip sets the duration.
+        ``sync_group`` on the shown page play on one timeline per browser, driven
+        by a panel bar from :meth:`GuiApi.add_playback` with the same
+        ``sync_group``, or by the bar of a member added with ``controls=True``.
+        The first member sets autoplay and looping, and the longest clip sets
+        the duration.
 
         Args:
             source: Local ``Path``, served through :meth:`Server.register_http_asset`

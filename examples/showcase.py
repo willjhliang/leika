@@ -203,7 +203,7 @@ def build(server: leika.Server, viser_server: viser.ViserServer) -> None:
         )
 
     gui = server.gui
-    timeline = gui.add_video_controls(sync_group="episode")
+    timeline = gui.add_playback(sync_group="episode")
     layers = gui.add_toggle(
         ("Goal", "Cameras", "Floor"),
         label="Show",
@@ -243,8 +243,8 @@ def build(server: leika.Server, viser_server: viser.ViserServer) -> None:
             state["frame"] = frame
             scene.show(frame, goal="Goal" in layers.value)
 
-    @timeline.on_timeline
-    def _(event: leika.VideoTimelineEvent) -> None:
+    @timeline.on_update
+    def _(event: leika.PlaybackEvent) -> None:
         show(round(event.time * FPS))  # The browser's clips own the clock.
 
     @layers.on_update

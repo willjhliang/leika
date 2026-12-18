@@ -517,10 +517,10 @@ def test_video_bar_defaults_to_lone_videos_and_a_member_can_carry_its_groups(
     assert member.controls is True
 
 
-def test_video_controls_labels_groups_and_removal(server: leika.Server) -> None:
-    controls = server.gui.add_video_controls(sync_group="episode")
+def test_group_playback_bar_labels_groups_and_removal(server: leika.Server) -> None:
+    controls = server.gui.add_playback(sync_group="episode")
     with server.gui.add_folder("Nested") as folder:
-        nested = server.gui.add_video_controls("Other", sync_group="episode")
+        nested = server.gui.add_playback("Other", sync_group="episode")
     labels = [controls.label]
     for label in ("Timeline", None):
         controls.label = label
@@ -530,7 +530,7 @@ def test_video_controls_labels_groups_and_removal(server: leika.Server) -> None:
     with pytest.raises(ValueError, match="sync_group"):
         controls.sync_group = "__proto__"
     assert controls.sync_group == "episode"
-    creates = of_type(server, _messages.GuiVideoControlsMessage)
+    creates = of_type(server, _messages.GuiPlaybackMessage)
     assert {m.props.sync_group for m in creates} == {"episode"}  # Updates replay separately.
     folder.remove()
     controls.remove()
