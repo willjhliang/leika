@@ -635,11 +635,13 @@ export function ControlPanelFrame({ contents }: { contents: HTMLElement }) {
           <PanelHeader fold={fold} />
         </div>
         {/* Hidden rather than unmounted, so half-typed values survive a
-            collapse. */}
+            collapse. Its scroll edge starts 4px up in the header's empty
+            padding, so what reaches past the first control's box, a focus
+            ring or a slider's thumb, isn't cut. */}
         <div
           ref={holdContents}
           hidden={!hasGui || (layout.collapsed && !stowed)}
-          className="min-h-0 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] px-3 pb-3"
+          className="-mt-1 min-h-0 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] px-3 pt-1 pb-3"
           data-leika-panel-body
         />
         {(["left", "right"] as const)

@@ -194,12 +194,13 @@ export default function BottomPanel({
       </div>
       {/* Invisible rather than unmounted, so half-typed values survive a
           fold, as on the desktop panel. It shows while a finger holds the
-          sheet, and until a fold has settled. */}
+          sheet, and until a fold has settled. Its scroll edge starts in the
+          header's padding, as the desktop panel's does. */}
       <div
         ref={setBody}
         id={bodyId}
         className={cn(
-          "min-h-0 flex-1 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-3",
+          "-mt-1 min-h-0 flex-1 scroll-py-2 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pt-1 pb-3",
           !open &&
             "invisible transition-[visibility] duration-500 in-data-leika-sheet-held:visible motion-reduce:transition-none",
         )}

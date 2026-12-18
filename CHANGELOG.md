@@ -28,6 +28,8 @@ versioning.
 - Server: `sleep_forever()` returns on Ctrl+C instead of raising
   `KeyboardInterrupt`, so a script that ends with it stops without a
   traceback.
+- Panel: the first control's focus ring, and the thumb of a slider at the
+  top of the panel, are no longer cut off by the panel's header.
 - Video groups: a group starting on a busy page plays, instead of seeking its
   videos back to its stopped clock over and over.
 - Video groups: a looping group keeps playing when a video ends just before
