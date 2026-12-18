@@ -31,21 +31,27 @@ def wait_mid_way(page: Page, selector: str, low: float = 0.2, high: float = 0.8)
 
 
 def escape_mid_way(page: Page, selector: str) -> tuple[float, list[float]]:
-    """Press Escape mid-way through `selector`'s entrance. Return its opacity
-    on the last frame before its exit began, since the entrance goes on until
-    the browser handles the key, and on each frame of the exit."""
+    """Press Escape mid-way through `selector`'s entrance. Return the opacity
+    its entrance had reached when its exit began, since the entrance goes on
+    until the browser handles the key: the last two entrance frames' opacity,
+    carried on at their pace to the exit's first frame, however far apart a
+    loaded browser paints them. Also return the opacity on each exit frame."""
     wait_mid_way(page, selector)
     record_frames(
         page,
         """s => { const el = document.querySelector(s);
-          return el && [Number(getComputedStyle(el).opacity), el.hasAttribute("data-ending-style")]; }""",
+          return el && [Number(getComputedStyle(el).opacity), el.hasAttribute("data-ending-style"),
+                        performance.now()]; }""",
         selector,
     )
+    page.wait_for_function("() => window.__leikaFrames.filter(Boolean).length > 1")
     page.keyboard.press("Escape")
     page.wait_for_timeout(500)
     frames = [frame for frame in recorded_frames(page) if frame is not None]
-    start = next(index for index, (_, ending) in enumerate(frames) if ending)
-    return frames[start - 1][0], [opacity for opacity, _ in frames[start:]]
+    start = next(index for index, (_, ending, _) in enumerate(frames) if ending)
+    (before, _, then), (last, _, now) = frames[start - 2 : start]
+    reached = last + (last - before) / (now - then) * (frames[start][2] - now)
+    return reached, [opacity for opacity, _, _ in frames[start:]]
 
 
 def add_popup_folder(gui, page: Page) -> Locator:

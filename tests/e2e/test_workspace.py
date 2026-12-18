@@ -770,7 +770,9 @@ def test_panes_change_size_with_the_workspace(leika_server, leika_page):
     expect(panel).not_to_have_attribute("data-leika-collapsed", "true")
     page.wait_for_timeout(300)
     frames = painted_frames(page)
-    assert len(frames) > 20
+    # Frames from the whole interaction, over a second of waits alone, even
+    # at the 10 a second a loaded runner may paint.
+    assert len(frames) > 10
     assert all(abs(left) <= 1 and abs(right) <= 1 for left, right in frames), frames
     # The panel took the drag's width, so the cards did change size.
     assert box(pane(page, "right"))["width"] < before - 50

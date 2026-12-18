@@ -288,9 +288,15 @@ def test_timeline_reports_each_browsers_presented_frames_and_steps(
     assert paused[0].changed and not any(e.changed for e in paused[1:])
     seek = page.get_by_role("slider", name="Seek", exact=True)
     seek.focus()
+    count = len(events)
     seek.press("Home")
+    wait_until(lambda: any(e.time == 0 and e.changed for e in events[count:]))
     page.wait_for_timeout(200)
-    assert events[-1].time == 0 and not events[-1].playing and events[-1].changed
+    # The seek's frame is a change; settling it afterwards, as a member that a
+    # loaded browser realigns does, is not.
+    at_start = [e for e in events[count:] if e.time == 0]
+    assert not at_start[0].playing and at_start[0].changed
+    assert not any(e.changed for e in at_start[1:]), [(e.time, e.changed) for e in at_start]
     count = len(events)
     page.wait_for_timeout(300)
     assert len(events) == count  # A paused group sends nothing new.
