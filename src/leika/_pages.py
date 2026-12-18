@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NewType
 from . import _messages
 from ._gui_api import GuiApi
 from ._panes import Panes
-from ._validation import validate_layout_id, validate_string
+from ._validation import StrictAttributes, validate_layout_id, validate_string
 
 if TYPE_CHECKING:
     from ._server import Server
@@ -30,17 +30,25 @@ def _page_name_from_label(value: object) -> str:
     return "Main" if value is None or value == "" else _validate_page_name(value)
 
 
-class Page:
+class Page(StrictAttributes):
     """A named page: its panes, and the control panel shown while it is selected."""
 
     def __init__(self, owner: Pages, page_id: str, name: str, panes: Panes, gui: GuiApi) -> None:
         self._owner = owner
         self._page_id = page_id
         self._name = name
-        self.panes = panes
+        self._panes = panes
+        self._gui = gui
+
+    @property
+    def panes(self) -> Panes:
         """This page's panes."""
-        self.gui = gui
+        return self._panes
+
+    @property
+    def gui(self) -> GuiApi:
         """This page's control panel and commands."""
+        return self._gui
 
     @property
     def page_id(self) -> PageId:
@@ -58,7 +66,7 @@ class Page:
         self._owner._rename(self, _validate_page_name(value))
 
 
-class Pages:
+class Pages(StrictAttributes):
     """The workspace's pages, starting with :attr:`default`.
 
     Each page has its own panes and control panel, and pane IDs are local to it.
@@ -68,8 +76,12 @@ class Pages:
         self._owner = owner
         self._lock = threading.RLock()
         self._page_from_page_id: dict[str, Page] = {}
-        self.default = self._add(default_name, "default", is_default=True)
+        self._default = self._add(default_name, "default", is_default=True)
+
+    @property
+    def default(self) -> Page:
         """The first page, whose panes and GUI are ``server.panes`` and ``server.gui``."""
+        return self._default
 
     def _check_name_available(self, name: str, excluding: Page | None = None) -> None:
         if any(p is not excluding and p._name == name for p in self._page_from_page_id.values()):

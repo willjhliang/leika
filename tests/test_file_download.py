@@ -68,7 +68,10 @@ class _Connection:
 
 class _Client(ClientHandle):
     """A client handle over a recording connection, whose deferred sends run
-    only when the test calls them, as a pool worker would."""
+    only when the test calls them, as a pool worker would. Its recording state
+    is public, so it sets attributes freely."""
+
+    __setattr__ = object.__setattr__
 
     def __init__(self, deferred: bool = False) -> None:
         self.connection = _Connection(deferred)
@@ -78,7 +81,7 @@ class _Client(ClientHandle):
         executor = SimpleNamespace(submit=self._defer)
         self._websock_connection = self.connection  # type: ignore[assignment]
         self._server = SimpleNamespace(_thread_executor=executor)  # type: ignore[assignment]
-        self.gui = SimpleNamespace(add_notification=self._notify)  # type: ignore[assignment]
+        self._gui = SimpleNamespace(add_notification=self._notify)  # type: ignore[assignment]
         self._transfer_lock = threading.Lock()
         self._transfer_cancel_from_uuid = {}
 

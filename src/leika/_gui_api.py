@@ -70,6 +70,7 @@ from ._icons_enum import IconName
 from ._image_encoding import prepare_image
 from ._messages import ButtonColor
 from ._plotly import plotly_config, plotly_json
+from ._validation import StrictAttributes
 from ._validation import validate_finite_number as _validate_number
 from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
 
@@ -190,7 +191,7 @@ _HANDLE_MESSAGES: dict[type[_messages.Message], type[_GuiHandle[Any]]] = {
 handle type they act on."""
 
 
-class GuiApi:
+class GuiApi(StrictAttributes):
     """Adds controls to a control panel.
 
     Each page has one, :attr:`Page.gui`, whose controls every client sees on

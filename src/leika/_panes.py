@@ -20,6 +20,7 @@ from . import _messages
 from ._image_encoding import prepare_image
 from ._plotly import plotly_config, plotly_figure, plotly_json
 from ._validation import (
+    StrictAttributes,
     validate_bool,
     validate_layout_id,
     validate_positive_integer,
@@ -185,7 +186,7 @@ def _release(panes: Panes, source: object) -> None:
         panes._websock_interface._viser_proxy.unregister(source.path)
 
 
-class PaneHandle:
+class PaneHandle(StrictAttributes):
     """A pane whose content can be replaced or cleared, keeping its ID and layout.
 
     ``set_*`` methods show a kind of content with its settings, and ``clear()``
@@ -859,7 +860,7 @@ class ViserPaneHandle(PaneHandle):
         self._publish(ViserPaneHandle, target, None, loading)
 
 
-class _PaneAdder:
+class _PaneAdder(StrictAttributes):
     """The ``add_*`` methods shared by a page's panes and its layout groups."""
 
     _panes: Panes

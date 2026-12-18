@@ -85,7 +85,7 @@ from ._messages import (
 )
 from ._plotly import plotly_figure, plotly_json
 from ._transport._websocket import ClientId
-from ._validation import validate_bool, validate_layout_id
+from ._validation import StrictAttributes, validate_bool, validate_layout_id
 from ._validation import validate_finite_number as _finite_number
 from ._validation import validate_positive_number as _positive_number
 
@@ -339,7 +339,7 @@ class _Change:
     """Whether this change assigns the value: it changed, or a button was pressed."""
 
 
-class _GuiHandle(Generic[T]):
+class _GuiHandle(StrictAttributes, Generic[T]):
     """Base of every handle: identity, synchronized props, callbacks and removal.
 
     Each handle also subclasses its props dataclass, so type checkers see the
@@ -369,19 +369,18 @@ class _GuiHandle(Generic[T]):
         raise AttributeError(f"{type(self).__name__} has no attribute {name!r}.")
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if isinstance(getattr(type(self), name, None), property):
-            object.__setattr__(self, name, value)
-        elif not name.startswith("_"):
-            self.update(**{name: value})
-        else:
+        if name.startswith("_"):
             props = self.__dict__["_impl"].props
             if props is not None and name in _field_names(type(props)):
                 raise AttributeError(f"{name!r} is derived internal state.")
-            object.__setattr__(self, name, value)
+        elif not isinstance(getattr(type(self), name, None), property) and name in self._settable():
+            self.update(**{name: value})
+            return
+        super().__setattr__(name, value)
 
-    def update(self, **changes: Any) -> None:
-        """Validate and publish one or more properties together, in one
-        message; Python commits them once that message is queued."""
+    def _settable(self) -> set[str]:
+        """The props :meth:`update` takes. Assignment takes them too, as well
+        as the handle's own settable properties."""
         props = self._impl.props
         fields = frozenset() if props is None else _field_names(type(props))
         names = {name for name in fields if not name.startswith("_")}
@@ -389,9 +388,16 @@ class _GuiHandle(Generic[T]):
             names.add("value")
         if "_icon_html" in fields:
             names.add("icon")
-        unknown = sorted(set(changes) - names)
+        return names
+
+    def update(self, **changes: Any) -> None:
+        """Validate and publish one or more properties together, in one
+        message; Python commits them once that message is queued."""
+        unknown = sorted(set(changes) - self._settable())
         if unknown:
-            raise TypeError(f"{type(self).__name__} has no settable property {unknown[0]!r}.")
+            raise TypeError(
+                f"{type(self).__name__}.update() got an unexpected keyword argument {unknown[0]!r}"
+            )
         self._update(changes)
 
     def remove(self) -> None:

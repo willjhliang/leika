@@ -21,7 +21,7 @@ from ._file_transfer import (
 )
 from ._gui_api import GuiApi
 from ._transport._websocket import WebsockClientConnection
-from ._validation import validate_bool
+from ._validation import StrictAttributes, validate_bool
 from ._validation import validate_nonnegative_integer as _validate_nonnegative_integer
 
 if TYPE_CHECKING:
@@ -59,24 +59,31 @@ def send_previews(
         client._send_preview(filename, content, chunk_size=chunk_size, max_bytes=max_bytes)
 
 
-class ClientHandle:
+class ClientHandle(StrictAttributes):
     """A connected browser, with its own GUI."""
 
     def __init__(self, conn: WebsockClientConnection, server: Server) -> None:
         self._websock_connection = conn
         self._server = server
-        self.gui: GuiApi = GuiApi(
+        self._gui = GuiApi(
             self,
             thread_executor=server._thread_executor,
             event_loop=conn.get_message_buffer().event_loop,
             page_id=server.pages.default.page_id,
             orders=server._gui_orders,
         )
-        """This client's own GUI, which adds to its view of the default page."""
-        self.client_id: int = conn.client_id
-        """Unique ID of this connection."""
         self._transfer_lock = threading.Lock()
         self._transfer_cancel_from_uuid: dict[str, threading.Event] = {}
+
+    @property
+    def gui(self) -> GuiApi:
+        """This client's own GUI, which adds to its view of the default page."""
+        return self._gui
+
+    @property
+    def client_id(self) -> int:
+        """Unique ID of this connection."""
+        return self._websock_connection.client_id
 
     def _cancel_outgoing_file_transfer(self, transfer_uuid: str) -> None:
         """Honor a browser abort, which is not echoed back."""

@@ -18,7 +18,9 @@ from . import _client_autobuild, _messages
 from ._async_errors import await_user_callback, print_async_errors
 from ._client_handle import ClientHandle, send_downloads, send_previews
 from ._file_transfer import PREVIEW_MAX_BYTES
+from ._gui_api import GuiApi
 from ._pages import Pages, _page_name_from_label
+from ._panes import Panes
 from ._plotly import plotly_theme_templates
 from ._share import CloudflaredTunnel, ShareTunnelError
 from ._transport._auth import HttpPasswordGuard
@@ -30,12 +32,17 @@ from ._transport._http_security import (
     url_host,
 )
 from ._transport._websocket import ClientId, WebsockClientConnection, WebsockServer
-from ._validation import validate_bool, validate_layout_id, validate_positive_integer
+from ._validation import (
+    StrictAttributes,
+    validate_bool,
+    validate_layout_id,
+    validate_positive_integer,
+)
 
 NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
 
 
-class Server:
+class Server(StrictAttributes):
     """A Leika workspace, served to browsers over HTTP and a websocket.
 
     Each connection waits for the browser's receipt of one batch before sending
@@ -108,11 +115,11 @@ class Server:
         # Validation is done; building the client can still fail, before
         # anything that needs releasing exists.
         _client_autobuild.ensure_client_is_built()
-        self.host = host
-        self.password = password
-        self.workspace_id = workspace_id
-        self.verbose = verbose
-        self.allow_embedding = allow_embedding
+        self._host = host
+        self._password = password
+        self._workspace_id = workspace_id
+        self._verbose = verbose
+        self._allow_embedding = allow_embedding
         self._stopped = False
         self._share_tunnel: CloudflaredTunnel | None = None
         self._connected_clients: dict[int, ClientHandle] = {}
@@ -154,14 +161,9 @@ class Server:
             server.queue_message_or_raise(
                 _messages.WorkspaceConfigurationMessage(workspace_id=workspace_id)
             )
-            self.pages = Pages(self, default_page_name)
-            """The workspace's pages; ``pages.add`` adds one."""
-            self.panes = self.pages.default.panes
-            """The default page's panes."""
-            self.gui = self.pages.default.gui
-            """The default page's control panel and commands."""
+            self._pages = Pages(self, default_page_name)
             server.start()
-            self.port = server._port
+            self._port = server._port
 
             # A tunnel failure is reported but not fatal: the dashboard still
             # works locally.
@@ -210,6 +212,51 @@ class Server:
             page.gui._discard_client_work(conn.client_id)
         for callback in callbacks:
             await await_user_callback(self._thread_executor, callback, client)
+
+    @property
+    def host(self) -> str:
+        """Interface the server binds."""
+        return self._host
+
+    @property
+    def port(self) -> int:
+        """Port the server listens on."""
+        return self._port
+
+    @property
+    def password(self) -> str | None:
+        """Password guarding every request, or None."""
+        return self._password
+
+    @property
+    def workspace_id(self) -> str:
+        """Identity under which browsers save their layouts."""
+        return self._workspace_id
+
+    @property
+    def verbose(self) -> bool:
+        """Whether the server prints its URLs and connections."""
+        return self._verbose
+
+    @property
+    def allow_embedding(self) -> bool:
+        """Whether the page may be shown in frames."""
+        return self._allow_embedding
+
+    @property
+    def pages(self) -> Pages:
+        """The workspace's pages; :meth:`Pages.add` adds one."""
+        return self._pages
+
+    @property
+    def panes(self) -> Panes:
+        """The default page's panes."""
+        return self._pages.default.panes
+
+    @property
+    def gui(self) -> GuiApi:
+        """The default page's control panel and commands."""
+        return self._pages.default.gui
 
     @property
     def share_url(self) -> str | None:

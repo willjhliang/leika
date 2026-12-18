@@ -16,6 +16,15 @@ versioning.
   are removed, and the group event's `rate` is now `speed`. `advance()`
   returns the new time. Removed: `GuiVideoControlsHandle`,
   `VideoTimelineEvent`, `PlaybackState` and `GuiPlaybackHandle.state`.
+- Attributes (breaking): assigning an attribute that a Leika object doesn't
+  have raises `AttributeError` on every object. A misspelled pane setting,
+  such as `pane.titel = "Camera"`, used to be accepted and ignored, and a
+  misspelled control property raised `TypeError`; `update()` with an unknown
+  keyword still does. A server's settings, `pages`, `panes` and `gui`, a
+  page's `panes` and `gui`, `Pages.default` and a client's `gui` and
+  `client_id` are read-only. A subclass or mock that sets a new public
+  attribute on an instance raises too: give it a leading underscore, or patch
+  the class.
 - Server: `sleep_forever()` returns on Ctrl+C instead of raising
   `KeyboardInterrupt`, so a script that ends with it stops without a
   traceback.

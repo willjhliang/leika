@@ -364,10 +364,9 @@ CHANGE_ERRORS = [
         lambda gui: gui.add_text("T", "v"),
         {"_source": "x"},
         TypeError,
-        "settable property '_source'",
+        "unexpected keyword argument '_source'",
     ),
-    (lambda gui: gui.add_text("T", "v"), {"lable": "typo"}, TypeError, "settable property 'lable'"),
-    (lambda gui: gui.add_folder("F"), {"value": 1}, TypeError, "no settable property 'value'"),
+    (lambda gui: gui.add_text("T", "v"), {"lable": "typo"}, TypeError, "keyword argument 'lable'"),
     (lambda gui: gui.add_folder("F", popup=True), {"label": None}, ValueError, "needs a label"),
     (lambda gui: gui.add_folder("F", popup=True), {"label": ""}, ValueError, "needs a label"),
     (lambda gui: gui.add_dropdown("D", ("a", "b")), {"options": []}, ValueError, "at least one"),
@@ -408,7 +407,12 @@ CHANGE_ERRORS = [
     ),
     (lambda gui: gui.add_text("T", ""), {"markdown": True}, ValueError, "read-only"),
     (lambda gui: gui.add_progress_bar(50), {"value": 101}, ValueError, r"\[0, 100\]"),
-    (lambda gui: gui.add_number("N", 1.0), {"precision": 2}, TypeError, "property 'precision'"),
+    (
+        lambda gui: gui.add_number("N", 1.0),
+        {"precision": 2},
+        TypeError,
+        "keyword argument 'precision'",
+    ),
     (_whole_slider, {"value": 2.5}, ValueError, "whole number"),
     (lambda gui: gui.add_number("N", 1), {"value": 2**53}, ValueError, "exactly"),
     (lambda gui: gui.add_number("N", 1), {"value": 1e20}, ValueError, "exactly"),
@@ -461,7 +465,7 @@ CHANGE_ERRORS = [
         lambda gui: gui.add_playback(sync_group="g"),
         {"_timeline": True},
         TypeError,
-        "settable",
+        "keyword argument '_timeline'",
     ),
     (lambda gui: gui.add_playback(sync_group="g"), {"time": 0}, ValueError, "Python's clock"),
     (lambda gui: gui.add_playback(sync_group="g"), {"sync_group": None}, ValueError, "None"),
@@ -730,7 +734,7 @@ def test_props_are_attributes_and_only_public_ones_are_settable(server: leika.Se
     text = server.gui.add_text("Text", "value")
     with pytest.raises(AttributeError, match="derived internal state"):
         text._source = "forged"
-    with pytest.raises(TypeError, match="no settable property 'lable'"):
+    with pytest.raises(AttributeError, match="no settable property 'lable'"):
         text.lable = "typo"  # type: ignore[attr-defined]
     with pytest.raises(AttributeError):
         _ = text.lable  # type: ignore[attr-defined]

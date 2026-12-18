@@ -3,7 +3,21 @@
 from __future__ import annotations
 
 import math
-from typing import cast
+from typing import Any, cast
+
+
+class StrictAttributes:
+    """Assigning anything but a settable property raises ``AttributeError``,
+    as for a slotted class or a read-only property, so a misspelled setting,
+    or one that only construction takes, fails instead of doing nothing.
+    Private names stay free for the class's own state."""
+
+    __slots__ = ()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if not name.startswith("_") and not isinstance(getattr(type(self), name, None), property):
+            raise AttributeError(f"{type(self).__name__} has no settable property {name!r}.")
+        object.__setattr__(self, name, value)
 
 
 def validate_bool(value: object, name: str) -> bool:

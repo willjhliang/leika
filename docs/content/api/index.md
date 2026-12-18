@@ -11,3 +11,6 @@ surface.
 Start with the [Server](server.md) lifecycle, then use [Pages](pages.md) to
 partition the workspace and [Panes](panes.md) to populate each page. The GUI
 reference covers the controls in each page's control panel.
+
+Every object raises `AttributeError` when assigned an attribute it doesn't
+have or one that is read-only, so a misspelled setting fails where it is made.

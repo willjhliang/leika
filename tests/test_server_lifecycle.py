@@ -34,9 +34,9 @@ def _local_server() -> leika.Server:
 def _unstarted_server(host: str, **attributes: Any) -> leika.Server:
     """A server's public surface on port 8080, without serving anything."""
     server = leika.Server.__new__(leika.Server)
-    server.host, server.port = host, 8080
+    server._host, server._port = host, 8080
     for name, value in attributes.items():
-        setattr(server, name, value)
+        setattr(server, f"_{name}", value)
     return server
 
 
@@ -446,10 +446,9 @@ def test_show_requires_and_honors_embedding_opt_in(monkeypatch: pytest.MonkeyPat
     monkeypatch.setitem(sys.modules, "IPython", ipython)
     monkeypatch.setitem(sys.modules, "IPython.display", display)
 
-    server = _unstarted_server("127.0.0.1", allow_embedding=False)
     with pytest.raises(RuntimeError, match="allow_embedding=True"):
-        server.show()
-    server.allow_embedding = True
+        _unstarted_server("127.0.0.1", allow_embedding=False).show()
+    server = _unstarted_server("127.0.0.1", allow_embedding=True)
     for height in (0, -1, True, 1.5, "600"):
         with pytest.raises(ValueError, match="positive integer"):
             server.show(height=height)  # type: ignore[arg-type]
