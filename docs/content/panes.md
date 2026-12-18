@@ -4,9 +4,9 @@ description: How pages partition a workspace, which pane types show which conten
 ---
 
 A workspace is a set of pages, each with its own panes and control panel. A
-pane shows one visualization you made with another library. Python declares
-the pages, the panes, their content and where each pane first appears. Each
-viewer picks a page and arranges its panes, and the browser remembers both.
+pane shows one visualization made with another library. Python declares the
+pages, the panes, their content and where each pane first appears; each viewer
+picks its own page and arranges its panes, and the browser remembers both.
 
 ## Pages
 
@@ -24,22 +24,22 @@ with leika.Server(workspace_id="run", label="Live signals") as server:
     analysis.gui.add_dropdown("Metric", options=("loss", "accuracy"))
 ```
 
-The control panel's header shows the selected page's name, and with more than
-one page the name opens a menu of the pages. A page's controls, commands and
-hotkeys apply only while it is selected; modals, notifications and
-`configure_theme` are workspace-wide.
+With more than one page, the page name in the control panel's header opens a
+menu of the pages. A page's controls, commands and hotkeys apply only while it
+is selected; modals, notifications and `configure_theme` apply to the whole
+workspace.
 
-Each viewer selects pages independently and receives pane updates only for the
-page it shows. On selection the server replays the page's latest state. Until
-it has, the page you switched from stays on screen, inert, except that
-switching straight back to a page shows its cached copy at once. Selecting a
-page does not pause your own rendering.
+A browser loads every page when it connects and keeps every pane alive, so
+switching is instant: Viser scenes keep their camera and videos their
+position. A page out of sight renders nothing; the server holds its changes
+until it shows, then sends only the latest. Selecting a page does not pause
+your code, which can skip routine work while `pane.has_viewers` is false.
 
 Each browser saves a page's arrangement under the server URL, `workspace_id`
-and `page_id`, and finds its panes by `pane_id`, which is local to its page.
-Pass stable IDs, rather than the generated UUIDs, when arrangements should
-survive a restart; page names and pane titles can change freely. An ID and a
-`workspace_id` are nonempty, at most 1,024 UTF-16 code units, and not
+and `page_id`, and finds its panes by `pane_id`, which is local to the page.
+For arrangements that survive a restart, pass stable IDs instead of the
+generated UUIDs; page names and pane titles can change freely. IDs, and
+`workspace_id`, are nonempty, at most 1,024 UTF-16 code units, and not
 `__proto__`, `prototype` or `constructor`.
 
 ## Pane types
@@ -53,16 +53,17 @@ survive a restart; page names and pane titles can change freely. An ID and a
 | [`add_video()`](leika.Panes.add_video)      | A video file or URL, played by the browser | You have recorded video, alone or synchronized     |
 | [`add_viser()`](leika.Panes.add_viser)      | A live [Viser](https://github.com/viser-project/viser) scene | You need 3D; Viser serves it and Leika embeds it |
 
-Only `add_plotly` needs its library; `add_matplotlib` and `add_viser` accept
-any object with `savefig`, or with `get_port()` and `get_host()`. Leika does not
-restyle a Matplotlib figure, so give it a transparent face and mid-gray ink to
-read in both themes. For large Plotly scatters, use `scattergl`.
+Only `add_plotly` needs its library: `add_matplotlib` takes any object with
+`savefig`, and `add_viser` any object with `get_port()` and `get_host()`.
+Leika does not restyle Matplotlib figures, so give one a transparent face and
+mid-gray ink to read in both themes. Use `scattergl` for large Plotly
+scatters. A Viser scene keeps the light or dark theme it loaded in, since Viser
+cannot change it live.
 
-An image or video pane is sized by its `fit`: `"fit"` shows all of it,
-`"fill"` covers the pane and crops the rest, and `"stretch"` stretches it to the
-pane's shape. With `fit=None`, the default, each viewer's Content fit setting
-chooses. A Matplotlib figure always fits, since cropping or stretching a plot
-would distort its axes.
+`fit` sizes an image or video in its pane: `"fit"` shows all of it, `"fill"`
+covers the pane and crops the rest, and `"stretch"` stretches it to the pane's
+shape. The default, `None`, follows each viewer's Content fit setting. A
+Matplotlib figure always fits, so its axes are never cropped or distorted.
 
 ## Changing content
 
@@ -77,22 +78,20 @@ pane.set_video(video_path, sync_group="episode", fps=30)
 pane.clear()
 ```
 
-A hidden pane leaves the layout but keeps its renderer, so a Viser scene or a
-video's position survives. A Viser scene keeps the light or dark theme it
-loaded in, since Viser has no way to change it live. When an input changes what a pane means, bind it
-with [`invalidate_on()`](leika.PaneHandle.invalidate_on) so the browser hides stale content
-the moment the input changes; it shows the pane again with the first update
-after the edit, or with what it already has once the callback returns. Updates waiting for a slow browser coalesce to
-the newest, so it gets fewer frames and never slows another, and producers can
-skip routine work while `pane.has_viewers` is false.
+A hidden pane (`visible=False`) leaves the layout but keeps its renderer, so a
+Viser scene or a video's position survives. When an input changes what a pane
+means, bind it with [`invalidate_on()`](leika.PaneHandle.invalidate_on): the
+browser hides the stale content as soon as the input changes, and shows the
+pane again with the first update after the edit, or as it is once the input's
+callbacks return. Updates waiting for a slow browser coalesce to the newest,
+so it gets fewer frames and never slows another.
 
 ## Layout
 
-By default a new pane splits off the right of the latest visible pane.
-`add_row`, `add_column` and `add_grid` return groups with the same `add_*`
-methods, whose panes divide their space equally. `relative_to` names the pane
-the group's first pane splits off, and a row or column's `placement` picks the
-edge:
+A new pane splits off the right of the latest visible pane. `add_row`,
+`add_column` and `add_grid` return groups with the same `add_*` methods, whose
+panes share their space equally. `relative_to` names the pane the group's
+first pane splits off, and a row's or column's `placement` picks the edge:
 
 ```python
 row = server.panes.add_row(relative_to="scene", placement="bottom")
@@ -101,32 +100,31 @@ grid.add_image(frame, pane_id="field", title="Field")
 grid.add_plotly(figure, pane_id="signal", title="Signal")
 ```
 
-These place panes only the first time; after that the viewer's saved
+Python places panes only the first time; after that the browser's saved
 arrangement wins. Reset panes, in the command palette (⌘K or Ctrl+K), returns
-the selected page's panes to where Python placed them and restores a zoomed
-pane, in that browser alone.
+the selected page's panes to Python's placement and ends a zoom, in that
+browser only.
 
-A pane's title, in a pill, and a round zoom button sit over the top of its
-content; an untitled pane, such as an `add_pane` slot, has a round grip in
-place of the pill. The title and zoom button show while the pointer is over
-the pane, while keyboard focus is anywhere in it, and always on touch screens;
-the Pane titles setting keeps them shown. Screen readers call an untitled pane
-by its kind and number on the page, such as "Image 2". The Style setting
-chooses Comfortable, separate rounded cards, or Compact, one surface divided by
-hairlines with shorter title pills.
+Over the top of each pane sit its title, in a pill, and a round zoom button.
+An untitled pane, such as an `add_pane` slot, has a round grip instead of the
+pill, and screen readers name it by kind and number on the page, such as
+"Image 2". The title and zoom button show while the pointer is over the pane
+or keyboard focus is in it, and always on touch screens or with the Pane
+titles setting on.
 
-Drag a title onto the middle of another pane to swap the two, or onto one of
-its edges to move the dragged pane to that side of it; a focused title swaps
-with its neighbor on Shift and an arrow key. Drag the gap between panes to
-resize them, or focus it and use the arrow keys, with Shift for bigger steps.
-Boundaries snap to a grid that aligns equal splits of two to six panes.
-
-Zoom fills the page with one pane: click its zoom button, double-click its
-title, or press ⌘E (Ctrl+E elsewhere) with the pointer over it or its title
-focused. Any of these, or Escape, restores the layout. Keys typed inside a
-Viser scene stay in its frame, so click outside it first. The other panes stay
-mounted while hidden, so Viser and Plotly keep their state and videos catch up
-when shown. Zoom belongs to the page and the browser, and is never saved.
+- Move: drag a title onto the middle of another pane to swap the two, or onto
+  one of its edges to move the dragged pane to that side. A focused title
+  swaps with its neighbor on Shift and an arrow key.
+- Resize: drag the gap between panes, or focus it and use the arrow keys,
+  with Shift for bigger steps. Boundaries snap to a grid that aligns equal
+  splits of two to six panes.
+- Zoom: fill the page with one pane by clicking its zoom button,
+  double-clicking its title, or pressing ⌘E (Ctrl+E elsewhere) with the
+  pointer over it or its title focused. Any of these, or Escape, restores the
+  layout. Keys typed in a Viser scene stay in its frame, so click outside it
+  first. The other panes stay mounted, so Viser and Plotly keep their state
+  and videos catch up when shown. A zoom belongs to one page in one browser
+  and is never saved.
 
 ## Videos
 

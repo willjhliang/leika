@@ -296,7 +296,7 @@ class GuiEvent(Generic[TGuiHandle]):
     client_id: int | None
     """ID of that client, or None."""
     target: TGuiHandle
-    """GUI element that was affected."""
+    """The handle the event concerns."""
     value: Any = dataclasses.field(default=None, repr=False)
     """The value when the event happened, which later updates do not change;
     None for a handle without a value."""
@@ -391,8 +391,8 @@ class _GuiHandle(StrictAttributes, Generic[T]):
         return names
 
     def update(self, **changes: Any) -> None:
-        """Validate and publish one or more properties together, in one
-        message; Python commits them once that message is queued."""
+        """Validate and publish several properties in one message, committing
+        them once it is queued."""
         unknown = sorted(set(changes) - self._settable())
         if unknown:
             raise TypeError(
@@ -401,11 +401,9 @@ class _GuiHandle(StrictAttributes, Generic[T]):
         self._update(changes)
 
     def remove(self) -> None:
-        """Permanently remove this element, and everything inside it.
-
-        Removal is terminal: later updates and callback registrations raise
-        ``RuntimeError``, while reads return the last state.
-        """
+        """Remove this handle and everything inside it, for good: later
+        updates and callback registrations raise ``RuntimeError``, reads
+        return the last state, and removing it again warns."""
         gui_api = self._impl.gui_api
         with gui_api._lock:
             if self._impl.removed:
@@ -582,20 +580,11 @@ class GuiContainer(_GuiHandle[None]):
 
 
 class GuiInputHandle(_GuiHandle[T], Generic[T]):
-    """A control with a value.
-
-    Added through a page's :attr:`Page.gui`, its state is shared by every
-    client; added through :attr:`ClientHandle.gui`, it is local to that client.
-    """
+    """A control with a value."""
 
     @property
     def value(self) -> T:
-        """Value of the input. Synchronized automatically when assigned.
-
-        :meta private:
-        """
-        # Private for Sphinx, which cannot render the TypeVar; each handle's
-        # docstring declares its value instead.
+        """The control's value; each input handle documents its type."""
         return self._impl.value
 
     @value.setter
@@ -604,19 +593,14 @@ class GuiInputHandle(_GuiHandle[T], Generic[T]):
 
     @property
     def update_timestamp(self) -> float:
-        """Time the value was last set."""
+        """When the value was last set, in seconds since the epoch."""
         return self._impl.update_timestamp
 
     def on_update(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
         """Call ``func`` when the value changes, from a browser or from Python
-        (then ``event.client`` is None).
-
-        Regular functions run in a thread pool; async functions run on the
-        server's event loop, which avoids races between callbacks. Every other
-        ``on_*`` registration runs its callbacks the same way.
-        """
+        (then ``event.client`` is None)."""
         return self._add_callback(func)
 
     def remove_update_callback(self, callback: Literal["all"] | Callable = "all") -> None:
@@ -760,7 +744,7 @@ class GuiListHandle(GuiInputHandle[TRows], Generic[TRows], GuiListProps):
 
     @property
     def marked(self) -> Tuple[str, ...]:
-        """The text of the marked rows, in order."""
+        """The text of the marked rows, in order; empty without a mark."""
         if self._impl.props.mark is None:
             return ()
         return tuple(text for text, marked in self._impl.value if marked)
@@ -952,7 +936,21 @@ StringType = TypeVar("StringType", bound=str)
 
 
 class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDropdownProps):
-    """Handle for a dropdown.
+    """Handle for a dropdown. To list a changing source, rescan it in
+    :meth:`on_open` and apply the selection in ``on_update``::
+
+        placeholder = "Choose a checkpoint"
+        checkpoint = server.gui.add_dropdown("Checkpoint", (placeholder,))
+
+        @checkpoint.on_open
+        def refresh(event):
+            found = tuple(p.name for p in run_dir.glob("*.pt"))
+            checkpoint.options = found or (placeholder,)
+
+        @checkpoint.on_update
+        def select(event):
+            if event.client is not None and event.value != placeholder:
+                load_checkpoint(run_dir / event.value)
 
     .. attribute:: value
        :type: StringType
@@ -967,8 +965,8 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
     def on_open(
         self, func: Callable[[GuiEvent[GuiDropdownHandle[StringType]]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[GuiDropdownHandle[StringType]]], NoneOrCoroutine]:
-        """Call ``func`` whenever a browser opens this dropdown, so it can
-        refresh ``options``. Opening alone does not call ``on_update``."""
+        """Call ``func`` when a browser opens this dropdown, plain or
+        searchable; opening alone does not call ``on_update``."""
         return self._add_callback(func, self._open_callbacks)
 
     def remove_open_callback(self, callback: Literal["all"] | Callable = "all") -> None:
@@ -978,7 +976,7 @@ class GuiDropdownHandle(GuiInputHandle[StringType], Generic[StringType], GuiDrop
     @property
     def options(self) -> tuple[StringType, ...]:
         """Options to choose from. Assigning options without the current value
-        selects the first option."""
+        selects the first, which calls ``on_update``."""
         return cast("tuple[StringType, ...]", self._impl.props.options)
 
     @options.setter
@@ -1057,10 +1055,10 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     def on_hold(
         self, func: _HoldCallback | None = None, callback_hz: float = 10.0
     ) -> Callable[[_HoldCallback], _HoldCallback] | _HoldCallback:
-        """Call ``func`` when the button is pressed, with the pointer or a
-        held Space or Enter, then repeatedly until it is released. Use as
-        ``@button.on_hold`` or
-        ``@button.on_hold(callback_hz=30.0)``, or call directly.
+        """Call ``func`` when the button is pressed, by pointer or a held
+        Space or Enter, then repeatedly until it is released. Use as
+        ``@button.on_hold``, ``@button.on_hold(callback_hz=30.0)`` or a plain
+        call.
 
         Args:
             func: The callback; None returns a decorator.
@@ -1084,7 +1082,8 @@ class GuiButtonHandle(_HasIcon, GuiInputHandle[bool], GuiButtonProps):
     def remove_hold_callback(
         self, callback: Literal["all"] | _HoldCallback = "all", *, callback_hz: float | None = None
     ) -> None:
-        """Remove hold callbacks, optionally only at one registered frequency."""
+        """Remove one hold callback, or ``"all"`` of them; with
+        ``callback_hz``, only those at that frequency."""
         with self._impl.gui_api._lock:
             remaining: dict[float, list[Callable[..., Any]]] = {}
             for frequency, callbacks in self._hold_callbacks.items():
@@ -1102,8 +1101,8 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
     .. attribute:: value
        :type: str
 
-       The option last pressed. New ``options`` without it make it the first
-       option, which is no press.
+       The option last pressed. New ``options`` without it reset it to the
+       first option, without firing ``on_click``.
     """
 
     _is_button = True
@@ -1133,7 +1132,7 @@ class GuiButtonGroupHandle(GuiInputHandle[str], GuiButtonGroupProps):
 
 @dataclasses.dataclass(frozen=True)
 class UploadedFile:
-    """Result of a file upload."""
+    """A file uploaded from the browser."""
 
     name: str
     """Name of the file."""
@@ -1147,7 +1146,7 @@ class GuiUploadButtonHandle(_HasIcon, GuiInputHandle[UploadedFile], GuiUploadBut
     .. attribute:: value
        :type: UploadedFile
 
-       The last uploaded file.
+       The last uploaded file; empty name and contents before the first.
     """
 
     _is_button = True
@@ -1166,7 +1165,7 @@ class GuiUploadButtonHandle(_HasIcon, GuiInputHandle[UploadedFile], GuiUploadBut
     def on_upload(
         self: TGuiHandle, func: Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]
     ) -> Callable[[GuiEvent[TGuiHandle]], NoneOrCoroutine]:
-        """Call ``func`` when a file has been uploaded."""
+        """Call ``func`` once each upload completes."""
         return self._add_callback(func)
 
 
@@ -1287,7 +1286,8 @@ class _GuiFileButtonHandle(GuiButtonHandle):
 
 class GuiDownloadButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that saves a file on the client that presses it.
-    Its ``value`` is a :class:`GuiButtonHandle`'s."""
+    Its ``value`` is a :class:`GuiButtonHandle`'s; ``content`` and
+    ``filename`` can be reassigned."""
 
     _factory = "add_download_button"
 
@@ -1326,7 +1326,8 @@ class _PreviewQueue:
 
 class GuiPreviewButtonHandle(_GuiFileButtonHandle):
     """Handle for a button that shows a file in a dialog on the client that
-    presses it. Its ``value`` is a :class:`GuiButtonHandle`'s."""
+    presses it. Its ``value`` is a :class:`GuiButtonHandle`'s; ``content``
+    and ``filename`` can be reassigned."""
 
     _factory = "add_preview_button"
     _max_bytes: int
@@ -1594,7 +1595,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
 
 
 class GuiFolderHandle(GuiContainer, GuiFolderProps):
-    """Use as a context to place GUI elements into a folder."""
+    """Handle for a folder."""
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
@@ -1604,12 +1605,12 @@ class GuiFolderHandle(GuiContainer, GuiFolderProps):
 
 
 class GuiFormHandle(GuiContainer, GuiFormProps):
-    """Use as a context to place fields whose answers are submitted together.
+    """Handle for a form, whose fields are submitted together.
 
-    A form takes one panel row: its label and a button opening the fields in a
-    popout, which ends in a Reset and a Submit. Fields' ``on_update`` still
-    fires on every edit; :meth:`on_submit` fires on Submit, on Enter in a
-    single-line text field, or on :meth:`submit_form`. Forms cannot be nested.
+    A form takes one panel row: its label and a button that opens the fields
+    in a popout ending in Reset and Submit. Fields' ``on_update`` still fires
+    on every edit; :meth:`on_submit` fires on Submit, on Enter in a
+    single-line text field, or on :meth:`submit_form`.
 
     Example::
 
@@ -1675,8 +1676,8 @@ class GuiFormHandle(GuiContainer, GuiFormProps):
         self._remove_callback(callback)
 
     def reset_form(self) -> None:
-        """Set every field in the form, nested ones included, back to the value
-        it was declared with. Each change fires that field's ``on_update``."""
+        """Set every field in the form, nested ones included, back to its
+        initial value, firing each changed field's ``on_update``."""
         gui_api = self._impl.gui_api
         with gui_api._lock:
             self._check_live()
@@ -1721,13 +1722,14 @@ class GuiFormHandle(GuiContainer, GuiFormProps):
 
 
 class GuiModalHandle(GuiContainer):
-    """Use as a context to place GUI elements into a modal."""
+    """Handle for a modal. When a viewer dismisses it, it closes for every
+    viewer it was shown to."""
 
     _order: float
     _title: str
 
     def close(self) -> None:
-        """Close this modal and permanently remove all contained GUI elements."""
+        """Close and remove this modal and everything in it."""
         self.remove()
 
     @override
@@ -1741,7 +1743,8 @@ class GuiModalHandle(GuiContainer):
 
 
 class GuiProgressBarHandle(_GuiHandle[None], GuiProgressBarProps):
-    """Handle for a progress bar, whose ``value`` is a percentage."""
+    """Handle for a progress bar; assign ``value``, a percentage from 0 to
+    100, to move it."""
 
     @override
     def _validate(self, props: Any, value: None) -> tuple[Any, None]:
@@ -1751,7 +1754,7 @@ class GuiProgressBarHandle(_GuiHandle[None], GuiProgressBarProps):
 
 
 class GuiHtmlHandle(_GuiHandle[None], GuiHtmlProps):
-    """Handle for trusted raw HTML, which the browser injects unsanitized."""
+    """Handle for raw HTML, which the browser injects unsanitized."""
 
 
 class GuiDividerHandle(_GuiHandle[None], GuiDividerProps):
@@ -1950,7 +1953,8 @@ class GuiPlaybackHandle(_GuiHandle[None], GuiPlaybackProps):
 
 
 class GuiPlotlyHandle(_GuiHandle[None], GuiPlotlyProps):
-    """Handle for a Plotly figure, kept as JSON rather than the caller's Figure."""
+    """Handle for a Plotly figure, kept as JSON rather than the caller's
+    ``Figure``."""
 
     _config: dict[str, Any] | None
     """The Plotly config every serialization of this plot carries."""
@@ -1962,7 +1966,7 @@ class GuiPlotlyHandle(_GuiHandle[None], GuiPlotlyProps):
 
     @property
     def figure(self) -> go.Figure:
-        """Independent snapshot of the displayed figure. Assign it to publish edits."""
+        """A copy of the displayed figure; assign a figure to replace it."""
         return plotly_figure(self._impl.props._plotly_json_str)
 
     @figure.setter
@@ -1980,7 +1984,7 @@ class GuiImageHandle(_GuiHandle[None], GuiImageProps):
 
     @property
     def image(self) -> np.ndarray:
-        """A copy of the image. Synchronized automatically when assigned."""
+        """A copy of the image; assign an array to replace it."""
         return self._image.copy()
 
     @image.setter
@@ -1989,7 +1993,8 @@ class GuiImageHandle(_GuiHandle[None], GuiImageProps):
 
     @property
     def format(self) -> Literal["auto", "jpeg", "png"]:
-        """Image format. 'auto' will use PNG for RGBA images and JPEG for RGB."""
+        """Transport format, as in :meth:`GuiApi.add_image`; assigning it
+        re-encodes the image."""
         return self._user_format
 
     @format.setter
@@ -2036,7 +2041,7 @@ _RESERVED_HOTKEYS = {
 
 
 class CommandHandle(_HasIcon, _GuiHandle[None], CommandProps):
-    """Handle for a command in the command palette (Ctrl/Cmd+K), optionally
+    """Handle for a command in the command palette (Cmd/Ctrl+K), optionally
     bound to a hotkey. Experimental: this API may change."""
 
     def __str__(self) -> str:
@@ -2086,11 +2091,7 @@ _MAX_AUTO_CLOSE_SECONDS = 2_147_483.647
 
 
 class NotificationHandle(_GuiHandle[None], NotificationProps):
-    """Handle for a notification.
-
-    Each update restarts its auto-close deadline. Loading notifications, and
-    timeouts of None or 0, stay until a later update or removal.
-    """
+    """Handle for a notification. Each update restarts its auto-close timer."""
 
     _expiry_generation: int = 0
     _expiry_timer: asyncio.TimerHandle | None = None

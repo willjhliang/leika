@@ -5,6 +5,6 @@
   },
   {
     "title": "Reference",
-    "pages": ["api/index", "api/server", "api/pages", "api/panes", "api/gui", "api/gui_handles", "api/icons"]
+    "pages": ["api/index", "api/server", "api/pages", "api/panes", "api/gui", "api/icons"]
   }
 ]

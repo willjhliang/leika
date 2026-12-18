@@ -57,7 +57,8 @@ class Page(StrictAttributes):
 
     @property
     def name(self) -> str:
-        """Unique name listed in the control panel's page menu."""
+        """Unique name listed in the control panel's page menu; assigning renames
+        the page."""
         with self._owner._lock:
             return self._name
 
@@ -67,9 +68,11 @@ class Page(StrictAttributes):
 
 
 class Pages(StrictAttributes):
-    """The workspace's pages, starting with :attr:`default`.
+    """The workspace's pages, starting with :attr:`default`; iterating yields
+    them in the order added.
 
-    Each page has its own panes and control panel, and pane IDs are local to it.
+    Each page has its own panes, control panel and saved layout, and pane IDs
+    are local to it.
     """
 
     def __init__(self, owner: Server, default_name: str) -> None:
@@ -113,7 +116,7 @@ class Pages(StrictAttributes):
             return page
 
     def add(self, name: str, *, page_id: str | None = None) -> Page:
-        """Add a page, with its own panes and GUI.
+        """Add a page and return it.
 
         Args:
             name: Unique name listed in the control panel's page menu, not

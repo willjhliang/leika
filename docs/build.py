@@ -60,11 +60,12 @@ SOCIAL_IMAGE = "_static/showcase-light.png"
 # box, for its blur and its petals' sway, which a browser may cut at that box.
 HERO_PAD = 96
 FRONT_MATTER_KEYS = {"title", "description", "nav", "include"}
-# Sphinx pages that have no counterpart, sent where their content went.
+# Pages that no longer exist, sent where their content went.
 REDIRECTS = {
     "genindex": "api/index",
     "py-modindex": "api/index",
     "search": "index",
+    "api/gui_handles": "api/gui",
 }
 # Ids the page template and its script give their own elements, which a
 # heading's slug must not repeat.
@@ -651,7 +652,7 @@ def build(dev: bool = False, out: Path = OUT, reference: Reference | None = None
     )
     _write(out / "404.html", theme.render(missing, missing_body, pages, root=""))
     for old, new in REDIRECTS.items():
-        _write(out / f"{old}.html", _redirect(f"{new}.html"))
+        _write(out / f"{old}.html", _redirect(old, new))
     _write(out / "llms.txt", llms_txt(pages))
     _write(out / "llms-full.txt", "\n---\n\n".join(full))
     _write(out / "search.json", json.dumps(search, ensure_ascii=False, separators=(",", ":")))
@@ -696,11 +697,13 @@ def sitemap(pages: list[Page]) -> str:
     )
 
 
-def _redirect(target: str) -> str:
+def _redirect(old: str, new: str) -> str:
+    """The page at ``old`` that sends browsers to page ``new``."""
+    target = posixpath.relpath(f"{new}.html", posixpath.dirname(old) or ".")
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         f'<meta http-equiv="refresh" content="0; url={target}">'
-        f'<link rel="canonical" href="{SITE_URL}{target}"><title>Moved</title></head>'
+        f'<link rel="canonical" href="{SITE_URL}{new}.html"><title>Moved</title></head>'
         f'<body><p>This page moved to <a href="{target}">{target}</a>.</p></body></html>\n'
     )
 

@@ -45,27 +45,28 @@ NoneOrCoroutine = TypeVar("NoneOrCoroutine", None, Coroutine)
 class Server(StrictAttributes):
     """A Leika workspace, served to browsers over HTTP and a websocket.
 
-    Each connection waits for the browser's receipt of one batch before sending
-    the next, so pending updates coalesce: a slow connection gets fewer, newer
-    frames.
+    Each connection sends its next batch once the browser has received the
+    last, so updates to a slow browser coalesce into fewer, newer frames.
 
     Args:
-        host: Interface to bind. Wildcard binds accept localhost and IP-literal
-            request hosts; add other names with ``allowed_hosts``.
+        host: Interface to bind. A wildcard bind accepts localhost and IP-literal
+            request hosts; ``allowed_hosts`` adds other names.
         port: First port to try; occupied ports are skipped, and 0 lets the OS
             choose. ``port`` and :attr:`url` report the bound port.
         workspace_id: Identity under which browsers save their layouts.
         label: Name of the default page; "Main" when None or empty.
-        password: Password for a login page guarding the client and websocket.
+        password: Password, entered on a login page, that guards every request
+            and the websocket.
         allowed_hosts: Extra request host names, without ports, to accept. None
             reads the JSON array in ``$XDG_CONFIG_HOME/leika/allowed_hosts.json``
             (``~/.config`` by default), if present; a sequence replaces it, so
             ``[]`` disables it.
         allow_embedding: Allow the page in frames, such as :meth:`show` in a
-            notebook. Pages deny framing by default.
-        share: Also open a Cloudflare quick tunnel and print its public URL.
-            Needs ``cloudflared`` on the PATH and a loopback ``host``, and always
-            uses a password, generating and printing one if none is given.
+            notebook.
+        share: Also open a Cloudflare quick tunnel at :attr:`share_url`. Needs
+            ``cloudflared`` on the PATH and a loopback ``host``, and always uses
+            a password, generating one if none is given. If the tunnel fails,
+            the server prints why and runs without it.
         verbose: Print the URLs, and a generated password.
     """
 
@@ -335,7 +336,7 @@ class Server(StrictAttributes):
 
     def show(self, height: int = 600) -> Any:
         """Display inline in IPython, which needs ``Server(allow_embedding=True)``,
-        and return the frame; or else open the default browser and return None.
+        and return the frame; otherwise open the default browser and return None.
 
         Args:
             height: Height in pixels of the inline frame.
@@ -382,10 +383,10 @@ class Server(StrictAttributes):
     def stop(self) -> None:
         """Stop the server, retire every GUI, and cancel callbacks not yet started.
 
-        Running callbacks finish on their own threads. A viewer that has
-        stopped answering, behind a dropped tunnel or on a sleeping laptop, is
-        cut off after about a second. Safe to call from a callback, from the
-        event loop, and more than once.
+        Running callbacks finish on their own threads. A viewer that has stopped
+        answering, such as one behind a dropped tunnel, is cut off after about a
+        second. Safe to call from a callback, from the event loop, and more than
+        once; leaving a ``with`` block calls it.
         """
         with self._client_lock:
             self._stopped = True
@@ -449,27 +450,27 @@ class Server(StrictAttributes):
         self._websock_server.flush()
 
     def atomic(self) -> ContextManager[None]:
-        """Hold outgoing messages until the outermost ``with`` block exits.
+        """Hold outgoing messages until the outermost ``with`` block exits, then
+        send them in order, in as few batches as the transport allows.
 
-        Messages keep their order and then go out together, in as few windows as
-        the transport allows. Browsers do not apply them as one transaction.
+        Browsers do not apply them as one transaction.
         """
         return self._websock_server.atomic()
 
     def register_http_asset(self, path: Path) -> str:
-        """Serve a file over HTTP, behind the server's password, and return its
-        root-relative URL, cacheable forever: ``/leika-assets/<hash><suffix>``.
+        """Read a file once and serve it over HTTP, behind the server's password,
+        at the returned root-relative URL, ``/leika-assets/<hash><suffix>``.
 
         Browsers fetch heavy content, such as a document's images, faster this
-        way than inside a message. Markdown, in panel text and file previews,
-        and video panes fetch the URL from the server's root, which may sit
-        under a path prefix; HTML from
-        :meth:`GuiApi.add_html` takes it as written. The file is read once:
-        later changes to it do not change the URL's content. Assets share a
-        128 MiB cache.
+        way than inside a message, and cache it for good unless the server has a
+        password. Markdown, in panel text and file previews, and video panes
+        resolve the URL against the server's root, which may sit under a path
+        prefix; HTML from :meth:`GuiApi.add_html` uses it as written. Assets
+        share a 128 MiB cache that evicts the oldest first, and an evicted URL
+        answers 404.
 
         Args:
-            path: Regular file to serve.
+            path: Regular file to serve, at most 64 MiB.
         """
         if not isinstance(path, Path):
             raise TypeError("path must be a pathlib.Path")

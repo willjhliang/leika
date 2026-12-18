@@ -3,8 +3,6 @@ title: Panes
 description: The Panes API that adds content panes, their handles, row, column and grid layouts, and related types.
 ---
 
-Panes are the workspace's content surfaces. Python owns their existence,
-content, visibility and first placement; the browser owns their arrangement.
 See [Pages and panes](../panes.md) for a guide.
 
 ## Pane API
@@ -17,21 +15,21 @@ See [Pages and panes](../panes.md) for a guide.
 
 ::: leika.PaneHandle
 
-::: leika.ImagePaneHandle inherited
+::: leika.ImagePaneHandle inherited exclude=clear,has_viewers,invalidate_on,loading,pane_id,remove,set_image,set_matplotlib,set_plotly,set_video,set_viser,title,visible
 
-::: leika.MatplotlibPaneHandle inherited
+::: leika.MatplotlibPaneHandle
 
-::: leika.PlotlyPaneHandle inherited
+::: leika.PlotlyPaneHandle
 
-::: leika.VideoPaneHandle inherited
+::: leika.VideoPaneHandle inherited exclude=clear,has_viewers,invalidate_on,loading,pane_id,remove,set_image,set_matplotlib,set_plotly,set_video,set_viser,title,visible
 
-::: leika.ViserPaneHandle inherited
+::: leika.ViserPaneHandle
 
 ## Layout
 
-::: leika.PaneGroup inherited
+::: leika.PaneGroup
 
-::: leika.PaneGrid inherited
+::: leika.PaneGrid
 
 ## Types
 

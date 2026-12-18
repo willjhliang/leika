@@ -3,11 +3,12 @@ title: Controls
 description: Every control the panel offers, pictured in light and dark, with the call that adds it.
 ---
 
-Each page has a control panel, built through its `gui`: `server.gui` for the
+Each page builds its control panel through its `gui`: `server.gui` for the
 default page, `page.gui` for the others, and `client.gui` for one browser's
-view of the default page. Every `add_*` call returns a handle whose `value` is
-the control's current state; assigning to it updates the browsers, and its
-`on_*` methods register callbacks. Fill a container inside its `with` block:
+view of the default page. Each `add_*` call returns a handle: its `value` is
+the control's current state, assigning to it updates the browsers, and its
+`on_*` methods register callbacks. Controls added in a container's `with`
+block go into it:
 
 ```python
 with server.gui.add_folder("Render"):
@@ -20,49 +21,49 @@ def _(event: leika.GuiEvent) -> None:
     speed.value = 1.0
 ```
 
-The [`GuiApi`](leika.GuiApi) reference documents every call, and each card below
-links to its entry.
+The [`GuiApi`](leika.GuiApi) reference documents every call; each card below
+links to its entry. An input's [`hint`](leika.GuiInputOptions.hint) shows in a
+tooltip at its label, which also gives the label in full when the panel cuts
+it short; on a touch screen, a long press on such a label opens the tooltip
+even without a hint.
 
 ## The control panel
 
 The panel starts docked to the left edge, or where
-[`configure_theme()`](leika.GuiApi.configure_theme) puts it. Viewers can drag it by its
-header, releasing it near the left or right edge to dock it there; resize it
-by its side edges (or focus one and use the arrow keys, with Shift for bigger
-steps); and collapse it with a click on its header. Each browser remembers the
-result for the workspace, until a press held still on the header for half a
-second puts the panel back where it started, at its first width. On a phone
-the panel is a bottom sheet: drag its header to fold or raise it, or tap the
-header. A
-control's hint shows in a tooltip above its label while the pointer rests on
-the label or the control has keyboard focus; a control without a label, such
-as a button that names itself, shows its hint over itself. On a touch screen,
-a long press on a control's label or on a button shows the same tooltip, with
-the whole label when the panel cuts it short.
+[`configure_theme()`](leika.GuiApi.configure_theme) puts it. Viewers can drag
+it by its header and release it near the left or right edge to dock it there,
+resize it by its side edges (or focus one and use the arrow keys, with Shift
+for bigger steps), and collapse it by clicking its header. Each browser
+remembers the result per workspace, until a press held still on the header
+for half a second puts the panel back where it started, at its first width.
+On a phone the panel is a bottom sheet: drag or tap its header to fold or
+raise it.
 
-Docked, the panel collapses into its edge, as it does when resized well past
+A docked panel collapses into its edge, as it also does when resized well past
 its narrowest. A sliver of it slides into view while the pointer is within
-256px of either side of the window, and resting the pointer within 128px of a
-side, off a control, slides the whole panel in over the panes; a click on its
-header then docks it on that side. Keyboard focus and touch screens get a
-button on the edge instead. Floating, the panel collapses to its header, which
-fades to Leika's mark a second after the pointer leaves, unless it holds
-keyboard focus or an open popout.
+256px of either side of the window; resting within 128px of a side, off a
+control, slides the whole panel in over the panes, where a click on its header
+docks it on that side. Keyboard and touch users get a button on the edge
+instead. A floating panel collapses to its header, which fades to Leika's mark
+a second after the pointer leaves, unless it holds keyboard focus or an open
+popout.
 
-The header leads with Leika's mark, which shows the connection: still while
-connected with the page ready, turning while it connects or a page loads
-(pulsing instead under reduced motion), and gray without a connection.
-Clicking the mark shows what this browser measures of its connection, then
-the server's address and Leika's version.
+The header holds:
 
-After the mark comes the selected page's name, a menu of the pages when there
-are several. At the far end are a command palette button, while the page has
-commands or shows a pane (⌘K or Ctrl+K, or ⌘⇧P or Ctrl+Shift+P), and the
-settings button. Each
-browser keeps its settings per address rather than per workspace:
+- Leika's mark, which shows the connection: still while connected with the
+  page ready, turning while it connects or a page loads (pulsing under reduced
+  motion), and gray without a connection. Clicking it shows this browser's
+  connection measurements, the server's address and Leika's version.
+- The selected page's name, which switches [pages](panes.md#pages).
+- A command palette button, while the page has commands or shows a pane (⌘K
+  or Ctrl+K, or ⌘⇧P or Ctrl+Shift+P).
+- The settings button.
+
+Each browser keeps its settings per address, across workspaces:
 
 - Theme: Auto, Light or Dark
-- Style: Comfortable or Compact
+- Style: Comfortable, separate rounded panes, or Compact, one surface divided
+  by hairlines, with shorter pills and round buttons
 - Pane titles: keeps every pane's title and zoom button shown
 - Accent color: the color that fills main buttons, checked controls and slider
   ranges

@@ -132,7 +132,7 @@ class GuiOptions(TypedDict, total=False):
     """Keyword arguments that every ``add_*`` method for a panel control takes."""
 
     order: float | None
-    """Position in its container, smallest first. By default, after every
+    """Position in its container, smallest first; by default after every
     control added before it."""
     visible: bool
     """Whether the control is shown; True by default."""
@@ -144,10 +144,9 @@ class GuiInputOptions(GuiOptions, total=False):
     disabled: bool
     """Whether the viewer cannot use it; False by default."""
     hint: str | None
-    """Text shown in a tooltip at the control's label, when the label is
-    hovered or long-pressed on a touch screen or the control has keyboard
-    focus; without a label, at the control, on hover or keyboard focus, and
-    for a button also on a long press. None by default."""
+    """Tooltip text; None by default. With a label, it shows when the label
+    is hovered or long-pressed, or the control has keyboard focus; without
+    one, when the control is hovered or focused, or a button long-pressed."""
 
 
 class GuiButtonOptions(GuiInputOptions, total=False):
@@ -194,16 +193,17 @@ handle type they act on."""
 class GuiApi(StrictAttributes):
     """Adds controls to a control panel.
 
-    Each page has one, :attr:`Page.gui`, whose controls every client sees on
-    that page; :attr:`Server.gui` is the default page's. Each client's
-    :attr:`ClientHandle.gui` adds controls to that client's view of the default
-    page only. Containers place the elements created inside their ``with``
-    block into themselves.
+    Each page has one, :attr:`Page.gui`, whose controls and their state every
+    client shares; :attr:`Server.gui` is the default page's. Each client's
+    :attr:`ClientHandle.gui` adds controls to that client's view of the
+    default page, with state private to that client.
 
     Unless a method says otherwise, ``label`` is the text beside a control,
     ``initial_value`` its starting value, and ``min``, ``max`` and ``step`` a
-    number's bounds and increment. The keyword options that every control
-    takes are :class:`GuiOptions`, :class:`GuiInputOptions` for inputs and
+    number's bounds and increment. An int past ±(2**53 - 1) in any numeric
+    control raises ``ValueError``: a browser's numbers are doubles, which
+    round larger ints. The keyword options that every control takes are
+    :class:`GuiOptions`, :class:`GuiInputOptions` for inputs and
     :class:`GuiButtonOptions` for buttons.
     """
 
@@ -611,22 +611,21 @@ class GuiApi(StrictAttributes):
         control_layout: Literal["floating", "left", "right"] = "left",
         theme: Literal["auto", "light", "dark"] | None = None,
     ) -> None:
-        """Configure the viewer's appearance, for the whole workspace. Each
-        call replaces the previous configuration.
+        """Set the viewer's appearance for the whole workspace, replacing the
+        previous call's.
 
         Args:
             control_layout: Where the control panel starts: docked to the
                 ``"left"`` or ``"right"`` edge, or ``"floating"`` over the
-                canvas. Viewers can still move or collapse it, and phones
-                always show it as a bottom sheet. A browser whose viewer has
-                moved, resized or collapsed the panel keeps that arrangement,
-                through later calls too, until the viewer holds its header
-                still to reset it.
-            theme: The Theme setting viewers start on, ``"auto"`` following
-                each browser's OS. A browser takes it on its first visit and
-                again whenever a call changes it; otherwise the viewer's own
-                choice stays, through reloads and reconnects. ``None`` leaves
-                each viewer's setting as it is.
+                canvas. Phones always show it as a bottom sheet. Once a viewer
+                moves, resizes or collapses the panel, their browser keeps that
+                arrangement, through later calls too, until they long-press the
+                panel's header to reset it.
+            theme: The Theme setting viewers start on; ``"auto"`` follows each
+                browser's OS. A browser takes it on its first visit and
+                whenever a call changes it; otherwise the viewer's own choice
+                persists through reloads and reconnects. ``None`` leaves each
+                viewer's setting unchanged.
         """
         if type(control_layout) is not str or control_layout not in ("floating", "left", "right"):
             raise ValueError("control_layout must be 'floating', 'left', or 'right'.")
@@ -646,16 +645,17 @@ class GuiApi(StrictAttributes):
         auto_close_seconds: float | None = 5.0,
     ) -> NotificationHandle:
         """Show a notification to every client in this scope, on whichever page
-        each has selected. One a viewer closed, or that timed out, stays closed
-        in that browser tab through reconnects and reloads.
+        each has selected. Once a viewer closes it, or it times out, it stays
+        closed in that browser tab through reconnects and reloads.
 
         Args:
-            title: Title of the notification, not empty or only whitespace.
+            title: Title, not empty or only whitespace.
             body: Body text.
             loading: Whether to show a loading indicator.
             with_close_button: Whether the viewer can close it.
-            auto_close_seconds: Delay before it closes itself; ``None`` or ``0``
-                keeps it until it is dismissed, removed or updated.
+            auto_close_seconds: Seconds before it closes itself; ``None`` or
+                ``0``, or ``loading``, keeps it until it is dismissed, updated
+                or removed.
         """
         props = _messages.NotificationProps(
             title, body, loading, with_close_button, auto_close_seconds
@@ -681,16 +681,16 @@ class GuiApi(StrictAttributes):
 
         Args:
             label: Label shown in the palette.
-            callback: Optional function of no arguments to run when the command
-                is triggered; :meth:`CommandHandle.on_trigger` passes the event.
-            description: Optional text shown below the label.
-            hotkey: Optional key that triggers the command, such as ``"K"``.
+            callback: Function of no arguments to run when the command is
+                triggered; :meth:`CommandHandle.on_trigger` passes the event.
+            description: Text shown below the label.
+            hotkey: Key that triggers the command, such as ``"K"``.
             modifier: Modifiers the hotkey requires: ``"cmd/ctrl"`` (either
                 key), ``"shift"``, ``"cmd/ctrl+shift"`` and so on; ``None``
                 requires none. Needs ``hotkey``. The viewer's own shortcuts,
                 Cmd/Ctrl+K, Cmd/Ctrl+Shift+P, Cmd/Ctrl+E and Escape, are
                 reserved.
-            icon: Optional icon shown beside the label.
+            icon: Icon shown beside the label.
             disabled: Whether the command is listed but cannot be triggered.
         """
         if callback is not None and not callable(callback):
@@ -713,7 +713,8 @@ class GuiApi(StrictAttributes):
 
         Args:
             label: Title of the pill that opens and closes the folder, whose
-                rows are outlined; None groups the rows with neither.
+                rows are outlined; None or a blank label groups the rows with
+                neither.
             expand_by_default: Whether the folder starts open. Setting it later
                 opens or closes the folder in every open browser. Ignored
                 without a label or with ``popup``.
@@ -732,7 +733,8 @@ class GuiApi(StrictAttributes):
         self, *, label: str | None = None, mini: bool = False, **kwargs: Unpack[GuiOptions]
     ) -> GuiFormHandle:
         """Add a form, whose fields are submitted together; see
-        :class:`GuiFormHandle`. Fill it inside ``with form:``.
+        :class:`GuiFormHandle`. Fill it inside ``with form:``. A form inside
+        another raises :class:`ValueError`.
 
         Example::
 
@@ -765,19 +767,17 @@ class GuiApi(StrictAttributes):
 
         Args:
             title: Title of the modal.
-            order: Optional ordering among modals, smallest values first.
+            order: Position among modals, smallest first.
         """
         attributes = {"_order": self._apply_default_order(order), "_title": title}
         return self._add(GuiModalHandle, None, parent=None, attributes=attributes)
 
     def add_html(self, content: str, **kwargs: Unpack[GuiOptions]) -> GuiHtmlHandle:
-        """Add trusted raw HTML.
-
-        The browser injects it unsanitized, so it can act with the page's
-        authority: never pass untrusted input without sanitizing it.
+        """Add raw HTML, which the browser injects unsanitized, so it acts with
+        the page's authority: sanitize any untrusted input first.
 
         Args:
-            content: Trusted HTML to display.
+            content: HTML to display.
         """
         return self._add_control(GuiHtmlHandle, content=content, **_options(kwargs, GuiOptions))
 
@@ -895,11 +895,14 @@ class GuiApi(StrictAttributes):
         """Add an image.
 
         Args:
-            image: Image array.
-            label: Optional label.
+            image: RGB or RGBA array of shape (height, width, 3 or 4). Floats
+                are read as 0 to 1 and integers as 0 to 255. The handle keeps a
+                copy.
+            label: Label.
             format: Transport format; ``"auto"`` uses PNG for RGBA images and
                 JPEG for RGB.
-            jpeg_quality: JPEG quality, when JPEG is used.
+            jpeg_quality: JPEG quality from 0 to 100, when JPEG is used; 85 by
+                default.
         """
         snapshot, resolved_format, data = prepare_image(image, format, jpeg_quality)
         return self._add_control(
@@ -948,8 +951,7 @@ class GuiApi(StrictAttributes):
         """Add a progress bar.
 
         Args:
-            initial_value: Starting percentage, from 0 to 100; assign the
-                handle's ``value`` to move it.
+            initial_value: Starting percentage, from 0 to 100.
             animated: Whether the bar shows an animated loading state.
         """
         return self._add_control(
@@ -982,22 +984,20 @@ class GuiApi(StrictAttributes):
         icon: IconName | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiButtonHandle | GuiButtonGroupHandle:
-        """Add a button, or a row of them, each its own button.
-
-        A single button's value becomes True on each press. A row's value is
-        the option last pressed; nothing stays pressed, so pressing an option
-        twice fires ``on_click`` twice.
+        """Add a button, or a row of buttons. Nothing stays pressed, so every
+        press fires ``on_click``, also a second press of a row's option; for
+        buttons that stay pressed, use :meth:`add_toggle`.
 
         Args:
             text: Text on the button, or a sequence for a row with one button
                 per entry, whose value starts on the first.
-            label: Optional row label. Without one, the button takes the
-                panel's whole width.
+            label: Row label. Without one, the button takes the panel's whole
+                width.
             color: ``"default"`` raises the button off the panel;
                 ``"inverse"`` fills it with the accent, for a panel's main
                 action. A row takes one role, or a sequence with one per
                 button.
-            icon: Optional icon, for a single button.
+            icon: Icon, for a single button only.
         """
         if isinstance(text, str):
             if not isinstance(color, str):
@@ -1026,11 +1026,8 @@ class GuiApi(StrictAttributes):
     def add_upload_button(
         self, text: str, *, mime_type: str = "*/*", **kwargs: Unpack[GuiButtonOptions]
     ) -> GuiUploadButtonHandle:
-        """Add a button that uploads a file from the browser.
-
-        The value is the last :class:`UploadedFile`, and ``on_upload``
-        callbacks run once each upload completes. Files are limited to 64 MiB;
-        disabling or hiding the button aborts an upload in progress.
+        """Add a button that uploads a file of up to 64 MiB from the browser.
+        Disabling or hiding the button aborts an upload in progress.
 
         Args:
             text: Text on the button.
@@ -1094,12 +1091,13 @@ class GuiApi(StrictAttributes):
         (``.md``, rendered as GitHub renders it, with a table of contents when
         wide enough), plain text (``.txt``), HTML (``.html``) and PDF. Any
         other file, such as an image, a video or a CSV table, shows as a card
-        offering a download. Local Markdown images resolve relative to the
-        document's directory. An HTML page runs in a sandboxed frame: its
-        scripts run, but cannot reach the Leika page, and its links open in a
-        new tab. A path's dialog follows the file as it changes on disk,
-        keeping the reader's place in Markdown and plain text; the dialog's
-        reload button fetches bytes or a function's result again.
+        offering a download. A Markdown file given as a path resolves its
+        relative images against its directory. An HTML page runs in a
+        sandboxed frame: its scripts run, but cannot reach the Leika page, and
+        its links open in a new tab. A path's dialog follows the file as it
+        changes on disk, keeping the reader's place in Markdown and plain text.
+        The dialog's reload button fetches the contents again, rerunning a
+        function.
 
         Args:
             text: Text on the button.
@@ -1107,7 +1105,7 @@ class GuiApi(StrictAttributes):
             filename: Name to show it under, whose extension picks the viewer;
                 optional only for a path, whose name is the default.
             max_bytes: Size past which the file is not sent and the viewer is
-                told why.
+                told why; 64 MiB by default.
         """
         _validate_nonnegative_integer(max_bytes, "max_bytes")
         content = _file_content(content, filename, GuiPreviewButtonHandle._factory)
@@ -1133,24 +1131,22 @@ class GuiApi(StrictAttributes):
         required: bool | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiToggleGroupHandle:
-        """Add a row of options: buttons that stay pressed, each its own.
-
-        The value is the tuple of options that are on. For one true/false
+        """Add a row of toggles: buttons that stay pressed. For one true/false
         value, use :meth:`add_checkbox`.
 
         Args:
             text: The options, one toggle each.
-            initial_value: The option or options that start on. Unset, a
-                required row starts on its first option and others start empty.
-            label: Optional row label; see :meth:`add_button`.
-            color: How an option looks while on, as a button of that
-                colorway looks (see :meth:`add_button`); an option that is off
-                sits sunk in the panel.
-            multiple: Whether several options may be on at once. Without it,
+            initial_value: The option or options that start on; by default a
+                required row's first, and none otherwise.
+            label: Row label; see :meth:`add_button`.
+            color: How an option looks while on, as a button of that role
+                (see :meth:`add_button`); an option that is off sits sunk in
+                the panel.
+            multiple: Whether several options can be on at once; otherwise
                 turning one on turns the others off.
-            required: Whether one option must stay on. Unset, a single-choice
-                row requires one, like a radio group, and a ``multiple`` row
-                does not, like checkboxes.
+            required: Whether one option must stay on. By default a
+                single-choice row requires one, like a radio group, and a
+                ``multiple`` row does not, like checkboxes.
         """
         if isinstance(text, str):
             raise ValueError(
@@ -1192,9 +1188,8 @@ class GuiApi(StrictAttributes):
         image_root: Path | None = None,
         **kwargs: Unpack[GuiInputOptions],
     ) -> GuiTextHandle:
-        """Add text for the viewer to edit or read.
-
-        Prose in a panel is read-only, unlabeled Markdown::
+        """Add text for the viewer to edit or read. For prose, use read-only,
+        unlabeled Markdown::
 
             server.gui.add_text(None, "## Notes", editable=False, markdown=True)
 
@@ -1206,12 +1201,13 @@ class GuiApi(StrictAttributes):
             label: Label beside the text, or None for text filling the row.
             editable: Whether the viewer can edit it.
             markdown: Whether to render the text as Markdown; read-only text only.
-            multiline: Whether the text runs to several lines; otherwise one
-                line is shown, ending in an ellipsis. Ignored for Markdown.
-            rows: Fixed height in lines, which then scrolls; None lets an
-                editable box take three lines and read-only text fit itself.
-                Only with ``multiline``.
-            image_root: Optional base directory for relative Markdown images.
+            multiline: Whether the text takes several lines; otherwise it takes
+                one, where read-only text that does not fit ends in an
+                ellipsis. Ignored for Markdown.
+            rows: Fixed height in lines, which then scrolls, for multiline text
+                or Markdown; None lets an editable box take three lines and
+                read-only text fit itself.
+            image_root: Base directory for relative Markdown images.
         """
         if image_root is not None and not isinstance(image_root, Path):
             raise TypeError("image_root must be a pathlib.Path or None.")
@@ -1268,8 +1264,8 @@ class GuiApi(StrictAttributes):
             items.marked  # ("Doors",)
 
         Args:
-            label: Optional row label. Without one, the list takes the panel's
-                whole width.
+            label: Row label. Without one, the list takes the panel's whole
+                width.
             initial_value: The rows: strings, or with a mark also
                 ``(text, marked)`` pairs, where a bare string is unmarked.
             mark: What each row carries: nothing, a ``"check"`` box, or a
@@ -1297,9 +1293,7 @@ class GuiApi(StrictAttributes):
     ) -> GuiNumberHandle[IntOrFloat]:
         """Add a number input. It holds ints when the initial value and any
         min, max and step given are ints, else floats; one of ints keeps its
-        step and bounds whole. An int value, bound or step past
-        ±(2**53 - 1), here or in any numeric control, raises ``ValueError``:
-        a browser's numbers are doubles, which round larger ints.
+        step and bounds whole.
 
         Args:
             step: Step size; inferred from the other numbers when unset.
@@ -1417,10 +1411,10 @@ class GuiApi(StrictAttributes):
         """Add a dropdown.
 
         Args:
-            options: Options to choose from.
+            options: Options to choose from: at least one, none repeated.
             initial_value: Starting option; the first when unset.
             searchable: Whether the open dropdown has a search box, for lists
-                too long to scan. Without one, the open list keeps the selected
+                too long to scan. Without one, the list opens with the selected
                 option under the cursor. A list of more than 100 options always
                 has one, and shows its first 100 matches.
         """
@@ -1450,11 +1444,10 @@ class GuiApi(StrictAttributes):
         whole.
 
         Args:
-            marks: Optional marks below the slider, each a number or a
-                ``(number, label)`` pair.
+            marks: Marks below the slider, each a number or a
+                ``(number, label)`` pair; by default ``min`` and ``max``.
             show_value: Whether to show an editable number box beside the
-                slider. Off by default, which leaves the slider the row's full
-                width; the marks below it still name the range.
+                slider, which otherwise takes the row's full width.
         """
         return self._add_control(
             GuiSliderHandle,
@@ -1486,9 +1479,9 @@ class GuiApi(StrictAttributes):
 
         Args:
             initial_value: Starting values, in ascending order.
-            min_range: Optional minimum distance between neighboring values.
+            min_range: Minimum distance between neighboring values.
             fixed_endpoints: Whether the first and last thumbs are fixed.
-            marks: Optional marks below the slider, as in :meth:`add_slider`.
+            marks: Marks below the slider, as in :meth:`add_slider`.
         """
         values = tuple(
             _promoted(_validate_number(value, "initial_value entries"), min, max, step, min_range)

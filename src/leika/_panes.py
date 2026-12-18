@@ -189,13 +189,12 @@ def _release(panes: Panes, source: object) -> None:
 class PaneHandle(StrictAttributes):
     """A pane whose content can be replaced or cleared, keeping its ID and layout.
 
-    ``set_*`` methods show a kind of content with its settings, and ``clear()``
-    releases the content but keeps the title, visibility and refresh bindings.
-    Handles returned by ``add_image``, ``add_video`` and the like also have that
-    kind's ``update`` and properties; after ``clear()``, ``update`` restores the
-    renderer with its previous settings. Each kind names the settings that are
-    properties, which change live; the others change only through its
-    ``set_*`` method, which takes every setting again.
+    Assigning :attr:`title`, :attr:`visible` or :attr:`loading` updates the pane,
+    and the ``set_*`` methods switch it to a kind of content with new settings.
+    :meth:`Panes.add_image` and the like return a subclass for their kind, which
+    adds ``update()`` and makes some settings properties that change live; the
+    others change only through the kind's ``set_*`` method, which takes every
+    setting again.
     """
 
     # Each handle class also describes one renderer: this class the empty pane,
@@ -417,18 +416,17 @@ class PaneHandle(StrictAttributes):
         )
 
     def invalidate_on(self, *controls: Any) -> None:
-        """Hide this pane in the browser as soon as a bound GUI input changes.
+        """Hide this pane in a browser the moment its viewer changes a bound input.
 
-        The pane shows content again only once an update carries the receipt for
-        the latest edit, so late results from an earlier selection never appear.
-        Every update from the time Python receives the edit carries its receipt,
-        the input's callbacks' included; once they return, the receipt alone
-        shows a pane they left unchanged. The callback must clear stale content
-        synchronously, and background work must drop obsolete results. Repeated
-        calls add bindings.
+        The browser drops updates published before Python receives the edit, so
+        late results for an earlier value never appear. It shows the pane again
+        with the first update published after that, the input's callbacks'
+        included, or, once they return, with the content it has. Callbacks must
+        therefore clear stale content before returning, and background work must
+        drop results for earlier values. Repeated calls add bindings.
 
         Args:
-            controls: Live inputs of this server's shared GUI.
+            controls: Live inputs from a :attr:`Page.gui` of this server.
         """
         from ._gui_handles import GuiInputHandle
 
@@ -502,10 +500,13 @@ class PaneHandle(StrictAttributes):
             self._source = None
 
     def clear(self, *, loading: PaneLoading | None = None) -> None:
-        """Release the content and show an empty pane.
+        """Release the content and show an empty pane, keeping the title,
+        visibility and :meth:`invalidate_on` bindings.
 
         Releases image data, figures and Viser proxy routes, but not a Viser
-        server you own. Preparation of earlier content can no longer publish.
+        server you own, and stops earlier content still being prepared from
+        publishing. A typed handle's ``update()`` restores the cleared kind with
+        its settings.
 
         Args:
             loading: Loading overlay for the empty pane; None keeps the current one.
@@ -521,8 +522,8 @@ class PaneHandle(StrictAttributes):
         fit: ContentFit | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Show an image, replacing the pane's content. Arguments are as for
-        :meth:`Panes.add_image`, but ``loading`` None keeps the current overlay."""
+        """Show an image, with arguments as for :meth:`Panes.add_image`;
+        ``loading`` None keeps the current overlay."""
         settings = ImagePaneHandle._validate(format, jpeg_quality, fit)
         self._publish(ImagePaneHandle, image, settings, loading)
 
@@ -539,14 +540,14 @@ class PaneHandle(StrictAttributes):
         fit: ContentFit | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Show a video, replacing the pane's content. Arguments are as for
-        :meth:`Panes.add_video`, but ``loading`` None keeps the current overlay."""
+        """Show a video, with arguments as for :meth:`Panes.add_video`;
+        ``loading`` None keeps the current overlay."""
         settings = VideoPaneHandle._validate(autoplay, loop, muted, controls, sync_group, fps, fit)
         self._publish(VideoPaneHandle, source, settings, loading)
 
     def set_matplotlib(self, figure: Any, *, loading: PaneLoading | None = None) -> None:
-        """Show a Matplotlib figure, replacing the pane's content. Arguments are as
-        for :meth:`Panes.add_matplotlib`, but ``loading`` None keeps the current overlay."""
+        """Show a Matplotlib figure, with arguments as for
+        :meth:`Panes.add_matplotlib`; ``loading`` None keeps the current overlay."""
         self._publish(MatplotlibPaneHandle, figure, {}, loading)
 
     def set_plotly(
@@ -556,15 +557,15 @@ class PaneHandle(StrictAttributes):
         config: Mapping[str, Any] | None = None,
         loading: PaneLoading | None = None,
     ) -> None:
-        """Show a Plotly figure, replacing the pane's content. Arguments are as for
-        :meth:`Panes.add_plotly`, but ``loading`` None keeps the current overlay."""
+        """Show a Plotly figure, with arguments as for :meth:`Panes.add_plotly`;
+        ``loading`` None keeps the current overlay."""
         self._publish(PlotlyPaneHandle, figure, PlotlyPaneHandle._validate(config), loading)
 
     def set_viser(
         self, target: str | Any, *, minimize_gui: bool = True, loading: PaneLoading | None = None
     ) -> None:
-        """Embed a Viser scene, replacing the pane's content. Arguments are as for
-        :meth:`Panes.add_viser`, but ``loading`` None keeps the current overlay."""
+        """Embed a Viser scene, with arguments as for :meth:`Panes.add_viser`;
+        ``loading`` None keeps the current overlay."""
         self._publish(ViserPaneHandle, target, ViserPaneHandle._validate(minimize_gui), loading)
 
 
@@ -583,8 +584,8 @@ class _FittedPaneHandle(PaneHandle):
 
 
 class ImagePaneHandle(_FittedPaneHandle):
-    """An image pane. ``fit`` changes live; ``format`` and ``jpeg_quality``
-    change through :meth:`PaneHandle.set_image`."""
+    """A :class:`PaneHandle` showing an image. ``fit`` changes live; ``format``
+    and ``jpeg_quality`` change through :meth:`PaneHandle.set_image`."""
 
     _props_type = _messages.ViewportImageProps
     _message_type = _messages.ViewportImageMessage
@@ -625,12 +626,12 @@ class ImagePaneHandle(_FittedPaneHandle):
         loading: PaneLoading | None = None,
         jpeg_quality: int | None = None,
     ) -> None:
-        """Replace the image, keeping the pane's settings, which :meth:`clear` keeps too.
+        """Replace the image, keeping the pane's settings.
 
         Args:
             image: RGB or RGBA array, as for :meth:`Panes.add_image`.
-            loading: Loading overlay to show with the image; None keeps the
-                current one, and False reveals the image in the same update.
+            loading: Loading overlay, set in the same update; None keeps the
+                current one.
             jpeg_quality: JPEG quality from 0 to 100 for this image only.
         """
         frame = {} if jpeg_quality is None else {"jpeg_quality": jpeg_quality}
@@ -638,10 +639,9 @@ class ImagePaneHandle(_FittedPaneHandle):
 
 
 class VideoPaneHandle(_FittedPaneHandle):
-    """A browser-native video player. Media travels over HTTP, not the websocket.
-
-    ``sync_group``, ``controls``, ``fps`` and ``fit`` change live; ``autoplay``,
-    ``loop`` and ``muted`` change through :meth:`PaneHandle.set_video`.
+    """A :class:`PaneHandle` showing a video. ``sync_group``, ``controls``,
+    ``fps`` and ``fit`` change live; ``autoplay``, ``loop`` and ``muted`` change
+    through :meth:`PaneHandle.set_video`.
     """
 
     _props_type = _messages.ViewportVideoProps
@@ -704,23 +704,20 @@ class VideoPaneHandle(_FittedPaneHandle):
         self._set_prop("fps", _fps(value), setting=True)
 
     def update(self, source: Path | str, *, loading: PaneLoading | None = None) -> None:
-        """Replace the source, keeping the pane's settings, which :meth:`clear` keeps too.
+        """Replace the source, keeping the pane's settings.
 
         The same URL keeps the playback position; a different one starts a new player.
 
         Args:
             source: Local path or URL, as for :meth:`Panes.add_video`.
-            loading: Loading overlay to show with it; None keeps the current one.
+            loading: Loading overlay, set in the same update; None keeps the
+                current one.
         """
         self._publish(VideoPaneHandle, source, None, loading)
 
 
 class MatplotlibPaneHandle(PaneHandle):
-    """A Matplotlib figure shown as SVG, exactly as ``savefig`` writes it.
-
-    SVG rescales with the pane without a Python redraw. Leika holds the figure
-    only weakly.
-    """
+    """A :class:`PaneHandle` showing a Matplotlib figure."""
 
     _props_type = _messages.ViewportMatplotlibProps
     _message_type = _messages.ViewportMatplotlibMessage
@@ -757,18 +754,19 @@ class MatplotlibPaneHandle(PaneHandle):
         self.update(figure)
 
     def update(self, figure: Any, *, loading: PaneLoading | None = None) -> None:
-        """Redraw the pane from a figure; passing the same, changed figure is normal.
+        """Redraw the pane from a figure, which may be the same one, changed.
 
         Args:
             figure: Figure, as for :meth:`Panes.add_matplotlib`.
-            loading: Loading overlay to show with it; None keeps the current one.
+            loading: Loading overlay, set in the same update; None keeps the
+                current one.
         """
         self._publish(MatplotlibPaneHandle, figure, None, loading)
 
 
 class PlotlyPaneHandle(PaneHandle):
-    """An interactive Plotly pane, which keeps the figure's JSON, not the
-    figure. Its ``config`` changes through :meth:`PaneHandle.set_plotly`."""
+    """A :class:`PaneHandle` showing a Plotly figure. ``config`` changes through
+    :meth:`PaneHandle.set_plotly`."""
 
     _props_type = _messages.ViewportPlotlyProps
     _message_type = _messages.ViewportPlotlyMessage
@@ -800,14 +798,15 @@ class PlotlyPaneHandle(PaneHandle):
 
         Args:
             figure: Figure, as for :meth:`Panes.add_plotly`.
-            loading: Loading overlay to show with it; None keeps the current one.
+            loading: Loading overlay, set in the same update; None keeps the
+                current one.
         """
         self._publish(PlotlyPaneHandle, figure, None, loading)
 
 
 class ViserPaneHandle(PaneHandle):
-    """A pane embedding a Viser client. ``minimize_gui`` changes through
-    :meth:`PaneHandle.set_viser`."""
+    """A :class:`PaneHandle` embedding a Viser scene. ``minimize_gui`` changes
+    through :meth:`PaneHandle.set_viser`."""
 
     _props_type = _messages.ViewportViserProps
     _message_type = _messages.ViewportViserMessage
@@ -855,7 +854,8 @@ class ViserPaneHandle(PaneHandle):
 
         Args:
             target: Viser server or URL, as for :meth:`Panes.add_viser`.
-            loading: Loading overlay to show with it; None keeps the current one.
+            loading: Loading overlay, set in the same update; None keeps the
+                current one.
         """
         self._publish(ViserPaneHandle, target, None, loading)
 
@@ -943,11 +943,12 @@ class _PaneAdder(StrictAttributes):
         return self._add(ImagePaneHandle, image, settings, **{"title": "Image", **kwargs})
 
     def add_matplotlib(self, figure: Any, **kwargs: Unpack[PaneOptions]) -> MatplotlibPaneHandle:
-        """Add a Matplotlib figure, shown as SVG.
+        """Add a Matplotlib figure, shown as the SVG that ``savefig`` writes.
 
-        The SVG rescales crisply with the pane but has no hover, zoom or pan; use
-        :meth:`add_plotly` for those. A figure with very many marks is better sent
-        to :meth:`add_plotly` or rasterized into :meth:`add_image`.
+        The SVG rescales with the pane without a Python redraw, but has no hover,
+        zoom or pan; use :meth:`add_plotly` for those. A figure with very many
+        marks is better sent to :meth:`add_plotly` or rasterized into
+        :meth:`add_image`.
 
         Args:
             figure: Figure to show, or any object with ``savefig``. Leika keeps only
@@ -991,7 +992,8 @@ class _PaneAdder(StrictAttributes):
         fit: ContentFit | None = None,
         **kwargs: Unpack[PaneOptions],
     ) -> VideoPaneHandle:
-        """Add a browser-native video player.
+        """Add a browser-native video player, which fetches the media over HTTP,
+        not the websocket.
 
         Autoplay needs muted audio, and offscreen players pause. Videos sharing a
         ``sync_group`` on the shown page play on one timeline per browser, driven
@@ -1002,9 +1004,8 @@ class _PaneAdder(StrictAttributes):
 
         Args:
             source: Local ``Path``, served through :meth:`Server.register_http_asset`
-                (64 MiB per file, 128 MiB in all), or an absolute HTTP(S) URL,
-                or a root-relative one, fetched from the server's root under
-                any path prefix.
+                within its size limits; an absolute HTTP(S) URL; or a root-relative
+                one, fetched from the server's root under any path prefix.
             autoplay: Start playing once loaded.
             loop: Restart at the end.
             muted: Mute the audio.
@@ -1024,24 +1025,25 @@ class _PaneAdder(StrictAttributes):
     def add_viser(
         self, target: str | Any, *, minimize_gui: bool = True, **kwargs: Unpack[PaneOptions]
     ) -> ViserPaneHandle:
-        """Add a pane embedding a live Viser scene, which follows Leika's theme.
+        """Add a pane embedding a live Viser scene, which opens in the viewer's
+        light or dark theme and keeps it.
 
         Leika proxies a Viser server through its own origin and password, so a
-        tunnel or SSH forward needs only Leika's port; bind Viser to
-        ``127.0.0.1``, since password-protected workspaces refuse one listening
-        elsewhere. Viser's own share requests are blocked, and you still own and
-        stop the Viser server. A URL target is embedded directly, under its own
-        access policy; browsers block ``http://`` embeds in an ``https://`` page,
-        and hide the pointer over one from another origin, where a collapsed
-        control panel therefore cannot peek.
-        Build controls with ``server.gui`` and change the scene in their callbacks::
+        tunnel or SSH forward needs only Leika's port. Viser's own share requests
+        are blocked, and you still own and stop the Viser server. A URL target is
+        embedded directly, under its own access policy; browsers block ``http://``
+        embeds in an ``https://`` page, and hide the pointer over one from another
+        origin, so a collapsed control panel cannot peek over it. Build controls
+        with ``server.gui`` and change the scene in their callbacks::
 
             viser_server = viser.ViserServer(host="127.0.0.1")
             server.panes.add_viser(viser_server)
 
         Args:
             target: A ``viser.ViserServer``, or any object with ``get_port()`` and
-                ``get_host()``, or an absolute http(s) URL of a Viser client.
+                ``get_host()``, listening on loopback, or on all interfaces in a
+                workspace without a password; or an absolute http(s) URL of a
+                Viser client.
             minimize_gui: Dock a Viser server's own control panel to the right edge
                 and minimize it, on Viser versions with ``gui.main_panel``.
             **kwargs: See :class:`PaneOptions`; the title is "Viser" by default.
@@ -1051,7 +1053,8 @@ class _PaneAdder(StrictAttributes):
 
 
 class PaneGroup(_PaneAdder):
-    """Adds panes along a row or column that it divides equally.
+    """Adds panes along a row or column that it divides equally, through the
+    same ``add_*`` methods as :class:`Panes`.
 
     Returned by :meth:`Panes.add_row` and :meth:`Panes.add_column`. It shapes
     only where its panes first appear: a browser's saved layout still wins.
@@ -1094,7 +1097,8 @@ class PaneGroup(_PaneAdder):
 
 
 class PaneGrid(_PaneAdder):
-    """Adds panes left to right and top to bottom into an equally divided grid.
+    """Adds panes left to right and top to bottom into an equally divided grid,
+    through the same ``add_*`` methods as :class:`Panes`.
 
     Returned by :meth:`Panes.add_grid`. Like :class:`PaneGroup`, it shapes only
     where its panes first appear.
@@ -1135,8 +1139,8 @@ class Panes(_PaneAdder):
 
     Each new pane splits off the right of the latest visible one, unless the
     browser has a saved layout for it. :meth:`add_row`, :meth:`add_column` and
-    :meth:`add_grid` divide space equally instead. Every ``add_*`` method takes
-    the :class:`PaneOptions` and returns the new pane's handle.
+    :meth:`add_grid` divide space equally instead. Every method that adds a pane
+    takes the :class:`PaneOptions` and returns the pane's handle.
     """
 
     def __init__(self, owner: Server, page_id: str) -> None:
