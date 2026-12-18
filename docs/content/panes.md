@@ -1,4 +1,7 @@
-# Pages and panes
+---
+title: Pages and panes
+description: How pages partition a workspace, which pane types show which content, and how Python and the browser share their layout.
+---
 
 A workspace is a set of pages, each with its own panes and control panel. A
 pane shows one visualization you made with another library. Python declares
@@ -43,12 +46,12 @@ survive a restart; page names and pane titles can change freely. An ID and a
 
 | Call                                | Content                                    | Reach for it when                                  |
 | ----------------------------------- | ------------------------------------------ | -------------------------------------------------- |
-| {meth}`~leika.Panes.add_pane`       | Nothing yet                                | You reserve a slot before data is ready            |
-| {meth}`~leika.Panes.add_image`      | A NumPy array, sent as PNG or JPEG         | You have pixels: a camera frame, a render          |
-| {meth}`~leika.Panes.add_matplotlib` | A Matplotlib figure, sent as SVG           | You draw with Matplotlib and want the figure as is |
-| {meth}`~leika.Panes.add_plotly`     | A Plotly figure, kept interactive          | The viewer should hover, zoom or pan               |
-| {meth}`~leika.Panes.add_video`      | A video file or URL, played by the browser | You have recorded video, alone or synchronized     |
-| {meth}`~leika.Panes.add_viser`      | A live [Viser](https://github.com/viser-project/viser) scene | You need 3D; Viser serves it and Leika embeds it |
+| [`add_pane()`](leika.Panes.add_pane)       | Nothing yet                                | You reserve a slot before data is ready            |
+| [`add_image()`](leika.Panes.add_image)      | A NumPy array, sent as PNG or JPEG         | You have pixels: a camera frame, a render          |
+| [`add_matplotlib()`](leika.Panes.add_matplotlib) | A Matplotlib figure, sent as SVG           | You draw with Matplotlib and want the figure as is |
+| [`add_plotly()`](leika.Panes.add_plotly)     | A Plotly figure, kept interactive          | The viewer should hover, zoom or pan               |
+| [`add_video()`](leika.Panes.add_video)      | A video file or URL, played by the browser | You have recorded video, alone or synchronized     |
+| [`add_viser()`](leika.Panes.add_viser)      | A live [Viser](https://github.com/viser-project/viser) scene | You need 3D; Viser serves it and Leika embeds it |
 
 Only `add_plotly` needs its library; `add_matplotlib` and `add_viser` accept
 any object with `savefig`, or with `get_port()` and `get_host()`. Leika does not
@@ -77,7 +80,7 @@ pane.clear()
 A hidden pane leaves the layout but keeps its renderer, so a Viser scene or a
 video's position survives. A Viser scene keeps the light or dark theme it
 loaded in, since Viser has no way to change it live. When an input changes what a pane means, bind it
-with {meth}`~leika.PaneHandle.invalidate_on` so the browser hides stale content
+with [`invalidate_on()`](leika.PaneHandle.invalidate_on) so the browser hides stale content
 the moment the input changes; it shows the pane again with the first update
 after the edit, or with what it already has once the callback returns. Updates waiting for a slow browser coalesce to
 the newest, so it gets fewer frames and never slows another, and producers can
@@ -146,7 +149,7 @@ different one starts a new player.
 ### Shared playback
 
 Videos that share a `sync_group` on the shown page play on one timeline in each
-browser, driven by {meth}`~leika.GuiApi.add_video_controls` in the panel rather
+browser, driven by [`add_video_controls()`](leika.GuiApi.add_video_controls) in the panel rather
 than a bar of their own:
 
 ```python
@@ -181,6 +184,7 @@ should follow the one that changed its timeline most recently:
 controls = server.gui.add_video_controls(sync_group="episode")
 following: int | None = None
 
+
 @controls.on_timeline
 def follow(event: leika.VideoTimelineEvent) -> None:
     global following
@@ -194,10 +198,11 @@ def follow(event: leika.VideoTimelineEvent) -> None:
 
 The same bar can drive content that Python renders. Pass a `duration` instead
 of a group, and publish the clock as content advances, as in
-[the runnable example](../examples/custom_playback.py):
+[the runnable example](../../examples/custom_playback.py):
 
 ```python
 playback = server.gui.add_playback(duration=10, fps=30)
+
 
 @playback.on_update
 async def changed(event: leika.PlaybackEvent):

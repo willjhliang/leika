@@ -1,4 +1,7 @@
-# Architecture
+---
+title: Architecture
+description: The design decisions behind Leika and their reasons, for contributors.
+---
 
 This page records the design decisions behind Leika and their reasons, for
 contributors. Leika is one Python server and one generated React client: a

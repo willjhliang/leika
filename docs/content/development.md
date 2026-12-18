@@ -1,4 +1,7 @@
-# Development
+---
+title: Development
+description: Set up the environment, build the browser client and the docs, run the checks and make a release.
+---
 
 This page is for contributors: setting up the environment, building the
 browser client, running the checks, the minimum supported versions, the
@@ -70,13 +73,64 @@ Keep to the browser what needs a real page (rendering, gestures, DOM geometry
 and connection lifecycle) and unit-test other rules in TypeScript next to their
 source. Failure artifacts go under `test-results/` when capture is enabled.
 
-`make docs` runs `scripts/check_docs.py`, which checks local links and compiles
-every example and Markdown Python block, then builds `docs/` with Sphinx into
-`docs/_build/html`, failing on any warning. The guides are MyST Markdown so they
-read well on GitHub. The API reference under `docs/api/` is autodoc, so
-docstrings are its only source, but a new public name must be added to its page
-there. CI publishes `main` to GitHub Pages and runs `make linkcheck` on
-external links weekly.
+## Documentation
+
+The site is built by `docs/build.py`, a small generator in Python: Markdown
+pages through `markdown-it-py`, code highlighted by Pygments and the API
+reference read from docstrings by griffe. `make docs` builds it into
+`docs/_build/site` and runs `scripts/check_docs.py`, which checks every
+internal link and anchor on the built site, compiles every example and every
+Python block in the pages and the README, and checks the README's local links.
+`make docs-serve` serves the site at `http://127.0.0.1:8000/leika/` and
+rebuilds and reloads open pages when a page, the theme, a static file or a
+docstring changes. `make linkcheck` checks external links too, which CI does
+weekly; CI publishes `main` to GitHub Pages.
+
+- **Pages** are Markdown files in `docs/content/`, one per page, published at
+  the same path with `.html`. Each starts with front matter of flat
+  `key: value` lines: `title` and a one-sentence `description` (both
+  required), `nav` for a shorter label in the navigation, and `include` for
+  a file whose text becomes the body, without its first heading (the home
+  page shows `README.md` and the changelog `CHANGELOG.md`). The body starts
+  below the title, with `##` sections.
+- **Navigation** is `docs/content/nav.json`, its sections and their pages in
+  order; the build fails on a page it does not list. Previous and next links
+  follow it.
+- **Links** are relative paths to other pages' Markdown files
+  (`[Pages and panes](panes.md#pages)`), to `docs/_static/` files or to any
+  file in the repository, which becomes a link to GitHub. An API entry is
+  linked by its dotted path, as in
+  ``[`add_slider()`](leika.GuiApi.add_slider)``, wherever it is documented.
+  A link to a missing page, file, heading or API entry fails the build.
+- **Headings** get GitHub's anchors (`## Bounds on browser input` is
+  `#bounds-on-browser-input`); `## Heading {#anchor}` sets one explicitly.
+- **Callouts** are quotes that open with `[!NOTE]`, `[!TIP]`, `[!WARNING]` or
+  `[!CAUTION]`, as on GitHub.
+- **HTML** passes through, as in the gallery's cards, and its `href`, `src`
+  and `srcset` links resolve like Markdown's.
+- **The API reference** is the pages in `docs/content/api/`. A line
+  `::: leika.Name` renders that object from its docstrings: its signature,
+  its Google-style sections and its documented public members, each anchored
+  at its dotted path. `inherited` adds the documented members it inherits,
+  and `exclude=a,b` drops members. Docstrings may use the reStructuredText
+  they read well in (` ``literal`` `, `text::` literal blocks,
+  `.. attribute::` blocks and roles such as `:meth:`), which
+  `docs/apidoc.py` converts; a reference it cannot resolve fails the build.
+  A new public name needs its directive on one of these pages.
+- **The theme** is `docs/theme/`: `page.html`, a `string.Template` for every
+  page, `site.css`, in Leika's own tokens, named as the client's `index.css`
+  names them, so search looks like the command palette and code like a pane,
+  light and dark by the system's setting, and `site.js`, the site's only
+  script, for search and copying code. Pages read in full without it. The
+  sidebar holds the brand, search and the nav, whose sections space alone sets
+  apart.
+- **For agents**, the build writes each page's Markdown beside its HTML, with
+  absolute links, and names it in the page's
+  `<link rel="alternate" type="text/markdown">`; `llms.txt`, an index of
+  the pages with their descriptions; `llms-full.txt`, every page in one file;
+  `search.json`, every section with its URL and text, which the search box
+  reads; and `sitemap.xml`. Sphinx's old URLs, such as `api/gui.html`, are
+  the same paths, and its index pages redirect.
 
 ## Minimum supported versions
 
@@ -165,10 +219,6 @@ the components and update the package, theme tokens, licenses and provenance
 together. Record a component vendored from anywhere else with its license and
 provenance in `src/leika/_licenses/`; `scripts/check_dist.py` requires every
 notice in that directory in the wheel.
-
-The docs site applies shadcn's neutral palette and the client's Geist type to
-Furo: `docs/conf.py` sets the tokens as Furo's CSS variables, and
-`docs/_static/leika.css` restyles Furo's components with them.
 
 ## Releases
 

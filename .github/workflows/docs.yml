@@ -26,16 +26,16 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.13"
-      # No client build: autodoc imports leika, which needs only the Python package.
+      # No client build: the site reads leika's sources and never imports it.
       - run: python -m pip install -e ".[docs]"
       - run: make docs
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: docs/_build/html
+          path: docs/_build/site
       # External sites can be briefly unavailable, so links are a scheduled
       # signal rather than a pull-request gate.
       - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: make linkcheck
+        run: python scripts/check_docs.py --external
 
   deploy:
     needs: build

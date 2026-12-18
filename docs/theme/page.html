@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-root="$root">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+$base
+<title>$head_title</title>
+<meta name="description" content="$description">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="$canonical">
+<link rel="alternate" type="text/markdown" href="$markdown" title="This page as Markdown">
+<link rel="icon" href="${root}_static/leika.svg" type="image/svg+xml">
+<link rel="preload" href="${root}_static/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="$css">
+<noscript><style>.search-button { display: none; }</style></noscript>
+<script>
+// A turn of the brand's mark begun on the last page carries on here, set
+// before the page first draws so the mark never jumps (see site.js).
+try {
+  const elapsed = Date.now() - sessionStorage.getItem("leika-turn");
+  sessionStorage.removeItem("leika-turn");
+  if (elapsed < 2000) {
+    document.documentElement.classList.add("turning");
+    document.documentElement.style.setProperty("--turn-from", -elapsed + "ms");
+  }
+} catch {}
+</script>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Leika">
+<meta property="og:title" content="$title">
+<meta property="og:description" content="$description">
+<meta property="og:url" content="$canonical">
+<meta property="og:image" content="$social_image">
+<meta name="twitter:card" content="summary_large_image">
+<script src="$js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="topbar">
+<a class="brand" href="${root}index.html" aria-label="Leika home"><img src="${root}_static/leika.svg" alt="" width="28" height="28"><span>leika</span></a>
+<button class="menu-button" type="button" popovertarget="sidebar" aria-label="Pages"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 5.5h12M2 10.5h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+</div>
+<nav class="sidebar" id="sidebar" popover aria-label="Pages">
+<div class="sidebar-brand"><a class="brand" href="${root}index.html" aria-label="Leika home"><img src="${root}_static/leika.svg" alt="" width="28" height="28"><span>leika</span></a></div>
+<button class="search-button" type="button" data-search><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Search<kbd>/</kbd></button>
+$nav
+<ul>
+<li><a href="$repository">GitHub</a></li>
+<li><a href="$pypi">PyPI</a></li>
+</ul>
+</nav>
+<main id="content">
+<article>
+$heading
+$content
+</article>
+<footer class="page-footer">
+$footer
+</footer>
+</main>
+$reload
+</body>
+</html>

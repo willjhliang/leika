@@ -28,24 +28,25 @@ test-e2e: ## Run Playwright browser tests
 	python -m pytest tests/e2e -n $(E2E_WORKERS)
 
 lint: ## Check Python formatting and lint rules
-	ruff check src tests examples scripts hatch_build.py
-	ruff format --check src tests examples scripts hatch_build.py
+	ruff check src tests examples scripts docs hatch_build.py
+	ruff format --check src tests examples scripts docs hatch_build.py
 
 typecheck: ## Type-check the Python package and examples
-	pyright src examples
+	pyright src examples docs
 
 client-test: ## Type-check, lint, format-check, and unit-test the browser client
 	cd src/leika/client && npm run typecheck && npm run lint && npm run format:check && npm test
 
-docs: ## Check local links and snippets, then build the HTML docs into docs/_build/html
+docs: ## Build the docs site into docs/_build/site, then check its links and the snippets
+	python docs/build.py
 	python scripts/check_docs.py
-	python -m sphinx -b html -W --keep-going docs docs/_build/html
 
-linkcheck: ## Check the documentation's external links
-	python -m sphinx -b linkcheck -W --keep-going docs docs/_build/linkcheck
+linkcheck: ## Build the docs site, then also check its external links
+	python docs/build.py
+	python scripts/check_docs.py --external
 
-docs-serve: ## Serve the documentation on :8000, rebuilding as files change
-	sphinx-autobuild -b html -W --keep-going docs docs/_build/html --watch README.md --open-browser
+docs-serve: ## Serve the docs on :8000, rebuilding and reloading as files change
+	python docs/build.py serve
 
 gallery: ## Regenerate the docs component gallery (screenshots + page)
 	python scripts/gallery.py

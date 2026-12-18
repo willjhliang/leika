@@ -125,7 +125,7 @@ def build_client() -> None:
     if npm is None:
         raise RuntimeError(
             "Building the Leika client needs npm on PATH. Install Node.js 24 "
-            "(see docs/development.md) and retry."
+            "(see docs/content/development.md) and retry."
         )
     with _build_lock():
         # Re-checked under the lock: whoever held it may have just built this.

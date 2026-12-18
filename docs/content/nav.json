@@ -1,0 +1,10 @@
+[
+  {
+    "title": "Guides",
+    "pages": ["index", "panes", "gallery", "remote-access", "architecture", "development", "changelog"]
+  },
+  {
+    "title": "Reference",
+    "pages": ["api/index", "api/server", "api/pages", "api/panes", "api/gui", "api/gui_handles", "api/icons"]
+  }
+]

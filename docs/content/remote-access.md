@@ -1,4 +1,7 @@
-# Remote access
+---
+title: Remote access
+description: Reach a server from another machine: port forwarding, passwords, share tunnels and mesh VPNs.
+---
 
 A server binds to `0.0.0.0` by default, on port `8080` or the next free one
 (`server.port`), so other machines on the network can reach it even though the
