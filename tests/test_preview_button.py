@@ -364,6 +364,30 @@ def test_work_for_other_clients_and_buttons_does_not_wait(
         work.release.set()
 
 
+@pytest.mark.parametrize("kind", ["press", "reload"])
+def test_a_failed_press_or_reload_closes_a_dialog_still_waiting_and_says_why(
+    server: leika.Server, kind: str
+) -> None:
+    # A preview a reconnect or a page reload left waiting asks with a reload,
+    # so a reload's failure must close it as a press's does; the browser
+    # keeps a dialog that already shows a file.
+    def fail(_: Any) -> bytes:
+        raise OSError("source unavailable")
+
+    handle = server.gui.add_preview_button("Look", fail, filename="notes.md")
+    client_id = ClientId(23)
+    client = _connect(server, client_id)
+    notices: list[str] = []
+    client.gui.add_notification = lambda title, *_: notices.append(title)
+    _deliver(server, client_id, handle, kind)
+    for _ in range(200):
+        if notices:
+            break
+        threading.Event().wait(0.01)
+    assert client.messages == [_messages.GuiPreviewCancelMessage(handle.id)]
+    assert notices == ["Could not preview file"]
+
+
 @pytest.mark.parametrize("size_bytes", [32 * 1024, 8 * 1024 * 1024])
 def test_text_lead_reads_only_a_bounded_prefix(tmp_path: Path, size_bytes: int) -> None:
     path = tmp_path / "large.md"

@@ -171,7 +171,7 @@ class ClientHandle(StrictAttributes):
                 max_bytes=max_bytes,
             )
             if rejected_size is not None:
-                if disposition == "preview" and source_uuid is not None:
+                if disposition in ("preview", "reload") and source_uuid is not None:
                     self._websock_connection.queue_message(
                         _messages.GuiPreviewCancelMessage(source_uuid)
                     )

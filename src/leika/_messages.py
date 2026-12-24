@@ -851,7 +851,8 @@ class GuiPreviewCancelMessage(Message):
 
 @dataclasses.dataclass
 class GuiPreviewReloadMessage(Message):
-    """Sent client -> server when a preview's reload is pressed.
+    """Sent client -> server when a preview's reload is pressed, or when a
+    preview a reconnect or a page reload left waiting asks for its file again.
 
     Resolved like a press of the button, running its content function if it
     has one, and sent back with disposition ``reload``."""

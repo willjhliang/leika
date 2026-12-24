@@ -3,9 +3,18 @@ import { ZSTDDecoder } from "zstddec";
 
 import { resetMarkdownDocumentCache } from "./components/markdownDocument";
 import { connectionStats, emptyCounters } from "./connectionStats";
-import { resetFilePreviewState } from "./filePreview";
+import {
+  resetFilePreviewState,
+  restoreFilePreview,
+  resumeFilePreview,
+  retainFilePreview,
+} from "./filePreview";
 import { handleMessages } from "./MessageHandler";
-import { resetNotifications } from "./notifications";
+import {
+  completeNotificationReplay,
+  resetNotifications,
+  retainNotifications,
+} from "./notifications";
 import {
   type ViewerContextContents,
   warnDisconnectedSend,
@@ -101,6 +110,9 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
   // ready wait here, in order.
   let decoding = false;
   let heldFrames: ArrayBuffer[] = [];
+  /** Whether this connection's replay has settled what the last connection,
+   * or a page reload, left open. */
+  let settled = false;
 
   // Until the replay is complete, each frame applies as it arrives, so what
   // came first, such as the panel, renders before the rest. Then a burst
@@ -123,30 +135,58 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     // Another workspace's GUI shows as it arrives, like its panes.
     if (useGui.get().workspaceId !== workspaceId) guiActions.release();
     // The replay ends after all the GUI the server held when it began.
-    if (isViewportReplayed(useViewport.get())) guiActions.completeReplay();
+    if (!isViewportReplayed(useViewport.get())) return;
+    guiActions.completeReplay();
+    if (!settled) settle();
   };
 
-  /** End the connection's work. `retain` keeps the GUI and the pages on
-   * screen until the next connection's replay updates them. */
+  /** Close the kept notifications the replay did not show again, and ask a
+   * stranded preview's button for its file, if the button still takes
+   * presses. */
+  const settle = () => {
+    settled = true;
+    completeNotificationReplay();
+    const sourceUuid = resumeFilePreview((uuid) => {
+      const config = viewer.useGuiConfig.get(uuid);
+      return (
+        config?.type === "GuiButtonMessage" &&
+        config.props._prefetch &&
+        config.props.visible &&
+        !config.props.disabled
+      );
+    });
+    if (sourceUuid !== null)
+      mutable.current.sendMessage({
+        type: "GuiPreviewReloadMessage",
+        uuid: sourceUuid,
+      });
+  };
+
+  /** End the connection's work. `retain` keeps the GUI, the pages, the
+   * notifications and the file preview on screen until the next
+   * connection's replay updates them. */
   const resetConnection = (retain: boolean) => {
     viewedPageId = undefined;
+    settled = false;
     cancelDrain();
     queue = [];
     heldFrames = [];
     if (retain) {
       guiActions.retain();
       viewportActions.reconnect();
+      retainNotifications();
+      retainFilePreview();
     } else {
       guiActions.resetGui();
       viewportActions.clearPages();
+      resetNotifications();
+      resetFilePreviewState();
     }
     mutable.current.downloads.reset();
     mutable.current.uploads.reset(
       "The connection dropped during the upload. Try again.",
     );
-    resetFilePreviewState();
     resetMarkdownDocumentCache();
-    resetNotifications();
   };
 
   const updateRetries = () => {
@@ -324,6 +364,9 @@ export function connectViewer(viewer: ViewerContextContents): () => void {
     sendPageView();
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
+  // A preview a page reload closed shows again at once, waiting for the
+  // replay.
+  restoreFilePreview();
   updateRetries();
   void Promise.all([zstdReady, fontReady]).then(() => {
     if (!active) return;

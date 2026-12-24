@@ -1,5 +1,6 @@
 import { createContext } from "react";
 
+import { persisted, tabStorage } from "./utils/persisted";
 import { randomUuid } from "./utils/randomUuid";
 import type {
   GuiPreviewImageMessage,
@@ -140,6 +141,34 @@ let scrollingPreviewId: string | null = null;
 /** Sources whose next copy is on the wire, so a watch tick does not pull a
  * large, growing file again before it lands. */
 const arriving = new Set<string>();
+/** A button's preview waiting for a file no open connection was asked for:
+ * a press a closed connection left waiting, or a preview a page reload
+ * reopened. */
+let stranded: string | null = null;
+
+/** The button preview this tab has open, so a page reload, as when a phone
+ * discards a backgrounded tab, opens it again where the reader was. A
+ * script's file has no button to ask for it again, so it is not kept. */
+interface OpenPreview {
+  sourceUuid: string;
+  filename: string;
+  mimeType: string;
+  /** Where the reader's last scroll stopped. */
+  place: number;
+}
+const openHere = persisted<OpenPreview | null>(
+  "leika.open-preview",
+  (stored) => {
+    const { sourceUuid, filename, mimeType, place } = Object(stored);
+    const named = [sourceUuid, filename, mimeType].every(
+      (value) => typeof value === "string",
+    );
+    return named && Number.isFinite(place) && place >= 0
+      ? { sourceUuid, filename, mimeType, place }
+      : null;
+  },
+  tabStorage(),
+);
 
 /** What a preview button's source left for a later press. */
 interface SourceMemory {
@@ -199,6 +228,17 @@ function display(preview: FilePreview | null): void {
   release(current?.contents);
   current = preview;
   watchedVersion = preview?.sourceVersion ?? null;
+  const kept = openHere.get();
+  openHere.set(
+    preview === null || preview.sourceUuid === null
+      ? null
+      : {
+          sourceUuid: preview.sourceUuid,
+          filename: preview.filename,
+          mimeType: preview.mimeType,
+          place: kept?.sourceUuid === preview.sourceUuid ? kept.place : 0,
+        },
+  );
   announce();
 }
 
@@ -421,7 +461,11 @@ export function abortFilePreviewTransfer(
   sourceUuid: string | null,
 ): void {
   if (sourceUuid !== null) arriving.delete(sourceUuid);
-  const preview = previewOfTransfer(transferUuid);
+  const preview =
+    previewOfTransfer(transferUuid) ??
+    (sourceUuid !== null && current?.sourceUuid === sourceUuid
+      ? current
+      : null);
   if (preview?.contents === null) closeFilePreview(preview.id);
 }
 
@@ -439,7 +483,10 @@ export function reloadFilePreview(file: ReloadedFile): void {
     return;
   }
   watchedVersion = file.sourceVersion;
-  fill(file);
+  // It answers a preview still waiting for its file, as a press's would.
+  fill(
+    current.transferId === null ? { ...file, transferId: current.id } : file,
+  );
 }
 
 export function beginFilePreviewScroll(id: string): void {
@@ -502,6 +549,65 @@ export function resetFilePreviewState(): void {
   if (current !== null) display(null);
   sources.clear();
   arriving.clear();
+  stranded = null;
+}
+
+/** Keep the open preview through a reconnect: a file in hand stays, and a
+ * button's preview still waiting for one asks the next connection once that
+ * has replayed (`resumeFilePreview`). Transfers in flight end with the
+ * connection. */
+export function retainFilePreview(): void {
+  arriving.clear();
+  if (current?.sourceUuid != null && current.transferId === null)
+    stranded = current.id;
+}
+
+/** Open the button preview a page reload closed, waiting for the file its
+ * button is asked for once the connection has replayed. */
+export function restoreFilePreview(): void {
+  const kept = openHere.get();
+  if (current !== null || kept === null) return;
+  const id = randomUuid();
+  display({
+    id,
+    transferId: null,
+    filename: kept.filename,
+    mimeType: kept.mimeType,
+    sizeBytes: 0,
+    contents: null,
+    sourceUuid: kept.sourceUuid,
+    sourceVersion: null,
+  });
+  stranded = id;
+}
+
+/** Once a connection has replayed, the button whose stranded preview should
+ * ask for its file again, as the preview's Reload does (a press would run the
+ * button's callbacks); null for none. A preview whose button no longer takes
+ * presses keeps any file it has, and otherwise closes. */
+export function resumeFilePreview(
+  accepts: (sourceUuid: string) => boolean,
+): string | null {
+  const preview = current;
+  const waiting = preview !== null && preview.id === stranded;
+  stranded = null;
+  if (!waiting || preview.sourceUuid === null) return null;
+  if (accepts(preview.sourceUuid)) return preview.sourceUuid;
+  if (preview.contents === null) closeFilePreview(preview.id);
+  return null;
+}
+
+/** Where the reader of this source's preview last stopped scrolling, kept
+ * for a page reload; 0 for the top. */
+export function previewPlace(sourceUuid: string | null): number {
+  const kept = openHere.get();
+  return kept !== null && kept.sourceUuid === sourceUuid ? kept.place : 0;
+}
+
+export function rememberPreviewPlace(id: string, place: number): void {
+  const kept = openHere.get();
+  if (current?.id === id && kept?.sourceUuid === current.sourceUuid)
+    openHere.set({ ...kept, place });
 }
 
 /** The `useSyncExternalStore` half of the above. */

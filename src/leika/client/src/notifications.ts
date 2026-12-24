@@ -1,29 +1,22 @@
 // Server notifications as toasts. A toast's id is its notification's uuid, so
 // showing it again updates it in place, and the ids are kept to close exactly
-// these toasts when the connection resets. A toast the tab closed itself (its
-// viewer dismissed it or it timed out) stays closed when a reconnect or a
-// reload replays it; updates reach only an open toast.
+// these toasts when the connection resets. A reconnect keeps them on screen
+// and closes only those its replay does not show again. A toast the tab
+// closed itself (its viewer dismissed it or it timed out) stays closed when a
+// reconnect or a reload replays it; updates reach only an open toast.
 
 import { toast } from "./components/ui/toast";
-import { persisted } from "./utils/persisted";
+import { persisted, tabStorage } from "./utils/persisted";
 import type { NotificationShowMessage } from "./WebsocketMessages";
 
 export type NotificationProps = NotificationShowMessage["props"];
 
 const serverToastIds = new Set<string>();
+/** Toasts a reconnect kept that its replay has not shown again yet. */
+const unreplayed = new Set<string>();
 
 /** The most closed notifications a tab remembers, newest kept. */
 const REMEMBERED_CLOSED = 100;
-
-/** This tab's sessionStorage, which outlives a reload but not the tab, or
- * null where the browser blocks it. */
-function tabStorage(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
 
 const closedHere = persisted<readonly string[]>(
   "leika.closed-notifications",
@@ -51,6 +44,7 @@ export function toastOptionsFor(props: NotificationProps) {
 }
 
 export function showNotification(uuid: string, props: NotificationProps): void {
+  unreplayed.delete(uuid);
   if (closedHere.get().includes(uuid)) return;
   serverToastIds.add(uuid);
   toast.add({
@@ -78,7 +72,19 @@ export function dismissNotification(uuid: string): void {
 }
 
 export function resetNotifications(): void {
+  unreplayed.clear();
   const uuids = [...serverToastIds];
   serverToastIds.clear();
   for (const uuid of uuids) toast.close(uuid);
+}
+
+/** Keep the toasts on screen for the next connection's replay to show again. */
+export function retainNotifications(): void {
+  for (const uuid of serverToastIds) unreplayed.add(uuid);
+}
+
+/** Close the kept toasts the replay did not show again. */
+export function completeNotificationReplay(): void {
+  for (const uuid of unreplayed) dismissNotification(uuid);
+  unreplayed.clear();
 }

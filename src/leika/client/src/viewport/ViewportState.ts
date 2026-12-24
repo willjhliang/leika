@@ -12,7 +12,11 @@ import {
   sameLayout,
 } from "./layout";
 import { parseBoundedPersistedJson } from "../persistenceLimits";
-import { browserStorage, type PersistedStorage } from "../utils/persisted";
+import {
+  browserStorage,
+  type PersistedStorage,
+  tabStorage,
+} from "../utils/persisted";
 import { ownBytes, sameBytes } from "../utils/sameBytes";
 import { shallowArrayEqual } from "../utils/shallowArrayEqual";
 import type { Message, ViewportPaneMessage } from "../WebsocketMessages";
@@ -72,7 +76,8 @@ export interface ViewportState {
   replay: "loading" | "refreshing" | "complete";
   /** Advances whenever a gesture's starting geometry may be gone. */
   interactionEpoch: number;
-  /** Each page's zoomed pane, by page ID. Session state, never persisted. */
+  /** Each page's zoomed pane, by page ID; the tab keeps it through a page
+   * reload. */
   zoomedPanes: Record<string, string>;
 }
 
@@ -158,6 +163,11 @@ export const activeViewportPageStorageKey = (
 ) =>
   "leika.viewport.active-page.v1:" + JSON.stringify([serverUrl, workspaceId]);
 
+export const viewportZoomStorageKey = (
+  serverUrl: string,
+  workspaceId: string,
+) => "leika.viewport.zoom.v1:" + JSON.stringify([serverUrl, workspaceId]);
+
 // Pane IDs are arbitrary strings, so pane records have no prototype.
 const paneRecord = (panes: Record<string, ViewportPane> = {}) =>
   Object.assign(Object.create(null) as Record<string, ViewportPane>, panes);
@@ -223,9 +233,11 @@ interface PageReceived {
   declarations: Map<string, ViewportPaneMessage>;
 }
 
-/** Per-viewer page catalog, pane registries, and browser-owned layout store. */
+/** Per-viewer page catalog, pane registries, and browser-owned layout store:
+ * layouts and the active page in `storage`, zoom in the tab's `tab`. */
 export function createViewportState(
   storage: PersistedStorage | null = browserStorage(),
+  tab: PersistedStorage | null = tabStorage(),
 ) {
   const store = createStore(initialState());
   let persistenceServer: string | null = null;
@@ -243,6 +255,9 @@ export function createViewportState(
   };
   /** The pages as a reconnect found them, while its replay updates them. */
   let retained: Record<string, ViewportPageState> | null = null;
+  /** The zoom the tab kept through a page reload, until the replay has laid
+   * out the panes it names. */
+  let keptZoom: Record<string, string> = {};
   /** `pane`, or the equal pane its page had before a reconnect, so a replay
    * that changes nothing re-renders nothing. */
   const reuse = (pageId: string, pane: ViewportPane): ViewportPane => {
@@ -252,19 +267,42 @@ export function createViewportState(
 
   // Storage can be unavailable or full: persisted state is best-effort, and
   // the session keeps working in memory.
-  const load = (key: string | null): string | null => {
+  const load = (key: string | null, from = storage): string | null => {
     try {
-      return key === null ? null : (storage?.getItem(key) ?? null);
+      return key === null ? null : (from?.getItem(key) ?? null);
     } catch {
       return null;
     }
   };
-  const save = (key: string | null, value: string): void => {
+  const save = (key: string | null, value: string, to = storage): void => {
     try {
-      if (key !== null) storage?.setItem(key, value);
+      if (key !== null) to?.setItem(key, value);
     } catch {
       // Best-effort.
     }
+  };
+  const readZoom = (): Record<string, string> => {
+    try {
+      const stored = load(scope && viewportZoomStorageKey(...scope), tab);
+      const zoom = Object(parseBoundedPersistedJson(stored ?? "null"));
+      return Object.fromEntries(
+        Object.entries(zoom).filter(([, paneId]) => typeof paneId === "string"),
+      ) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  };
+  /** Set the zoom, which the tab keeps. */
+  const zoomTo = (
+    zoomedPanes: Record<string, string>,
+    changes: Partial<ViewportState> = {},
+  ): void => {
+    save(
+      scope && viewportZoomStorageKey(...scope),
+      JSON.stringify(zoomedPanes),
+      tab,
+    );
+    store.set({ ...changes, zoomedPanes });
   };
   const layoutKey = (pageId: string) =>
     scope && viewportLayoutStorageKey(...scope, pageId);
@@ -346,13 +384,10 @@ export function createViewportState(
   const replacePage = (page: ViewportPageState): void => {
     const { pages, zoomedPanes } = store.get();
     const zoomed = zoomedPanes[page.pageId];
-    store.set({
-      pages: { ...pages, [page.pageId]: page },
-      ...(zoomed !== undefined &&
-        !hasPane(page.layout, zoomed) && {
-          zoomedPanes: withZoom(zoomedPanes, page.pageId, null),
-        }),
-    });
+    const changes = { pages: { ...pages, [page.pageId]: page } };
+    if (zoomed !== undefined && !hasPane(page.layout, zoomed))
+      zoomTo(withZoom(zoomedPanes, page.pageId, null), changes);
+    else store.set(changes);
   };
 
   /** The active page while the viewer may act on it: once it has replayed. */
@@ -364,6 +399,7 @@ export function createViewportState(
   const clearPages = (): void => {
     received.clear();
     retained = null;
+    keptZoom = {};
     store.set(initialState(store.get().interactionEpoch + 1));
   };
 
@@ -390,7 +426,18 @@ export function createViewportState(
       /** Record that the connection has replayed all the server held. */
       completeReplay: () => {
         retained = null;
-        store.set({ replay: "complete" });
+        // The zoom a page reload kept returns with the replay's panes.
+        const kept = Object.entries(keptZoom);
+        keptZoom = {};
+        if (kept.length === 0) return store.set({ replay: "complete" });
+        const { pages, zoomedPanes } = store.get();
+        let zoom = zoomedPanes;
+        for (const [pageId, paneId] of kept) {
+          const page = pages[pageId];
+          if (page !== undefined && hasPane(page.layout, paneId))
+            zoom = withZoom(zoom, pageId, paneId);
+        }
+        zoomTo(zoom, { replay: "complete" });
       },
 
       setPersistenceServer: (serverUrl: string) => {
@@ -406,6 +453,7 @@ export function createViewportState(
         scope = [persistenceServer, workspaceId];
         preferredPageId = load(activeViewportPageStorageKey(...scope));
         clearPages();
+        keptZoom = readZoom();
       },
 
       /** Declare a page, or update one a reconnect kept, keeping its panes. */
@@ -627,11 +675,10 @@ export function createViewportState(
         const layout = declaredLayout(page);
         save(layoutKey(page.pageId), JSON.stringify(layout));
         // A new epoch cancels any gesture in flight, as zoom's does.
-        store.set({
+        zoomTo(withZoom(state.zoomedPanes, page.pageId, null), {
           pages: sameLayout(layout, page.layout)
             ? state.pages
             : { ...state.pages, [page.pageId]: { ...page, layout } },
-          zoomedPanes: withZoom(state.zoomedPanes, page.pageId, null),
           interactionEpoch: state.interactionEpoch + 1,
         });
       },
@@ -645,8 +692,7 @@ export function createViewportState(
         if ((state.zoomedPanes[page.pageId] ?? null) === paneId) return;
         // A new epoch cancels any gesture in flight: the geometry it started
         // from is no longer on screen.
-        store.set({
-          zoomedPanes: withZoom(state.zoomedPanes, page.pageId, paneId),
+        zoomTo(withZoom(state.zoomedPanes, page.pageId, paneId), {
           interactionEpoch: state.interactionEpoch + 1,
         });
       },

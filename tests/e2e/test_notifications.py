@@ -7,7 +7,17 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, open_leika, record_frames, recorded_frames
+from .utils import (
+    READY,
+    RECORD_SOCKETS,
+    RELEASE_FRAMES,
+    box,
+    open_leika,
+    record_frames,
+    recorded_frames,
+    set_visibility,
+    wait_until,
+)
 
 DESCRIPTION = '[data-slot="toast-description"]'
 CLOSE = '[data-slot="toast-close"]'
@@ -43,6 +53,34 @@ def test_a_notification_the_viewer_closed_stays_closed_in_that_tab(leika_server,
     expect(toast_titled(notify_page, "Closed here")).to_have_count(0)
     other = open_leika(notify_page.context.new_page(), leika_server.url)
     expect(toasts(other)).to_have_count(2)
+
+
+def test_a_reconnect_keeps_the_notifications_python_still_shows_on_screen(leika_server, gui, page):
+    """A toast stays through a reconnect, the same element rather than closed
+    and shown again; one Python removed meanwhile closes once the replay ends."""
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, leika_server.url)
+    gui.add_notification("Kept", auto_close_seconds=None)
+    removed = gui.add_notification("Removed", auto_close_seconds=None)
+    expect(toasts(page)).to_have_count(2)
+    toast_titled(page, "Kept").evaluate("toast => { window.keptToast = toast; }")
+
+    # Dropped while hidden, the page waits to reconnect until it is shown.
+    set_visibility(page, "hidden")
+    page.evaluate("() => window.connectionTestSockets.at(-1).close()")
+    wait_until(lambda: not leika_server.clients)
+    removed.remove()
+    page.evaluate("() => { window.heldFrames = []; }")
+    set_visibility(page, "visible")
+    page.wait_for_function("() => window.heldFrames.length > 0")
+    page.wait_for_timeout(300)
+    expect(toasts(page)).to_have_count(2)
+
+    page.evaluate(RELEASE_FRAMES)
+    expect(page.locator(READY)).to_be_visible()
+    expect(toast_titled(page, "Removed")).to_have_count(0)
+    expect(toasts(page)).to_have_count(1)
+    assert toast_titled(page, "Kept").evaluate("toast => toast === window.keptToast")
 
 
 def test_notifications_render_their_parts_and_close_on_request(gui, notify_page):

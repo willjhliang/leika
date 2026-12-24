@@ -11,6 +11,16 @@ export function browserStorage(): Storage | null {
   }
 }
 
+/** This tab's sessionStorage, which outlives a reload but not the tab, or
+ * null where the browser blocks it. */
+export function tabStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 /** A value remembered in browser storage as JSON and shared by every reader
  * on the page; `parse` turns a stored (or missing) value into a valid one.
  * Blocked or full storage still leaves the value for this page. */

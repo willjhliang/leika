@@ -507,7 +507,8 @@ export interface GuiPreviewCancelMessage {
   type: "GuiPreviewCancelMessage";
   uuid: string;
 }
-/** Sent client -> server when a preview's reload is pressed.
+/** Sent client -> server when a preview's reload is pressed, or when a
+ * preview a reconnect or a page reload left waiting asks for its file again.
  *
  * Resolved like a press of the button, running its content function if it
  * has one, and sent back with disposition ``reload``.
@@ -1063,4 +1064,4 @@ export function isGuiComponentMessage(
 /** Hash of the package version and message schema this bundle was built
  * against. Sent at connect, so a server running different code is turned
  * away with a reason instead of feeding the page fields it cannot read. */
-export const LEIKA_PROTOCOL = "7bf1fa5b8468";
+export const LEIKA_PROTOCOL = "e93431b33a5f";

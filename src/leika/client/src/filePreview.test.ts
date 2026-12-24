@@ -23,6 +23,8 @@ import {
   requestFilePreview,
   resetFilePreviewState,
   resolveFilePreview,
+  resumeFilePreview,
+  retainFilePreview,
   warmedContents,
   warmFilePreview,
   type FileContents,
@@ -330,6 +332,99 @@ describe("the preview store", () => {
       textLead: undefined,
       textStream: undefined,
     });
+  });
+});
+
+describe("reconnects", () => {
+  it("keep a preview with its file, which asks for nothing", () => {
+    const arrived = contents();
+    openFilePreview({ ...metadata("a"), contents: arrived });
+    retainFilePreview();
+    expect(shown()).toMatchObject({ id: "a", contents: arrived });
+    expect(resumeFilePreview(() => true)).toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it("let a press they cut off ask the next connection once, as Reload does", () => {
+    const id = press();
+    retainFilePreview();
+    expect(resumeFilePreview(() => true)).toBe("button");
+    expect(resumeFilePreview(() => true)).toBeNull();
+    const arrived = contents();
+    reload(arrived);
+    // Answered, it is no longer a press waiting for its file.
+    expect(shown()).toMatchObject({ id, transferId: id, contents: arrived });
+    cancelPendingFilePreview("button");
+    expect(shown()?.id).toBe(id);
+  });
+
+  it("close a press they cut off whose button takes no presses", () => {
+    press();
+    retainFilePreview();
+    expect(resumeFilePreview(() => false)).toBeNull();
+    expect(shown()).toBeNull();
+  });
+
+  it("leave a press made on the new connection to its own answer", () => {
+    retainFilePreview();
+    press();
+    expect(resumeFilePreview(() => true)).toBeNull();
+  });
+
+  it("close a press they cut off whose reload aborts", () => {
+    press();
+    retainFilePreview();
+    resumeFilePreview(() => true);
+    abort("reload", "button");
+    expect(shown()).toBeNull();
+  });
+});
+
+describe("a page reload", () => {
+  const storage = new Map<string, string>();
+  /** The module as a page load starts it, over this tab's storage. */
+  const load = async () => {
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    });
+    vi.resetModules();
+    return import("./filePreview");
+  };
+
+  it("reopens the button preview the tab showed, at its reader's place", async () => {
+    storage.clear();
+    const before = await load();
+    before.openFilePreview({ ...metadata("a"), contents: contents() });
+    before.rememberPreviewPlace("a", 600);
+
+    const after = await load();
+    after.restoreFilePreview();
+    expect(after.filePreviewStore.snapshot()).toMatchObject({
+      filename: "notes.md",
+      mimeType: "text/markdown",
+      contents: null,
+      transferId: null,
+      sourceUuid: "button",
+    });
+    expect(after.previewPlace("button")).toBe(600);
+    expect(after.resumeFilePreview(() => true)).toBe("button");
+    after.closeFilePreview(after.filePreviewStore.snapshot()!.id);
+
+    const closed = await load();
+    closed.restoreFilePreview();
+    expect(closed.filePreviewStore.snapshot()).toBeNull();
+  });
+
+  it("reopens no file a script sent, which no button can send again", async () => {
+    storage.clear();
+    const before = await load();
+    before.openFilePreview({ ...metadata("a", null), contents: contents() });
+    const after = await load();
+    after.restoreFilePreview();
+    expect(after.filePreviewStore.snapshot()).toBeNull();
   });
 });
 

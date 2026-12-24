@@ -9,6 +9,7 @@ import * as React from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "../connectionStats";
+import { useViewer } from "../ViewerContext";
 import { useThrottledMessageSender } from "../WebsocketUtils";
 import {
   beginFilePreviewScroll,
@@ -21,7 +22,9 @@ import {
   previewKindFor,
   previewMemoryKey,
   previewPageSource,
+  previewPlace,
   reloadIsOnItsWay,
+  rememberPreviewPlace,
   type FileContents,
   type FilePreview,
   type PreviewKind,
@@ -257,10 +260,14 @@ export function FilePreviewHost() {
   );
   const { send } = useThrottledMessageSender();
   const sourceUuid = preview?.sourceUuid ?? null;
+  // A preview stays open through a reconnect; it watches while connected.
+  const connected = useViewer().useGui(
+    (state) => state.websocketState === "connected",
+  );
 
   React.useEffect(() => {
     // No version: bytes, or a function only a press may run again.
-    if (sourceUuid === null || version === null) return;
+    if (!connected || sourceUuid === null || version === null) return;
     const timer = window.setInterval(() => {
       // Until a reload lands the version stays old, so asking would fetch
       // the same file twice.
@@ -268,7 +275,7 @@ export function FilePreviewHost() {
       send({ type: "GuiPreviewWatchMessage", uuid: sourceUuid, version });
     }, WATCH_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [sourceUuid, version, send]);
+  }, [connected, sourceUuid, version, send]);
 
   if (preview === null) return null;
   return (
@@ -306,6 +313,7 @@ function FilePreviewDialog({
 }) {
   const kind = previewKindFor(preview.mimeType, preview.filename);
   const memoryKey = previewMemoryKey(preview);
+  const { sourceUuid } = preview;
   /** Read out of the file: writing, or a page's source. */
   const textual = kind === "markdown" || kind === "prose" || kind === "html";
   const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
@@ -319,9 +327,11 @@ function FilePreviewDialog({
     // short to reach it, such as a file caught empty while it is rewritten in
     // place, clamp the frame to their end; until the reader scrolls, contents
     // that grow again return it to the place. Only a clamp is undone, so a
-    // jump within a document and the browser's scroll anchoring stand.
-    let place = frame.scrollTop;
-    let clamped = false;
+    // jump within a document and the browser's scroll anchoring stand. A
+    // preview a page reload reopened starts clamped short of its reader's
+    // place.
+    let place = Math.max(frame.scrollTop, previewPlace(sourceUuid));
+    let clamped = place > frame.scrollTop;
     let scrolling = false;
     const start = () => {
       scrolling = true;
@@ -333,7 +343,10 @@ function FilePreviewDialog({
       scrolling = false;
       const end = frame.scrollHeight - frame.clientHeight;
       clamped = frame.scrollTop < place && frame.scrollTop >= end - 1;
-      if (!clamped) place = frame.scrollTop;
+      if (!clamped) {
+        place = frame.scrollTop;
+        rememberPreviewPlace(id, place);
+      }
       finishFilePreviewScroll(id);
       listen();
     };
@@ -355,7 +368,7 @@ function FilePreviewDialog({
       resized.disconnect();
       replaced.disconnect();
     };
-  }, [preview.id, frame]);
+  }, [preview.id, sourceUuid, frame]);
 
   // The text is read here rather than in the body, since the contents corner
   // depends on what the document holds.

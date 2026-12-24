@@ -50,6 +50,12 @@ versioning.
   and typed text. Crossing the phone width moves the panel's controls between
   the panel and the sheet instead of rebuilding them. A reconnect keeps GUI
   images whose bytes are unchanged without decoding them again.
+- Reconnecting: a reconnect, as after a phone backgrounds a tab or a laptop
+  sleeps, keeps the open file preview and the notifications on screen instead
+  of closing them, and a preview still waiting for its file gets it from the
+  new connection. A page reload, as when a phone discards a backgrounded tab,
+  reopens the preview the tab showed, at the reader's place, and keeps the
+  tab's zoomed panes and the folders its viewer opened or closed.
 - Panes: a pane bound with `invalidate_on` keeps its content mounted under
   the loading overlay, so a refresh no longer reloads a Viser scene or restarts
   a video, and settling the refresh sends only the edit's receipt instead of

@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { toast } from "./components/ui/toast";
 import {
+  completeNotificationReplay,
   dismissNotification,
   resetNotifications,
+  retainNotifications,
   showNotification,
   toastOptionsFor,
   type NotificationProps,
@@ -114,4 +116,21 @@ it("shows again what a reset or Python closed", () => {
     "replayed",
     "removed",
   ]);
+});
+
+it("keeps toasts through a reconnect and closes those its replay drops", () => {
+  resetNotifications();
+  const { open, close } = toastList();
+  showNotification("kept", props());
+  showNotification("removed", props());
+  retainNotifications();
+  showNotification("kept", props());
+  expect(close).not.toHaveBeenCalled();
+  completeNotificationReplay();
+  expect(close.mock.calls.map(([id]) => id)).toEqual(["removed"]);
+  expect([...open.keys()]).toEqual(["kept"]);
+  // Python closed it, so the tab shows it again if Python does.
+  showNotification("removed", props());
+  expect(open.has("removed")).toBe(true);
+  resetNotifications();
 });

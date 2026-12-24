@@ -715,9 +715,10 @@ class GuiApi(StrictAttributes):
             label: Title of the pill that opens and closes the folder, whose
                 rows are outlined; None or a blank label groups the rows with
                 neither.
-            expand_by_default: Whether the folder starts open. Setting it later
-                opens or closes the folder in every open browser. Ignored
-                without a label or with ``popup``.
+            expand_by_default: Whether the folder starts open. A browser tab
+                keeps its viewer's opening or closing through a reload, and
+                setting this later opens or closes the folder in every open
+                browser regardless. Ignored without a label or with ``popup``.
             popup: Draw the folder as one labeled row whose children open in a
                 popout. Needs a label.
         """

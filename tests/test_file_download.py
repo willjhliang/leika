@@ -237,9 +237,14 @@ def test_a_file_over_the_preview_limit_is_described_rather_than_sent(
         assert client.notifications == [TOO_LARGE]
 
 
-def test_a_button_dialog_waiting_for_a_file_over_the_limit_is_cancelled() -> None:
+@pytest.mark.parametrize("disposition", ["preview", "reload"])
+def test_a_button_dialog_waiting_for_a_file_over_the_limit_is_cancelled(
+    disposition: _messages.FileDisposition,
+) -> None:
     client = _Client()
-    client._send_preview("report.md", b"too large", max_bytes=1, source_uuid="button")
+    client._send_preview(
+        "report.md", b"too large", max_bytes=1, source_uuid="button", disposition=disposition
+    )
     assert client.messages == [_messages.GuiPreviewCancelMessage("button")]
     assert client.notifications[0][0] == "Too large to preview"
 

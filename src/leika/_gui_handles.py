@@ -1419,7 +1419,7 @@ class GuiPreviewButtonHandle(_GuiFileButtonHandle):
                     run()
             except BaseException as error:
                 print_async_exception(error)
-                if kind == "preview":  # Close the loading dialog the click opened.
+                if kind in ("preview", "reload"):  # Close a dialog still waiting for the file.
                     with contextlib.suppress(Exception):
                         queue.client._websock_connection.queue_message(
                             _messages.GuiPreviewCancelMessage(self.id)

@@ -25,7 +25,12 @@ built from other code is turned away instead of misreading messages.
 Python owns the controls and, as [Pages and panes](panes.md) describes, the
 pages, the panes, their content and where each pane first appears. Each browser
 owns the rest, such as the selected page, pane arrangements, zoom and settings,
-so selecting a page runs no Python callback.
+so selecting a page runs no Python callback. The browser keeps the selected
+page, the arrangements and the settings for every visit. A tab keeps what its
+viewer opened or closed through a page reload, as when a phone discards a
+backgrounded tab: the button preview it showed, at the reader's place, its
+zoomed panes, the folders its viewer opened or closed until Python opens or
+closes them, and the notifications it closed. A new tab starts without them.
 
 Each page's controls and commands live in a root container named
 `page:<page_id>`, so renaming a page keeps them; `client.gui` adds to the
@@ -164,9 +169,13 @@ state wins: removed panes and pages disappear, and changed content updates. A
 different server or workspace clears the pages. The panel keeps the previous
 connection's controls on screen, inert, until the new connection's have all
 arrived and replace them at once; an image control whose bytes are unchanged
-keeps its decoded image. Transfers, previews and notifications reset per
-connection, except that a tab keeps each notification it closed itself closed,
-through reconnects and reloads.
+keeps its decoded image. Transfers reset per connection, but notifications
+and the file preview stay on screen: a notification the replay does not show
+again closes once the replay is complete, and a preview button's preview still
+waiting for its file asks the new connection for it, as its Reload does, so the
+button's callbacks run only for presses. A preview whose button is gone or
+takes no presses keeps any file it has, and otherwise closes; a preview a page
+reload reopened waits for its file the same way.
 
 ## Threads and modules
 

@@ -335,6 +335,24 @@ def test_dividers_are_wider_to_grab_on_a_touch_screen(leika_server, page):
         context.close()
 
 
+def test_a_page_reload_keeps_the_zoom_but_another_tab_starts_tiled(leika_server, leika_page):
+    """A phone discards a backgrounded tab and loads it again: the zoomed pane
+    fills the page again once it arrives."""
+    page = leika_page
+    row = leika_server.panes.add_row()
+    row.add_pane(pane_id="first", title="First")
+    row.add_pane(pane_id="second", title="Second")
+    pane(page, "second", "-zoom").click()
+    expect(pane(page, "second")).to_have_attribute("data-viewport-pane-zoomed", "true")
+    page.reload()
+    expect(pane(page, "second")).to_have_attribute("data-viewport-pane-zoomed", "true")
+    expect(pane(page, "first")).to_be_hidden()
+    other = open_leika(page.context.new_page(), leika_server.url)
+    expect(pane(other, "second")).to_be_visible()
+    expect(other.locator("[data-viewport-pane-zoomed]")).to_have_count(0)
+    other.close()
+
+
 def test_zoom_fills_the_canvas_and_restores(leika_server, leika_page):
     """Zoom is browser-local: the zoom button, a title double-click and Mod+E
     toggle it, and Escape restores unless a popup takes the key. The title's

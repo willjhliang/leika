@@ -72,8 +72,9 @@ function openPages(
   storage: ReturnType<typeof memoryStorage> | null = null,
   workspace = "workspace",
   replayed = true,
+  tab: ReturnType<typeof memoryStorage> | null = null,
 ) {
-  const { actions, store } = createViewportState(storage);
+  const { actions, store } = createViewportState(storage, tab);
   actions.setPersistenceServer("ws://server");
   actions.setPersistenceWorkspace(workspace);
   for (const pageId of pageIds)
@@ -498,8 +499,17 @@ describe("pages and replay", () => {
 });
 
 describe("pane zoom", () => {
-  function zoomable(storage: ReturnType<typeof memoryStorage> | null = null) {
-    const workspace = openPages([MAIN, "analysis"], storage);
+  function zoomable(
+    storage: ReturnType<typeof memoryStorage> | null = null,
+    tab: ReturnType<typeof memoryStorage> | null = null,
+  ) {
+    const workspace = openPages(
+      [MAIN, "analysis"],
+      storage,
+      "workspace",
+      true,
+      tab,
+    );
     workspace.add(MAIN, "left", "right");
     return {
       ...workspace,
@@ -531,12 +541,25 @@ describe("pane zoom", () => {
     expect(state().zoomedPanes).toEqual({});
   });
 
-  it("keeps each page's zoom across switches and reconnects without persisting it", () => {
+  it("keeps each page's zoom across switches, reconnects and the tab's reloads", () => {
     const storage = memoryStorage();
-    const { actions, state, zoomed, add } = zoomable(storage);
+    const tab = memoryStorage();
+    const { actions, state, zoomed, add } = zoomable(storage, tab);
     const stored = new Map(storage.values);
     actions.setZoomedPane("right");
+    // Kept for this tab, not for every visit.
     expect(storage.values).toEqual(stored);
+
+    // A reload zooms the pane again once the replay has laid it out.
+    const reloaded = (...paneIds: string[]) => {
+      const again = openPages([MAIN], storage, "workspace", false, tab);
+      again.add(MAIN, ...paneIds);
+      expect(zoomedViewportPaneId(again.state())).toBeNull();
+      again.actions.completeReplay();
+      return zoomedViewportPaneId(again.state());
+    };
+    expect(reloaded("left", "right")).toBe("right");
+    expect(zoomable(storage, memoryStorage()).zoomed()).toBeNull();
 
     actions.setActivePage("analysis");
     add("analysis", "chart");
@@ -548,6 +571,9 @@ describe("pane zoom", () => {
     expect(zoomed()).toBe("right");
     actions.setPersistenceWorkspace("different");
     expect(state().zoomedPanes).toEqual({});
+    // A zoomed pane gone by the reload ends the zoom.
+    expect(reloaded("left")).toBeNull();
+    expect(reloaded("left", "right")).toBeNull();
   });
 
   it.each(["removed", "hidden", "pruned"])(

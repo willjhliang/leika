@@ -18,12 +18,14 @@ import leika
 
 from .utils import (
     READY,
+    RECORD_SOCKETS,
     assert_dialog_on_top,
     find_free_port,
     focus_from_keyboard,
     open_leika,
     record_frames,
     recorded_frames,
+    set_visibility,
     wait_until,
 )
 
@@ -1622,3 +1624,106 @@ def test_the_contents_mark_stays_on_screen_without_taking_the_lists_scroll(gui, 
     _press(leika_page, "Show plain")
     expect(dialog.locator("pre")).to_contain_text("# Training report")
     expect(_contents_toggle(leika_page)).to_have_count(0)
+
+
+def _long_log(status: str) -> str:
+    steps = "\n".join(f"step {index:04d}  loss=0.5" for index in range(400))
+    return f"status: {status}\n{steps}"
+
+
+def test_a_reconnect_keeps_the_preview_at_the_readers_place_and_watching(
+    leika_server, page, tmp_path
+):
+    """A dropped connection, as a phone's backgrounded tab has, leaves the
+    preview as it was, the same dialog at the same place, and the next
+    connection watches its file."""
+    log = tmp_path / "log.txt"
+    log.write_text(_long_log("running"))
+    leika_server.gui.add_preview_button("Show log", log)
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, leika_server.url)
+    dialog = _press(page, "Show log")
+    expect(dialog).to_contain_text("step 0399")
+    frame = _frame(page)
+    frame.evaluate("el => { el.scrollTop = 600; window.keptFrame = el; }")
+
+    # Dropped while hidden, the page waits to reconnect until it is shown.
+    set_visibility(page, "hidden")
+    page.evaluate("() => window.connectionTestSockets.at(-1).close()")
+    wait_until(lambda: not leika_server.clients)
+    log.write_text(_long_log("converged"))
+    set_visibility(page, "visible")
+    expect(page.locator(READY)).to_be_visible()
+    expect(dialog).to_contain_text("status: converged")
+    assert frame.evaluate("el => el === window.keptFrame")
+    expect(frame).to_have_js_property("scrollTop", 600)
+
+
+def test_a_press_a_dropped_connection_cut_off_gets_its_file_from_the_next(leika_server, page):
+    """The next connection asks for the file as Reload does, so the press's
+    callbacks run once."""
+    presses, calls = [], []
+
+    def content(_: leika.GuiEvent) -> bytes:
+        calls.append(1)
+        return b"# Notes\n"
+
+    button = leika_server.gui.add_preview_button("Show notes", content, filename="notes.md")
+    button.on_click(lambda _: presses.append(1))
+    page.add_init_script(RECORD_SOCKETS)
+    open_leika(page, leika_server.url)
+    # The press's answer is held, then dropped with its connection.
+    page.evaluate("() => { window.heldFrames = []; }")
+    dialog = _press(page, "Show notes")
+    wait_until(lambda: calls and presses)
+    page.evaluate(
+        "() => { window.heldFrames = null; window.connectionTestSockets.at(-1).close(); }"
+    )
+    expect(dialog).to_contain_text("Notes")
+    expect(dialog).to_have_count(1)
+    assert len(presses) == 1 and len(calls) == 2
+
+
+def _saved_place(page: Page) -> float | None:
+    return page.evaluate(
+        "() => JSON.parse(sessionStorage.getItem('leika.open-preview') ?? 'null')?.place ?? null"
+    )
+
+
+def test_a_page_reload_reopens_the_preview_at_the_readers_place(gui, leika_page):
+    """A phone discards a backgrounded tab and loads it again: the tab opens
+    the preview it showed, asking its button as Reload does, where its reader
+    was. One the reader closed, or whose button is gone, stays closed, and
+    another tab opens none."""
+    presses, calls = [], []
+
+    def content(_: leika.GuiEvent) -> bytes:
+        calls.append(1)
+        return f"# Notes\n\n{_FILLER * 4}".encode()
+
+    button = gui.add_preview_button("Show notes", content, filename="notes.md")
+    button.on_click(lambda _: presses.append(1))
+    dialog = _press(leika_page, "Show notes")
+    expect(dialog).to_contain_text("Prose that is here")
+    frame = _frame(leika_page)
+    frame.evaluate("el => { el.scrollTop = 600; }")
+    wait_until(lambda: _saved_place(leika_page) == 600)
+
+    leika_page.reload()
+    expect(dialog).to_contain_text("Prose that is here")
+    expect(frame).to_have_js_property("scrollTop", 600)
+    assert len(presses) == 1 and len(calls) == 2
+    other = open_leika(leika_page.context.new_page(), leika_page.url)
+    expect(_dialog(other)).to_have_count(0)
+    other.close()
+
+    _close(leika_page)
+    open_leika(leika_page, leika_page.url)
+    expect(dialog).to_have_count(0)
+
+    _press(leika_page, "Show notes")
+    expect(dialog).to_contain_text("Prose that is here")
+    button.remove()
+    leika_page.reload()
+    expect(leika_page.locator(READY)).to_be_visible()
+    expect(dialog).to_have_count(0)

@@ -124,7 +124,7 @@ titles setting on.
   layout. Keys typed in a Viser scene stay in its frame, so click outside it
   first. The other panes stay mounted, so Viser and Plotly keep their state
   and videos catch up when shown. A zoom belongs to one page in one browser
-  and is never saved.
+  tab, which keeps it through a reload; another tab starts unzoomed.
 
 ## Videos
 

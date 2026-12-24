@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from .utils import box, find_gui_input, find_gui_row, wait_until
+from .utils import box, find_gui_input, find_gui_row, open_leika, wait_until
 
 
 def text_left(locator: Locator, text: str) -> float:
@@ -90,6 +90,39 @@ def test_python_opens_and_closes_a_folder_in_browsers_already_open(gui, leika_pa
     expect(find_gui_input(page, "Note")).to_be_visible()
     folder.expand_by_default = False
     expect(pill).to_have_attribute("aria-expanded", "false")
+
+
+def test_a_page_reload_keeps_the_folders_its_viewer_opened_or_closed(leika_server, gui, leika_page):
+    """A phone discards a backgrounded tab and loads it again: the folders
+    show as the tab's viewer left them, until Python opens or closes one.
+    Another tab starts from Python's."""
+    page = leika_page
+    with gui.add_folder("Open", expand_by_default=True) as opened:
+        gui.add_text("Open note", initial_value="")
+    with gui.add_folder("Closed", expand_by_default=False):
+        gui.add_text("Closed note", initial_value="")
+
+    def expect_expanded(target: Page, open_: str, closed: str) -> None:
+        expect(title(target, open_)).to_have_attribute("aria-expanded", "true")
+        expect(title(target, closed)).to_have_attribute("aria-expanded", "false")
+
+    title(page, "Open").click()
+    title(page, "Closed").click()
+    expect_expanded(page, "Closed", "Open")
+    page.reload()
+    expect_expanded(page, "Closed", "Open")
+    other = open_leika(page.context.new_page(), leika_server.url)
+    expect_expanded(other, "Open", "Closed")
+    other.close()
+
+    # Python's change wins over the viewer's choice, here and after a reload.
+    opened.expand_by_default = False
+    gui.add_text("Delivered", initial_value="")
+    expect(find_gui_input(page, "Delivered")).to_be_visible()
+    opened.expand_by_default = True
+    expect(title(page, "Open")).to_have_attribute("aria-expanded", "true")
+    page.reload()
+    expect(title(page, "Open")).to_have_attribute("aria-expanded", "true")
 
 
 def test_a_closed_folder_or_popup_keeps_its_controls_and_draws_a_plot_only_once_shown(

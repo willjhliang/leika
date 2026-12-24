@@ -23,6 +23,7 @@ import { HEADER_CONTROL_CLASS } from "../ControlPanel/headerControl";
 import { useViewer } from "../ViewerContext";
 import type { GuiFolderMessage, GuiFormMessage } from "../WebsocketMessages";
 import { GuiButton, GuiButtonRow, HintTooltip } from "./common";
+import { rememberedFolder, rememberFolder } from "./folderMemory";
 import { guiRowStackClassName } from "./guiLabelStyles";
 import { HoverScrollText } from "./HoverScrollText";
 
@@ -108,9 +109,19 @@ export default function FolderComponent({
 }: GuiFolderMessage) {
   const { GuiContainer } = useGuiComponent();
   const isEmpty = useContainerIsEmpty(uuid);
-  const [opened, setOpened] = React.useState(expandByDefault);
-  // Python changing it opens or closes the folder in every open browser.
-  React.useEffect(() => setOpened(expandByDefault), [expandByDefault]);
+  // As the viewer left it, through a page reload; else as Python says.
+  const [opened, setOpened] = React.useState(
+    () => rememberedFolder(uuid) ?? expandByDefault,
+  );
+  // Python changing it opens or closes the folder in every open browser,
+  // whatever their viewers chose.
+  const pythonOpened = React.useRef(expandByDefault);
+  React.useEffect(() => {
+    if (pythonOpened.current === expandByDefault) return;
+    pythonOpened.current = expandByDefault;
+    rememberFolder(uuid, null);
+    setOpened(expandByDefault);
+  }, [uuid, expandByDefault]);
   // A blank label is no label.
   if (!label?.trim()) return <GuiContainer containerUuid={uuid} unwrapped />;
   if (popup)
@@ -130,7 +141,10 @@ export default function FolderComponent({
   return (
     <Accordion
       value={opened && !isEmpty ? [uuid] : []}
-      onValueChange={(next) => setOpened(next.includes(uuid))}
+      onValueChange={(next) => {
+        rememberFolder(uuid, next.includes(uuid));
+        setOpened(next.includes(uuid));
+      }}
       data-leika-section
     >
       <AccordionItem value={uuid} disabled={isEmpty}>
